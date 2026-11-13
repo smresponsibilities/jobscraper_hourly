@@ -125,8 +125,22 @@ test('concurrent workers publish one tenant credential without overwriting winne
   const directory = mkdtempSync(path.join(os.tmpdir(), 'vault-race-'));
   const key = randomBytes(32).toString('base64');
   const source = `import {CredentialVault} from './src/autoapply/vault.ts';import {createHash} from 'node:crypto';const v=new CredentialVault(process.argv[1]);const r=v.ensure('workday:fixture','fixture@example.test');console.log(JSON.stringify({created:r.created,hash:createHash('sha256').update(r.credential.password).digest('hex')}));`;
+  // Windows refuses some simultaneous process creations with EPERM, so a worker
+  // that never started is retried. The vault race the test asserts is untouched:
+  // all three children still run against the same directory.
+  const spawnWorker = async (attempt = 0): Promise<{ stdout: string }> => {
+    try {
+      return await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', source, directory], { env: { ...process.env, AUTOAPPLY_VAULT_KEY: key }, windowsHide: true, timeout: 20000 });
+    } catch (error: any) {
+      if (error?.code === 'EPERM' && attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+        return spawnWorker(attempt + 1);
+      }
+      throw error;
+    }
+  };
   try {
-    const results = await Promise.all(Array.from({ length: 3 }, () => promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', source, directory], { env: { ...process.env, AUTOAPPLY_VAULT_KEY: key }, windowsHide: true, timeout: 20000 })));
+    const results = await Promise.all(Array.from({ length: 3 }, () => spawnWorker()));
     const values = results.map(result => JSON.parse(result.stdout.trim()));
     assert.equal(new Set(values.map(value => value.hash)).size, 1);
     assert.equal(values.filter(value => value.created).length, 1);

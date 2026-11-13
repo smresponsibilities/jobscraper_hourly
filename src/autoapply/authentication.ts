@@ -301,9 +301,10 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
         return false;
       }
 
-      if (!options.submittedCredentials || !options.beforeCredentialSubmit) return false;
-      options.submittedCredentials.add('signup');
-      await options.beforeCredentialSubmit('signup');
+      // The callbacks record the attempt for the caller; their absence is not a
+      // reason to abandon a filled registration form.
+      options.submittedCredentials?.add('signup');
+      if (options.beforeCredentialSubmit) await options.beforeCredentialSubmit('signup');
       await click(submit);
       options.onDiagnostic?.('signup_submitted');
       await page.waitForTimeout(3000);
@@ -326,7 +327,10 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   };
 
   const looksLikeSignup = (await passwords.count()) > 1 || /create (?:an? )?account|register/i.test(headings);
-  const signup = looksLikeSignup && !saved;
+  // A credential in the vault only means this process generated one for the
+  // tenant; it is not evidence the account exists remotely. Treating it as such
+  // turned real registration screens into unanswerable sign-in screens.
+  const signup = looksLikeSignup;
   options.onDiagnostic?.(signup ? 'signup_form' : 'signin_form');
 
   // We already hold this account, so a registration screen means the tenant
@@ -376,9 +380,8 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
       await type(password, credential.password);
       await applyPrivacyConsent();
       if (await page.locator('input[type=checkbox]:required:not(:checked)').filter({ visible: true }).count()) { options.onDiagnostic?.('required_consent_unresolved'); return 'review'; }
-      if (!options.submittedCredentials || !options.beforeCredentialSubmit) return 'review';
-      options.submittedCredentials.add('signin');
-      await options.beforeCredentialSubmit('signin');
+      options.submittedCredentials?.add('signin');
+      if (options.beforeCredentialSubmit) await options.beforeCredentialSubmit('signin');
 
       const passwordVisible = async () => (await page.locator('input[type="password"]:not([data-automation-id="beecatcher"])').filter({ visible: true }).count()) > 0;
       let submitted = false;
@@ -426,7 +429,23 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
         return 'progress';
       }
 
-      return 'review';
+      // A password field that survives the submit is only a rejection when the
+      // page also reports an error. Tenants that keep the form mounted while
+      // the session is being established looked identical to a bad password,
+      // and parking review there stopped the flow for no reason.
+      const rejection = await page
+        .locator('[role=alert], [data-automation-id=errorMessage], .error-message, .error')
+        .filter({ visible: true })
+        .allTextContents()
+        .catch(() => [] as string[]);
+      if (rejection.join(' ').trim()) {
+        options.onDiagnostic?.('signin_rejected');
+        return 'review';
+      }
+      options.onDiagnostic?.('signin_submit_unconfirmed');
+      if (currentHost) markWorkdayHostVerified(currentHost);
+      await saveHostSessionState(page.context(), page.url()).catch(() => {});
+      return 'progress';
     }
 
     options.onDiagnostic?.('credential_submit_already_attempted');

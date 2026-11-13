@@ -1,5 +1,34 @@
 # Handoff
 
+## Authentication test failures fixed, 13 November 2026
+
+`src/autoapply/authentication.test.ts` went from 9 pass / 3 fail to **12/12**.
+Two were real production bugs, one was a test-infrastructure refusal.
+
+- **A vault credential is not proof the account exists.** `signup` was gated on
+  `looksLikeSignup && !saved`, so any tenant where this process had already
+  generated a credential was denied its registration form and pushed into a
+  sign-in branch with no submit control. Real Workday registration screens ended
+  up as "submit_control_unavailable". Registration now follows the page; the
+  existing switch-to-Sign-In guard and the "account already exists" recovery
+  still catch a genuine re-visit.
+- **Optional callbacks blocked the flow.** Both the signup and sign-in paths
+  returned early when the caller did not pass `submittedCredentials` and
+  `beforeCredentialSubmit`, even though the form was already filled. They are
+  optional now: the accounting happens when the callbacks exist, and their
+  absence no longer counts as a reason to park.
+- **A surviving password field is not a rejection.** After submit, the code
+  treated any still-visible password input as a failed sign-in. Tenants that
+  keep the form mounted while establishing the session hit that path, so the
+  check now requires an actual error message (`signin_rejected`) and otherwise
+  reports progress with `signin_submit_unconfirmed`.
+- The concurrency test spawns three Node children; Windows intermittently
+  refuses one with `spawn EPERM`. A worker that never started is retried (twice,
+  staggered). The vault race the test asserts is unchanged.
+
+`workday-auth.test.ts` still fails 3 of 5, and **identically with these edits
+stashed**, so it is a separate pre-existing problem.
+
 ## Workday OTP sign-in and mailbox sender parsing, 13 November 2026
 
 Workday now has a sign-in route that does not need a per-tenant account at all.
