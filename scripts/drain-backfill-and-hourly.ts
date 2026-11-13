@@ -630,11 +630,6 @@ async function main(): Promise<void> {
           break;
         }
 
-        // SmartRecruiters mounts no form until an employer account exists, so
-        // every run stalls at the login wall. Parked until an account-creation
-        // flow is built.
-        let smartRecruitersParkNoticeLogged = false;
-
         // Ticket GEN-528: Start browser lanes immediately in 0.5s when >= 30 fast-ATS jobs already queued
         const fastAtsQueuedCount = countFastAtsQueued();
         if (fastAtsQueuedCount >= 30) {
@@ -672,13 +667,11 @@ async function main(): Promise<void> {
 
         const allJobs = queue.list();
         const eligible: AutoaplyJobItem[] = [];
-        let parkedSmartRecruiters = 0;
         for (const job of allJobs) {
           if (job.status !== 'queued') continue;
-          if (/smartrecruiters\.com|smartr\.me/i.test(job.jobUrl)) {
-            parkedSmartRecruiters++;
-            continue;
-          }
+          // SmartRecruiters needs no account: its oneclick-ui is behind DataDome,
+          // which the runner clears with a headful window for that host only.
+          // Rows are picked normally again.
           // Ticket GEN-91: Fast-fail non-direct ATS jobs (filter in-memory without blocking disk writes)
           if (!isSupportedDirectAtsJobUrl(job.jobUrl)) continue;
           if (isStrictlyIsolatedTenant(job.company, job.jobUrl)) continue;
@@ -708,11 +701,6 @@ async function main(): Promise<void> {
         }
 
         // Ticket GEN-474: Filter out previously attempted jobs while treating SQLite status = 'queued' as authoritative
-        if (parkedSmartRecruiters > 0 && !smartRecruitersParkNoticeLogged) {
-          smartRecruitersParkNoticeLogged = true;
-          console.log(`[DRAIN] Parked ${parkedSmartRecruiters} SmartRecruiters job(s): the portal requires account creation before the form mounts.`);
-        }
-
         const freshQueued = filterUnattemptedJobs(eligible);
         if (freshQueued.length === 0) {
           if ((!isContinuousSubmit && maxCycles === Infinity) || batchNumber >= maxCycles) break;

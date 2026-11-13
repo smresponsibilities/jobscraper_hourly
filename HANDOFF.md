@@ -1,5 +1,47 @@
 # Handoff
 
+## Captcha autonomy, SmartRecruiters and Workday, 13 November 2026
+
+Three corrections, two of them from live probing rather than the docs.
+
+- **SmartRecruiters was never an account wall.** Its park message claimed the
+  form only mounts after employer account creation; the board's own docs say no
+  account is needed. What actually happens is DataDome: `oneclick-ui` answers
+  **403** and serves `geo.captcha-delivery.com/captcha/` instead of the app.
+  Probed the same posting three ways. Headless with a cold context: 403, empty
+  body. Headless with a warmed persistent profile: still 403. **Headful Chrome
+  with that same warm profile: form loaded, no challenge, no 403.** So the fix is
+  a real window for SmartRecruiters only: `initBrowser` takes a `forceHeadful`
+  flag, parks the window off-screen at `--window-position=-2400,-2400`, and the
+  runner sets it for `smartrecruiters.com`/`smartr.me` URLs. The drain park and
+  the harness exclusion are both removed, and a persisted challenge now logs
+  `[SR] DataDome challenge persisted` and exposes `smartRecruitersBlockReason()`.
+  Two navigation bugs also surfaced and are fixed: the ad never fires
+  `DOMContentLoaded` (now `commit` for that host, timeout tolerated) and
+  `waitForLoadState` on the form never settles (now non-fatal).
+  Still intermittent: DataDome blocking is probabilistic per profile, and two of
+  the four headful probes came back with the captcha iframe and no DOM at all,
+  so a run can still distil zero fields. The manager-level fix would be a warm
+  company-page visit plus a retry when the challenge iframe appears.
+- **Captcha is now self-starting.** `ensureCaptchaSolverRunning()` pings the
+  configured sidecar, and when nothing answers it launches
+  `scripts/start-captcha-solver.ps1` detached (once per process, hidden window),
+  waiting up to 12s for the port before letting this job go. The first use also
+  installs, so the first challenge may still defer while that runs. A configured
+  but unreachable sidecar now reports `solver_unreachable` instead of looking
+  like an unsolvable widget.
+- **Workday's remaining gate is the emailed code, and the plumbing exists.**
+  `authenticateApplication` is already handed `verification: { provider,
+  recipient, since, company, applicationUrl }` plus `options.mailbox`, and
+  `mailbox.ts` extracts codes for `myworkday.com`/`otp.workday.com`. What was
+  missing was a mailbox: the CLI never passed one (now fixed), so every Workday
+  run reported a browser gate it could never clear. Without mailbox credentials
+  in the environment the code path is untested - that is a configuration gap,
+  not code.
+
+Checks: `tsc` clean, `npm test` all checks pass, plus the three live probes
+above (headless cold, headless warm, headful warm) on an AFRY posting.
+
 ## Closing the dry-run findings, 13 November 2026
 
 The seven open items from the 100-job run, worked in the order they cost lanes.

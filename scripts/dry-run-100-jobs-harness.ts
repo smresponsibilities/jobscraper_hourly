@@ -129,10 +129,7 @@ export async function select100DistinctLiveJobs(
 
     const ats = detectAtsProvider(rawUrl);
     if (ats === 'unknown') continue;
-    // SmartRecruiters mounts no form until an employer account exists, so a dry
-    // run through it can only time out or report a closed posting. It is parked
-    // in the drain's eligibility filter for the same reason.
-    if (ats === 'smartrecruiters') continue;
+
 
     const isHourlyFresh = Number(payload.is_hourly_fresh ?? payload.isHourlyFresh ?? 0);
     candidatesByAts[ats]!.push({

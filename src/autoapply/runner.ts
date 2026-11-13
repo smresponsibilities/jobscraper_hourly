@@ -641,7 +641,26 @@ export async function ensureSmartRecruitersApplicationStarted(
     } catch {}
   }
 
-  return await waitForOneClickInputs(15000);
+  const ready = await waitForOneClickInputs(15000);
+  if (!ready) {
+    const blocked = await page
+      .locator('iframe[src*="captcha-delivery.com"], iframe[src*="datadome"]')
+      .first()
+      .isVisible()
+      .catch(() => false);
+    if (blocked) {
+      smartRecruitersBlock = 'datadome';
+      console.log('[SR] DataDome challenge persisted after entry attempts; headful window required.');
+    }
+  }
+  return ready;
+}
+
+let smartRecruitersBlock: 'datadome' | undefined;
+
+/** Why the last SmartRecruiters entry failed, for a precise skip reason. */
+export function smartRecruitersBlockReason(): 'datadome' | undefined {
+  return smartRecruitersBlock;
 }
 
 const SCHEMA_PREFETCH_CACHE = new Map<string, any>();
@@ -1757,12 +1776,15 @@ export class AutoApplyRunner {
     console.log(line);
   }
 
-  async initBrowser(headless = true, sessionDir?: string, browserProfileDir = sessionDir ? path.join(sessionDir, 'browser') : undefined): Promise<void> {
+  async initBrowser(headless = true, sessionDir?: string, browserProfileDir = sessionDir ? path.join(sessionDir, 'browser') : undefined, forceHeadful = false): Promise<void> {
     const showBrowser = process.env.DEBUG_SHOW_BROWSER === '1';
-    const effectiveHeadless = showBrowser ? false : (headless ?? true);
+    const effectiveHeadless = showBrowser || forceHeadful ? false : (headless ?? true);
     const baseArgs = [
       '--no-sandbox',
       '--window-size=1280,900',
+      // A forced-headful window exists only to satisfy a bot wall, so park it
+      // outside the visible desktop instead of popping it over the operator.
+      ...(effectiveHeadless ? [] : ['--window-position=-2400,-2400']),
       '--disable-blink-features=AutomationControlled',
       '--webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--force-webrtc-ip-handling-policy',
@@ -4004,7 +4026,12 @@ export class AutoApplyRunner {
         } else {
           const normLane = (options.lane || '0').replace(/^lane-?/, '');
           const defaultProfileDir = path.resolve('state/autoapply', `browser-profile-lane-${normLane}`);
-          await this.initBrowser(options.headless ?? true, options.sessionDir, options.browserProfileDir || defaultProfileDir);
+          // SmartRecruiters' oneclick-ui sits behind DataDome, which answers 403
+          // to headless Chrome even with a warm profile while a headful window
+          // loads the form (verified against a live posting). Force a real
+          // window for those hosts rather than failing every application.
+          const datadomeHosted = /smartrecruiters\.com|smartr\.me/i.test(options.url);
+          await this.initBrowser(options.headless ?? true, options.sessionDir, options.browserProfileDir || defaultProfileDir, datadomeHosted);
         }
       }
       this.page?.setDefaultTimeout(6000);
@@ -4081,8 +4108,13 @@ export class AutoApplyRunner {
       }
       if (!options.resume || this.page!.url() === 'about:blank') {
         try {
+          // DataDome stalls DOMContentLoaded on SmartRecruiters, so the document
+          // arrives but the event never fires. Wait for commit there and let the
+          // entry handler drive the SPA instead of failing the whole run.
+          const dataDomeHosted = /(?:smartrecruiters\.com|smartr\.me)$/i.test(new URL(target).hostname);
           const [, schema] = await Promise.all([
-            this.page!.goto(target, { waitUntil: 'domcontentloaded', timeout: 45000 }),
+            this.page!.goto(target, { waitUntil: dataDomeHosted ? 'commit' : 'domcontentloaded', timeout: 45000 })
+              .catch(error => { if (!dataDomeHosted) throw error; return null; }),
             prefetchAtsQuestionSchema(target).catch(() => null),
           ]);
           if (!options.resume && schema?.isClosed === true) { report.status = 'skipped'; report.reason = 'job_closed'; return report; }
@@ -4265,7 +4297,9 @@ export class AutoApplyRunner {
           if (options.mode === 'stealth') await this.pacedClick(entry); else await entry.click();
           const opened = await popup;
           if (opened) this.page = opened;
-          await this.page!.waitForLoadState('domcontentloaded');
+          // A DataDome-hosted form never settles its load state; readiness is
+          // decided by waitReady below, so a slow settle must not abort the run.
+          await this.page!.waitForLoadState('domcontentloaded').catch(() => {});
           await this.waitReady(Math.min(options.timeoutMs ?? 5000, 5000));
         }
       }

@@ -1,5 +1,6 @@
 import type { Frame, Page } from 'patchright';
-import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 function localSolverSecret(): string | undefined {
@@ -220,6 +221,45 @@ export function pickSolverToken(payload: unknown): string | undefined {
   return undefined;
 }
 
+let solverStartAttempted = false;
+
+/** The free sidecar this run would use, if any is configured. */
+export function localSolverBaseUrl(): string | undefined {
+  return process.env.CAPTCHA_SOLVER_URL || (localSolverSecret() ? 'http://127.0.0.1:8088' : undefined);
+}
+
+async function solverReachable(baseUrl: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/`, { signal: AbortSignal.timeout(2_000) });
+    return response.status < 500;
+  } catch { return false; }
+}
+
+/**
+ * Keep the solver autonomous: when a sidecar is configured but not answering,
+ * launch it once per process instead of silently deferring every challenge.
+ * The launcher installs on first use, so a slow start costs this job only.
+ */
+export async function ensureCaptchaSolverRunning(): Promise<boolean> {
+  const base = localSolverBaseUrl();
+  if (!base) return false;
+  if (await solverReachable(base)) return true;
+  if (solverStartAttempted) return false;
+  solverStartAttempted = true;
+  if (process.platform !== 'win32') return false;
+  const script = path.resolve(process.cwd(), 'scripts/start-captcha-solver.ps1');
+  if (!existsSync(script)) return false;
+  try {
+    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch { return false; }
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 1_500));
+    if (await solverReachable(base)) return true;
+  }
+  return false;
+}
+
 export async function solveViaLocalSolver(
   page: Page,
   baseUrl: string,
@@ -345,9 +385,11 @@ export async function attemptAutonomousCaptchaSolve(page: Page): Promise<Captcha
     }
   }
 
-  // Layer 3a: Free self-hosted solver sidecar (CAPTCHA_SOLVER_URL).
-  const localSolverUrl = process.env.CAPTCHA_SOLVER_URL || (localSolverSecret() ? 'http://127.0.0.1:8088' : undefined);
+  // Layer 3a: Free self-hosted solver sidecar (CAPTCHA_SOLVER_URL), started on
+  // demand so a configured-but-stopped sidecar is not a permanent deferral.
+  const localSolverUrl = localSolverBaseUrl();
   if (localSolverUrl) {
+    await ensureCaptchaSolverRunning();
     const solved = await solveViaLocalSolver(page, localSolverUrl);
     if (solved) {
       const widget = await readCaptchaWidget(page);
@@ -371,6 +413,9 @@ export async function attemptAutonomousCaptchaSolve(page: Page): Promise<Captcha
 
   // Layer 4: Unsolved visual grid challenge — do not hang; signal fast rotation to next queued job
   const kind4 = kind === 'unknown' ? 'visual_grid' : kind;
-  lastCaptchaGap = captchaDeferralCode({ detected: true, solved: false, method: 'unsolved_visual_challenge', kind: kind4 }, isCaptchaSolverConfigured());
+  const solverDown = localSolverUrl ? !(await solverReachable(localSolverUrl)) : false;
+  lastCaptchaGap = solverDown
+    ? 'solver_unreachable'
+    : captchaDeferralCode({ detected: true, solved: false, method: 'unsolved_visual_challenge', kind: kind4 }, isCaptchaSolverConfigured());
   return { detected: true, solved: false, method: 'unsolved_visual_challenge', kind: kind4 };
 }
