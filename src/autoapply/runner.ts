@@ -23,7 +23,7 @@ import { observeSubmission, sha256 } from './submission.js';
 import { captureEvidence, sanitizedDocument } from './evidence.js';
 import { authenticateApplication, hasEmailAuthenticationGate } from './authentication.js';
 import type { CredentialVault } from './vault.js';
-import { attemptAutonomousCaptchaSolve } from './captcha.js';
+import { attemptAutonomousCaptchaSolve, lastCaptchaDeferralCode } from './captcha.js';
 import { comboboxSelection, isVisibleApplicationControl, harvestControlOptions, stealthClick, fillAsyncLocationCombobox, fillSmartRecruitersCountryCombobox, selectAshbyYesNoOrCheckboxGroup, selectHarvestedOption, translateCanonicalAnswerToOption, fillLeverLocationInput, fillPhoneInputSmart, getActiveFormFrame, waitForReactiveQuiescence, uploadFileWithCdpFallback } from './widgets.js';
 import { unwrapDirectAtsApplicationUrl, isOfflineDinoPage, waitForInternetRecoveryIfOffline } from './url-unwrapper.js';
 import { installRamDietRouteFilter, enforceHumanSubmissionPacingFloor } from './ram-and-pacing.js';
@@ -173,6 +173,15 @@ export const LOW_RAM_CHROMIUM_ARGS = [
   '--no-first-run',
   '--aggressive-cache-discard',
 ];
+
+export function deferCaptcha(report: BotRunReport): void {
+  report.status = 'paused_for_review';
+  report.reviewKind = report.submissionAttempted ? 'receipt' : 'challenge';
+  // Keep the leading code stable for every caller that matches on it, and carry
+  // the precise cause so the parked row says which challenge it actually hit.
+  const gap = lastCaptchaDeferralCode();
+  report.reason = gap ? `captcha_deferred:${gap}` : 'captcha_deferred';
+}
 
 export async function ensureGreenhouseFormHydrated(frame: Page | Frame, timeoutMs = 15_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -4403,7 +4412,9 @@ export class AutoApplyRunner {
           .catch(() => 0);
         if (remainingPwCount > 0) {
           report.status = 'paused_for_review';
-          report.reason = 'Login needs browser review';
+          report.reason = options.mailbox
+            ? 'Login needs browser review'
+            : 'Login needs mailbox access; rerun with mailbox configured';
           report.reviewKind = 'authentication';
           break;
         }
@@ -4656,12 +4667,17 @@ export class AutoApplyRunner {
               }
             }
             this.log('CAPTCHA visual challenge deferred — rotating to next queued role');
-            report.status = 'skipped';
-            report.reason = 'captcha_deferred';
+            deferCaptcha(report);
             break;
           }
         }
-        if (login) { report.reviewKind = 'authentication'; report.reason = 'Login needs browser review'; break; }
+        if (login) {
+          report.reviewKind = 'authentication';
+          report.reason = options.mailbox
+            ? 'Login needs browser review'
+            : 'Login needs mailbox access; rerun with mailbox configured';
+          break;
+        }
 
         // Ticket GEN-515: In-place heal pass over all :invalid / [aria-invalid="true"] controls BEFORE checking/logging invalid
         for (const frame of this.page!.frames()) {
@@ -5168,14 +5184,12 @@ export class AutoApplyRunner {
             });
             if (!res.captchaSolved && !res.intervened) {
               this.log('CAPTCHA visual grid deferred — rotating to next queued role');
-              report.status = 'skipped';
-              report.reason = 'captcha_deferred';
+              deferCaptcha(report);
               break;
             }
           } else {
             this.log('CAPTCHA visual grid deferred — rotating to next queued role');
-            report.status = 'skipped';
-            report.reason = 'captcha_deferred';
+            deferCaptcha(report);
             break;
           }
         }
@@ -5246,8 +5260,7 @@ export class AutoApplyRunner {
               }
             } else if (capAfter.detected && !capAfter.solved) {
               this.log('CAPTCHA visual grid deferred — rotating to next queued role');
-              report.status = 'skipped';
-              report.reason = 'captcha_deferred';
+              deferCaptcha(report);
               break;
             }
           }
@@ -5530,7 +5543,7 @@ export class AutoApplyRunner {
           }
         } catch {}
       }
-      if (this.page && !this.page.isClosed() && (report.status === 'failed' || report.status === 'paused_for_review' || report.reason === 'captcha_deferred')) {
+      if (this.page && !this.page.isClosed() && (report.status === 'failed' || report.status === 'paused_for_review' || /^captcha_deferred/.test(report.reason || ''))) {
         try {
           const diag = await capturePageDiagnostics(this.page, report.reason);
           (report as any).diagnostics = diag;
@@ -5543,7 +5556,7 @@ export class AutoApplyRunner {
             lane: options.lane || laneName || 'other',
             url: options.url,
             durationMs: report.durationMs || (Date.now() - Date.parse(report.startTime)),
-            status: report.reason === 'captcha_deferred' ? 'captcha_deferred' : report.status,
+            status: /^captcha_deferred/.test(report.reason || '') ? 'captcha_deferred' : report.status,
             reasonCode: normalizeReasonCode(report.reason || '', report.status),
             errorMessage: report.reason || 'Non-applied outcome',
             stepNumber: report.stepsTraversed || 1,
@@ -5555,7 +5568,7 @@ export class AutoApplyRunner {
         } catch {}
       }
       if (this.page && !preserveExistingCheckpoint) await this.checkpoint(options, report);
-      if ((options.headless !== false && !options.keepOpen) || report.reason === 'captcha_deferred' || report.status === 'skipped' || report.status === 'submitted') {
+      if ((options.headless !== false && !options.keepOpen) || /^captcha_deferred/.test(report.reason || '') || report.status === 'skipped' || report.status === 'submitted') {
         if (this.page) {
           await this.page.close({ runBeforeUnload: false }).catch(() => {});
           this.page = null;

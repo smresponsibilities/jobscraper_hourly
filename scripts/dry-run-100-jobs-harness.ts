@@ -129,6 +129,10 @@ export async function select100DistinctLiveJobs(
 
     const ats = detectAtsProvider(rawUrl);
     if (ats === 'unknown') continue;
+    // SmartRecruiters mounts no form until an employer account exists, so a dry
+    // run through it can only time out or report a closed posting. It is parked
+    // in the drain's eligibility filter for the same reason.
+    if (ats === 'smartrecruiters') continue;
 
     const isHourlyFresh = Number(payload.is_hourly_fresh ?? payload.isHourlyFresh ?? 0);
     candidatesByAts[ats]!.push({
@@ -430,7 +434,7 @@ export async function run100JobHarness(
       const tag = `[WORKER-${workerId} #${currentIdx + 1}/${jobs.length}]`;
       console.log(`${tag} Launching ${job.company} (${job.ats.toUpperCase()}) -> ${job.url}`);
 
-      const result = await runSingleJobDryRun(job, currentIdx + 1, profilePath, stateDir, 120_000, workerId);
+      const result = await runSingleJobDryRun(job, currentIdx + 1, profilePath, stateDir, 180_000, workerId);
       results[currentIdx] = result;
 
       const durSec = (result.durationMs / 1000).toFixed(1);
@@ -633,7 +637,7 @@ async function main() {
       throw new Error(`Insufficient distinct live jobs found (${jobs.length} < 50). Check queue.sqlite.`);
     }
 
-    results = await run100JobHarness(jobs, profilePath, stateDir, 4);
+    results = await run100JobHarness(jobs, profilePath, stateDir, 2);
   }
 
   console.log(`\n[HARNESS] Completed dry-run on ${results.length} jobs.`);

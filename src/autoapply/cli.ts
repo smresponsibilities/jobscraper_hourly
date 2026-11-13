@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { AutoApplyRunner } from './runner.js';
+import { mailboxFromEnvironment } from './mailbox.js';
 import { AutoaplyQueueManager } from './autoaply.js';
 import { prepareApplication } from './prepare.js';
 import { loadProfile } from './profile.js';
@@ -68,7 +69,10 @@ async function main() {
   const sessionFor = (url: string) => path.join(root, createHash('sha256').update(url).digest('hex').slice(0, 20));
   const runner = new AutoApplyRunner();
   if (parsed.has('--headed') && parsed.has('--headless')) throw new Error('Choose either --headed or --headless');
-  const common = { profile, browserProfileDir: path.join(root, 'browser'), mode: mode as RunnerMode, dryRun: parsed.has('--dry-run'), submit: parsed.has('--submit'), headless: parsed.has('--headless'), retryReviewed: parsed.get('--retry-reviewed') === 'single' };
+  // Auth-walled tenants can only finish with mailbox access, so hand the runner
+  // whatever the environment provides instead of always reporting a browser gate.
+  const mailbox = mailboxFromEnvironment();
+  const common = { profile, browserProfileDir: path.join(root, 'browser'), mode: mode as RunnerMode, dryRun: parsed.has('--dry-run'), submit: parsed.has('--submit'), headless: parsed.has('--headless'), retryReviewed: parsed.get('--retry-reviewed') === 'single', mailbox };
   const currentProfile = () => {
     const updated = loadProfile(parsed.get('--profile')!);
     if (updated.personal.email.trim().toLowerCase() !== profile.personal.email.trim().toLowerCase()) throw new Error('Candidate email changed during review; start a separate candidate session');

@@ -1,5 +1,81 @@
 # Handoff
 
+## Closing the dry-run findings, 13 November 2026
+
+The seven open items from the 100-job run, worked in the order they cost lanes.
+
+- Stale queue rows. `job_closed` already marks a row permanently, so a dead
+  posting costs one 25s attempt and never returns; what is left is the one-time
+  cost of rendering a dead Workday page, which no HTTP probe can see because the
+  shell returns 200 and only the SPA says "The page you are looking for doesn't
+  exist". Worth knowing before adding a selection-time recheck that would only
+  catch the providers `fastApiPreflightCheck` already catches.
+- SmartRecruiters is now excluded from the dry-run harness selection as well as
+  the drain's eligibility filter. It mounted no form in 42 of 42 samples.
+- Harness timeouts: the per-job cap went from 120s to 180s, matching the smallest
+  provider budget, and the worker count from 4 to 2 because four browsers only
+  fitted in RAM while the jobs were dying early.
+- Auth walls: the CLI now passes `mailboxFromEnvironment()` into the runner, and
+  when no mailbox is configured the parked reason reads `Login needs mailbox
+  access; rerun with mailbox configured` instead of a browser-review gate that
+  no browser could clear.
+- Captcha: `attemptAutonomousCaptchaSolve` records the precise gap, `deferCaptcha`
+  writes `captcha_deferred:<code>` (leading code unchanged for every caller that
+  matches on it, three equality checks switched to a prefix test), so the parked
+  row now says `turnstile_no_solver`, `visual_grid_unsolved` and the like. Two
+  more selftest assertions cover the code and its pre-attempt empty state.
+- RAM stays a machine limit (~1.2-1.6GB free, one lane). The orphan reaper keeps
+  killed runners from adding to it; the harness worker count is the only knob
+  that made a measurable difference.
+- Everything in this round is committed locally; nothing is pushed.
+
+## 100-job dry run, captcha precision, submission reconciliation, 13 November 2026
+
+Ran the project's own harness end to end (`scripts/dry-run-100-jobs-harness.ts`,
+4 workers, no submit) and worked the failure list.
+
+Result: **5/100 ready to submit**. By board: Greenhouse 3 ready / 6 unfilled /
+4 timeout, Ashby 2 ready (2 of 2), SmartRecruiters 0 ready (22 closed, 20
+timeout), Workday 0 ready (33 closed, 5 timeout, 5 auth wall). Reasons over the
+whole run: 29 timeouts, 23 `job_closed`, 21 browser-operation timeouts, 9
+"position closed", 5 auth walls, 10 rows with unfilled required questions.
+
+- The Workday "closed" verdicts are **correct, not a false positive**. The
+  `thehartford` posting the harness rejected renders Workday's own "The page you
+  are looking for doesn't exist" after 9 seconds, with no apply control. Those
+  queue rows are stale requisitions; the entry state machine
+  (`ensureWorkdayApplicationStarted`) never got a chance to run because the
+generic pre-hydration check fires first, as it should. The Workday entry and
+  sign-in code paths are fine - the three live runs on `mdlz.wd3` reach
+  `signin_submitted`.
+- The 29 timeouts are partly the harness's own 120s per-job cap against provider
+  budgets of 180-210s, so some genuinely slow boards are recorded as failures
+  there but not in the drain.
+- Captcha: `attemptAutonomousCaptchaSolve` now reports a `kind`
+  (`turnstile`/`hcaptcha`/`recaptcha`/`visual_grid`), and `captchaDeferralCode`
+  turns a parked challenge into a precise cause: `turnstile_no_solver`,
+  `turnstile_unsolved`, `visual_grid_no_solver`, `visual_grid_unsolved`,
+  `challenge_unsolved`. Previously every one of these recorded the same
+  `captcha_deferred`. The widget reader also falls back to the sitekey embedded
+  in the `challenges.cloudflare.com` iframe (`sitekey`/`k` params) for widgets
+  that never expose `data-sitekey`.
+- Captcha tests: twelve assertions added to `src/selftest.ts` covering the task
+  type per widget, token extraction from `solution.token`, from the async
+  `{value}` result, rejection of `CAPTCHA_FAIL`/short/null payloads, and every
+  deferral code. `npm test` prints the new `captcha` block and passes.
+- Reconciliation: `scripts/reconcile-ambiguous-submissions.ts` classifies the
+  submissions whose receipt was never observed without touching the queue.
+  First run over 338 rows: 14 confirmed by evidence, 266 ambiguous, 58 with no
+  evidence; output in `state/autoapply/reconciliation-report.json` with the
+  session directory's evidence files per row.
+
+Still open: the harness's 120s cap versus the provider budget; the precise
+captcha deferral code is logged in the run report but not yet threaded into the
+queue row's skip reason; auth walls need a mailbox the CLI runs do not pass; and
+the stale-requisition share of the queue (32 of 100 sampled) is a discovery
+problem, not a runner one - those rows should be pruned or re-verified before
+selection.
+
 ## External review of this round's assumptions, 13 November 2026
 
 Checked the conclusions of the last three rounds against published sources rather

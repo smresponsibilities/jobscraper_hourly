@@ -2707,5 +2707,20 @@ const criticalRam = computeRecommendedLanes(0.3, 97);
 check('GEN-434: clamps lanes to 1 on critical low RAM', criticalRam.recommendedLaneCount, 1);
 check('GEN-434: sets CRITICAL_RAM_RECOVERY status', criticalRam.healthStatus, 'CRITICAL_RAM_RECOVERY');
 
+import { captchaDeferralCode, chooseCaptchaTaskType, lastCaptchaDeferralCode, pickSolverToken } from './autoapply/captcha.js';
+console.log('captcha');
+check('CAPTCHA: Turnstile uses the Turnstile task type', chooseCaptchaTaskType(true), 'AntiTurnstileTaskProxyLess');
+check('CAPTCHA: anything else uses the hCaptcha task type', chooseCaptchaTaskType(false), 'HCaptchaTaskProxyless');
+check('CAPTCHA: solver token from solution.token', pickSolverToken({ status: 'success', solution: { token: 'x'.repeat(30) } })?.length, 30);
+check('CAPTCHA: solver token from the async result value', pickSolverToken({ elapsed_time: 3.1, value: 'y'.repeat(24) })?.length, 24);
+check('CAPTCHA: CAPTCHA_FAIL is not a token', pickSolverToken({ value: 'CAPTCHA_FAIL' }), undefined);
+check('CAPTCHA: short values are rejected', pickSolverToken({ value: 'tiny' }), undefined);
+check('CAPTCHA: null payload yields nothing', pickSolverToken(null), undefined);
+check('CAPTCHA: deferred Turnstile without a solver is named', captchaDeferralCode({ detected: true, solved: false, method: 'unsolved_visual_challenge', kind: 'turnstile' }, false), 'turnstile_no_solver');
+check('CAPTCHA: deferred Turnstile with a solver is named', captchaDeferralCode({ detected: true, solved: false, method: 'unsolved_visual_challenge', kind: 'turnstile' }, true), 'turnstile_unsolved');
+check('CAPTCHA: deferred hCaptcha is a visual grid, not a solver miss', captchaDeferralCode({ detected: true, solved: false, method: 'unsolved_visual_challenge', kind: 'hcaptcha' }, true), 'visual_grid_unsolved');
+check('CAPTCHA: solved results report solved', captchaDeferralCode({ detected: true, solved: true, method: 'api_solver' }, false), 'solved');
+check('CAPTCHA: no deferral code before any attempt', lastCaptchaDeferralCode(), undefined);
+
 console.log(failures === 0 ? '\nall checks pass' : `\n${failures} failing check(s)`);
 process.exit(failures === 0 ? 0 : 1);

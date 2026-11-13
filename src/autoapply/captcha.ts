@@ -8,10 +8,37 @@ function localSolverSecret(): string | undefined {
   catch { return undefined; }
 }
 
+export type CaptchaKind = 'none' | 'turnstile' | 'hcaptcha' | 'recaptcha' | 'visual_grid' | 'unknown';
+
 export interface CaptchaResolutionResult {
   detected: boolean;
   solved: boolean;
   method: 'none' | 'passive_token' | 'checkbox_click' | 'api_solver' | 'unsolved_visual_challenge';
+  kind?: CaptchaKind;
+}
+
+/**
+ * Names exactly why a challenge was left alone, so a parked job records which
+ * blocker it hit instead of a bare `captcha_deferred`.
+ */
+export function isCaptchaSolverConfigured(): boolean {
+  return Boolean(process.env.CAPTCHA_SOLVER_URL || process.env.CAPTCHA_API_KEY || process.env.CAPSOLVER_API_KEY);
+}
+
+let lastCaptchaGap: string | undefined;
+
+/** Precise cause of the most recent failed solve, for the parked job's reason. */
+export function lastCaptchaDeferralCode(): string | undefined {
+  return lastCaptchaGap;
+}
+
+export function captchaDeferralCode(result: CaptchaResolutionResult, solverConfigured: boolean): string {
+  if (result.solved) return 'solved';
+  if (result.kind === 'hcaptcha' || result.kind === 'visual_grid') {
+    return solverConfigured ? 'visual_grid_unsolved' : 'visual_grid_no_solver';
+  }
+  if (result.kind === 'turnstile') return solverConfigured ? 'turnstile_unsolved' : 'turnstile_no_solver';
+  return 'challenge_unsolved';
 }
 
 /**
@@ -176,7 +203,7 @@ async function solveViaTokenApi(page: Page, apiKey: string): Promise<{ token: st
  * odell0111/turnstile_solver (`GET /solve?url=&sitekey=`), both of which drive
  * their own patched Chromium and return a token. Tried before any paid key.
  */
-function pickSolverToken(payload: unknown): string | undefined {
+export function pickSolverToken(payload: unknown): string | undefined {
   if (!payload || typeof payload !== 'object') return undefined;
   const record = payload as Record<string, any>;
   const candidates = [
@@ -269,6 +296,7 @@ export async function solveViaLocalSolver(
  * Layer 4: Return clean status so runner can re-click Submit (if solved) or fast-skip to next job without hanging.
  */
 export async function attemptAutonomousCaptchaSolve(page: Page): Promise<CaptchaResolutionResult> {
+  lastCaptchaGap = undefined;
   // Layer 1: Check existing token
   if (await hasPopulatedCaptchaToken(page)) {
     return { detected: true, solved: true, method: 'passive_token' };
@@ -280,8 +308,15 @@ export async function attemptAutonomousCaptchaSolve(page: Page): Promise<Captcha
   const hasCaptchaContainer = captchaFrames.length > 0 || (await page.locator('.h-captcha, .cf-turnstile, .g-recaptcha, iframe[src*="hcaptcha"], iframe[src*="turnstile"]').count().catch(() => 0)) > 0;
 
   if (!hasCaptchaContainer) {
-    return { detected: false, solved: true, method: 'none' };
+    return { detected: false, solved: true, method: 'none', kind: 'none' };
   }
+  const kind: CaptchaKind = captchaFrames.some(f => /hcaptcha\.com/i.test(f.url()))
+    ? 'hcaptcha'
+    : captchaFrames.some(f => /challenges\.cloudflare\.com/i.test(f.url()))
+      ? 'turnstile'
+      : captchaFrames.some(f => /recaptcha\/api2/i.test(f.url()))
+        ? 'recaptcha'
+        : 'unknown';
 
   // Layer 2: Autonomous Humanized Checkbox Click inside Challenge Iframe
   for (const frame of captchaFrames.slice(0, 1)) {
@@ -335,5 +370,7 @@ export async function attemptAutonomousCaptchaSolve(page: Page): Promise<Captcha
   }
 
   // Layer 4: Unsolved visual grid challenge — do not hang; signal fast rotation to next queued job
-  return { detected: true, solved: false, method: 'unsolved_visual_challenge' };
+  const kind4 = kind === 'unknown' ? 'visual_grid' : kind;
+  lastCaptchaGap = captchaDeferralCode({ detected: true, solved: false, method: 'unsolved_visual_challenge', kind: kind4 }, isCaptchaSolverConfigured());
+  return { detected: true, solved: false, method: 'unsolved_visual_challenge', kind: kind4 };
 }
