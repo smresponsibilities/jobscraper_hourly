@@ -102,6 +102,66 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
       try { await click(checkbox); } catch {}
     }
   };
+  // Workday's "Continue with Candidate Profile" is a passwordless email OTP
+  // sign-in available on participating tenants. Prefer it over password entry:
+  // there is no per-tenant account to create, and the code lands in our own
+  // mailbox. Fall through to the password flow when the option is absent.
+  const candidateProfile = page
+    .getByRole('button', { name: /continue with (?:workday )?candidate profile/i })
+    .or(page.locator('button:has-text("Candidate Profile")'))
+    .filter({ visible: true })
+    .first();
+  if (await candidateProfile.isVisible().catch(() => false)) {
+    if (!options.mailbox) {
+      options.onDiagnostic?.('candidate_profile_needs_mailbox');
+      return 'review';
+    }
+    await click(candidateProfile);
+    await page.waitForTimeout(1500);
+    const profileEmail = page
+      .locator('input[type=email]:not([data-automation-id="beecatcher"]), input[autocomplete=username]:not([data-automation-id="beecatcher"])')
+      .filter({ visible: true });
+    if (await profileEmail.count() === 1) {
+      await type(profileEmail.first(), options.email);
+      const continueControl = page.getByRole('button', { name: /^(?:continue|next|send code|sign in)$/i }).filter({ visible: true });
+      if (await continueControl.count() >= 1) await click(continueControl.first());
+      await page.waitForTimeout(1500);
+    }
+  }
+
+  // A one-time-code screen is the last mile of the OTP sign-in, and the same
+  // screen appears when a tenant emails a code after password entry. Read it
+  // from the mailbox, waiting for delivery rather than failing on the first miss.
+  const otpInput = page
+    .locator('input[autocomplete="one-time-code"]:not([data-automation-id="beecatcher"]), input[data-automation-id*="verificationCode" i], input[name*="otp" i], input[id*="otp" i]')
+    .filter({ visible: true })
+    .first();
+  if (await otpInput.isVisible().catch(() => false)) {
+    if (!options.mailbox) {
+      options.onDiagnostic?.('otp_needs_mailbox');
+      return 'review';
+    }
+    let code: string | undefined;
+    for (let attempt = 0; attempt < 12 && !code; attempt++) {
+      const mail = await findVerification(options.mailbox, { ...options.verification, since: options.since });
+      code = mail?.code;
+      if (!code) await page.waitForTimeout(5_000);
+    }
+    if (!code) {
+      options.onDiagnostic?.('otp_code_not_received');
+      return 'review';
+    }
+    await type(otpInput, code);
+    const verifyControl = page
+      .locator('button, input[type=submit], [role="button"]')
+      .filter({ hasText: /\b(?:verify|submit|continue|sign in|next)\b/i })
+      .filter({ visible: true });
+    if (await verifyControl.count() >= 1) await click(verifyControl.first());
+    await page.waitForTimeout(2_500);
+    await saveHostSessionState(page.context(), page.url()).catch(() => {});
+    return 'progress';
+  }
+
   const passwords = page.locator('input[type=password]:not([data-automation-id="beecatcher"])').filter({ visible: true });
   if (await hasEmailAuthenticationGate(page) && await passwords.count()) {
     if (!options.mailbox) return 'review';

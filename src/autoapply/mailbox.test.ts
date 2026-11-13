@@ -57,6 +57,12 @@ test('IMAP authentication fails once without leaking server diagnostics', async 
 
 test('verification accepts only authenticated, allowlisted, correctly addressed fresh messages', () => {
   assert.deepEqual(verificationFromMail(message, request), { messageId: 'fixture-code', code: 'AB12CD34' });
+  // Real envelopes carry a display name; parsing the raw string dropped the
+  // whole message instead of matching the address inside the angle brackets.
+  assert.deepEqual(
+    verificationFromMail({ ...message, from: ['Greenhouse <no-reply@greenhouse.io>'] }, request),
+    { messageId: 'fixture-code', code: 'AB12CD34' },
+  );
   assert.equal(verificationFromMail({ ...message, authenticated: false }, request), undefined);
   assert.equal(verificationFromMail({ ...message, from: ['no-reply@greenhouse.io.evil.test'] }, request), undefined);
   assert.equal(verificationFromMail({ ...message, to: ['other@example.test'] }, request), undefined);

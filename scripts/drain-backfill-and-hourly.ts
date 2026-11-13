@@ -12,6 +12,7 @@ import { preflightJob, isAtsRootUrl, isSupportedDirectAtsJobUrl } from '../src/a
 import { canonicalRequisition, canonicalEmployerKey } from '../src/autoapply/identity.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
+import { ensureCaptchaSolverRunning } from '../src/autoapply/captcha.js';
 import { CredentialVault } from '../src/autoapply/vault.js';
 import type { AutoaplyJobItem, BotRunReport } from '../src/autoapply/types.js';
 import { fetchYcHiringCompanies, fetchHnWhoIsHiringLeads, probeStartupAts } from '../src/sources/yc-hn-discovery.js';
@@ -350,6 +351,12 @@ async function main(): Promise<void> {
 
   const mailbox = mailboxFromEnvironment();
   const vault = new CredentialVault(path.join(stateDir, 'vault'));
+
+  // Bring the free captcha sidecar up before the first challenge arrives, so a
+  // cold start costs the daemon nothing instead of parking a job.
+  ensureCaptchaSolverRunning()
+    .then(up => console.log(up ? '[CAPTCHA] Solver sidecar ready' : '[CAPTCHA] No solver sidecar configured or reachable'))
+    .catch(() => {});
 
   try {
     const FAST_ATS_REGEX = /(?:greenhouse\.io|gh_jid=|ashbyhq\.com|lever\.co|workable\.com|recruitee\.com|breezy\.hr)/i;

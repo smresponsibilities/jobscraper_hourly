@@ -31,7 +31,10 @@ export const ATS_MAIL_DOMAINS: Record<string, string[]> = {
 };
 
 function senderMatches(address: string, permitted: string[]): boolean {
-  const normalized = address.toLowerCase();
+  // Envelopes arrive as either a bare address or `Name <addr@host>`; comparing
+  // the display form directly makes every real sender look spoofed.
+  const bare = /<([^>]+)>/.exec(address)?.[1] ?? address;
+  const normalized = bare.trim().toLowerCase();
   const domain = normalized.slice(normalized.lastIndexOf('@') + 1);
   return permitted.some(value => value.includes('@') ? normalized === value.toLowerCase() : domain === value.toLowerCase() || domain.endsWith(`.${value.toLowerCase()}`));
 }

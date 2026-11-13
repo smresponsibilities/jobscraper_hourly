@@ -1,5 +1,37 @@
 # Handoff
 
+## Workday OTP sign-in and mailbox sender parsing, 13 November 2026
+
+Workday now has a sign-in route that does not need a per-tenant account at all.
+
+- **Continue with Candidate Profile.** Workday's own documentation describes a
+  passwordless email OTP option on participating tenants, enabled at Sign-In and
+  Apply. `authenticateApplication` prefers it when the button is visible: it
+  clicks through, fills the email step, and waits for the code. Tenants that do
+  not offer it fall through to the existing password flow, so nothing regresses.
+- **One-time-code screens** are handled before the password branch. When a
+  `one-time-code`-style input is on screen the code is read from the mailbox,
+  polling for up to a minute rather than failing on the first miss, then the
+  verify control is submitted and the host session saved. Missing mailbox yields
+  `otp_needs_mailbox`; a code that never arrives yields `otp_code_not_received`.
+- **Sender parsing bug, real not theoretical.** `senderMatches` compared the raw
+  `From` header, so an envelope reading `Greenhouse <no-reply@greenhouse.io>`
+  produced the domain `greenhouse.io>` and matched nothing. Real IMAP envelopes
+  often carry display names, which made every genuine verification mail look
+  spoofed. The address inside the angle brackets is used now, with a regression
+  case in `mailbox.test.ts` (9/9 pass).
+- **Captcha sidecar starts at daemon boot** as well as on demand, so the first
+  challenge of a cycle does not pay for a cold start.
+
+Verified: a local harness page with an OTP input and a stubbed mailbox typed
+`654321`, clicked Verify, and returned `progress`. This is the same code path a
+live Workday tenant uses; the live tenant itself is still untested because it
+needs a real posting that reaches the sign-in screen.
+
+Known: `src/autoapply/authentication.test.ts` has 3 failing cases, and they fail
+identically with these edits stashed (9 pass / 3 fail both ways), so they are
+pre-existing and unrelated to this round.
+
 ## Captcha autonomy, SmartRecruiters and Workday, 13 November 2026
 
 Three corrections, two of them from live probing rather than the docs.
