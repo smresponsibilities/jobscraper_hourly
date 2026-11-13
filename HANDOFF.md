@@ -1,5 +1,33 @@
 # Handoff
 
+## Live Workday auth markup, 13 November 2026
+
+Captured both auth screens from `mmc.wd1` (Cluj-Napoca, `R_362751-2`) by driving
+the apply flow: posting -> Apply -> Apply Manually -> Create Account page ->
+Sign In page. Raw snapshots stay in the ignored
+`state/autoapply/portal-review/workday-auth-snapshots/`, and the two panels are
+committed as fixtures in `src/autoapply/fixtures/workday-auth/`.
+
+What the real markup uses (it differs from what the selectors assumed):
+
+| Control | Actual markup | Why a role/name lookup fails |
+| --- | --- | --- |
+| Email | `input[type="text"][data-automation-id="email"][autocomplete="email"]` | not `type=email`, not `autocomplete=username` |
+| Password | `input[data-automation-id="password"]`, `autocomplete=current-password` (create-account: `new-password`) | role lookup fine, but the id is the stable handle |
+| Submit | `button[type="submit"][data-automation-id="signInSubmitButton"]` / `createAccountSubmitButton`, `aria-hidden="true"`, `tabindex="-2"`, no text | excluded from the accessibility tree entirely |
+| Account switch | `button[data-automation-id="signInLink"]` and `createAccountLink`, icon-less, no text | no accessible name at all |
+| Forgot password | `button[data-automation-id="forgotPasswordLink"]` | same |
+| Honeypot | `[data-automation-id="beecatcher"]` sits outside `signInContent` | must keep being skipped |
+| Captcha | `[data-automation-id="noCaptchaWrapper"]` on both screens | no challenge on this tenant |
+
+Selectors changed to match: the switch-to-sign-in guard and create-account
+trigger accept `signInLink`/`createAccountLink` before any role query, the forgot
+password control accepts `forgotPasswordLink`, and the sign-in email field
+also accepts `autocomplete=email`. Two regression tests replay the captured HTML
+(`authentication.test.ts`, 14/14): the Sign In fixture must fill the vault email
+and password and submit, the Create Account fixture must switch to Sign In for a
+known account.
+
 ## Workday wizard entry, 13 November 2026
 
 The entry step never reached the account screen on a live tenant; the run reported

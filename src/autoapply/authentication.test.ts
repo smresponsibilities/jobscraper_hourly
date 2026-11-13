@@ -251,3 +251,48 @@ test('signup preserves supplied vault password and leaves factual checkboxes unc
     assert(!readFileSync(path.join(directory, readdirSync(directory).find(name => name.endsWith('.vault'))!), 'utf8').includes(credential.password));
   } finally { await browser.close(); }
 });
+
+// Captured from mmc.wd1 on 13 November 2026. Workday's email input is
+// type=text with autocomplete=email, its submit button carries aria-hidden and
+// tabindex=-2 with no text, and account switches are icon-less buttons with no
+// accessible name - all of which defeat role/name lookups.
+test('captured Workday sign-in markup accepts the stored credential and submits', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-live-signin-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const vault = new CredentialVault(directory, randomBytes(32));
+  const credential = vault.ensure('workday:fixture', 'fixture@example.test').credential;
+  const since = new Date();
+  const html = readFileSync(path.join(import.meta.dirname, 'fixtures', 'workday-auth', 'mmc-wd1-signin.html'), 'utf8');
+  try {
+    await page.setContent(`<body>${html}</body>`);
+    await page.evaluate("document.addEventListener('submit', function (event) { event.preventDefault(); window.__submitted = true; })");
+    const result = await authenticateApplication(page, {
+      vault, tenant: 'workday:fixture', email: 'fixture@example.test', since,
+      verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl: 'https://mmc.wd1.myworkdayjobs.com/job/x' },
+    });
+    assert.equal(result, 'progress');
+    assert.equal(await page.locator('[data-automation-id="email"]').inputValue(), credential.email);
+    assert.equal(await page.locator('[data-automation-id="password"]').inputValue(), credential.password);
+    assert.equal(await page.evaluate('window.__submitted === true'), true);
+  } finally { await browser.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('captured Workday create-account markup switches to sign in for a known account', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-live-signup-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const vault = new CredentialVault(directory, randomBytes(32));
+  vault.ensure('workday:fixture', 'fixture@example.test');
+  const since = new Date();
+  const html = readFileSync(path.join(import.meta.dirname, 'fixtures', 'workday-auth', 'mmc-wd1-signup.html'), 'utf8');
+  try {
+    await page.setContent(`<body>${html}</body>`);
+    const result = await authenticateApplication(page, {
+      vault, tenant: 'workday:fixture', email: 'fixture@example.test', since,
+      verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl: 'https://mmc.wd1.myworkdayjobs.com/job/x' },
+    });
+    assert.equal(result, 'progress');
+    assert.equal(await page.locator('html[data-autoapply-signin-switch]').count(), 1);
+  } finally { await browser.close(); rmSync(directory, { recursive: true, force: true }); }
+});

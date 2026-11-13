@@ -275,7 +275,11 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
       if (await signIn.count() === 1) { await click(signIn); return 'progress'; }
     }
     if (!options.mailbox) return 'review';
-    const forgot = page.getByRole('link', { name: /^forgot (?:your )?password\??$|^reset password$/i }).or(page.getByRole('button', { name: /^forgot (?:your )?password\??$|^reset password$/i })).filter({ visible: true });
+    const forgot = page
+      .locator('[data-automation-id="forgotPasswordLink"]')
+      .or(page.getByRole('link', { name: /^forgot (?:your )?password\??$|^reset password$/i }))
+      .or(page.getByRole('button', { name: /^forgot (?:your )?password\??$|^reset password$/i }))
+      .filter({ visible: true });
     if (await forgot.count() !== 1) return 'review';
     if (recovery?.recovery && recovery.recovery.attempts >= 2 && Date.now() - Date.parse(recovery.recovery.requestedAt) < 30 * 60 * 1000) return 'review';
     await click(forgot);
@@ -356,7 +360,13 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   // wants us to sign in instead. Registering again only produces
   // "account already exists" and a recovery round trip.
   if (looksLikeSignup && saved && !await page.locator('html[data-autoapply-signin-switch]').count()) {
-    const signInSwitch = page.getByRole('link', { name: /^sign in$/i }).or(page.getByRole('button', { name: /^sign in$/i })).filter({ visible: true });
+    // Workday renders this switch as an icon-less button with no text at all, so
+    // a role/name lookup misses it; the automation id is the only stable handle.
+    const signInSwitch = page
+      .locator('[data-automation-id="signInLink"]')
+      .or(page.getByRole('link', { name: /^sign in$/i }))
+      .or(page.getByRole('button', { name: /^sign in$/i }))
+      .filter({ visible: true });
     if (await signInSwitch.count() === 1) {
       await page.locator('html').evaluate(element => element.setAttribute('data-autoapply-signin-switch', 'true'));
       await click(signInSwitch);
@@ -375,7 +385,11 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
 
   // Not signup form: check if we should first switch to Create Account
   if (!signup && (!saved && !hasEnvCreds)) {
-    const rawCreate = page.getByRole('button', { name: /^create (?:an? )?account$|^register$/i }).or(page.getByRole('link', { name: /^create (?:an? )?account$|^register$/i })).or(page.locator('[data-automation-id="createAccountLink"]')).filter({ visible: true });
+    const rawCreate = page
+      .locator('[data-automation-id="createAccountLink"], [data-automation-id="createAccountLinkButton"]')
+      .or(page.getByRole('button', { name: /^create (?:an? )?account$|^register$/i }))
+      .or(page.getByRole('link', { name: /^create (?:an? )?account$|^register$/i }))
+      .filter({ visible: true });
     const create = await findAdaptiveLocator(page, rawCreate, 'auth_create_account_trigger');
     if (await create.count() === 1) {
       await click(create.first());
@@ -385,7 +399,9 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
 
   if (!signup) {
     if (!options.submittedCredentials?.has('signin')) {
-      const email = page.locator('[data-automation-id="formField-email"] input, [data-automation-id="email"] input, input[data-automation-id="email"]:not([data-automation-id="beecatcher"]), input[type="email"]:not([data-automation-id="beecatcher"]), input[autocomplete="username"]:not([data-automation-id="beecatcher"]), input[aria-label*="Email" i]:not([data-automation-id="beecatcher"]), input[id="input-4"]:not([type="password"])').filter({ visible: true }).first();
+      // Workday's email input is type=text with autocomplete=email on every
+      // tenant captured so far; a type=email lookup finds nothing.
+      const email = page.locator('[data-automation-id="formField-email"] input, [data-automation-id="email"] input, input[data-automation-id="email"]:not([data-automation-id="beecatcher"]), input[type="email"]:not([data-automation-id="beecatcher"]), input[autocomplete="email"]:not([data-automation-id="beecatcher"]):not([type="password"]), input[autocomplete="username"]:not([data-automation-id="beecatcher"]), input[aria-label*="Email" i]:not([data-automation-id="beecatcher"]), input[id="input-4"]:not([type="password"])').filter({ visible: true }).first();
       const password = page.locator('input[data-automation-id="password"]:not([data-automation-id="beecatcher"]), input[type="password"]:not([data-automation-id="beecatcher"]), input[id="input-6"]').filter({ visible: true }).first();
       let rawSubmit = page.locator('[data-automation-id="signInSubmitButton"]').or(page.getByRole('button', { name: /^sign in$|^log in$/i })).filter({ visible: true });
       if (await rawSubmit.count() > 1) rawSubmit = rawSubmit.and(page.locator('[data-automation-id="signInSubmitButton"]'));
