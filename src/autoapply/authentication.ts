@@ -60,10 +60,29 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     await page.waitForTimeout(1000);
   }
 
-  const ready = page.locator('input[type=password]:not([data-automation-id="beecatcher"]),input[type=email]:not([data-automation-id="beecatcher"]),input[autocomplete=username]:not([data-automation-id="beecatcher"]),input[autocomplete=one-time-code]:not([data-automation-id="beecatcher"]),button[data-automation-id="SignInWithEmailButton"]')
-    .or(page.getByRole('heading', { name: /check (?:your )?email|verify (?:your )?email|email verification|activate (?:your )?account|forgot (?:your )?password|reset (?:your )?password|password.*(?:reset|changed|updated)/i })).filter({ visible: true });
-  try { await ready.first().waitFor({ state: 'visible', timeout: 10000 }); }
-  catch { options.onDiagnostic?.('no_ready_control'); return 'review'; }
+  // Workday's sign-in screen is recognised by the same controls browserGates
+  // uses, plus its formField wrappers. Matching only raw email/password inputs
+  // missed the shell that paints signInContent first and parked the run with
+  // "Login needs browser review" while the form was still mounting.
+  const ready = page
+    .locator(
+      'input[type=password]:not([data-automation-id="beecatcher"]),input[type=email]:not([data-automation-id="beecatcher"]),input[autocomplete=username]:not([data-automation-id="beecatcher"]),input[autocomplete=one-time-code]:not([data-automation-id="beecatcher"]),button[data-automation-id="SignInWithEmailButton"]',
+    )
+    .or(page.locator('[data-automation-id="signInContent"], [data-automation-id="signInSubmitButton"], [data-automation-id="createAccountLink"], [data-automation-id="formField-email"] input, [data-automation-id="formField-password"] input, [data-automation-id="createAccountContent"]'))
+    .or(page.getByRole('heading', { name: /check (?:your )?email|verify (?:your )?email|email verification|activate (?:your )?account|forgot (?:your )?password|reset (?:your )?password|password.*(?:reset|changed|updated)|^sign in$|^create (?:an? )?account$/i }))
+    .filter({ visible: true });
+  try { await ready.first().waitFor({ state: 'visible', timeout: 15000 }); }
+  catch {
+    const visible = await page
+      .locator('input')
+      .evaluateAll(elements => elements
+        .filter(element => (element as HTMLInputElement).offsetParent !== null)
+        .map(element => `${(element as HTMLInputElement).type}:${element.getAttribute('data-automation-id') || element.getAttribute('autocomplete') || '-'}`)
+        .join(','))
+      .catch(() => 'unreadable');
+    options.onDiagnostic?.(`no_ready_control:${visible}`);
+    return 'review';
+  }
 
   if (await signInWithEmail.isVisible().catch(() => false)) {
     await signInWithEmail.click().catch(() => {});

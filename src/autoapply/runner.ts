@@ -2567,6 +2567,42 @@ export class AutoApplyRunner {
     return undefined;
   }
 
+  /**
+   * Wait until the current document actually has controls. Workday swaps the
+   * apply route through an empty shell, so a gate check taken mid-swap sees a
+   * blank page and skips sign-in entirely.
+   */
+  private async waitForRenderedControls(timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.page && !this.page.isClosed() && Date.now() < deadline) {
+      const count = await this.page
+        .locator('input:not([type=hidden]), textarea, select, [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="applyManually"]')
+        .filter({ visible: true })
+        .count()
+        .catch(() => 0);
+      if (count > 0) return true;
+      await this.page.waitForTimeout(1_000).catch(() => {});
+    }
+    return false;
+  }
+
+  /** Wait for a Workday step to paint its fields, auth form, or start chooser. */
+  private async waitForEntryControls(timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.page && !this.page.isClosed() && Date.now() < deadline) {
+      const gates = await this.browserGates().catch(() => ({ login: false, challenge: false }));
+      if (gates.login || gates.challenge) return true;
+      const controls = await this.page
+        .locator('input:not([type=hidden]):not([data-automation-id="beecatcher"]), textarea, select, [data-automation-id="bottom-navigation-next-button"], [data-automation-id="applyManually"], [data-automation-id="autofillWithResume"], [data-automation-id="useMyLastApplication"]')
+        .filter({ visible: true })
+        .count()
+        .catch(() => 0);
+      if (controls > 0) return true;
+      await this.page.waitForTimeout(1_000).catch(() => {});
+    }
+    return false;
+  }
+
   private async browserGates(): Promise<{ login: boolean; challenge: boolean }> {
     let login = false;
     let challenge = false;
@@ -4266,7 +4302,16 @@ export class AutoApplyRunner {
       }
       // Ticket GEN-63: Workday Overview-to-Wizard Entry State Machine
       if (options.url.toLowerCase().includes('myworkdayjobs.com') || this.page!.url().toLowerCase().includes('myworkdayjobs.com')) {
+        // Entry decisions taken before the posting hydrates find no Apply button,
+        // no chooser and no auth form, which is how a live tenant ended up on the
+        // direct-URL fallback's empty shell. Wait for the posting to render first.
+        await this.page!
+          .locator('[data-automation-id="adventureButton"], [data-automation-id="signInContent"], [data-automation-id="applyManually"], [data-automation-id="jobPostingHeader"], input[type="password"]')
+          .first()
+          .waitFor({ state: 'visible', timeout: 20_000 })
+          .catch(() => {});
         const workdayEntry = await ensureWorkdayApplicationStarted(this.page!);
+        this.log(`Workday entry: ${workdayEntry.entryMethod} (wizard=${workdayEntry.enteredWizard})`);
         if (workdayEntry.jobClosed) {
           report.status = 'skipped';
           report.reason = 'Position closed / no longer accepting applications';
@@ -4420,7 +4465,13 @@ export class AutoApplyRunner {
           report.reason = existingReceipt.existing ? 'Employer confirms an existing application; no new submission made' : 'Existing confirmation found; no new submission made';
           break;
         }
+        // A route swap can leave a blank document for tens of seconds. Deciding
+        // "no login gate" there is what reported the account screen as a missing
+        // submit control, so wait for something to render first.
+        const rendered = await this.waitForRenderedControls(25_000);
+        if (!rendered) this.log('No controls rendered after 25s; reading the page as it is');
         const { login, challenge } = await this.browserGates();
+        this.log(`Gates: login=${login} challenge=${challenge} ats=${report.ats} fields=${report.fieldsFound}`);
         if (login && !challenge && (options.vault || ['workday', 'icims'].includes(options.requisition?.provider || report.ats))) {
           const progress = await this.authenticationStep(options, report, submittedCredentials);
           if (progress === 'progress') { await this.page!.waitForTimeout(300); continue; }
@@ -5146,6 +5197,15 @@ export class AutoApplyRunner {
             break;
           }
 
+          // Workday hydrates in stages: the step can be a bare shell for several
+          // seconds after the URL settles, with neither fields nor a submit
+          // control. Calling that missing after one look reported the sign-in
+          // screen as "No supported submit control found".
+          if (!report.logs.includes('entry_settle_attempted')) {
+            report.logs.push('entry_settle_attempted');
+            this.log('No submit control yet; waiting for the Workday step to hydrate');
+            if (await this.waitForEntryControls(20_000)) continue;
+          }
           report.reason = 'No supported submit control found';
           break;
         }

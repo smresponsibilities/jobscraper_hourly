@@ -44,7 +44,7 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
 
   // 1. Wait for Workday SPA client to mount controls, posting header, or closed banner (Ticket GEN-67)
   await page.locator?.(
-      '[data-automation-id="adventureButton"], [data-automation-id="applyButton"], [data-automation-id="jobPostingHeader"], [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="legalNoticeAcceptButton"], button:has-text("Apply"), button:has-text("Accept Cookies")'
+      '[data-automation-id="adventureButton"], [data-automation-id="applyButton"], [data-automation-id="jobPostingHeader"], [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="legalNoticeAcceptButton"], [data-automation-id="applyAdventurePage"], [data-automation-id="autofillWithResume"], [data-automation-id="applyManually"], button:has-text("Apply"), button:has-text("Accept Cookies")'
     )
     .first()
     .waitFor({ state: 'visible', timeout: 8000 })
@@ -101,7 +101,13 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
   if (await applyBtn.isVisible().catch(() => false)) {
     await applyBtn.scrollIntoViewIfNeeded().catch(() => {});
     await applyBtn.click({ timeout: 4000 }).catch(() => {});
-    await page.locator('[data-automation-id="applyManually"], [data-automation-id="useMyLastApplication"], [data-automation-id="autofillWithResume"], [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id^="formField-"], input[type="email"], input[type="password"]').first().waitFor({ state: 'visible', timeout: 6000 }).catch(() => {});
+    // The start chooser is the usual result of clicking Apply, and it takes a
+    // while to paint; waiting only for form fields made the chooser look absent.
+    await page
+      .locator('[data-automation-id="applyAdventurePage"], [data-automation-id="applyManually"], [data-automation-id="useMyLastApplication"], [data-automation-id="autofillWithResume"], [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id^="formField-"], input[type="email"], input[type="password"]')
+      .first()
+      .waitFor({ state: 'visible', timeout: 10_000 })
+      .catch(() => {});
   } else {
     // If no Apply button is visible on a Workday overview page, check again if closed
     if (await checkJobClosed()) {
@@ -128,44 +134,72 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
     },
   ];
 
-  for (const opt of modalOptions) {
-    const loc = page.locator(opt.selector).first();
-    if (await loc.isVisible().catch(() => false)) {
-      await loc.click({ timeout: 4000 }).catch(() => {});
-      await page.waitForTimeout(2500);
-      const wizardCookie = page
-        .locator('button[data-automation-id="legalNoticeAcceptButton"], button:has-text("Accept Cookies")')
-        .first();
-      if (await wizardCookie.isVisible().catch(() => false)) {
-        await wizardCookie.click({ timeout: 2000 }).catch(() => {});
-        await page.waitForTimeout(1500);
-      }
-      if (await hasWizardOrAuth()) {
-        return { enteredWizard: true, jobClosed: false, entryMethod: opt.method };
+  // "Start Your Application" can appear before the Apply click (direct /apply
+  // entry) or after it, so the choice is made on demand rather than once.
+  const clickStartChoice = async (): Promise<WorkdayEntryResult['entryMethod'] | undefined> => {
+    for (const opt of modalOptions) {
+      const loc = page.locator(opt.selector).first();
+      if (await loc.isVisible().catch(() => false)) {
+        await loc.click({ timeout: 4000 }).catch(() => {});
+        await page.waitForTimeout(2500);
+        const wizardCookie = page
+          .locator('button[data-automation-id="legalNoticeAcceptButton"], button:has-text("Accept Cookies")')
+          .first();
+        if (await wizardCookie.isVisible().catch(() => false)) {
+          await wizardCookie.click({ timeout: 2000 }).catch(() => {});
+          await page.waitForTimeout(1500);
+        }
+        if (await hasWizardOrAuth()) return opt.method;
       }
     }
-  }
+    return undefined;
+  };
 
-  // 6. Direct URL Fallback: navigate straight to <jobUrl>/apply/applyManually
+  const chosen = await clickStartChoice();
+  if (chosen) return { enteredWizard: true, jobClosed: false, entryMethod: chosen };
+
+  // 6. Re-enter from the posting first. A direct /apply/applyManually load is a
+  // dead shell on tenants that require the chooser click (observed on lnw.wd5:
+  // no inputs, no auth content, for over 25s), so the fallback URL comes last.
   if (!(await hasWizardOrAuth())) {
     const cleanBase = currentUrl.split('?')[0]!.replace(/\/apply(?:\/.*)?$/i, '').replace(/\/+$/, '');
+    const dismissCookie = async () => {
+      const accept = page.locator('button[data-automation-id="legalNoticeAcceptButton"], button:has-text("Accept Cookies")').first();
+      if (await accept.isVisible().catch(() => false)) {
+        await accept.click({ timeout: 2000 }).catch(() => {});
+        await page.waitForTimeout(1000);
+      }
+    };
     if (/\/job\//i.test(cleanBase)) {
+      await page.goto(cleanBase, { waitUntil: 'domcontentloaded', timeout: 20_000 }).catch(() => {});
+      await page.waitForTimeout(3000);
+      await dismissCookie();
+      const retryApply = page.locator('[data-automation-id="adventureButton"], [data-automation-id="applyButton"], button:has-text("Apply")').first();
+      await retryApply.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {});
+      if (await retryApply.isVisible().catch(() => false)) {
+        await retryApply.click({ timeout: 4000 }).catch(() => {});
+        await page
+          .locator('[data-automation-id="applyAdventurePage"], [data-automation-id="applyManually"], [data-automation-id="autofillWithResume"], [data-automation-id="useMyLastApplication"], [data-automation-id="signInContent"]')
+          .first()
+          .waitFor({ state: 'visible', timeout: 20_000 })
+          .catch(() => {});
+        const retried = await clickStartChoice();
+        if (retried) return { enteredWizard: true, jobClosed: false, entryMethod: retried };
+        if (await hasWizardOrAuth()) return { enteredWizard: true, jobClosed: false, entryMethod: 'already_in_wizard' };
+      }
+
       const directManualUrl = `${cleanBase}/apply/applyManually`;
       await page.goto(directManualUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
-      await page.waitForTimeout(2000);
-      const directCookie = page
-        .locator('button[data-automation-id="legalNoticeAcceptButton"], button:has-text("Accept Cookies")')
-        .first();
-      if (await directCookie.isVisible().catch(() => false)) {
-        await directCookie.click({ timeout: 2000 }).catch(() => {});
-        await page.waitForTimeout(1500);
-      }
+      await page.waitForTimeout(3000);
+      await dismissCookie();
       if (await checkJobClosed()) {
         return { enteredWizard: false, jobClosed: true, entryMethod: 'closed' };
       }
       if (await hasWizardOrAuth()) {
         return { enteredWizard: true, jobClosed: false, entryMethod: 'direct_url_fallback' };
       }
+      const afterFallback = await clickStartChoice();
+      if (afterFallback) return { enteredWizard: true, jobClosed: false, entryMethod: afterFallback };
     }
   }
 
@@ -201,6 +235,17 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
       .first()
       .waitFor({ state: 'visible', timeout: 7000 })
       .catch(() => {});
+  }
+
+  // Tenants paint the sign-in form well after the apply route settles: observed
+  // 19s on lnw.wd5. Concluding early reported the account screen as "no submit
+  // control found", so give the step a bounded chance to arrive.
+  const settleDeadline = Date.now() + 20_000;
+  while (Date.now() < settleDeadline) {
+    if (await hasWizardOrAuth()) {
+      return { enteredWizard: true, jobClosed: false, entryMethod: 'already_in_wizard' };
+    }
+    await page.waitForTimeout(1_000);
   }
 
   return { enteredWizard: await hasWizardOrAuth(), jobClosed: false, entryMethod: 'direct_url_fallback' };

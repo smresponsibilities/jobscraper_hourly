@@ -1,5 +1,39 @@
 # Handoff
 
+## Workday wizard entry, 13 November 2026
+
+The entry step never reached the account screen on a live tenant; the run reported
+"No supported submit control found" with `steps: 1` and no credentials. Chased it
+with nine instrumented live runs and found four separate causes.
+
+- **The posting had not rendered before entry decided.** `ensureWorkdayApplicationStart
+  ed` ran a couple of seconds after navigation, found no Apply button, took the
+  fallback and gave up. The runner now waits (20s) for `adventureButton`,
+  `signInContent`, `applyManually`, `jobPostingHeader` or a password field first,
+  and the entry module waits for a step to paint fields, auth form or chooser.
+- **The start chooser is checked before the Apply click too.** "Start Your
+  Application" (`applyAdventurePage` / `autofillWithResume` / `applyManually` /
+  `useMyLastApplication`) can already be on screen on a direct `/apply` load, so
+  the option click is a reusable step used in both places.
+- **The direct-URL fallback is a dead shell.** `/job/<id>/apply/applyManually`
+  returns no inputs and no auth content for 25s+ on `lnw.wd5`. It is now the last
+  resort: re-enter from the posting and retry the chooser first.
+- **The auth screen was not recognised.** `authenticateApplication`'s readiness
+  check only matched raw email/password inputs, while `browserGates` already
+  recognised `signInContent`/`signInSubmitButton`/`createAccountLink`. Both now
+  agree, the wait is 15s, and a failure logs the visible input ids
+  (`no_ready_control:<type>:<automation-id>`), which is what proved the page had
+  no inputs at all rather than an unrecognised form.
+- **Hydration is now explicit.** Before reading gates the runner waits for the
+  document to have controls (25s), and a step with no submit control gets one
+  20s settle before the run is parked.
+
+Unverified live: after about the sixth probe the tenant began answering with
+Workday's own "An error occurred. Please contact Workday Support" page for this
+IP, so the last four runs measured that error page, not the flow. The changes are
+compiled and the selftest passes, but the end-to-end confirmation has to be made
+from a fresh IP.
+
 ## Authentication test failures fixed, 13 November 2026
 
 `src/autoapply/authentication.test.ts` went from 9 pass / 3 fail to **12/12**.
