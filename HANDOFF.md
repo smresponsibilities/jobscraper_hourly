@@ -24,9 +24,22 @@ Workday now has a sign-in route that does not need a per-tenant account at all.
   challenge of a cycle does not pay for a cold start.
 
 Verified: a local harness page with an OTP input and a stubbed mailbox typed
-`654321`, clicked Verify, and returned `progress`. This is the same code path a
-live Workday tenant uses; the live tenant itself is still untested because it
-needs a real posting that reaches the sign-in screen.
+`654321`, clicked Verify, and returned `progress`.
+
+Live attempt on `lnw.wd5` (Light & Wonder, Software Engineer R322626, confirmed
+open through the tenant's own `wday/cxs` search API) did **not** reach the OTP
+screen, so the tenant-level behaviour is still unconfirmed:
+
+- Run 1 through the harness: `FAILED_AUTH_WALL`, "Login needs browser review"
+  with `credentialAttempts: []` — the wall came before any credential was used.
+- Run 2 through `AutoApplyRunner` directly: `paused_for_review`, "No supported
+  submit control found", `steps: 1`, ats `workday`.
+- A direct probe of `/login` on that tenant rendered an empty SPA shell after
+  6s (no buttons, no inputs, no "Candidate Profile" text), so nothing could be
+  asserted about the option's presence there.
+
+The harness now passes the mailbox at all; it never did, which is why every
+prior 90-field dry run recorded Workday walls the OTP path could have cleared.
 
 Known: `src/autoapply/authentication.test.ts` has 3 failing cases, and they fail
 identically with these edits stashed (9 pass / 3 fail both ways), so they are

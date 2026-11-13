@@ -22,6 +22,7 @@ import { checkJobPostingHttpAliveFast } from './run-overnight-marathon.js';
 import { unwrapDirectAtsApplicationUrl } from '../src/autoapply/url-unwrapper.js';
 import { isEligibleEngineeringRoleTitle } from '../src/autoapply/priority-scheduler.js';
 import { fastApiPreflightCheck } from '../src/autoapply/tiered-fetcher.js';
+import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
 
 export interface UnfilledFieldInfo {
   questionText: string;
@@ -254,6 +255,9 @@ export async function runSingleJobDryRun(
   fs.mkdirSync(browserProfileDir, { recursive: true });
 
   const runner = new AutoApplyRunner();
+  // Workday sign-in can require an emailed one-time code. Without a mailbox the
+  // harness could never get past that screen, so it looked like an auth wall.
+  const mailbox = mailboxFromEnvironment();
 
   let timeoutTimer: NodeJS.Timeout | null = null;
   const timeoutPromise = new Promise<{ isTimeout: true }>((resolve) => {
@@ -275,6 +279,7 @@ export async function runSingleJobDryRun(
         company: job.company,
         applicationCountry: 'India',
         requisition: canonicalRequisition(job.url),
+        mailbox,
       });
       return { isTimeout: false as const, report };
     } catch (err: any) {
@@ -291,6 +296,7 @@ export async function runSingleJobDryRun(
   try {
     await runner.forceKillBrowser();
   } catch {}
+  await mailbox?.close().catch(() => {});
 
   // Handle timeout
   if (raced.isTimeout) {
