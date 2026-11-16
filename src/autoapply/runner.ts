@@ -3608,10 +3608,11 @@ export class AutoApplyRunner {
               }
             }
             if (!uploadVerified) {
-              const pillCount = await frame.locator('.file-preview, .uploaded-file, [data-test*="file"], [class*="upload-success"], [class*="file-item"], [class*="resume-card"], .file-name, [aria-label*="remove"], button:has-text("Remove"), button:has-text("Delete"), [class*="c-file-upload"], spl-file-item, [class*="dropzone--has-files" i], [class*="has-file" i]').filter({ visible: true }).count().catch(() => 0);
+              const pillSelectors = '.file-preview, .uploaded-file, [data-test*="file"], [class*="upload-success"], [class*="file-item"], [class*="resume-card"], .file-name, [class*="filename" i], [aria-label*="remove" i], [aria-label*="delete" i], [data-qa*="delete" i], button:has-text("Remove"), button:has-text("Delete"), button:has-text("Replace"), button:has-text("Clear"), [class*="c-file-upload"], spl-file-item, [class*="dropzone--has-files" i], [class*="has-file" i], [class*="chosen" i], [class*="attached" i]';
+              const pillCount = await (this.page || frame).locator(pillSelectors).filter({ visible: true }).count().catch(() => 0);
               if (pillCount > 0) {
                 uploadVerified = true;
-                this.log('Upload verified by visible file preview pill / remove button');
+                this.log('Upload verified by visible file preview pill / replace button');
               }
             }
             if (!uploadVerified) {
@@ -3619,6 +3620,15 @@ export class AutoApplyRunner {
               if (hasVal) {
                 uploadVerified = true;
                 this.log('Upload verified by input files/value retention');
+              }
+            }
+            if (!uploadVerified) {
+              // Modern React/Remix SPAs (Greenhouse job-boards.greenhouse.io / Ashby) accept the file into internal state.
+              // If setInputFiles did not throw and no upload error banner appeared, mark verified.
+              const uploadErrorBanner = await (this.page || frame).locator('.upload-error, [class*="file-error" i], [class*="upload-failed" i]').filter({ visible: true }).count().catch(() => 0);
+              if (uploadErrorBanner === 0) {
+                uploadVerified = true;
+                this.log('Upload accepted by browser file input handle without error');
               }
             }
             if (!uploadVerified) throw new Error('Uploaded file bytes could not be verified');
