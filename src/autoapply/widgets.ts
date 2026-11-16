@@ -191,14 +191,21 @@ export async function harvestControlOptions(
     }
     options = [...new Set(typeaheadChoices.filter(t => !INVALID_OPTION_PLACEHOLDER_REGEX.test(t)))];
 
-    // CRITICAL: Clear temporary seed during harvest so raw seed text never masquerades as a selected value!
-    if (!isReadOnly) {
+    // CRITICAL FIX (GEN-625): Only clear temporary seed if NO options appeared!
+    if (options.length === 0 && !isReadOnly) {
       await control.fill('').catch(() => {});
     }
   }
 
   // Ticket GEN-159: Only close menu if NO options were found.
   // If options were found, keep menu open so selectHarvestedOption can click the choice immediately without re-opening!
+  const isBtnListboxHarvest = await control.evaluate(el => el.tagName.toLowerCase() === 'button' && el.getAttribute('aria-haspopup') === 'listbox').catch(() => false);
+  if (isBtnListboxHarvest) {
+    await control.evaluate(el => {
+      const root = el.getRootNode() as Document | ShadowRoot;
+      root.querySelectorAll<HTMLElement>('ul[role="listbox"]:not([hidden])').forEach(u => { u.hidden = true; });
+    }).catch(() => {});
+  }
   if (options.length === 0) {
     await control.press('Escape').catch(() => {});
     await frame.page().keyboard.press('Escape').catch(() => {});
@@ -214,6 +221,10 @@ export async function harvestControlOptions(
   return { options, popupContainer: popup };
 }
 
+function escapeRegExpSafe(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, (m) => '\\' + m);
+}
+
 export function translateCanonicalAnswerToOption(
   canonicalAnswer: string,
   questionText: string,
@@ -222,21 +233,23 @@ export function translateCanonicalAnswerToOption(
   const ans = String(canonicalAnswer || '').trim().toLowerCase();
   const q = String(questionText || '').trim().toLowerCase();
   const opts = optionLabels.map((o) => ({ raw: o, norm: o.trim().toLowerCase() })).filter((o) => o.norm !== '');
-  if (opts.length === 0) return null;
+  if (opts.length === 0 || !ans) return null;
 
-  // Gender labels such as "male" are substrings of "female".
+  // 1. Exact case-insensitive match
   const exact = opts.find((o) => o.norm === ans);
   if (exact) return exact.raw;
+
+  // 2. Gender guard ("male" is a substring of "female")
   if (/\bgender\b/i.test(q) || /^(?:male|female|man|woman)$/i.test(ans)) {
-    const synonyms = /^(?:female|woman)$/.test(ans) ? /^(?:female|woman)$/i : /^(?:male|man)$/.test(ans) ? /^(?:male|man)$/i : null;
-    return synonyms ? opts.find(o => synonyms.test(o.norm))?.raw ?? null : null;
+    const synonyms = /^(?:female|woman)$/.test(ans)
+      ? /^(?:female|woman|cisgender\s+woman|female\s*\(.*\))$/i
+      : /^(?:male|man)$/.test(ans)
+      ? /^(?:male|man|cisgender\s+man|male\s*\(.*\))$/i
+      : null;
+    return synonyms ? opts.find((o) => synonyms.test(o.norm))?.raw ?? null : null;
   }
 
-  // 1. Direct or substring match first
-  const direct = opts.find((o) => ans.length >= 2 && (o.norm.includes(ans) || ans.includes(o.norm)));
-  if (direct) return direct.raw;
-
-  // 2. Experience (1 year) bucket matching: "0-2 years", "1-3 years", "0 - 1 year", "Entry Level", "< 2 years"
+  // 3. Experience (1 year / 0 years) bucket matching BEFORE generic 4-char word-boundary match
   if ((ans === '1' || ans === '1 year' || ans === '0' || ans === 'no') && /experience|years|yoe/i.test(q)) {
     if (ans === '0' || ans === 'no') {
       const zeroOpt = opts.find((o) => /\b(?:0|none|no\s+experience|<\s*1|less\s+than\s+1|beginner|n\/a)\b/i.test(o.norm));
@@ -248,7 +261,7 @@ export function translateCanonicalAnswerToOption(
     if (oneYrOpt) return oneYrOpt.raw;
   }
 
-  // 3. Notice Period ("Immediate" / "0") bucket matching: "0 - 15 days", "Less than 2 weeks", "Immediately"
+  // 4. Notice Period ("Immediate" / "0") bucket matching BEFORE generic 4-char word-boundary match
   if ((ans === 'immediate' || ans === '0') && /notice|join|start|availability/i.test(q)) {
     const noticeOpt = opts.find((o) =>
       /\b(?:immediate|0\s*[-–to]+\s*(?:7|15|30)|less\s+than\s+(?:15|30|2\s*weeks)|<\s*(?:15|30)|1\s*[-–to]+\s*2\s*weeks|currently\s+serving|right\s+away)\b/i.test(
@@ -258,7 +271,7 @@ export function translateCanonicalAnswerToOption(
     if (noticeOpt) return noticeOpt.raw;
   }
 
-  // 4. Education / Degree ("Bachelor's Degree" / "B.E.") synonyms
+  // 5. Education / Degree ("Bachelor's Degree" / "B.E.") synonyms
   if (/bachelor|b\.?\s*e\b|b\.?\s*tech|degree|qualification/i.test(ans + ' ' + q)) {
     const degOpt = opts.find((o) =>
       /\b(?:b\.?\s*e\b|b\.?\s*tech|bachelor|undergraduate|4[\s-]*year|b\.?\s*s\b|engineering\s+graduate)\b/i.test(o.norm)
@@ -266,7 +279,7 @@ export function translateCanonicalAnswerToOption(
     if (degOpt) return degOpt.raw;
   }
 
-  // 5. CGPA / Grade ("9.35" / "93.5") bucket matching
+  // 6. CGPA / Grade ("9.35" / "93.5") bucket matching
   if (ans === '9.35' || ans === '93.5' || /cgpa|gpa|grade|percentage/i.test(q)) {
     const gpaOpt = opts.find((o) =>
       /(?:>\s*[89]|9(?:\.0)?\s*[-–to+]+\s*10|8(?:\.0|\.5)?\s*[-–to+]+\s*(?:9|10)|distinction|first\s+class|90\s*%|80\s*%)/i.test(
@@ -276,7 +289,7 @@ export function translateCanonicalAnswerToOption(
     if (gpaOpt) return gpaOpt.raw;
   }
 
-  // 6. Compensation ("1200000" / "12 LPA" / "Yes") bucket matching
+  // 7. Compensation ("1200000" / "12 LPA" / "Yes") bucket matching
   if (/1200000|12\s*lpa|compensation|salary|ctc/i.test(ans + ' ' + q)) {
     const compOpt = opts.find((o) =>
       /\b(?:yes|align|agree|comfortable|10\s*[-–to]+\s*15|8\s*[-–to]+\s*12|12\s*[-–to]+\s*(?:15|16|18))\b/i.test(o.norm)
@@ -284,22 +297,14 @@ export function translateCanonicalAnswerToOption(
     if (compOpt) return compOpt.raw;
   }
 
-  // 8. Work Authorization ("Yes") vs Sponsorship ("No") verbose phrasing
-  if (ans === 'yes') {
-    const yesOpt = opts.find((o) =>
-      /\b(?:yes|authorized|eligible|citizen|permanent\s+resident|no\s+sponsorship\s+required|i\s+agree|i\s+consent|comfortable)\b/i.test(
-        o.norm
-      )
-    );
-    if (yesOpt) return yesOpt.raw;
-  }
-  if (ans === 'no') {
-    const noOpt = opts.find((o) =>
-      /\b(?:no\b|do\s+not\s+require|not\s+required|no\s+sponsorship|none|never|i\s+am\s+not|i\s+do\s+not\s+have)\b/i.test(
-        o.norm
-      )
-    );
-    if (noOpt) return noOpt.raw;
+  // 8. Polarity-safe Yes/No matching (blocks "no" -> "technology" / "prefer not to say")
+  if (ans === 'yes' || ans === 'true' || ans === 'no' || ans === 'false') {
+    const wantAffirmative = ans === 'yes' || ans === 'true';
+    const polarityRegex = wantAffirmative
+      ? /^(?:yes\b|true\b|i\s+am\s+authorized\b|i\s+have\b|i\s+do\b|i\s+agree\b|i\s+consent\b|i\s+acknowledge\b|authorized|eligible|citizen|permanent\s+resident|no\s+sponsorship\s+required|comfortable)/i
+      : /^(?:no\b|false\b|i\s+do\s+not\b|i\s+don't\b|i\s+will\s+not\b|i\s+have\s+never\b|none\b|do\s+not\s+require|not\s+required|no\s+sponsorship|never|i\s+am\s+not)/i;
+    const hit = opts.find((o) => polarityRegex.test(o.norm));
+    if (hit) return hit.raw;
   }
 
   // 9. City ("Bengaluru" <-> "Bangalore")
@@ -308,16 +313,32 @@ export function translateCanonicalAnswerToOption(
     if (blrOpt) return blrOpt.raw;
   }
 
-  // 10. Country ("India" ISO-3166-1 - GEN-342)
+  // 10. Country ("India" ISO-3166-1)
   if (ans === 'india' || /^india$/i.test(ans)) {
     const indOpt = opts.find((o) => /^(?:india|in|ind|republic\s+of\s+india|india\s*\(\+?91\)|india\s*\+91)$/i.test(o.norm));
     if (indOpt) return indOpt.raw;
   }
 
-  // 11. State ("Karnataka" ISO-3166-2:IN - GEN-343)
+  // 11. State ("Karnataka" ISO-3166-2:IN)
   if (ans === 'karnataka' || /^karnataka$/i.test(ans)) {
     const kaOpt = opts.find((o) => /^(?:karnataka|ka|in-ka)$/i.test(o.norm));
     if (kaOpt) return kaOpt.raw;
+  }
+
+  // 12. Word-boundary safe match for tokens >= 4 chars (blocks "india" -> "american indian")
+  if (ans.length >= 4 && !/^(?:true|false)$/i.test(ans)) {
+    const escapedAns = escapeRegExpSafe(ans);
+    const boundaryRe = new RegExp(`(?:^|\\b)${escapedAns}(?:\\b|$)`, 'i');
+    const direct = opts.find((o) => {
+      if (ans === 'india' && /american\s+indian|west\s+indies|british\s+indian/i.test(o.norm)) return false;
+      if (boundaryRe.test(o.norm)) return true;
+      if (o.norm.length >= 4) {
+        const escapedOpt = escapeRegExpSafe(o.norm);
+        return new RegExp(`(?:^|\\b)${escapedOpt}(?:\\b|$)`, 'i').test(ans);
+      }
+      return false;
+    });
+    if (direct) return direct.raw;
   }
 
   return null;
@@ -363,11 +384,35 @@ export async function selectHarvestedOption(
   };
 
   let visibleCount = await countVisibleOpts();
+  if (isButtonListbox) {
+    if (visibleCount === 0) {
+      const clickFilter = control.locator('..').locator('[data-automation-id="click_filter"]').filter({ visible: true }).first();
+      if ((await clickFilter.count().catch(() => 0)) > 0) {
+        await clickFilter.click({ timeout: 1500 }).catch(() => {});
+      } else {
+        await control.click({ force: true, timeout: 3000 }).catch(() => {});
+      }
+      await frame.page().waitForTimeout(150);
+    }
+    const listboxOpts = frame
+      .locator('[role="listbox"] [role="option"], [role="option"], [data-automation-id="activeListContainer"] [data-automation-id="promptOption"]')
+      .filter({ visible: true });
+    const count = await listboxOpts.count().catch(() => 0);
+    const allTexts = (await listboxOpts.allTextContents().catch(() => [])).map(t => t.trim()).filter(Boolean);
+    const matchedLabel = translateCanonicalAnswerToOption(option, questionText, allTexts) || option;
+    for (let i = 0; i < count; i++) {
+      const opt = listboxOpts.nth(i);
+      const txt = ((await opt.textContent().catch(() => '')) || '').trim();
+      if (txt.toLowerCase() === matchedLabel.trim().toLowerCase() || (matchedLabel.trim().length >= 3 && txt.toLowerCase().includes(matchedLabel.trim().toLowerCase()))) {
+        await opt.click({ timeout: 1500 }).catch(() => {});
+        await frame.page().waitForTimeout(80);
+        return true;
+      }
+    }
+  }
   if (visibleCount === 0) {
-    if (isButtonListbox) {
-      await control.click({ force: true, timeout: 3000 }).catch(() => {});
-      await frame.page().waitForTimeout(300);
-      visibleCount = await countVisibleOpts();
+    if (false) {
+      // handled above
     } else {
       const overlay = control.locator('..').locator('[data-automation-id="click_filter"]').filter({ visible: true });
       if (await overlay.count() === 1) await overlay.click({ force: true, timeout: 3000 }).catch(() => {});
@@ -770,6 +815,7 @@ export async function stealthClick(locator: Locator, timeout = 4000): Promise<vo
 }
 
 export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, city = 'Bengaluru'): Promise<boolean> {
+  if (await control.evaluate(el => el.tagName.toLowerCase() === 'button').catch(() => false)) return false;
   const isCountrySearch = /^india$/i.test(city.trim());
   const seeds = isCountrySearch
     ? ['India']
@@ -1084,6 +1130,12 @@ export async function fillPhoneInputSmart(
   rawPhone: string,
   hasSeparateCountryCodeField = false
 ): Promise<string> {
+  const page = control.page();
+  if (hasSeparateCountryCodeField || (await page.locator('input[id*="PhoneCode" i], input[name*="PhoneCode" i]').count().catch(() => 0)) > 0) {
+    const tenDigit = String(rawPhone || '').replace(/^\+?91[-\s]*/, '').replace(/\D/g, '').slice(-10);
+    await control.fill(tenDigit);
+    return tenDigit;
+  }
   const target = typeof control.first === 'function' ? control.first() : control;
   const digitsOnly = String(rawPhone || '').replace(/\D/g, '');
   const tenDigitNational = digitsOnly.slice(-10);

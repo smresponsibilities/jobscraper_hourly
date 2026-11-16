@@ -100,28 +100,44 @@ export function detectJobArchetype(jobTitle = '', jdText = ''): ResumeArchetype 
   return 'BACKEND';
 }
 
+const KEYWORD_REGEX_CACHE = new Map<string, RegExp>();
+
+function hasWholeKeyword(text: string, keyword: string): boolean {
+  let re = KEYWORD_REGEX_CACHE.get(keyword);
+  if (!re) {
+    const escaped = keyword.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, (m) => '\\' + m);
+    re = new RegExp(`(?:^|[^a-z0-9+#.])${escaped}(?=$|[^a-z0-9+#.])`, 'i');
+    KEYWORD_REGEX_CACHE.set(keyword, re);
+  }
+  return re.test(text);
+}
+
 export function selectBestArchetypeByJdHardMatch(
   jobTitle: string,
   jdText = ''
-): { archetype: string; matchedKeywords: string[]; matchScore: number } {
-  const text = `${jobTitle} ${jdText}`.toLowerCase();
-  const matrix: Record<string, string[]> = {
-    DATA_ENGINEERING: ['pyspark', 'apache spark', 'spark', 'snowflake', 'etl', 'data warehouse', 'hive', 'olap', 'clickhouse', 'data pipeline', 'sql', 'airflow', 'databricks'],
-    AI_ML_SYSTEMS: ['machine learning', 'deep learning', 'tensorflow', 'scikit-learn', 'xgboost', 'llm', 'genai', 'gemini', 'nlp', 'ai engineer', 'mlops', 'model'],
-    FULLSTACK_REACT: ['react', 'next.js', 'nextjs', 'typescript', 'javascript', 'frontend', 'full stack', 'Full-Stack', 'node.js', 'html5', 'css3', 'ui', 'websocket'],
-    SYSTEMS_LOWLEVEL: ['c++', 'c99', 'rust', 'webassembly', 'wasm', 'embedded', 'linux', 'unix', 'kernel', 'systems', 'low-level', 'concurrency', 'multithreading'],
-    BACKEND_DISTRIBUTED: ['java', 'spring boot', 'kafka', 'microservice', 'rest api', 'distributed', 'oauth', 'mtls', 'rbac', 'backend', 'jenkins', 'maven', 'ciam'],
+): { archetype: RoleArchetype; matchedKeywords: string[]; matchScore: number } {
+  const fullText = `${jobTitle} ${jdText}`;
+  const matrix: Record<RoleArchetype, string[]> = {
+    DATA_ENGINEERING: ['pyspark', 'apache spark', 'spark', 'snowflake', 'etl', 'data warehouse', 'hive', 'olap', 'clickhouse', 'data pipeline', 'airflow', 'databricks', 'dbt', 'kafka'],
+    AI_ML_SYSTEMS: ['machine learning', 'deep learning', 'tensorflow', 'pytorch', 'scikit-learn', 'xgboost', 'llm', 'genai', 'rag', 'nlp', 'ai engineer', 'mlops', 'fine-tuning'],
+    DEVOPS_CLOUD_PLATFORM: ['devops', 'sre', 'site reliability', 'kubernetes', 'k8s', 'terraform', 'docker', 'ci/cd', 'jenkins', 'aws', 'cloud engineer', 'platform engineer', 'prometheus', 'grafana'],
+    FULLSTACK_REACT: ['react', 'next.js', 'nextjs', 'typescript', 'frontend', 'full stack', 'full-stack', 'node.js', 'html5', 'css3', 'redux', 'tailwind', 'websocket'],
+    SYSTEMS_LOWLEVEL: ['c++', 'c99', 'rust', 'webassembly', 'wasm', 'embedded', 'kernel', 'systems programming', 'low-level', 'multithreading', 'posix', 'simd'],
+    BACKEND_DISTRIBUTED: ['java', 'spring boot', 'kafka', 'microservices', 'rest api', 'distributed systems', 'golang', 'postgresql', 'redis', 'oauth', 'mtls', 'rbac', 'backend'],
+    GENERAL_SWE: ['software engineer', 'data structures', 'algorithms', 'object oriented', 'git'],
+    DATA_SPARK_SNOWFLAKE: [],
+    FULLSTACK_PRODUCT: [],
   };
 
-  let bestArchetype = 'BACKEND_DISTRIBUTED';
+  let bestArchetype: RoleArchetype = 'BACKEND_DISTRIBUTED';
   let bestScore = 0;
   let bestMatched: string[] = [];
 
-  for (const [arch, keywords] of Object.entries(matrix)) {
-    const hits = keywords.filter(kw => text.includes(kw.toLowerCase()));
-    // Title matches count double
-    const titleHits = keywords.filter(kw => jobTitle.toLowerCase().includes(kw.toLowerCase()));
-    const score = hits.length * 10 + titleHits.length * 15;
+  for (const [arch, keywords] of Object.entries(matrix) as Array<[RoleArchetype, string[]]>) {
+    if (keywords.length === 0) continue;
+    const hits = keywords.filter((kw) => hasWholeKeyword(fullText, kw));
+    const titleHits = keywords.filter((kw) => hasWholeKeyword(jobTitle, kw));
+    const score = hits.length * 10 + titleHits.length * 20;
     if (score > bestScore) {
       bestScore = score;
       bestArchetype = arch;

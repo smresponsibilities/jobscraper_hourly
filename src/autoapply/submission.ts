@@ -54,3 +54,69 @@ export function observeSubmission(context: BrowserContext, pages: Set<Page>, rep
     finally { clearTimeout(timeout); }
   }, close: () => { context.off('request', onRequest); context.off('response', onResponse); for (const page of pages) page.off('pageerror', onPageError); } };
 }
+
+export interface SubmitClickVerification {
+  networkPostDispatched: boolean;
+  rejectedByClientOr4xx: boolean;
+  confirmedByServer2xx: boolean;
+  safeToRetryImmediately: boolean;
+  reason: string;
+}
+
+export async function classifyPostSubmitClickState(
+  pageOrFrame: { evaluate: <R>(fn: () => R) => Promise<R> },
+  exchangesSinceClick: Array<{ method?: string; url: string; status: number; responseBody?: unknown }>
+): Promise<SubmitClickVerification> {
+  const submitExchanges = exchangesSinceClick.filter((ex) =>
+    /POST|PUT|PATCH/i.test(ex.method || 'POST') &&
+    !/telemetry|analytics|sentry|datadog|segment|cloudflare|challenge/i.test(ex.url)
+  );
+  const has2xxMutation = submitExchanges.some((ex) => {
+    if (ex.status < 200 || ex.status >= 400) return false;
+    const body = String(ex.responseBody || '');
+    if (/^\s*\{.*"errors"\s*:\s*\[/s.test(body) && !/"applicationId"|"submitApplicationForm"\s*:\s*\{\s*"id"/i.test(body)) {
+      return false;
+    }
+    return true;
+  });
+  const hasVisibleDomValidationError = await pageOrFrame
+    .evaluate(() => {
+      const invalidInputs = document.querySelectorAll(
+        '[aria-invalid="true"], input:invalid, select:invalid, textarea:invalid, [data-automation-id="errorMessage"], .field-error, .error-message, [class*="fieldError" i], [role="alert"]'
+      );
+      for (const el of Array.from(invalidInputs)) {
+        const htmlEl = el as HTMLElement;
+        if (htmlEl.offsetParent !== null && (htmlEl.innerText || htmlEl.getAttribute('aria-label') || '').trim().length > 0) {
+          return true;
+        }
+      }
+      return false;
+    })
+    .catch(() => false);
+
+  if (submitExchanges.length === 0) {
+    return {
+      networkPostDispatched: false,
+      rejectedByClientOr4xx: hasVisibleDomValidationError,
+      confirmedByServer2xx: false,
+      safeToRetryImmediately: hasVisibleDomValidationError,
+      reason: hasVisibleDomValidationError ? 'submit_blocked_by_client_validation_no_network_post' : 'no_exchanges_captured',
+    };
+  }
+  if (!has2xxMutation && hasVisibleDomValidationError) {
+    return {
+      networkPostDispatched: true,
+      rejectedByClientOr4xx: true,
+      confirmedByServer2xx: false,
+      safeToRetryImmediately: true,
+      reason: 'submit_rejected_by_server_4xx_or_graphql_validation_error',
+    };
+  }
+  return {
+    networkPostDispatched: true,
+    rejectedByClientOr4xx: false,
+    confirmedByServer2xx: has2xxMutation,
+    safeToRetryImmediately: false,
+    reason: has2xxMutation ? 'submit_2xx_observed' : 'submit_ambiguous_network_state',
+  };
+}

@@ -29,7 +29,7 @@ async function main() {
   await page.locator('input[name="lastName"], #last-name, input[autocomplete="family-name"]').first().fill('Sharma').catch(() => {});
   await page.locator('input[name="email"], #email, input[type="email"]').first().fill('shivam.sharma@example.com').catch(() => {});
   await page.locator('input[name="confirmEmail"], #confirm-email').first().fill('shivam.sharma@example.com').catch(() => {});
-  await page.locator('input[name="phoneNumber"], #phone-number, input[type="tel"]').first().fill('+917018626032').catch(() => {});
+  await page.locator('input[name="phoneNumber"], #phone-number, input[type="tel"]').first().fill('+919876543210').catch(() => {});
 
   // Check consent checkboxes
   const checkboxes = await page.locator('input[type="checkbox"]').all();

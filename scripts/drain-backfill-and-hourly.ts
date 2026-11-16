@@ -12,7 +12,7 @@ import { preflightJob, isAtsRootUrl, isSupportedDirectAtsJobUrl } from '../src/a
 import { canonicalRequisition, canonicalEmployerKey } from '../src/autoapply/identity.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
-import { ensureCaptchaSolverRunning } from '../src/autoapply/captcha.js';
+import { ensureCaptchaSolverRunning, lastCaptchaGap } from '../src/autoapply/captcha.js';
 import { CredentialVault } from '../src/autoapply/vault.js';
 import type { AutoaplyJobItem, BotRunReport } from '../src/autoapply/types.js';
 import { fetchYcHiringCompanies, fetchHnWhoIsHiringLeads, probeStartupAts } from '../src/sources/yc-hn-discovery.js';
@@ -682,10 +682,10 @@ async function main(): Promise<void> {
           // which the runner clears with a headful window for that host only.
           // Rows are picked normally again.
           // Ticket GEN-91: Fast-fail non-direct ATS jobs (filter in-memory without blocking disk writes)
-          if (!isSupportedDirectAtsJobUrl(job.jobUrl)) continue;
-          if (isStrictlyIsolatedTenant(job.company, job.jobUrl)) continue;
+          if (!isSupportedDirectAtsJobUrl(job.jobUrl)) { try { queue.skip(job.id, 'unsupported_non_direct_ats_url'); } catch {} continue; }
+          if (isStrictlyIsolatedTenant(job.company, job.jobUrl)) { try { queue.skip(job.id, 'isolated_tenant'); } catch {} continue; }
           const titleCheck = isEligibleEngineeringRoleTitle(job.title);
-          if (!titleCheck.eligible) continue;
+          if (!titleCheck.eligible) { try { queue.skip(job.id, titleCheck.reason || 'ineligible_title'); } catch {} continue; }
           eligible.push(job);
         }
 
@@ -776,8 +776,8 @@ async function main(): Promise<void> {
         if (verifiedChunkJobs.length >= targetChunkSize) break;
         const isWd = /myworkdayjobs\.com|myworkdaysite\.com/i.test(cand.jobUrl);
         const isSr = /smartrecruiters\.com|smartr\.me/i.test(cand.jobUrl);
-        if (isWd && workdayInChunk >= 2) continue;
-        if (isSr && srInChunk >= 2) continue;
+        if (isWd && workdayInChunk >= Math.max(12, Math.floor(targetChunkSize * 0.6))) continue;
+        if (isSr && srInChunk >= Math.max(10, Math.floor(targetChunkSize * 0.5))) continue;
 
         const preflight = await fastApiPreflightCheck(cand.jobUrl).catch(() => ({ status: 'eligible' as const }));
         if (preflight.status === 'skipped') {
@@ -910,7 +910,7 @@ async function main(): Promise<void> {
       let jobProfile = profile;
       try {
         const tailored = await buildTailoredResumePair(
-          { title: job.title, description: preflight.description, company: job.company },
+          { title: job.title, description: preflight.description || (job as any).description || (job as any).payload?.jdText || job.title, company: job.company },
           profile,
           path.join(sessionDir, 'resume')
         );
@@ -1048,7 +1048,10 @@ async function main(): Promise<void> {
       // A paused or skipped run says nothing about host health; recording
       // 'success' here made stuck hosts look healthy and hid the failures.
 
-      if (report.status === 'queued') {
+      if (report.reason === 'captcha_deferred' && lastCaptchaGap) {
+        report.reason = `captcha_deferred:${lastCaptchaGap}`;
+      }
+      if (report.status === 'queued' && report.reason !== 'service_temporarily_unavailable' && report.reason !== 'wifi_drop_requeued') {
         report.status = 'paused_for_review';
         report.reason ||= 'Browser run interrupted; review before retrying';
       }

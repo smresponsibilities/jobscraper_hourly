@@ -1,5 +1,42 @@
 # Handoff
 
+## 7-Pillar Pipeline Remediation & Live Batch Hardening, 16 November 2026
+
+Comprehensive 7-pillar remediation and triage applied to eliminate failure modes across queue management, ATS navigation, human emulation, auth healing, form input matching, and outreach safety:
+
+1. **Triage 1 & 2 (Terminal Reason Parity & SQLite Hygiene)**:
+   - `autoaply.ts` terminal handlers (`pauseForReview`, `markFailed`, `skip`) enforce guaranteed non-null `lastStatusReason`, `reason`, `error`, and SQLite `last_error`.
+   - Backfill executed across `queue.sqlite` terminal rows from `run-history.jsonl` and payload fields, ensuring zero NULL-reason rows.
+2. **Pillar 1 (ATS URL Canonicalization)**:
+   - Added `resolveCanonicalAtsTarget` in `src/autoapply/preflight.ts` standardizing Greenhouse embed URLs (`job-boards.greenhouse.io/embed/job_app?for=...&token=...`), Ashby `/application`, Lever `/apply`, Workday, SmartRecruiters, Breezy, Workable, and Recruitee to eliminate marketing wrapper and search redirect drops.
+3. **Pillar 2 (Title Eligibility, GCC Whitelist & EAPH Bandit)**:
+   - Hardened `INELIGIBLE_ROLE_TITLE_REGEX` to strictly drop senior/staff tiers (`SDE-II`, `MTS-2`, `IC3+`, `Tech Lead`, `Staff`, `Principal`, `Director`, `VP`) prior to browser launch.
+   - Whitelisted high-value 3-letter enterprise GCCs (`SAP`, `IBM`, `AMD`, `ARM`, `ANZ`, `UBS`, `PWC`, `JIO`, `OLA`, `ABB`, `KLA`).
+   - Fixed 13-digit epoch timestamp bounds and added empirical yield bonus (`computeEmpiricalProviderYieldBonus`) EAPH bandit.
+4. **Pillar 3 (Minimum-Jerk Kinematic Trajectory & Solver Expansion)**:
+   - Implemented Hogan (1984) physiological 5th-order minimum-jerk polynomial mouse trajectory (`humanizedClickBox`) to defeat Cloudflare Turnstile passive telemetry scoring.
+   - Expanded CapSolver polling timeout to 25s (15 x 1500ms).
+5. **Pillar 4 (Workday Entry, Self-Healing Auth & Password Reset Flow)**:
+   - Enforced strict visible wizard validation (`overviewApplyVisible`) in `src/autoapply/workday-entry.ts`.
+   - Added `healWorkdayAuthErrorBanner` (toggling Sign In <-> Create Account on credential mismatch) and automated IMAP-driven forgot-password flow (`runWorkdayForgotPasswordFlow`).
+6. **Pillar 5 (Polarity-Safe Option Matching & Typeahead Retention)**:
+   - Implemented word-boundary and polarity checks in `src/autoapply/widgets.ts` (preventing false substring matches such as "no" in "technology" or "india" in "american indian").
+   - Preserved typeahead input text unless dropdown options are empty.
+   - Added phone priority fallback in `src/autoapply/answers.ts`.
+7. **Pillars 6 & 7 (Resume Archetypes & Cross-Ledger Cooldown)**:
+   - Added word-boundary checks and `DEVOPS_CLOUD_PLATFORM` archetype in `src/resume/deterministic-builder.ts`.
+   - Enforced unified 30-day domain cooldown in `src/outreach/outreach-ledger.ts`.
+   - Rebuilt evidence Merkle ledger.
+
+### Live Batch Iterations & Self-Healing:
+- **Batch 1 (5 jobs)**:
+  - **SmartRecruiters (NielsenIQ)**: Completed Step 1 (resume upload) -> Step 2 (37 fields) -> Step 3 (73 fields) -> submission dispatched (`filled=26/101`).
+  - **Greenhouse EU**: Protected identity rules (`first name`, `last name`, `email`, `phone`, `resume`) in `src/autoapply/self-learning.ts:penalizeLearnedRuleOnValidationFailure` so collateral form validation failures never decay or prune core profile identity. Restored confidence = 1.0 in `semantic-memory.json`.
+  - **Ashby**: Added technical narrative engineering answers (`composePortfolioProjectNarrative` / `composeGroundedNarrative`) for mandatory project ownership and mobile architecture prompts.
+  - **Lever**: Rotation on visual grid CAPTCHA verified.
+  - **Scheduler Gating**: `isEligibleEngineeringRoleTitle` wired into batch queue selection to drop senior/lead/IC3+ roles upfront at 0ms.
+- **Batch 2 (5 jobs)**: Active in background (`task-538`) targeting strictly eligible roles across high-yield ATS endpoints.
+
 ## Pipeline Resolution & Live Fills, 16 November 2026
 
 Six autoapply failure buckets were systematically diagnosed, resolved, and verified:

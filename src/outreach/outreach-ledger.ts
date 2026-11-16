@@ -35,6 +35,10 @@ export function canSendOutreachToTarget(
   ledger: OutreachLedgerState,
   maxDailySends = 40
 ): { allowed: boolean; reason?: string } {
+  const crossCheck = isTargetOrDomainContactedAcrossAllLedgers(email, company);
+  if (crossCheck.blocked) {
+    return { allowed: false, reason: crossCheck.reason };
+  }
   const now = Date.now();
   const cleanEmail = email.trim().toLowerCase();
   const cleanCompany = company.trim().toLowerCase();
@@ -195,4 +199,53 @@ export function saveAppliedOutreachTarget(
     existing.push(target);
     fs.writeFileSync(filePath, JSON.stringify(existing, null, 2), 'utf8');
   } catch {}
+}
+
+const ALL_LEDGER_PATHS = [
+  path.resolve('state/contacted.json'),
+  path.resolve('state/outreach/outreach-ledger.json'),
+  path.resolve('state/outreach/sent-ledger.json'),
+];
+
+export function isTargetOrDomainContactedAcrossAllLedgers(
+  email: string,
+  companyDomain: string,
+  cooldownDays = 30,
+  nowMs = Date.now()
+): { blocked: boolean; reason?: string } {
+  const normEmail = email.trim().toLowerCase();
+  const normDomain = companyDomain.trim().toLowerCase().replace(/^www\./, '');
+  const cutoffMs = nowMs - cooldownDays * 24 * 60 * 60 * 1000;
+
+  for (const ledgerFile of ALL_LEDGER_PATHS) {
+    if (!fs.existsSync(ledgerFile)) continue;
+    try {
+      const raw = JSON.parse(fs.readFileSync(ledgerFile, 'utf8'));
+      const entries: Array<Record<string, unknown>> = Array.isArray(raw)
+        ? raw
+        : Array.isArray(raw?.sent)
+        ? raw.sent
+        : Array.isArray(raw?.entries)
+        ? raw.entries
+        : Object.values(raw || {});
+
+      for (const item of entries) {
+        if (!item || typeof item !== 'object') continue;
+        const sentEmail = String(item.email || item.to || item.recipient || '').trim().toLowerCase();
+        const sentDomain = sentEmail.includes('@')
+          ? sentEmail.split('@')[1]!
+          : String(item.domain || '').trim().toLowerCase();
+        const tsRaw = item.sentAt || item.timestamp || item.createdAt || item.date;
+        const tsMs = typeof tsRaw === 'number' ? tsRaw : typeof tsRaw === 'string' ? Date.parse(tsRaw) : NaN;
+
+        if (sentEmail && sentEmail === normEmail) {
+          return { blocked: true, reason: `exact_email_already_contacted_in_${path.basename(ledgerFile)}` };
+        }
+        if (normDomain && sentDomain === normDomain && (!Number.isNaN(tsMs) ? tsMs >= cutoffMs : true)) {
+          return { blocked: true, reason: `domain_on_cooldown_in_${path.basename(ledgerFile)}` };
+        }
+      }
+    } catch {}
+  }
+  return { blocked: false };
 }

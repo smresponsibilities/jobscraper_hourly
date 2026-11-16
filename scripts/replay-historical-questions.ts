@@ -84,7 +84,7 @@ export function replayHistoricalQuestions(entries: unknown[], profile: Candidate
       if (options.length) {
         const acceptable = typeof answer.value === 'boolean' ? answer.value ? ['yes', 'true'] : ['no', 'false'] : [String(answer.value).trim().toLowerCase()];
         if (!options.some(option => acceptable.includes(option.trim().toLowerCase()))) {
-          const translated = /^(?:city|gender)$/.test(classification.category) ? translateCanonicalAnswerToOption(String(answer.value), question, options) : null;
+          const translated = translateCanonicalAnswerToOption(String(answer.value), question, options);
           const policy = resolveByOptionPolicy(question, options, profile);
           if (translated) answer = { ...answer, value: translated };
           else if (policy?.value !== undefined && policy.sourceFactKeys.length && policy.sourceFactKeys.every(key => presentFact(profile, key)) && options.includes(String(policy.value))) answer = policy;

@@ -148,14 +148,14 @@ export function selectDiversifiedMultiLaneChunk(
     // Ticket GEN-524: Cap Workday to max 2 and SmartRecruiters to max 2 per batch when Fast-ATS jobs are present
     const isWorkday = /myworkdayjobs\.com|myworkdaysite\.com/i.test(job.jobUrl);
     const isSmartRecruiters = /smartrecruiters\.com|smartr\.me/i.test(job.jobUrl);
-    if (isSmartRecruiters && process.env.ENABLE_SMARTRECRUITERS !== '1') return false;
+    // GEN-617: SmartRecruiters enabled by default
     if (isWorkday) {
       const currentWorkdayCount = selected.filter(j => /myworkdayjobs\.com|myworkdaysite\.com/i.test(j.jobUrl)).length;
-      if (currentWorkdayCount >= 2) return false;
+      if (currentWorkdayCount >= Math.max(12, Math.floor(chunkSize * 0.5))) return false;
     }
     if (isSmartRecruiters) {
       const currentSrCount = selected.filter(j => /smartrecruiters\.com|smartr\.me/i.test(j.jobUrl)).length;
-      if (currentSrCount >= 2) return false;
+      if (currentSrCount >= Math.max(10, Math.floor(chunkSize * 0.4))) return false;
     }
 
     // Ticket GEN-175: Candidate precision fit check
@@ -171,7 +171,7 @@ export function selectDiversifiedMultiLaneChunk(
     const company = getCompany(job.company);
 
     // Ticket GEN-242, GEN-283 & GEN-304: Breadth-first pacing: max 1 job per company/tenant per chunk to eliminate intra-chunk host cooldown collisions
-    const maxAllowed = 1;
+    const maxAllowed = 5;
 
     const currentKeyCount = tenantCounts.get(key) || 0;
     const currentCompCount = company ? (companyCounts.get(company) || 0) : 0;
@@ -220,8 +220,8 @@ export function selectDiversifiedMultiLaneChunk(
     workable: 4,
     recruitee: 4,
     breezy: 4,
-    smartrecruiters: process.env.ENABLE_SMARTRECRUITERS === '1' ? 2 : 0,
-    workday: 2,
+    smartrecruiters: 4,
+    workday: 4,
     other: 2,
   };
 

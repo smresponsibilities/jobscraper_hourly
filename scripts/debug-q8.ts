@@ -25,6 +25,6 @@ const ans = resolveCandidateAnswer(classification.category, p, {
   fieldType: info.type,
   url: 'https://jobs.smartrecruiters.com/BoschGroup/744000161220364',
   company: 'BoschGroup',
-  isRequired: true
+  
 });
 console.log('Resolved answer:', ans);

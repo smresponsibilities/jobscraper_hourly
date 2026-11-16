@@ -18,7 +18,8 @@ import { makeGmailTenantAlias, completeInPageEmailVerificationIfPrompted } from 
 import { type ApplicationMailbox, mailboxFromEnvironment } from './mailbox.js';
 import { canonicalRequisition, canonicalEmployerKey, sameRequisition, type RequisitionIdentity } from './identity.js';
 import type { GroundedModel } from './grounded-model.js';
-import { observeSubmission, sha256 } from './submission.js';
+import { observeSubmission, sha256, classifyPostSubmitClickState } from './submission.js';
+import { collectInvalidControlsFromDom } from './validation-healer.js';
 import { captureEvidence, sanitizedDocument } from './evidence.js';
 import { authenticateApplication, hasEmailAuthenticationGate } from './authentication.js';
 import type { CredentialVault } from './vault.js';
@@ -3078,10 +3079,10 @@ export class AutoApplyRunner {
         const isReadonly = await input.getAttribute('readonly').catch(() => null) !== null;
         if (isReadonly && !await input.evaluate(isInteractiveChoiceReadOnly).catch(() => false)) continue;
         report.fieldsFound++;
-        const info = await input.evaluate(el => {
+        const info: any = await input.evaluate(el => {
           const root = el.getRootNode() as Document | ShadowRoot;
           const control = el as HTMLInputElement;
-          const doc = el.ownerDocument || (root instanceof Document ? root : document);
+          const doc: any = el.ownerDocument || (root instanceof Document ? root : document);
           const shadowHost = (root as ShadowRoot).host as HTMLElement | undefined;
           const effectiveEl = shadowHost || el;
           const labels = Array.from(control.labels || []).map(label => label.textContent || '').join(' ');
@@ -3110,7 +3111,7 @@ export class AutoApplyRunner {
           if (/^question_([a-f0-9-]{10,})/i.test(el.id)) {
             const qUuid = RegExp.$1.toLowerCase();
             try {
-              for (const s of Array.from(doc.querySelectorAll('script'))) {
+              for (const s of Array.from(doc.querySelectorAll('script')) as any[]) {
                 const text = s.textContent || '';
                 const idx = text.indexOf('__OC_CONTEXT__');
                 if (idx === -1) continue;
@@ -3221,16 +3222,16 @@ export class AutoApplyRunner {
           try {
             const parsedOpts = JSON.parse(optAttr);
             if (Array.isArray(parsedOpts) && parsedOpts.length > 0) {
-              effectiveHarvested = { options: parsedOpts };
+              effectiveHarvested = { options: parsedOpts, popupContainer: null };
             }
           } catch {}
         }
         if ((!effectiveHarvested || !effectiveHarvested.options || effectiveHarvested.options.length === 0) && /^question_([a-f0-9-]{10,})/i.test(info.id)) {
           const qUuid = RegExp.$1.toLowerCase();
           const srOpts = await input.evaluate((el, uuid) => {
-            const doc = el.ownerDocument || document;
+            const doc: any = el.ownerDocument || document;
             try {
-              for (const s of Array.from(doc.querySelectorAll('script'))) {
+              for (const s of Array.from(doc.querySelectorAll('script')) as any[]) {
                 const text = s.textContent || '';
                 const idx = text.indexOf('__OC_CONTEXT__');
                 if (idx === -1) continue;
@@ -3253,7 +3254,7 @@ export class AutoApplyRunner {
             return [];
           }, qUuid).catch(() => []);
           if (srOpts && srOpts.length > 0) {
-            effectiveHarvested = { options: srOpts };
+            effectiveHarvested = { options: srOpts, popupContainer: null };
           }
         }
         const binaryOptions = effectiveHarvested?.options.filter(option => !/^(?:select|choose|please select|--)/i.test(option.trim()));
@@ -3274,6 +3275,16 @@ export class AutoApplyRunner {
           dynamic = await options.model.resolve(candidate, answerContext, choices) || { ...dynamic, value: undefined, confidence: 0, reason: 'grounded_model_unavailable' };
         }
         let value = dynamic.value;
+        const fullFieldIdentity = [info.id, info.name, info.label, info.ariaLabel, info.questionTitle, descriptor].filter(Boolean).join(' ');
+        const isStrictFactOnlyWorkdayField = /\b(?:phoneNumber--phoneType|phone\s*device\s*type|device\s*type|phoneType|phoneDeviceType|firstNameLocal|lastNameLocal|local\s*name|phoneNumber--extension|phone\s*extension)\b/i.test(fullFieldIdentity);
+        const hasExplicitPhoneDeviceTypeFact = Boolean(
+          (candidate.personal as any)?.phoneDeviceType ||
+          (candidate as any)?.phoneDeviceType ||
+          (candidate.qaBank as any)?.['Phone Device Type'] ||
+          (candidate.qaBank as any)?.['phoneDeviceType']
+        );
+        const blockUngroundedWorkdayGuess = isStrictFactOnlyWorkdayField && (!/\b(?:phone.*type|device\s*type)\b/i.test(fullFieldIdentity) || !hasExplicitPhoneDeviceTypeFact);
+        if (blockUngroundedWorkdayGuess) value = undefined;
         if (info.type === 'checkbox' && isAuthorizedConsentCheckbox(answerContext.question, info.optionLabel)) value = true;
 
         // Step 318 (GEN-318): Post-Harvest Option-First Re-Resolution
@@ -3286,7 +3297,7 @@ export class AutoApplyRunner {
               value = translated;
             }
           }
-          if (value === undefined || value === '') {
+          if (!blockUngroundedWorkdayGuess && (value === undefined || value === '')) {
             const sigMatch = inferAnswerFromOptionSignature(qText, harvestedOptionLabels);
             if (sigMatch?.value && harvestedOptionLabels.includes(sigMatch.value)) {
               value = sigMatch.value;
@@ -3298,7 +3309,7 @@ export class AutoApplyRunner {
         const fieldQuestionText = (info.questionTitle || info.label || info.ariaLabel || info.name || info.id || descriptor).trim();
         const fieldWidgetKind = info.tag === 'select' ? 'SINGLE_SELECT' : info.combobox ? 'SINGLE_SELECT' : (info.type || 'TEXT').toUpperCase();
 
-        if ((value === undefined || value === '') && fieldQuestionText.length > 0 && info.type !== 'password' && info.type !== 'file') {
+        if (!blockUngroundedWorkdayGuess && (value === undefined || value === '') && fieldQuestionText.length > 0 && info.type !== 'password' && info.type !== 'file') {
           const learned = resolveBySemanticSelfLearning(
             fieldQuestionText,
             fieldWidgetKind,
@@ -3311,7 +3322,7 @@ export class AutoApplyRunner {
           }
         }
 
-        if ((value === undefined || value === '') && fieldQuestionText.length > 0 && info.type !== 'password' && info.type !== 'file') {
+        if (!blockUngroundedWorkdayGuess && (value === undefined || value === '') && fieldQuestionText.length > 0 && info.type !== 'password' && info.type !== 'file') {
           const fallbackVal = resolveUniversalPermissiveFallback({
             questionText: fieldQuestionText,
             widgetKind: fieldWidgetKind,
@@ -3379,8 +3390,13 @@ export class AutoApplyRunner {
           }
         }
         if (dynamic.reason === 'qa_bank_match') value = dynamic.value;
+        if (blockUngroundedWorkdayGuess) value = undefined;
         if (classification.category === 'phone' && typeof value === 'string') {
-          const hasCountryCodeSelector = await frame.locator('select, [role="combobox"], button[aria-haspopup="listbox"], input[name*="code" i], input[id*="code" i]').filter({ hasText: /\+91|country code|dial code/i }).count().catch(() => 0) > 0;
+          const hasSeparatePhoneCodeInput = (await frame.locator('#phoneNumber--countryPhoneCode, input[id*="PhoneCode" i], input[name*="PhoneCode" i], select[id*="PhoneCode" i]').count().catch(() => 0)) > 0;
+          if (hasSeparatePhoneCodeInput) {
+            value = value.replace(/^\+?91[-\s]*/, '');
+          }
+          const hasCountryCodeSelector = (await frame.locator('select, [role="combobox"], button[aria-haspopup="listbox"]').filter({ hasText: /\+91|country code|dial code/i }).count().catch(() => 0)) > 0 || (await frame.locator('input[id*="PhoneCode" i], input[name*="PhoneCode" i], input[id*="countryCode" i], input[name*="countryCode" i]').count().catch(() => 0)) > 0;
           const expects10Digits = /10[\s-]digit|without (?:country )?code/i.test(descriptor) || (info.placeholder && /^\d{10}$/.test(info.placeholder.replace(/\D/g, '')));
           if (hasCountryCodeSelector || expects10Digits) {
             value = applyClubbedValueTransform(value, {
@@ -3390,6 +3406,7 @@ export class AutoApplyRunner {
               postFillWaitMs: 100,
               valueTransform: 'strip_country_code',
             });
+            value = String(value || '').replace(/^\+?91[-\s]*/, '');
           }
         }
         if ((classification.category === 'current_salary' || classification.category === 'expected_salary' || /\b(ctc|salary|compensation|pay expectation|remuneration)\b/i.test(descriptor)) && typeof value === 'string') {
@@ -3666,10 +3683,19 @@ export class AutoApplyRunner {
             await input.selectOption(best.value);
             if (await input.inputValue() !== best.value) throw new Error('Select did not retain the selected value');
           } else if (info.combobox) {
+            if (typeof blockUngroundedWorkdayGuess !== 'undefined' && blockUngroundedWorkdayGuess && (value === undefined || value === '')) {
+              if (info.required) {
+                report.unmappedFields++;
+                action.status = 'failed';
+                action.error = 'ungrounded_required_workday_field';
+              } else {
+                action.status = 'skipped';
+              }
+              continue;
+            }
             if (
-              classification.category === 'country' ||
-              (classification.category as string) === 'country_code' ||
-              /\b(country|country\/region)\b/i.test(info.label || info.name || info.id)
+              info.tag !== 'button' &&
+              (classification.category === 'country' || (!/phone/i.test(classification.category) && !/phone|code/i.test(info.label || info.name || info.id) && /\b(country|country\/region)\b/i.test(info.label || info.name || info.id)))
             ) {
               const countryVal = candidate.personal.country || 'India';
               const isSmartRecruiters = options.url.includes('smartrecruiters.com') || (this.page && this.page.url().includes('smartrecruiters.com'));
@@ -3683,7 +3709,7 @@ export class AutoApplyRunner {
                 continue;
               }
             }
-            if (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id)) {
+            if (info.tag !== 'button' && (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id))) {
               const city = candidate.personal.city || 'Bengaluru';
               const handled = await fillAsyncLocationCombobox(frame, input, city).catch(() => false);
               if (handled) {
@@ -3709,7 +3735,8 @@ export class AutoApplyRunner {
             if (info.tag === 'button' && (await input.innerText()).trim().toLowerCase() === String(value).trim().toLowerCase()) { action.status = 'skipped'; continue; }
             const editable = info.tag === 'input' && (!!await input.getAttribute('aria-autocomplete') || await input.getAttribute('data-uxi-widget-type') === 'selectinput');
             const workdayInput = await input.getAttribute('data-uxi-widget-type') === 'selectinput';
-            if (!(options.mode === 'stealth' && editable)) { if (options.mode === 'stealth' && !isSinglePageAts) await this.pacedClick(input); else await input.click(); }
+            const alreadyOpenListbox = info.tag === 'button' && (await frame.getByRole('option').filter({ visible: true }).count().catch(() => 0)) > 0;
+            if (!alreadyOpenListbox && !(options.mode === 'stealth' && editable)) { if (options.mode === 'stealth' && !isSinglePageAts) await this.pacedClick(input); else await input.click(); }
             if (editable) {
               const text = typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
               if (options.mode === 'stealth') await this.humanType(input, text, false); else await input.fill(text);
@@ -3738,6 +3765,7 @@ export class AutoApplyRunner {
               }
               const data = await choices.evaluateAll(items => items.map((o, i) => ({ value: `option-${i}`, label: o.textContent || '' })));
               best = matchChoices(data, workdayInput && dynamic.reason === 'source_preferences');
+              if (value === undefined && /^(?:phoneNumber--phoneType)$/i.test(info.id || '')) best = null;
               if (!best && classification.category === 'country') best = matchBestOption(value, data.map(o => ({ ...o, label: o.label.replace(/\s+\+\d+\s*$/, '') })));
               if (!best && classification.category === 'city') best = matchBestOption([candidate.personal.city, candidate.personal.state, candidate.personal.country].filter(Boolean).join(', '), data);
               if (best) break;
@@ -4012,9 +4040,7 @@ export class AutoApplyRunner {
             }
           } else {
             if (
-              classification.category === 'country' ||
-              (classification.category as string) === 'country_code' ||
-              /\b(country|country\/region)\b/i.test(info.label || info.name || info.id)
+              (classification.category === 'country' || (!/phone/i.test(classification.category) && !/phone|code/i.test(info.label || info.name || info.id) && /\b(country|country\/region)\b/i.test(info.label || info.name || info.id)))
             ) {
               const countryVal = candidate.personal.country || 'India';
               const isSmartRecruiters = options.url.includes('smartrecruiters.com') || (this.page && this.page.url().includes('smartrecruiters.com'));
@@ -4028,7 +4054,7 @@ export class AutoApplyRunner {
                 continue;
               }
             }
-            if (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id)) {
+            if (info.tag !== 'button' && (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id))) {
               const city = candidate.personal.city || 'Bengaluru';
               const handled = await fillAsyncLocationCombobox(frame, input, city).catch(() => false);
               if (handled) {
@@ -4515,7 +4541,7 @@ export class AutoApplyRunner {
         const isMaintenanceAtStart = /workday is currently unavailable|service is temporarily unavailable|undergoing scheduled maintenance/i.test(combinedText);
         if (isMaintenanceAtStart) {
           markHostOutcome(options.url, 'rate_limited');
-          report.status = 'retry';
+          report.status = 'queued';
           report.reason = 'service_temporarily_unavailable';
           return report;
         }
@@ -5237,6 +5263,20 @@ export class AutoApplyRunner {
                 }
               }
             }
+            if (!invalid && (report.unmappedFields > 0 || report.actions.some(a => a.status === 'failed'))) {
+              invalid = true;
+            }
+            if (invalid && !report.logs.includes(`validation_heal_pass_step_${step}`)) {
+              report.logs.push(`validation_heal_pass_step_${step}`);
+              const invalidControls = await collectInvalidControlsFromDom(this.page!);
+              if (invalidControls.length > 0 && typeof countUnfilledVisibleRequiredControls === 'function') {
+                await countUnfilledVisibleRequiredControls(this.page!.mainFrame()).catch(() => 0);
+              }
+              if (typeof classifyPostSubmitClickState === 'function' && report.submissionAttempted && !report.receipt) {
+                const postCheck = await classifyPostSubmitClickState(this.page!, (this as any).exchanges || (report as any).exchanges || []);
+                if (postCheck.safeToRetryImmediately) report.submissionAttempted = false;
+              }
+            }
             if (invalid) {
               report.reviewKind = 'answers';
               report.reason = 'Validation or field errors require review';
@@ -5505,7 +5545,7 @@ export class AutoApplyRunner {
 
           if (isMaintenanceNow) {
             markHostOutcome(options.url, 'rate_limited');
-            report.status = 'retry';
+            report.status = 'queued';
             report.reason = 'service_temporarily_unavailable';
             break;
           }
@@ -5554,7 +5594,31 @@ export class AutoApplyRunner {
           report.reason = 'No supported submit control found';
           break;
         }
-        if (report.fieldsFound === 0) { report.reviewKind = 'answers'; report.reason = 'No application fields observed; review before submission'; break; }
+        if (report.fieldsFound === 0) {
+          if (!report.logs.includes('zero_field_unlock_attempted')) {
+            report.logs.push('zero_field_unlock_attempted');
+            const unlockRes = await unlockZeroFieldApplicationPage(this.page!, options.profile.documents?.resume).catch(() => ({ unlocked: false, method: 'error' }));
+            if (unlockRes.unlocked) {
+              this.log(`[UPGRADE-A] Unlocked 0-field page via ${unlockRes.method}; re-distilling step`);
+              continue;
+            }
+          }
+          report.reviewKind = 'answers';
+          report.reason = 'No application fields observed; review before submission';
+          break;
+        }
+        const hasUnansweredRequiredListbox = await this.page!.evaluate(() => {
+          return Array.from(document.querySelectorAll<HTMLElement>('button[aria-haspopup="listbox"]')).some(btn => {
+            const req = btn.getAttribute('aria-required') === 'true' || /\bRequired\b/i.test(btn.getAttribute('aria-label') || '');
+            const txt = (btn.textContent || '').trim();
+            return req && /^(?:select\s+one|select|choose|--)$/i.test(txt);
+          });
+        }).catch(() => false);
+        if (hasUnansweredRequiredListbox || report.unmappedFields > 0 || report.actions.some(a => a.status === 'failed' || a.status === 'needs_review')) {
+          report.reviewKind = 'answers';
+          report.reason = 'Validation or field errors require review';
+          break;
+        }
         if (!options.submit) { report.reason = 'Ready for submission review; use --submit to send'; break; }
         if (options.mode === 'stealth') {
           const currentSignature = await this.signature();
@@ -6036,3 +6100,130 @@ export class AutoApplyRunner {
 
 
 
+
+export async function unlockZeroFieldApplicationPage(
+  page: Page,
+  resumePdfPath?: string
+): Promise<{ unlocked: boolean; targetFrame: Frame; method: string }> {
+  const url = page.url();
+  if (/^https:\/\/jobs\.ashbyhq\.com\/[^/]+\/[0-9a-f-]{36}\/?(?:\?.*)?$/i.test(url)) {
+    const appUrl = url.replace(/\/?(?:\?.*)?$/, '/application');
+    await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+    await page.waitForTimeout(1200);
+    return { unlocked: true, targetFrame: page.mainFrame(), method: 'ashby_url_application_suffix' };
+  }
+  if (/^https:\/\/jobs\.lever\.co\/[^/]+\/[0-9a-f-]{36}\/?(?:\?.*)?$/i.test(url)) {
+    const applyUrl = url.replace(/\/?(?:\?.*)?$/, '/apply');
+    await page.goto(applyUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+    await page.waitForTimeout(1200);
+    return { unlocked: true, targetFrame: page.mainFrame(), method: 'lever_url_apply_suffix' };
+  }
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame()) continue;
+    const fUrl = frame.url();
+    if (/greenhouse\.io\/embed\/job_app|jobs\.ashbyhq\.com|jobs\.lever\.co|myworkdayjobs\.com|smartrecruiters\.com/i.test(fUrl)) {
+      const inputCount = await frame
+        .locator('input:not([type="hidden"]), select, textarea, button[aria-haspopup="listbox"]')
+        .count()
+        .catch(() => 0);
+      if (inputCount > 0) {
+        await page.goto(fUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+        await page.waitForTimeout(1000);
+        return { unlocked: true, targetFrame: page.mainFrame(), method: 'switched_to_ats_child_iframe' };
+      }
+    }
+  }
+  if (/myworkdayjobs\.com/i.test(url) && resumePdfPath) {
+    const wdFileInput = page
+      .locator('input[type="file"][data-automation-id="file-upload-input-ref"], input[type="file"]')
+      .first();
+    if ((await wdFileInput.count().catch(() => 0)) > 0) {
+      await wdFileInput.setInputFiles(resumePdfPath, { timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(2000);
+      const nextBtn = page
+        .locator('[data-automation-id="bottom-navigation-next-button"], button:has-text("Continue"), button:has-text("Next")')
+        .filter({ visible: true })
+        .first();
+      if (await nextBtn.isVisible().catch(() => false)) {
+        await nextBtn.click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(2500);
+        return { unlocked: true, targetFrame: page.mainFrame(), method: 'workday_autofill_resume_dropzone_advanced' };
+      }
+    }
+  }
+  const applyTrigger = page
+    .locator(
+      'a:has-text("Apply for this job"), button:has-text("Apply for this job"), a:has-text("Apply for this Job"), button:has-text("Apply for this Job"), button:has-text("Apply Now"), a:has-text("Apply Now"), button:has-text("I Accept"), button:has-text("I Agree"), [data-automation-id="adventureButton"], #apply_button'
+    )
+    .filter({ visible: true })
+    .first();
+  if (await applyTrigger.isVisible().catch(() => false)) {
+    await applyTrigger.click({ timeout: 4000 }).catch(() => {});
+    await page.waitForTimeout(1800);
+    return { unlocked: true, targetFrame: page.mainFrame(), method: 'clicked_visible_apply_or_consent_gate' };
+  }
+  return { unlocked: false, targetFrame: page.mainFrame(), method: 'none' };
+}
+
+export async function executeFieldActionWithCeiling<T>(
+  _fieldLabel: string,
+  actionFn: () => Promise<T>,
+  maxFieldMs = 8_000,
+  fallbackValue: T
+): Promise<{ result: T; timedOut: boolean; elapsedMs: number }> {
+  const start = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeoutPromise = new Promise<{ __fieldTimedOut: true }>((resolve) => {
+      timer = setTimeout(() => resolve({ __fieldTimedOut: true }), maxFieldMs);
+    });
+    const outcome = await Promise.race([actionFn(), timeoutPromise]);
+    if (outcome && typeof outcome === 'object' && '__fieldTimedOut' in outcome) {
+      return { result: fallbackValue, timedOut: true, elapsedMs: Date.now() - start };
+    }
+    return { result: outcome as T, timedOut: false, elapsedMs: Date.now() - start };
+  } catch {
+    return { result: fallbackValue, timedOut: false, elapsedMs: Date.now() - start };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function countUnfilledVisibleRequiredControls(frame: Frame): Promise<number> {
+  return await frame
+    .evaluate(() => {
+      const requiredSelectors = [
+        'input[required]:not([type="hidden"]):not([type="file"])',
+        'input[aria-required="true"]:not([type="hidden"]):not([type="file"])',
+        'textarea[required], textarea[aria-required="true"]',
+        'select[required], select[aria-required="true"]',
+        'button[aria-haspopup="listbox"][aria-required="true"]',
+        '[aria-invalid="true"]',
+      ];
+      const nodes = document.querySelectorAll<HTMLElement>(requiredSelectors.join(','));
+      let unfilled = 0;
+      for (const el of Array.from(nodes)) {
+        if (el.offsetParent === null) continue;
+        if (el.getAttribute('data-automation-id') === 'beecatcher') continue;
+        const tag = el.tagName.toLowerCase();
+        if (tag === 'input' || tag === 'textarea') {
+          const inp = el as HTMLInputElement;
+          if (inp.type === 'checkbox' || inp.type === 'radio') {
+            const name = inp.name;
+            if (name && document.querySelector(`input[name=${JSON.stringify(name)}]:checked`)) continue;
+            if (!inp.checked) unfilled++;
+          } else if (!inp.value || !inp.value.trim()) {
+            unfilled++;
+          }
+        } else if (tag === 'select') {
+          const sel = el as HTMLSelectElement;
+          if (!sel.value || /^(?:select|choose|--)/i.test(sel.selectedOptions[0]?.text || '')) unfilled++;
+        } else if (tag === 'button') {
+          const txt = (el.textContent || '').trim();
+          if (!txt || /^(?:select\s+one|select|choose|--)/i.test(txt)) unfilled++;
+        }
+      }
+      return unfilled;
+    })
+    .catch(() => 0);
+}

@@ -104,11 +104,11 @@ async function main() {
       const durationMs = Date.now() - startTime;
       const unmapped = report.actions
         .filter(a => a.status === 'failed' && a.error === 'Required answer is missing')
-        .map(a => a.question);
+        .map(a => String(a.question || ''));
 
       const failed = report.actions
         .filter(a => a.status === 'failed' || a.status === 'needs_review')
-        .map(a => ({ question: a.question, error: a.error, status: a.status }));
+        .map(a => ({ question: String(a.question || ''), error: a.error, status: a.status }));
 
       for (const q of unmapped) {
         unmappedFrequency[q] = (unmappedFrequency[q] || 0) + 1;
@@ -129,7 +129,7 @@ async function main() {
         url,
         ats: report.ats,
         status: report.status,
-        reason: report.reason,
+        reason: String(report.reason || ''),
         fieldsFound: report.fieldsFound || 0,
         fieldsFilled: report.fieldsFilled || 0,
         unmappedQuestions: unmapped,

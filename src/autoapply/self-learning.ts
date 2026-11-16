@@ -233,6 +233,43 @@ export function penalizeLearnedRuleOnValidationFailure(
   const existing = mem[matchedKey];
   if (!existing) return { key: targetKey, action: 'not_found' };
 
+  // Never decay or prune core personal identity, contact details, or resume rules due to collateral form validation failures
+  const PROTECTED_IDENTITY_KEYS = new Set([
+    'first name',
+    'last name',
+    'full name',
+    'name',
+    'email',
+    'email address',
+    'phone',
+    'phone number',
+    'mobile',
+    'mobile phone',
+    'resume',
+    'cv',
+    'linkedin',
+    'linkedin url',
+    'github',
+    'github url',
+    'website',
+    'portfolio',
+    'address',
+    'city',
+    'state',
+    'postal code',
+    'zip code',
+    'country',
+  ]);
+
+  if (
+    PROTECTED_IDENTITY_KEYS.has(targetKey) ||
+    PROTECTED_IDENTITY_KEYS.has(matchedKey) ||
+    (existing.factKey && /^(?:personal|contact|documents)(?:\.|$)/.test(existing.factKey)) ||
+    (existing.linkedCategory && /^(?:first_name|last_name|full_name|email|phone|resume|address|city|country)/.test(existing.linkedCategory))
+  ) {
+    return { key: matchedKey, action: 'not_found', confidence: existing.confidence };
+  }
+
   const newConfidence = Math.round((existing.confidence - 0.25) * 100) / 100;
   if (newConfidence < 0.50) {
     delete mem[matchedKey];

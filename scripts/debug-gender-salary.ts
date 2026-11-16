@@ -11,7 +11,7 @@ const classGender = classifyAtsField({
   name: "question_3de90dd9",
   id: "question_3de90dd9",
   type: "text",
-  combobox: true,
+  
   options: ['Male', 'Female', 'Do not wish to disclose']
 });
 console.log('qGender class:', classGender);
@@ -30,7 +30,7 @@ const classSalary = classifyAtsField({
   name: "question_e22c270c",
   id: "question_e22c270c",
   type: "text",
-  combobox: false
+  
 });
 console.log('qSalary class:', classSalary);
 

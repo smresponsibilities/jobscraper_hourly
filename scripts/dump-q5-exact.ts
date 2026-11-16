@@ -32,7 +32,7 @@ async function main() {
     }).catch(() => {});
 
     // Inspect the frames
-    for (const f of runner.getPrioritizedFormFrames()) {
+    for (const f of (runner as any).getPrioritizedFormFrames()) {
       const details = await f.evaluate(() => {
         const inp = document.getElementById('question_1e024997-0f9f-468b-82b4-74fae349c25e');
         const r20 = document.getElementById('spl-form-element_20');

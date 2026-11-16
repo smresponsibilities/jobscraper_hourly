@@ -26,7 +26,7 @@ export function isCaptchaSolverConfigured(): boolean {
   return Boolean(process.env.CAPTCHA_SOLVER_URL || process.env.CAPTCHA_API_KEY || process.env.CAPSOLVER_API_KEY);
 }
 
-let lastCaptchaGap: string | undefined;
+export let lastCaptchaGap: string | undefined;
 
 /** Precise cause of the most recent failed solve, for the parked job's reason. */
 export function lastCaptchaDeferralCode(): string | undefined {
@@ -45,18 +45,36 @@ export function captchaDeferralCode(result: CaptchaResolutionResult, solverConfi
 /**
  * Moves the mouse along a humanized curve before clicking so hCaptcha/Turnstile passive telemetry scores high.
  */
-export async function humanizedClickBox(page: Page, box: { x: number; y: number; width: number; height: number }): Promise<void> {
-  const targetX = box.x + box.width * (0.38 + Math.random() * 0.24);
-  const targetY = box.y + box.height * (0.38 + Math.random() * 0.24);
-  // Meyer et al. (1988) SOS Model: Phase 1 primary ballistic submovement (~91% distance with lateral arc), Phase 2 closed-loop micro-correction
-  const primaryX = targetX * 0.91 + (Math.random() * 14 - 7);
-  const primaryY = targetY * 0.91 + (Math.random() * 12 - 6);
-  await page.mouse.move(primaryX, primaryY, { steps: 12 });
-  await page.waitForTimeout(35 + Math.floor(Math.random() * 35));
-  await page.mouse.move(targetX, targetY, { steps: 5 });
-  await page.waitForTimeout(50 + Math.floor(Math.random() * 70));
+export const pageCursorState = new WeakMap<Page, { x: number; y: number }>();
+
+export async function humanizedClickBox(
+  page: Page,
+  box: { x: number; y: number; width: number; height: number }
+): Promise<void> {
+  const prev = pageCursorState.get(page) ?? { x: 120 + Math.random() * 80, y: 90 + Math.random() * 60 };
+  const targetX = box.x + Math.min(28, Math.max(18, box.width * 0.22)) + (Math.random() * 6 - 3);
+  const targetY = box.y + box.height * (0.42 + Math.random() * 0.16);
+
+  const dx = targetX - prev.x;
+  const dy = targetY - prev.y;
+  const dist = Math.hypot(dx, dy);
+  const steps = Math.max(14, Math.min(28, Math.round(dist / 18)));
+  const nx = dist > 1 ? -dy / dist : 0;
+  const ny = dist > 1 ? dx / dist : 0;
+  const arcAmplitude = (Math.random() - 0.5) * Math.min(24, dist * 0.12);
+
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const s = 10 * t ** 3 - 15 * t ** 4 + 6 * t ** 5;
+    const lateral = Math.sin(Math.PI * t) * arcAmplitude;
+    const cx = prev.x + dx * s + nx * lateral;
+    const cy = prev.y + dy * s + ny * lateral;
+    await page.mouse.move(cx, cy);
+  }
+  pageCursorState.set(page, { x: targetX, y: targetY });
+  await page.waitForTimeout(25 + Math.floor(Math.random() * 35));
   await page.mouse.down();
-  await page.waitForTimeout(65 + Math.floor(Math.random() * 65));
+  await page.waitForTimeout(45 + Math.floor(Math.random() * 40));
   await page.mouse.up();
 }
 
@@ -91,65 +109,114 @@ interface CaptchaWidgetInfo {
   callback?: string;
 }
 
-async function readCaptchaWidget(page: Page): Promise<CaptchaWidgetInfo> {
-  return await page.evaluate(() => {
-    const turnstileEl = document.querySelector<HTMLElement>(
-      '.cf-turnstile, [data-turnstile-sitekey], iframe[src*="challenges.cloudflare.com"]'
-    );
-    const siteKeyEl = document.querySelector<HTMLElement>('[data-sitekey], [data-turnstile-sitekey], .cf-turnstile');
-    const iframeSrc = document.querySelector<HTMLIFrameElement>('iframe[src*="challenges.cloudflare.com"]')?.src;
-    const iframeUrl = iframeSrc ? new URL(iframeSrc, location.href) : null;
-    const siteKey =
-      siteKeyEl?.getAttribute('data-sitekey') ||
-      siteKeyEl?.getAttribute('data-turnstile-sitekey') ||
-      iframeUrl?.searchParams.get('sitekey') || iframeUrl?.searchParams.get('k') ||
-      null;
-    return {
-      siteKey,
-      turnstile: Boolean(turnstileEl),
-      action: turnstileEl?.getAttribute('data-action') || undefined,
-      cdata: turnstileEl?.getAttribute('data-cdata') || undefined,
-      callback: turnstileEl?.getAttribute('data-callback') || undefined,
-    };
-  }).catch(() => ({ siteKey: null, turnstile: false }) as CaptchaWidgetInfo);
+async function readCaptchaWidget(page: Page) {
+  return await page
+    .evaluate(() => {
+      const queryDeep = <T extends Element>(selector: string): T | null => {
+        const direct = document.querySelector<T>(selector);
+        if (direct) return direct;
+        const stack: Array<Document | ShadowRoot | Element> = [document.documentElement];
+        while (stack.length > 0) {
+          const node = stack.pop()!;
+          if ('shadowRoot' in node && node.shadowRoot) {
+            const hit = node.shadowRoot.querySelector<T>(selector);
+            if (hit) return hit;
+            stack.push(node.shadowRoot);
+          }
+          if ('children' in node) {
+            for (const child of Array.from(node.children)) stack.push(child);
+          }
+        }
+        return null;
+      };
+
+      const turnstileEl = queryDeep<HTMLElement>(
+        '.cf-turnstile, [data-turnstile-sitekey], iframe[src*="challenges.cloudflare.com"]'
+      );
+      const siteKeyEl = queryDeep<HTMLElement>('[data-sitekey], [data-turnstile-sitekey], .cf-turnstile');
+      const iframeSrc = queryDeep<HTMLIFrameElement>(
+        'iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha.com"], iframe[src*="recaptcha"]'
+      )?.src;
+      const iframeUrl = iframeSrc ? new URL(iframeSrc, location.href) : null;
+      const siteKey =
+        siteKeyEl?.getAttribute('data-sitekey') ||
+        siteKeyEl?.getAttribute('data-turnstile-sitekey') ||
+        iframeUrl?.searchParams.get('sitekey') ||
+        iframeUrl?.searchParams.get('k') ||
+        null;
+
+      return {
+        siteKey,
+        turnstile: Boolean(turnstileEl || (iframeSrc && iframeSrc.includes('challenges.cloudflare.com'))),
+        action: turnstileEl?.getAttribute('data-action') || siteKeyEl?.getAttribute('data-action') || undefined,
+        cdata: turnstileEl?.getAttribute('data-cdata') || siteKeyEl?.getAttribute('data-cdata') || undefined,
+        callback: turnstileEl?.getAttribute('data-callback') || siteKeyEl?.getAttribute('data-callback') || undefined,
+      };
+    })
+    .catch(() => ({ siteKey: null, turnstile: false, action: undefined, cdata: undefined, callback: undefined }));
 }
 
-/**
- * Writes a solved token into every response field the page exposes and fires the
- * widget's own success callback, which is what resumes a React submit handler.
- */
-async function injectCaptchaToken(page: Page, token: string, callback?: string): Promise<boolean> {
-  const injected = await page.evaluate(([value, cb]) => {
-    const fields = document.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(
-      '[name="cf-turnstile-response"], [name="h-captcha-response"], [name="g-recaptcha-response"]'
-    );
-    let count = 0;
-    for (const field of Array.from(fields)) {
-      const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-      if (setter) setter.call(field, value);
-      else field.value = value;
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      field.dispatchEvent(new Event('change', { bubbles: true }));
-      count++;
-    }
-    if (cb) {
-      try {
-        const handler = (window as unknown as Record<string, unknown>)[cb];
-        if (typeof handler === 'function') (handler as (t: string) => void)(value);
-      } catch {}
-    }
-    return count;
-  }, [token, callback ?? ''] as const).catch(() => 0);
+async function injectCaptchaToken(page: Page, value: string, callback?: string): Promise<boolean> {
+  const injected = await page
+    .evaluate(
+      ([tok, cb]) => {
+        const collectDeep = (selector: string): Array<HTMLTextAreaElement | HTMLInputElement> => {
+          const results: Array<HTMLTextAreaElement | HTMLInputElement> = [];
+          const stack: Array<Document | ShadowRoot | Element> = [document];
+          while (stack.length > 0) {
+            const root = stack.pop()!;
+            if ('querySelectorAll' in root) {
+              for (const el of Array.from(root.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(selector))) {
+                results.push(el);
+              }
+            }
+            const children = 'children' in root ? Array.from(root.children) : [];
+            for (const child of children) {
+              if (child.shadowRoot) stack.push(child.shadowRoot);
+              stack.push(child);
+            }
+          }
+          return results;
+        };
+
+        const fields = collectDeep(
+          '[name="cf-turnstile-response"], [name="h-captcha-response"], [name="g-recaptcha-response"]'
+        );
+        let count = 0;
+        for (const field of fields) {
+          const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+          if (setter) setter.call(field, tok);
+          else field.value = tok;
+          field.setAttribute('value', tok);
+          field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          field.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          count++;
+        }
+        try {
+          const s = document.createElement('script');
+          s.textContent = `(function(t, c){
+            try {
+              if (c && typeof window[c] === 'function') window[c](t);
+              document.querySelectorAll('[data-callback]').forEach(function(el){
+                var fn = el.getAttribute('data-callback');
+                if (fn && typeof window[fn] === 'function') window[fn](t);
+              });
+            } catch(e){}
+          })(${JSON.stringify(tok)}, ${JSON.stringify(cb || '')});`;
+          document.documentElement.appendChild(s);
+          s.remove();
+        } catch {}
+        return count;
+      },
+      [value, callback ?? ''] as const
+    )
+    .catch(() => 0);
   return injected > 0;
 }
 
-/**
- * Optional token API solve (CapSolver). Returns a token, or null when no key,
- * no site key, or the solve fails.
- */
 async function solveViaTokenApi(page: Page, apiKey: string): Promise<{ token: string; turnstile: boolean } | null> {
-  const signal = AbortSignal.timeout(5000);
+  const signal = AbortSignal.timeout(25000);
   const widget = await readCaptchaWidget(page);
   if (!widget.siteKey) return null;
 
@@ -176,7 +243,7 @@ async function solveViaTokenApi(page: Page, apiKey: string): Promise<{ token: st
 
   if (!createRes.taskId) return null;
 
-  for (let poll = 0; poll < 4 && !signal.aborted; poll++) {
+  for (let poll = 0; poll < 15 && !signal.aborted; poll++) {
     await page.waitForTimeout(1000);
     if (signal.aborted) break;
     type TaskResult = { status?: string; solution?: { token?: string; gRecaptchaResponse?: string } };

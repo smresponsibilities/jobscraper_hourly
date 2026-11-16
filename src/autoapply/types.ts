@@ -89,6 +89,11 @@ export interface ScopedAnswer {
 
 export interface CandidateExtendedProfile {
   confirmedFacts?: {
+    fatherName?: string;
+    panNumber?: string;
+    aadhaarNumber?: string;
+    relativesAtEmployer?: string;
+    expectedCtcInr?: string | number;
     lastMonthlyPayINR?: number; lastAnnualPayINR?: number; lastVariablePayINR?: number;
     expectedAnnualUSD?: number; expectedHourlyUSD?: number; acceptsCrypto?: boolean;
     tenthPercent?: number; twelfthPercent?: number; graduationPercent?: number; highSchoolMathAndLanguage?: string;
@@ -194,6 +199,7 @@ export interface CandidateExtendedProfile {
 }
 
 export interface AutofillFieldAction {
+  type?: string;
   documentHash?: string;
   controlKey?: string;
   question?: string;

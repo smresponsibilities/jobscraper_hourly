@@ -19,7 +19,7 @@ const customFetcher = async (url: string, init?: any) => {
     try {
       const { stdout } = await execFileAsync('curl.exe', ['-s', '-i', '--max-time', '8', url]);
       const statusMatch = /HTTP\/\S+\s+(\d+)/i.exec(stdout);
-      const status = statusMatch ? parseInt(statusMatch[1], 10) : 500;
+      const status = statusMatch && statusMatch[1] ? parseInt(statusMatch[1], 10) : 500;
       const parts = stdout.split(/\r?\n\r?\n/);
       const body = parts.slice(1).join('\n\n');
       return {

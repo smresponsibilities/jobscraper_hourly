@@ -56,23 +56,27 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
 
   // 2. Check if we are already on the auth screen or form wizard
   const hasWizardOrAuth = async (): Promise<boolean> => {
-    // If on /apply page and utilityButtonSignIn is present but inputs not yet mounted (Barclays & Citi), click it!
-    const isApplyRoute = /\/apply/i.test(page.url());
-    const utilitySignIn = page.locator('[data-automation-id="utilityButtonSignIn"]').first();
-    if (isApplyRoute && (await utilitySignIn.isVisible().catch(() => false))) {
-      const existingInputs = await page.locator('input[type="email"], input[type="password"]').count().catch(() => 0);
-      if (existingInputs === 0) {
+    const url = page.url();
+    const isApplyRoute = /\/apply(?:[/?#]|$)/i.test(url);
+    const utilitySignIn = page.locator('[data-automation-id="utilityButtonSignIn"]').filter({ visible: true }).first();
+    if (isApplyRoute && await utilitySignIn.isVisible().catch(() => false)) {
+      const inputs = await page.locator('input[type="email"], input[type="password"], input[autocomplete="email"]').filter({ visible: true }).count().catch(() => 0);
+      if (inputs === 0) {
         await utilitySignIn.click({ timeout: 2500 }).catch(() => {});
-        await page.waitForTimeout(1500);
+        await page.waitForTimeout(1000);
       }
     }
-
-    const count = await page
-      .locator(
-        '[data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="SignInWithEmailButton"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id^="formField-"], input[type="email"], input[type="password"]'
-      )
-      .count()
-      .catch(() => 0);
+    if (!isApplyRoute) {
+      const overviewApplyVisible = await page
+        .locator('[data-automation-id="adventureButton"], [data-automation-id="applyButton"]')
+        .filter({ visible: true })
+        .count()
+        .catch(() => 0);
+      if (overviewApplyVisible > 0) return false;
+    }
+    const count = await page.locator(
+      '[data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="signInSubmitButton"], [data-automation-id="createAccountSubmitButton"], [data-automation-id="SignInWithEmailButton"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id^="formField-"], input[type="email"]:not([data-automation-id="beecatcher"]), input[autocomplete="email"]:not([data-automation-id="beecatcher"]), input[type="password"]:not([data-automation-id="beecatcher"])'
+    ).filter({ visible: true }).count().catch(() => 0);
     return count > 0;
   };
 

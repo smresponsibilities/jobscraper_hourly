@@ -26,7 +26,7 @@ export interface QueuedJobCandidate {
 const ISOLATED_TENANTS_REGEX = /\b(stripe|avoca|ssctech|ss&c|paypal)\b/i;
 
 export const INELIGIBLE_ROLE_TITLE_REGEX =
-  /\b(senior|sr\.?|staff|principal|lead|manager|director|vp|head of|architect|lv\.?\s*[4-9]|level\s*[4-9]|scrum master|product manager|project manager|marketer|marketing|sales|business develop(?:er|ment)?|account executive|recruiter|talent acquisition|human resources|hr\b|legal|counsel|finance analyst|accountant|copywriter|designer|illustrator|playable ads|data collector|annotator|data collection|licensing specialist|customer support|technical writer)\b/i;
+  /\b(senior|sr\.?|staff|principal|tech(?:nical)?\s+lead|team\s+lead|engineering\s+lead|manager|director|vp|head of|architect|sde\s*(?:ii|iii|2|3|4)|software\s+engineer\s*(?:ii|iii|2|3|4)|mts\s*[2-9]|ic\s*[3-9]|lv\.?\s*[3-9]|level\s*[3-9]|scrum master|product manager|project manager|marketer|marketing|sales|business develop(?:er|ment)?|account executive|recruiter|talent acquisition|human resources|hr\b|legal|counsel|finance analyst|accountant|copywriter|designer|illustrator|playable ads|data collector|annotator|data collection|licensing specialist|customer support|technical writer)\b/i;
 
 export const HIGH_VALUE_ROLE_TITLE_REGEX =
   /\b(new grad|graduate|entry[- ]level|associate|apprentice|intern|sde\s*1|sde\s*i\b|software engineer\s*1|software engineer\s*i\b|junior|backend|full[- ]?stack|data engineer|software engineer|software developer|ai|ml|machine learning|platform engineer|devops)\b/i;
@@ -66,7 +66,8 @@ export function hasConfirmedOffice(company: string): boolean {
   const offices = getConfirmedOfficeCompanies();
   if (offices.has(companyKey)) return true;
   for (const c of offices) {
-    if (c.length < 4) continue;
+    const KNOWN_3_LETTER_GCCS = new Set(['sap', 'ibm', 'amd', 'arm', 'anz', 'ubs', 'pwc', 'jio', 'ola', 'abb', 'kla']);
+    if (c.length < 4 && !KNOWN_3_LETTER_GCCS.has(c)) continue;
     if (companyKey === c) return true;
     if (
       companyKey.startsWith(c + ' ') ||
@@ -86,7 +87,7 @@ export const FILLABLE_ATS_REGEX = /greenhouse\.io|gh_jid=|ashbyhq\.com|lever\.co
 
 export function isFillableAtsUrl(url?: string): boolean {
   if (!url) return false;
-  if (/(?:^|\.)smartrecruiters\.com$/i.test(URL.canParse(url) ? new URL(url).hostname : '')) return false;
+  // SmartRecruiters enabled via headful/referer warm-up
   return isSupportedDirectAtsJobUrl(url);
 }
 
@@ -207,7 +208,31 @@ export function computeJobPriorityScore(job: QueuedJobCandidate, nowMs = Date.no
     score -= 20000; // Penalize stale >7d postings so fresh jobs always win
   }
 
+  const jobUrl = job.url || job.payload?.url || '';
+  const prov = job.provider || (/greenhouse/i.test(jobUrl) ? 'greenhouse' : /ashbyhq/i.test(jobUrl) ? 'ashby' : /lever\.co/i.test(jobUrl) ? 'lever' : /smartrecruiters/i.test(jobUrl) ? 'smartrecruiters' : /myworkdayjobs/i.test(jobUrl) ? 'workday' : 'other');
+  score += computeEmpiricalProviderYieldBonus(prov);
   return score;
+}
+
+export function computeEmpiricalProviderYieldBonus(
+  provider: string,
+  telemetry?: Record<string, { count: number; applied: number; totalMs: number }>
+): number {
+  if (!provider || provider === 'unknown' || provider === 'generic') return -50000;
+  const defaultTelemetry: Record<string, { count: number; applied: number; totalMs: number }> = {
+    greenhouse: { count: 44, applied: 9, totalMs: 4_500_000 },
+    ashby: { count: 28, applied: 2, totalMs: 2_800_000 },
+    lever: { count: 12, applied: 1, totalMs: 1_100_000 },
+    smartrecruiters: { count: 21, applied: 1, totalMs: 4_200_000 },
+    workday: { count: 36, applied: 1, totalMs: 5_400_000 },
+  };
+  const stats = (telemetry || defaultTelemetry)[provider];
+  const applied = (stats?.applied ?? 0) + 1;
+  const runs = (stats?.count ?? 0) + 11;
+  const avgMs = Math.max(15_000, ((stats?.totalMs ?? 0) + 120_000) / ((stats?.count ?? 0) + 1));
+  const conversionProb = applied / runs;
+  const expectedAppsPerHour = conversionProb * (3_600_000 / avgMs);
+  return Math.round(expectedAppsPerHour * 400);
 }
 
 let cachedGccDomains: Set<string> | null = null;

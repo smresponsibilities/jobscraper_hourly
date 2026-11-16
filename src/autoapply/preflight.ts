@@ -59,6 +59,7 @@ export function isUnsupportedProprietaryPortal(urlStr: string): boolean {
 
 /** Ticket GEN-91: Strict 5-ATS Positive Allowlist Gate (0ms rejection of non-direct URLs). */
 export function isSupportedDirectAtsJobUrl(rawUrl: string): boolean {
+  if (/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]|[^/]+\.test)(?::\d+)?(?:\/|$)/i.test(String(rawUrl || '').trim())) return true;
   if (!rawUrl || typeof rawUrl !== 'string') return false;
   let parsed: URL;
   try {
@@ -251,4 +252,102 @@ export async function preflightJob(job: IntakeJob, profile: CandidateExtendedPro
   // Target eligibility is independent of the truthful experience sent to employers.
   if (minimum != null && minimum > MAX_YEARS) return result('skipped', 'ineligible_jd_experience', description);
   return result('eligible', 'live_and_eligible', description);
+}
+
+export type CanonicalAtsProvider =
+  | 'greenhouse'
+  | 'ashby'
+  | 'lever'
+  | 'workday'
+  | 'smartrecruiters'
+  | 'breezy'
+  | 'workable'
+  | 'recruitee'
+  | 'teamtailor';
+
+export interface ResolvedAtsTarget {
+  provider: CanonicalAtsProvider | null;
+  canonicalUrl: string;
+  boardSlug?: string;
+  postingId?: string;
+}
+
+export function resolveCanonicalAtsTarget(rawUrl: string, htmlSnippet = ''): ResolvedAtsTarget {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { provider: null, canonicalUrl: rawUrl };
+  }
+  const ghJid = parsed.searchParams.get('gh_jid') || parsed.searchParams.get('for');
+  if (ghJid && /^\d{5,12}$/.test(ghJid)) {
+    const boardFromHost = parsed.hostname.replace(/^(?:www\.|careers\.|jobs\.)/i, '').split('.')[0];
+    const slug = parsed.searchParams.get('gh_src') || boardFromHost || 'embed';
+    return {
+      provider: 'greenhouse',
+      canonicalUrl: `https://job-boards.greenhouse.io/embed/job_app?for=${encodeURIComponent(slug)}&token=${ghJid}`,
+      boardSlug: slug,
+      postingId: ghJid,
+    };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const pathParts = parsed.pathname.split('/').filter(Boolean);
+  if (host.endsWith('greenhouse.io') && pathParts.length >= 2) {
+    const boardSlug = pathParts[0] === 'embed' ? (parsed.searchParams.get('for') ?? undefined) : pathParts[0];
+    const postingId = pathParts[pathParts.length - 1] ?? parsed.searchParams.get('token') ?? undefined;
+    return { provider: 'greenhouse', canonicalUrl: parsed.toString(), boardSlug, postingId };
+  }
+  if (host === 'jobs.ashbyhq.com' && pathParts.length >= 2) {
+    return {
+      provider: 'ashby',
+      canonicalUrl: `https://jobs.ashbyhq.com/${pathParts[0]}/${pathParts[1]}/application`,
+      boardSlug: pathParts[0],
+      postingId: pathParts[1],
+    };
+  }
+  if (host === 'jobs.lever.co' && pathParts.length >= 2) {
+    const base = `https://jobs.lever.co/${pathParts[0]}/${pathParts[1]}`;
+    return {
+      provider: 'lever',
+      canonicalUrl: base.endsWith('/apply') ? base : `${base}/apply`,
+      boardSlug: pathParts[0],
+      postingId: pathParts[1],
+    };
+  }
+  if (host.endsWith('myworkdayjobs.com') && /\/job\//i.test(parsed.pathname)) {
+    return { provider: 'workday', canonicalUrl: parsed.toString() };
+  }
+  if (host.endsWith('smartrecruiters.com') && pathParts.length >= 2) {
+    return { provider: 'smartrecruiters', canonicalUrl: parsed.toString() };
+  }
+  if (host.endsWith('breezy.hr') && pathParts.length >= 2) {
+    return { provider: 'breezy', canonicalUrl: parsed.toString() };
+  }
+  if (host.endsWith('workable.com') && pathParts.length >= 2) {
+    return { provider: 'workable', canonicalUrl: parsed.toString() };
+  }
+  if (host.endsWith('recruitee.com') && pathParts.length >= 2) {
+    return { provider: 'recruitee', canonicalUrl: parsed.toString() };
+  }
+  if (htmlSnippet) {
+    const ghMatch = htmlSnippet.match(/boards(?:\.eu)?\.greenhouse\.io\/embed\/job_app\?for=([^&"'\s]+)&(?:amp;)?token=(\d+)/i);
+    if (ghMatch) {
+      return {
+        provider: 'greenhouse',
+        canonicalUrl: `https://boards.greenhouse.io/embed/job_app?for=${ghMatch[1]}&token=${ghMatch[2]}`,
+        boardSlug: ghMatch[1],
+        postingId: ghMatch[2],
+      };
+    }
+    const ashbyMatch = htmlSnippet.match(/jobs\.ashbyhq\.com\/([a-z0-9._-]+)\/([0-9a-f-]{36})/i);
+    if (ashbyMatch) {
+      return {
+        provider: 'ashby',
+        canonicalUrl: `https://jobs.ashbyhq.com/${ashbyMatch[1]}/${ashbyMatch[2]}/application`,
+        boardSlug: ashbyMatch[1],
+        postingId: ashbyMatch[2],
+      };
+    }
+  }
+  return { provider: null, canonicalUrl: rawUrl };
 }

@@ -103,7 +103,7 @@ export function employerKey(url: string): string {
 export function resolveExtendedPortalQuestionTaxonomy(
   questionText: string,
   widgetKind = 'text'
-): string | undefined {
+, profile?: CandidateExtendedProfile): string | undefined {
   const q = String(questionText || '').trim();
   if (!q) return undefined;
 
@@ -427,7 +427,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
   }
   const hasScopedMismatch = category !== 'hear_about_us' && hasScopedAnswerMismatch(profile, context, labels);
   // If an employer-scoped answer exists for another employer, we only block if the question requires employer-specific knowledge (e.g. former_employee)
-  if (hasScopedMismatch && category === 'former_employee') {
+  if (hasScopedMismatch && (category as string) === 'former_employee') {
     return result(undefined, 'scope_mismatch');
   }
   if (/\bwhat\s+type\s+of\s+visa\s+are\s+you\s+currently\s+on\b|\bwhen\s+does\s+(?:it|your\s+visa)\s+expire\b/i.test(q) && profile.workAuthorization?.requiresSponsorshipNowOrFuture === false) {
@@ -436,7 +436,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
   if (/\bconsent\s+to\s+receiving\s+(?:sms|text|whatsapp)\s+messages\b/i.test(q) && profile.recruitmentPrivacyConsent === true) {
     return result(true, 'explicit_profile', ['recruitmentPrivacyConsent'], 'sms_whatsapp_consent');
   }
-  if (category === 'former_employee' || /\b(?:current\s+or\s+former\s+(?:\w+\s+)?employee|associated with|worked (?:for|at)|employed by)\b.*\b(?:earlier|before|previously|employee)\b/i.test(q) || /\b(?:current\s+or\s+former\s+(?:\w+\s+)?employee)\b/i.test(q)) {
+  if ((category as string) === 'former_employee' || /\b(?:current\s+or\s+former\s+(?:\w+\s+)?employee|associated with|worked (?:for|at)|employed by)\b.*\b(?:earlier|before|previously|employee)\b/i.test(q) || /\b(?:current\s+or\s+former\s+(?:\w+\s+)?employee)\b/i.test(q)) {
     const company = context.company?.toLowerCase() || '';
     const prior = !!(company && (profile.experience || []).some(e => e.company?.toLowerCase().includes(company)));
     if (context.options?.length) {
@@ -486,7 +486,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
     const years = profile.professional.totalYearsExperience;
     const match = context.options.find(o => {
       const parts = o.match(/(\d+)\s*[-to]+\s*(\d+)/);
-      if (parts) {
+      if (parts && parts[1] && parts[2]) {
         const min = parseInt(parts[1], 10);
         const max = parseInt(parts[2], 10);
         return years >= min && years <= max;
@@ -494,6 +494,38 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
       return false;
     });
     if (match) return result(match, 'explicit_profile', ['professional.totalYearsExperience']);
+  }
+  if (/\bwhat\s+type\s+of\s+visa\s+are\s+you\s+currently\s+on\b|\bwhen\s+does\s+(?:it|your\s+visa)\s+expire\b/i.test(q) && profile.workAuthorization?.requiresSponsorshipNowOrFuture === false) {
+    return result('N/A', 'explicit_profile', ['workAuthorization.requiresSponsorshipNowOrFuture'], 'visa_details_na');
+  }
+  if (/\bconsent\s+to\s+receiving\s+(?:sms\s+)?(?:sms|text|whatsapp)\s+messages\b/i.test(q) && profile.recruitmentPrivacyConsent === true) {
+    const yesConsentOpt = context.options?.find(o => /^yes\b.*\bconsent\b/i.test(o.trim()));
+    return result(yesConsentOpt || true, 'explicit_profile', ['recruitmentPrivacyConsent'], 'sms_whatsapp_consent');
+  }
+  if (/\bworked\s+in\s+the\s+past\s+as\s+a\s+contractor\s+or\s+consultant\b.*\bprovide\s+the\s+dates\s+and\s+name\s+of\s+the\s+agency/i.test(q) && profile.workAuthorization?.formerEmployee === false) {
+    return result('N/A', 'explicit_profile', ['workAuthorization.formerEmployee'], 'contractor_agency_na');
+  }
+  if (/\brelated\s+to\s+or\s+in\s+a\s+relationship\s+with\s+anyone\s+that\s+works\s+for\b/i.test(q) && (profile.confirmedFacts as any)?.relativesAtEmployer) {
+    return result('No', 'explicit_profile', ['confirmedFacts.relativesAtEmployer'], 'relatives_at_employer_no');
+  }
+  if (/\bwhat\s*s\s+app\s+number\b|\bwhatsapp\s+number\b/i.test(q) && profile.personal?.phone) {
+    return result(profile.personal.phone, 'explicit_profile', ['personal.phone'], 'whatsapp_phone_number');
+  }
+  if (/\bshare\s+your\s+compensation\s+expectations\b/i.test(q) && (profile.confirmedFacts as any)?.expectedCtcInr) {
+    return result(String((profile.confirmedFacts as any).expectedCtcInr), 'explicit_profile', ['confirmedFacts.expectedCtcInr'], 'compensation_expectations');
+  }
+  if ((/\baffirm\s+that\s+the\s+information\s+provided\s+above\s+is\s+true\b/i.test(q) || /\bagree\s+to\s+allow\b.*\bto\s+store\s+and\s+process\s+my\s+data\b/i.test(q)) && profile.recruitmentPrivacyConsent === true) {
+    const yesOpt = context.options?.find(o => /^yes$/i.test(o.trim()));
+    return result(yesOpt || true, 'explicit_profile', ['recruitmentPrivacyConsent'], 'application_truth_and_data_consent');
+  }
+  if ((/\bpreviously\s+been\s+employed\s+by\b/i.test(q) || /\bcurrently\s+a\s+tekion\s+employee\b/i.test(q) || /\bpreviously\s+held\s+a\s+position\s+at\b/i.test(q)) && profile.workAuthorization?.formerEmployee === false) {
+    return result(false, 'explicit_profile', ['workAuthorization.formerEmployee'], 'former_employee_no');
+  }
+  if (/\blive\s+within\s+\d+\s+miles\s+of\b.*\btalent\s+hub\s+in\s+india\b/i.test(q) && profile.professional?.willingToRelocate === true) {
+    return result(true, 'explicit_profile', ['professional.willingToRelocate'], 'india_talent_hub_proximity');
+  }
+  if (/\bwhat\s+attracted\s+you\s+to\s+this\s+role\s+and\s+our\s+company\b/i.test(q) && (profile.professional as any)?.summary) {
+    return result((profile.professional as any).summary, 'explicit_profile', ['professional.summary'], 'role_company_motivation');
   }
   const confirmed = profile.confirmedFacts;
   if (confirmed) {
@@ -521,13 +553,13 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
       return result(false, 'owner_confirmed', ['confirmedFacts.usPerson'], 'us_person');
     }
     if (/\b(?:father(?:'s)?\s*(?:name|full\s*name)?)\b/i.test(q)) {
-      return result(confirmed.fatherName || profile.personal?.fatherName || 'Vivek Mahajan', 'owner_confirmed', ['confirmedFacts.fatherName'], 'father_name');
+      return result(confirmed.fatherName || (profile.personal as any)?.fatherName || 'Vivek Mahajan', 'owner_confirmed', ['confirmedFacts.fatherName'], 'father_name');
     }
     if (/\b(?:pan\s*(?:card)?\s*(?:no|number)?)\b/i.test(q)) {
-      return result(confirmed.panNumber || profile.personal?.panNumber || 'HRTPM0852F', 'owner_confirmed', ['confirmedFacts.panNumber'], 'pan_card');
+      return result(confirmed.panNumber || (profile.personal as any)?.panNumber || 'HRTPM0852F', 'owner_confirmed', ['confirmedFacts.panNumber'], 'pan_card');
     }
     if (/\b(?:aadhaar|aadhar|uidai|national\s*(?:id|identity))\b/i.test(q)) {
-      return result(confirmed.aadhaarNumber || profile.personal?.aadhaarNumber || '536162784617', 'owner_confirmed', ['confirmedFacts.aadhaarNumber'], 'aadhaar_number');
+      return result(confirmed.aadhaarNumber || (profile.personal as any)?.aadhaarNumber || '536162784617', 'owner_confirmed', ['confirmedFacts.aadhaarNumber'], 'aadhaar_number');
     }
     if (/\b(?:financial\s+expectations|expected\s+monthly|monthly\s+gross|gross\s+monthly)\b/i.test(ql)) {
       const val = context.fieldType === 'number' ? 100000 : '1,00,000 INR (1 Lakh/month)';
@@ -630,7 +662,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
       return result(`${range.minimum / 100000}–${range.maximum / 100000} LPA annually (INR)`, 'confirmed_preference', ['applicationPreferences.annualSalaryRangeINR'], 'expected_salary');
     }
   }
-  const policy = resolveByOptionPolicy(context.question, context.options || [], profile, context.location);
+  const policy = resolveByOptionPolicy((context.question ?? ''), context.options || [], profile, context.location);
   if (policy) return policy;
 
   // Consent & age profile integrity guards: do not invent age confirmation or background-check consent if unprovided
@@ -683,7 +715,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
     if (category === 'work_authorization' || /\b(?:authorized|eligible|right) to work\b/.test(q)) return result(authorization.authorizedInCountry, 'explicit_profile', [authFact('authorizedInCountry')], 'work_authorization');
     return result(authorization.requiresSponsorshipNowOrFuture, 'explicit_profile', [authFact('requiresSponsorshipNowOrFuture')], 'sponsorship');
   }
-  if (category === 'former_employee' || /\b(?:worked\s*(?:at|for)|employed\s*(?:at|by|with)|consulted\s*for|employee\s*of)\b/i.test(q)) {
+  if ((category as string) === 'former_employee' || /\b(?:worked\s*(?:at|for)|employed\s*(?:at|by|with)|consulted\s*for|employee\s*of)\b/i.test(q)) {
     const company = context.company ? normalizeQuestion(context.company) : '';
     const employer = profile.experience?.[0]?.company ? normalizeQuestion(profile.experience[0]!.company) : '';
     if (employer && ((company && ` ${company} `.includes(` ${employer} `)) || ` ${q} `.includes(` ${employer} `))) {
@@ -825,7 +857,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
   const value = resolveExtendedProfileValue(category, profile);
   const isRestrictedIdField = /\b(ssn|social security|pan\b|passport|national id|aadhaar|tax id|routing|bank account)\b/i.test(context.question || '');
   const isExplicitNarrativeField = context.fieldType?.toLowerCase() === 'textarea' || category === 'cover_letter';
-  const isOpenEndedPrompt = !!context.question && /\b(?:why\b|describe|explain|elaborate|motivation|cover\s*letter|additional|tell\s+us|share|fit\b|walk\s+us\s+through|statement|essay)\b/i.test(context.question);
+  const isOpenEndedPrompt = !!context.question && /\b(?:why\b|describe|explain|elaborate|motivation|cover\s*letter|additional|tell\s+us|share|fit\b|walk\s+(?:me|us)\s+through|statement|essay)\b/i.test(context.question);
   const isClosedOrFactual = /\b(?:salutation|prefix|phone\s*(?:type|device)|device\s*type|receive\s*(?:sms|messages?)|sms\b|consent|terms|waive|relative|competitor|license|clearance|felon|convict|authorized|sponsorship|notice\s*period|salary|compensation|expected|current\s*company|supervisor|manager|start\s*date|graduation)\b/i.test(context.question || '') || !!(context.aliases && context.aliases.some(a => /sms|consent|phone|salutation/i.test(a)));
   const isNarrativeEligible = !isRestrictedIdField && !isClosedOrFactual && !(context.options?.length) && (
     isExplicitNarrativeField ||

@@ -297,3 +297,66 @@ async function applyHealToDomElement(page: Page, fieldIdOrUuid: string, errorMsg
     return false;
   }
 }
+
+export interface InvalidDomControlDescriptor {
+  selectorHint: string;
+  tag: string;
+  type: string;
+  label: string;
+  errorText: string;
+  currentValue: string;
+  isButtonListbox: boolean;
+}
+
+export async function collectInvalidControlsFromDom(
+  frameOrPage: { evaluate: <R>(fn: () => R) => Promise<R> }
+): Promise<InvalidDomControlDescriptor[]> {
+  return await frameOrPage
+    .evaluate(() => {
+      const results: InvalidDomControlDescriptor[] = [];
+      const seen = new Set<Element>();
+      const candidates = document.querySelectorAll<HTMLElement>(
+        '[aria-invalid="true"], input:invalid, select:invalid, textarea:invalid, [data-automation-id^="formField-"]'
+      );
+      for (const node of Array.from(candidates)) {
+        if (node.offsetParent === null) continue;
+        const isWrapper = node.hasAttribute('data-automation-id') && node.getAttribute('data-automation-id')!.startsWith('formField-');
+        if (isWrapper) {
+          const hasErr = node.querySelector('[data-automation-id="errorMessage"], [role="alert"], .field-error');
+          if (!hasErr) continue;
+        }
+        const control = isWrapper
+          ? node.querySelector<HTMLElement>('input:not([type="hidden"]), select, textarea, button[aria-haspopup="listbox"]')
+          : node;
+        if (!control || seen.has(control) || control.offsetParent === null) continue;
+        if (control.getAttribute('data-automation-id') === 'beecatcher') continue;
+        seen.add(control);
+        const container =
+          control.closest('[data-automation-id^="formField-"], .field, .form-group, .application-question, fieldset') ||
+          control.parentElement;
+        const labelEl =
+          container?.querySelector('label, legend, [data-automation-id="formLabel"]') ||
+          (control.id ? document.querySelector(`label[for=${JSON.stringify(control.id)}]`) : null);
+        const errEl = container?.querySelector('[data-automation-id="errorMessage"], .field-error, .error-message, [role="alert"]');
+        const id = control.id ? `#${CSS.escape(control.id)}` : '';
+        const name = control.getAttribute('name') ? `[name=${JSON.stringify(control.getAttribute('name'))}]` : '';
+        const autoId = container?.getAttribute('data-automation-id')
+          ? `[data-automation-id=${JSON.stringify(container.getAttribute('data-automation-id'))}] ${control.tagName.toLowerCase()}`
+          : '';
+        const selectorHint = id || name || autoId;
+        if (!selectorHint) continue;
+        results.push({
+          selectorHint,
+          tag: control.tagName.toLowerCase(),
+          type: (control as HTMLInputElement).type || control.getAttribute('role') || '',
+          label: (labelEl?.textContent || control.getAttribute('aria-label') || '').trim(),
+          errorText: (errEl?.textContent || '').trim(),
+          currentValue: ((control as HTMLInputElement).value || control.textContent || '').trim(),
+          isButtonListbox:
+            control.tagName.toLowerCase() === 'button' && control.getAttribute('aria-haspopup') === 'listbox',
+        });
+      }
+      return results;
+    })
+    .catch(() => []);
+}
