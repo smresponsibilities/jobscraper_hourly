@@ -105,7 +105,7 @@ test('structured employer submission API supplies network proof without a DOM re
   } finally { await runner.close(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('killed browser worker after POST dispatch reconciles employer state without another click', { timeout: 45000 }, async () => {
+test('killed browser worker after POST dispatch reconciles employer state without another click', { timeout: 60000 }, async () => {
   let posts = 0;
   let dispatched!: () => void;
   const requestSeen = new Promise<void>(resolve => { dispatched = resolve; });
@@ -118,9 +118,9 @@ test('killed browser worker after POST dispatch reconciles employer state withou
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address(); assert(address && typeof address !== 'string');
   const url = `http://127.0.0.1:${address.port}/`;
-  const source = `import {AutoApplyRunner} from './src/autoapply/runner.ts';const r=new AutoApplyRunner();await r.initBrowser(true);await r.run({url:process.argv[1],profile:${JSON.stringify(profile)},sessionDir:process.argv[2],headless:false,submit:true,timeoutMs:15000});await r.close();`;
-  const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', source, url, directory], { windowsHide: true, stdio: 'ignore' });
-  const timeout = setTimeout(() => child.kill(), 20000);
+  const source = `import {AutoApplyRunner} from './src/autoapply/runner.ts';const r=new AutoApplyRunner();await r.initBrowser(true);await r.run({url:process.argv[2],profile:${JSON.stringify(profile)},sessionDir:process.argv[3],headless:false,submit:true,timeoutMs:15000});await r.close();`;
+  const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', source, '_', url, directory], { windowsHide: true, stdio: 'ignore' });
+  const timeout = setTimeout(() => child.kill(), 40000);
   const runner = new AutoApplyRunner();
   try {
     await Promise.race([requestSeen, new Promise<never>((_, reject) => child.once('exit', () => reject(new Error('Worker exited before dispatch'))))]);

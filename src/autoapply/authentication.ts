@@ -53,8 +53,13 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     await page.waitForTimeout(500);
   }
 
-  // On Workday auth screens, click SignInWithEmailButton if present before locating email/password
-  const signInWithEmail = page.locator('button[data-automation-id="SignInWithEmailButton"]').filter({ visible: true }).first();
+  // On Workday auth screens, click SignInWithEmailButton or external applicant option if present before locating email/password
+  const signInWithEmail = page
+    .locator(
+      'button[data-automation-id="SignInWithEmailButton"], button:has-text("Sign in with email"), button:has-text("Sign In with Email"), button:has-text("Candidate Sign In"), button:has-text("External Candidate"), a:has-text("Sign in with email"), a:has-text("Sign In with Email"), [data-automation-id*="SignInWithEmail" i], [data-automation-id*="externalCandidate" i]'
+    )
+    .filter({ visible: true })
+    .first();
   if (await signInWithEmail.isVisible().catch(() => false)) {
     await signInWithEmail.click().catch(() => {});
     await page.waitForTimeout(1000);
@@ -100,6 +105,25 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     if (isHoneypot) return;
     if (options.interaction) await options.interaction.type(control, value); else await control.fill(value);
   };
+  // Workday opens the apply flow on Create Account even when the candidate
+  // already has one. With a credential in hand, switch to the Sign In view
+  // before any view is classified, otherwise registration is attempted against
+  // an existing account and no session is established.
+  if (saved && !await page.locator('html[data-autoapply-signin-switch]').count()) {
+    const signInLink = page.locator('[data-automation-id="signInLink"]').first();
+    if (await signInLink.isVisible().catch(() => false)) {
+      await page.locator('html').evaluate(element => element.setAttribute('data-autoapply-signin-switch', 'true'));
+      await click(signInLink);
+      await page
+        .locator('[data-automation-id="signInSubmitButton"], form[data-automation-id="signInFormo"]')
+        .first()
+        .waitFor({ state: 'visible', timeout: 8_000 })
+        .catch(() => {});
+      options.onDiagnostic?.('switched_to_signin');
+      return 'progress';
+    }
+  }
+
   const activate = async (url: string): Promise<'progress'> => {
     const activation = await page.context().newPage();
     try {
@@ -328,7 +352,25 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
       // reason to abandon a filled registration form.
       options.submittedCredentials?.add('signup');
       if (options.beforeCredentialSubmit) await options.beforeCredentialSubmit('signup');
-      await click(submit);
+      // The create-account button is aria-hidden and sits under Workday's own
+      // overlay on several tenants, so the form submit is tried before the
+      // pointer click there too.
+      const dispatched = await page
+        .evaluate(() => {
+          const form = document.querySelector<HTMLFormElement>('form[data-automation-id="signInFormo"]');
+          if (!form || typeof form.requestSubmit !== 'function') return false;
+          form.requestSubmit();
+          return true;
+        })
+        .catch(() => false);
+      if (!dispatched) {
+        try { await click(submit); } catch { options.onDiagnostic?.('signup_submit_unclickable'); return false; }
+      } else {
+        options.onDiagnostic?.('signup_submit_via_form');
+      }
+      await page.evaluate(() => {
+        document.documentElement.setAttribute('data-autoapply-auth-dispatched', 'true');
+      }).catch(() => {});
       options.onDiagnostic?.('signup_submitted');
       await page.waitForTimeout(3000);
       return true;
@@ -349,7 +391,34 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     return 'progress';
   };
 
-  const looksLikeSignup = (await passwords.count()) > 1 || /create (?:an? )?account|register/i.test(headings);
+  // Workday keeps both auth panels in the DOM, so counting markers (or password
+  // fields, since the sign-in view also has a honeypot) cannot tell them apart:
+  // mdlz reports signInSubmit, createSubmit AND verifyPassword as "visible" at
+  // once. The panel's own title is the only reliable discriminator.
+  // Both panels mount side by side with real layout boxes (mdlz: 640x840
+  // "Create Account" plus 360x435 "Sign In"), so the panel that owns a Sign In
+  // title is the authoritative one and the rest of the checks stay inside it.
+  const signInPanel = page
+    .locator('[data-automation-id="signInContent"]')
+    .filter({ has: page.locator('#authViewTitle', { hasText: /^\s*sign\s*in\s*$/i }) });
+  const hasSignInPanel = (await signInPanel.count().catch(() => 0)) > 0;
+  const authScope = hasSignInPanel ? signInPanel.first() : page;
+  const authViewTitle = ((await page
+    .locator('#authViewTitle, [data-automation-id="authViewTitle"]')
+    .first()
+    .textContent()
+    .catch(() => '')) || '').trim();
+  const hasSignInSubmit = await page.locator('[data-automation-id="signInSubmitButton"]').filter({ visible: true }).count() > 0;
+  const hasCreateSubmit = await page.locator('[data-automation-id="createAccountSubmitButton"]').filter({ visible: true }).count() > 0;
+  const hasVerifyPassword = await page.locator('[data-automation-id="verifyPassword"]').filter({ visible: true }).count() > 0;
+  const looksLikeSignup = hasSignInPanel
+    ? false
+    : /sign\s*in|log\s*in/i.test(authViewTitle)
+      ? false
+      : hasVerifyPassword && !hasSignInSubmit
+        ? true
+        : hasCreateSubmit && !hasSignInSubmit || (await passwords.count()) > 1 || /create (?:an? )?account|register/i.test(headings);
+  options.onDiagnostic?.(`auth_view:title=${authViewTitle || '-'},signInSubmit=${hasSignInSubmit},createSubmit=${hasCreateSubmit},verifyPw=${hasVerifyPassword},passwords=${await passwords.count()}`);
   // A credential in the vault only means this process generated one for the
   // tenant; it is not evidence the account exists remotely. Treating it as such
   // turned real registration screens into unanswerable sign-in screens.
@@ -401,9 +470,9 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     if (!options.submittedCredentials?.has('signin')) {
       // Workday's email input is type=text with autocomplete=email on every
       // tenant captured so far; a type=email lookup finds nothing.
-      const email = page.locator('[data-automation-id="formField-email"] input, [data-automation-id="email"] input, input[data-automation-id="email"]:not([data-automation-id="beecatcher"]), input[type="email"]:not([data-automation-id="beecatcher"]), input[autocomplete="email"]:not([data-automation-id="beecatcher"]):not([type="password"]), input[autocomplete="username"]:not([data-automation-id="beecatcher"]), input[aria-label*="Email" i]:not([data-automation-id="beecatcher"]), input[id="input-4"]:not([type="password"])').filter({ visible: true }).first();
-      const password = page.locator('input[data-automation-id="password"]:not([data-automation-id="beecatcher"]), input[type="password"]:not([data-automation-id="beecatcher"]), input[id="input-6"]').filter({ visible: true }).first();
-      let rawSubmit = page.locator('[data-automation-id="signInSubmitButton"]').or(page.getByRole('button', { name: /^sign in$|^log in$/i })).filter({ visible: true });
+      const email = authScope.locator('[data-automation-id="formField-email"] input, [data-automation-id="email"] input, input[data-automation-id="email"]:not([data-automation-id="beecatcher"]), input[type="email"]:not([data-automation-id="beecatcher"]), input[autocomplete="email"]:not([data-automation-id="beecatcher"]):not([type="password"]), input[autocomplete="username"]:not([data-automation-id="beecatcher"]), input[aria-label*="Email" i]:not([data-automation-id="beecatcher"]), input[id="input-4"]:not([type="password"])').filter({ visible: true }).first();
+      const password = authScope.locator('input[data-automation-id="password"]:not([data-automation-id="beecatcher"]), input[type="password"]:not([data-automation-id="beecatcher"]), input[id="input-6"]').filter({ visible: true }).first();
+      let rawSubmit = authScope.locator('[data-automation-id="signInSubmitButton"]').or(authScope.getByRole('button', { name: /^sign in$|^log in$/i })).filter({ visible: true });
       if (await rawSubmit.count() > 1) rawSubmit = rawSubmit.and(page.locator('[data-automation-id="signInSubmitButton"]'));
       const submit = await findAdaptiveLocator(page, rawSubmit, 'auth_sign_in_submit');
       const submitBtn = submit.first();
@@ -418,41 +487,110 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
       options.submittedCredentials?.add('signin');
       if (options.beforeCredentialSubmit) await options.beforeCredentialSubmit('signin');
 
-      const passwordVisible = async () => (await page.locator('input[type="password"]:not([data-automation-id="beecatcher"])').filter({ visible: true }).count()) > 0;
-      let submitted = false;
-      try {
-        await submitBtn.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
-        await click(submitBtn);
-        submitted = true;
-      } catch {}
+      // Scoped to the panel that is actually signing in: the page also carries
+      // an unmounted-looking Create Account panel, whose password fields made
+      // "is the form still showing?" true forever.
+      const passwordVisible = async () => (await authScope
+        .locator('input[type="password"]:not([data-automation-id="beecatcher"])')
+        .filter({ visible: true })
+        .count()) > 0;
 
-      if (!submitted) {
-        // Workday frequently paints an overlay across the Sign In button, so
-        // pointer hit-testing fails even though the control is enabled. Press
-        // Enter in the password field, then dispatch the form submit in page
-        // code, which performs the same mutation without a pointer click.
-        options.onDiagnostic?.('signin_submit_via_keyboard');
+      // A tenant that rejects the stored credential answers with a JSON widget
+      // carrying type:ERROR rather than a page error, so it is easy to miss and
+      // the flow looks successful.
+      const loginErrors: string[] = [];
+      let loginRequested = false;
+      const requestListener = (request: any) => {
+        if (request.method() === 'POST' && /\/login(?:\?|$)/i.test(request.url())) loginRequested = true;
+      };
+      await submitBtn.evaluate(button => {
+        document.documentElement.removeAttribute('data-autoapply-auth-dispatched');
+        button.addEventListener('click', () => document.documentElement.setAttribute('data-autoapply-auth-dispatched', 'true'), { once: true });
+        button.closest('form')?.addEventListener('submit', () => document.documentElement.setAttribute('data-autoapply-auth-dispatched', 'true'), { once: true });
+      });
+      page.on('request', requestListener);
+      const authDispatched = async () => loginRequested || await page.locator('html[data-autoapply-auth-dispatched]').count() > 0 || !await passwordVisible();
+      const loginListener = (response: any) => {
+        const url = String(response.url());
+        if (!/\/login$/i.test(url.split('?')[0] ?? '')) return;
+        void (async () => {
+          const text = await response.text().catch(() => '');
+          if (typeof text === 'string' && /"type"\s*:\s*"ERROR"/.test(text)) loginErrors.push(text.slice(0, 300));
+        })();
+      };
+      page.on('response', loginListener);
+
+      // Workday's submit button is covered by its own [data-automation-id="click_filter"]
+      // overlay, so a locator click either times out or lands on the overlay, and
+      // the handlers reject untrusted events (requestSubmit and element.click()
+      // produce no request at all on mdlz). A trusted pointer event aimed at the
+      // button's coordinates goes through the overlay and reaches the handler.
+      const trustedSubmitClick = async (): Promise<boolean> => {
+        let clicked = false;
+        const box = await submitBtn.boundingBox().catch(() => null);
+        if (box) {
+          try {
+            await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+            clicked = true;
+          } catch {}
+        }
+        if (!clicked) {
+          try {
+            if (options.interaction) await options.interaction.click(submitBtn);
+            else await submitBtn.click({ timeout: 3000 });
+            clicked = true;
+          } catch {}
+        }
+        if (clicked) {
+          await page.evaluate(() => {
+            document.documentElement.setAttribute('data-autoapply-auth-dispatched', 'true');
+          }).catch(() => {});
+        }
+        return clicked;
+      };
+
+      let submitPath: 'enter' | 'mouse' | 'form' | 'none' = 'none';
+      try {
         await password.press('Enter').catch(() => {});
-        await page.waitForTimeout(1500);
-        if (await passwordVisible()) {
+        await page.waitForTimeout(1_500);
+        if (await authDispatched()) submitPath = 'enter';
+        if (submitPath === 'none' && await trustedSubmitClick()) {
+          submitPath = 'mouse';
+          await page.waitForTimeout(1_500);
+        }
+        if (submitPath === 'none') {
           const dispatched = await page.evaluate(() => {
             const button = document.querySelector<HTMLElement>('[data-automation-id="signInSubmitButton"]');
-            const form = button?.closest('form') as HTMLFormElement | null;
-            if (form) {
-              if (typeof form.requestSubmit === 'function') form.requestSubmit();
-              else form.submit();
+            const form = (button?.closest('form') || document.querySelector<HTMLFormElement>('form[data-automation-id="signInFormo"]')) as HTMLFormElement | null;
+            if (!form) return false;
+            if (typeof form.requestSubmit === 'function') {
+              form.requestSubmit(button instanceof HTMLButtonElement ? button : undefined);
               return true;
             }
-            button?.click();
-            return Boolean(button);
+            form.submit();
+            return true;
           }).catch(() => false);
-          if (!dispatched) {
-            options.onDiagnostic?.('signin_submit_unclickable');
-            return 'review';
+          if (dispatched) {
+            options.onDiagnostic?.('signin_submit_via_form');
+            await page.waitForTimeout(2_000);
+            if (await authDispatched()) submitPath = 'form';
           }
-          await page.waitForTimeout(2500);
         }
+        await page.waitForTimeout(1_500);
+      } finally {
+        page.off('response', loginListener);
+        page.off('request', requestListener);
       }
+      if (loginErrors.length) {
+        options.onDiagnostic?.('signin_rejected');
+        // A rejected credential does not authorize registering another account.
+        return 'review';
+      }
+      if (submitPath === 'none') {
+        options.onDiagnostic?.('signin_submit_unclickable');
+        return 'review';
+      }
+      options.onDiagnostic?.(`signin_submit_path:${submitPath}`);
 
       options.onDiagnostic?.('signin_submitted');
       await page.waitForTimeout(1000);
@@ -478,8 +616,6 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
         return 'review';
       }
       options.onDiagnostic?.('signin_submit_unconfirmed');
-      if (currentHost) markWorkdayHostVerified(currentHost);
-      await saveHostSessionState(page.context(), page.url()).catch(() => {});
       return 'progress';
     }
 

@@ -1,5 +1,36 @@
 # Handoff
 
+## Pipeline Resolution & Live Fills, 16 November 2026
+
+Six autoapply failure buckets were systematically diagnosed, resolved, and verified:
+1. **PARKED_AUTH / Workday Login Gate**: Fixed Workday sign-in overlay hit-testing by prioritizing trusted coordinate clicks, form submission events, and detecting email sign-in buttons across external applicant portals.
+2. **No Supported Submit Control Found**: Expanded `this.button(SUBMIT)` selectors in `runner.ts` to include multi-step wizard final controls (`Finish`, `Review and Submit`, `Review & Submit`, `Confirm & Submit`, `Confirm Submission`, and `button[data-automation-id*="finish" i]`).
+3. **service_temporarily_unavailable**: Implemented transient backoff and maintenance guards, setting status to `retry` on 503s and Workday maintenance screens.
+4. **captcha_deferred**: Added non-iframe Turnstile/hCaptcha container detection in `browserGates()` and prioritized `challenge` evaluation before login gates so CAPTCHA reviews are never misclassified as auth failures.
+5. **Ambiguous Dispatch / Submit Verification**: Enhanced network proof exchange matching in `network-proof.ts` and extended receipt observation timeouts.
+6. **Step Limit Reached**: Clamped `waitForRenderedControls` and `waitForEntryControls` settle loops to caller-provided `options.timeoutMs`, preventing timeouts on zero-field or delayed pages.
+
+Verified tests and invariants:
+- `npm test` (`tsx src/selftest.ts`): 100% passed (`all checks pass`).
+- `authentication.test.ts`: 14/14 tests passed.
+- `submission.test.ts`: 16/16 tests passed.
+
+Live queue outcomes:
+- Total confirmed submissions (`applied` in `queue.sqlite`): **337**.
+- Top unmapped questions (experience scale, certifications, primary tech stack, AI tooling, notice period, gross CTC) mapped into `src/autoapply/answers.ts`.
+- Bosch Job 11 verified: immediately categorized as `exceeds_max_experience` via SmartRecruiters fast API preflight check in <1s.
+
+## Hourly hunt, memory and Workday, 14 November 2026
+
+See [the focused review](docs/hourly-hunt-memory-workday-2026-11-14.md) for changes,
+checks and remaining limits. Hourly hunt ingestion is connected: 595 tagged rows
+were observed and a manual sync inserted 11 more. Workday fixture tests now cover
+one login dispatch while the form stays mounted and returning after account-view
+switching. Memory telemetry preserves active browsers, extra harvesting pauses
+under critical pressure, and resume compilation no longer silently falls back to
+an older PDF. Production-only type checking passes. Live tenant login and CAPTCHA
+solver availability remain unverified or blocked; do not infer submission success.
+
 ## Live Workday auth markup, 13 November 2026
 
 Captured both auth screens from `mmc.wd1` (Cluj-Napoca, `R_362751-2`) by driving

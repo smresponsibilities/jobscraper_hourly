@@ -27,6 +27,8 @@ test('Greenhouse and Lever redirects need an actual confirmation target', () => 
   assert.equal(submissionConfirmation(exchange(source, null, 302, { location: '/confirmation?applicationId=receipt-1' }))?.applicationId, 'receipt-1');
   assert.equal(submissionConfirmation(exchange(source, null, 302, { location: '/login' })), undefined);
   assert.equal(submissionConfirmation(exchange(source, { error: 'invalid input' }, 200)), undefined);
+  const unavailable = exchange(source, null);
+  assert.equal(submissionConfirmation({ ...unavailable, response: { ...unavailable.response, bodyAvailable: false } }), undefined);
 });
 
 test('Ashby confirms explicit form success but not consent or partial failures', () => {

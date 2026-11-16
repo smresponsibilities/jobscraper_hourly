@@ -446,7 +446,7 @@ export const CLASSIFICATION_RULES: FieldRuleDef[] = [
   {
     category: 'expected_salary',
     strongPatterns: [
-      /\bexpected[_\-\s]?(?:ctc|salary|compensation|package)\b/i,
+      /\bexpected[_\-\s]?(?:annual\s+)?(?:ctc|salary|compensation|package)\b/i,
       /\bexcepected\s+ctc\b/i,
       /\bsalary[_\-\s]?expectations?\b/i,
       /\btarget[_\-\s]?(?:compensation|salary)\b/i,
@@ -709,7 +709,7 @@ export function classifyAtsField(descriptor: {
   const booleanCategories = new Set<ExtendedFieldCategory>(['relocate', 'work_authorization', 'sponsorship', 'former_employee', 'non_compete', 'security_clearance', 'felony_conviction', 'hispanic_latino']);
   const category = autocomplete && !booleanWidget ? standard[autocomplete] : undefined;
   if (autocomplete === 'one-time-code') return { category: 'unknown', confidence: 0, matchedKeyword: autocomplete, source: 'autocomplete' };
-  const context = [descriptor.name, descriptor.id, descriptor.label, descriptor.ariaLabel, descriptor.placeholder].filter(Boolean).join(' ');
+  const context = [descriptor.name, descriptor.id, descriptor.label, (descriptor as any).questionTitle, descriptor.ariaLabel, descriptor.placeholder].filter(Boolean).join(' ');
   // Whole-question semantics take precedence over incidental nouns in labels.
   if (/\b(?:relatives?|family\s+members?)\b/i.test(context)) return { category: 'unknown', confidence: 0, source: 'label' };
   if (/\blegally\s+(?:able|authori[sz]ed|eligible)\s+to\s+work\b/i.test(context)) return { category: 'work_authorization', confidence: 0.98, source: 'label' };
@@ -724,7 +724,8 @@ export function classifyAtsField(descriptor: {
   const parts = [
     { text: descriptor.name || '', source: 'name' as const },
     { text: descriptor.id || '', source: 'id' as const },
-    { text: descriptor.label || '', source: 'label' as const },
+    { text: descriptor.label || (descriptor as any).questionTitle || '', source: 'label' as const },
+    { text: (descriptor as any).questionTitle || '', source: 'label' as const },
     { text: descriptor.ariaLabel || '', source: 'aria' as const },
     { text: descriptor.placeholder || '', source: 'placeholder' as const },
   ];

@@ -71,7 +71,7 @@ export function matchBestOption(
     ['bengaluru', 'bangalore'], ['karnataka', 'ka'],
     ['be', 'bachelor of engineering', 'bachelor of engineering (be)'],
     ['immediate', 'immediately', 'available immediately', '0 days'],
-    ['not disclosed', 'prefer not to say', 'decline to self-identify', 'decline to self identify'],
+    ['not disclosed', 'prefer not to say', 'do not wish to disclose', 'decline to self-identify', 'decline to self identify', 'prefer not to answer', 'decline to disclose', 'i prefer not to say', 'i choose not to disclose'],
   ].find(group => group.includes(normalized(targetStr)));
   if (aliases) {
     const equivalent = options.filter(option => aliases.includes(normalized(option.label)) || aliases.includes(normalized(option.value)));

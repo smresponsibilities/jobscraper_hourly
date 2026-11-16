@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { extractGreenhouse8CharOtpFromEmail, extractWorkdayActivationLinkFromEmail, withSingleFlightImapLock } from './imap-multiplexer.js';
@@ -196,7 +198,30 @@ export async function findVerification(mailbox: ApplicationMailbox, request: Ver
   return messages.sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt)).map(mail => verificationFromMail(mail, request)).find(result => !!result && (!request.claim || request.claim(result.messageId)));
 }
 
+function loadEnvFallback(): void {
+  if (process.env.IMAP_HOST && process.env.IMAP_USER && process.env.IMAP_PASSWORD) return;
+  try {
+    const envPath = path.resolve('.env');
+    if (fs.existsSync(envPath)) {
+      const content = fs.readFileSync(envPath, 'utf8');
+      for (const raw of content.split('\n')) {
+        const line = raw.trim();
+        if (!line || line.startsWith('#')) continue;
+        const eq = line.indexOf('=');
+        if (eq > 0) {
+          const key = line.slice(0, eq).trim();
+          const val = line.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
+          if (!process.env[key]) {
+            process.env[key] = val;
+          }
+        }
+      }
+    }
+  } catch {}
+}
+
 export function mailboxFromEnvironment(): ApplicationMailbox | undefined {
+  loadEnvFallback();
   if (process.env.AUTOAPPLY_MAILPIT_URL) return new MailpitMailbox(process.env.AUTOAPPLY_MAILPIT_URL);
   if (!process.env.IMAP_HOST || !process.env.IMAP_USER || !process.env.IMAP_PASSWORD) return undefined;
   return new ImapMailbox({ host: process.env.IMAP_HOST, port: Number(process.env.IMAP_PORT || 993), user: process.env.IMAP_USER, password: process.env.IMAP_PASSWORD });

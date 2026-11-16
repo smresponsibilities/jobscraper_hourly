@@ -94,7 +94,7 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
   // 4. Click "Apply" button on Job Overview page
   const applyBtn = page
     .locator(
-      '[data-automation-id="adventureButton"], [data-automation-id="applyButton"], a[data-automation-id="adventureButton"], button:has-text("Apply")'
+      '[data-automation-id="adventureButton"], [data-automation-id="applyButton"], a[data-automation-id="adventureButton"], button:has-text("Apply"), a:has-text("Apply"), button:has-text("Apply to Job"), a:has-text("Apply to Job"), button:has-text("Apply Now"), a:has-text("Apply Now"), a[href*="/apply"]'
     )
     .first();
 
@@ -119,17 +119,17 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
   const modalOptions: Array<{ selector: string; method: WorkdayEntryResult['entryMethod'] }> = [
     {
       selector:
-        '[data-automation-id="useMyLastApplication"], a:has-text("Use My Last Application"), button:has-text("Use My Last Application")',
+        '[data-automation-id="useMyLastApplication"], a:has-text("Use My Last Application"), button:has-text("Use My Last Application"), [role="button"]:has-text("Use My Last Application"), [data-automation-id*="useMyLastApplication" i]',
       method: 'use_last_app',
     },
     {
       selector:
-        '[data-automation-id="applyManually"], a:has-text("Apply Manually"), button:has-text("Apply Manually")',
+        '[data-automation-id="applyManually"], a:has-text("Apply Manually"), button:has-text("Apply Manually"), [role="button"]:has-text("Apply Manually"), [data-automation-id*="applyManually" i], [data-automation-id="applyOption-applyManually"]',
       method: 'apply_manually_btn',
     },
     {
       selector:
-        '[data-automation-id="autofillWithResume"], a:has-text("Autofill with Resume"), button:has-text("Autofill with Resume")',
+        '[data-automation-id="autofillWithResume"], a:has-text("Autofill with Resume"), button:has-text("Autofill with Resume"), [role="button"]:has-text("Autofill with Resume"), [data-automation-id*="autofillWithResume" i], [data-automation-id="applyOption-autofillWithResume"]',
       method: 'autofill_resume_btn',
     },
   ];
@@ -305,7 +305,7 @@ export async function ensureSmartRecruitersApplicationStarted(
     }
     // If DataDome blocked a direct /oneclick-ui/ load and we have the public overview URL, go back to overview
     if (originalEntryUrl && !/\/oneclick-ui\//i.test(originalEntryUrl)) {
-      await page.goto(originalEntryUrl, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+      await page.goto(originalEntryUrl, { waitUntil: 'domcontentloaded', timeout: 20000, referer: 'https://www.google.com/' }).catch(() => {});
     }
   }
 

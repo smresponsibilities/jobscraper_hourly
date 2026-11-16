@@ -51,7 +51,7 @@ export function getProviderTimeoutConfig(urlStr: string): { maxTotalMs: number; 
   }
   const isSlowAts = /myworkdayjobs\.com|smartrecruiters\.com/i.test(u);
   if (isSlowAts) {
-    return { maxTotalMs: 210_000, maxIdleMs: 70_000 };
+    return { maxTotalMs: 300_000, maxIdleMs: 90_000 };
   }
   return { maxTotalMs: 180_000, maxIdleMs: 60_000 };
 }

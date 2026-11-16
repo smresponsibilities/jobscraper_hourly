@@ -154,7 +154,7 @@ export class AutoaplyQueueManager {
       const reason = job.error || '';
       if (job.status === 'applied') job.reasonCode = job.receipt && !job.receipt.existing ? 'SUBMITTED_VERIFIED' : 'UNKNOWN';
       else if (job.status === 'skipped') job.reasonCode = /closed/i.test(reason) ? 'SKIPPED_CLOSED' : /ineligible_jd_experience/.test(reason) ? 'SKIPPED_YOE' : 'UNKNOWN';
-      else if (job.status === 'paused_for_review') job.reasonCode = /captcha|challenge/i.test(reason) ? 'PARKED_CAPTCHA' : /auth|login|sign.in|verification/i.test(reason) ? 'PARKED_AUTH' : /submit clicked|previous submit|receipt|dispatch/i.test(reason) ? 'AMBIGUOUS_DISPATCH' : /answer|field|validation/i.test(reason) ? 'PARKED_MISSING_FACT' : 'UNKNOWN';
+      else if (job.status === 'paused_for_review') job.reasonCode = /captcha|challenge/i.test(reason) ? 'PARKED_CAPTCHA' : /auth|login|sign.in|verification/i.test(reason) ? 'PARKED_AUTH' : (Boolean(job.submissionAttempted) || /submit clicked|previous submit|submit.*dispatched|ambiguous_dispatch/i.test(reason)) ? 'AMBIGUOUS_DISPATCH' : /answer|field|validation/i.test(reason) ? 'PARKED_MISSING_FACT' : 'UNKNOWN';
       else if (job.status === 'queued' && job.nextAttemptAt) job.reasonCode = 'TRANSIENT_RETRY';
       else if (job.status === 'failed') job.reasonCode = 'UNKNOWN';
       else delete job.reasonCode;
@@ -490,10 +490,11 @@ export class AutoaplyQueueManager {
       } else if (result.status === 'skipped') {
         this.skip(job.id, result.reason || 'preflight_rejected');
         return { processed: true, job, status: 'skipped', message: result.reason || 'Preflight rejected application' };
-      } else if (result.status === 'retry') {
+      } else if (result.status === 'retry' || result.status === 'queued') {
         job.status = 'queued';
         job.error = result.reason || 'Source verification unavailable';
-        job.nextAttemptAt = new Date(Date.now() + 300000).toISOString();
+        const backoffMs = /service_temporarily_unavailable|rate_limit/i.test(result.reason || '') ? 600000 : 300000;
+        job.nextAttemptAt = new Date(Date.now() + backoffMs).toISOString();
         this.persist(job);
         return { processed: true, job, status: 'retry', message: job.error };
       } else if (result.status === 'paused_for_review' || result.status === 'completed') {

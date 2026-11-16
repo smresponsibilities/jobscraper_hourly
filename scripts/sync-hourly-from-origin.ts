@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { isSupportedDirectAtsJobUrl } from '../src/autoapply/priority-scheduler.js';
 import { unwrapDirectAtsApplicationUrl } from '../src/autoapply/url-unwrapper.js';
 import { evaluateCandidateJobFit } from '../src/autoapply/candidate-fit-filter.js';
+import { employerPublishedAt, isEmployerHourlyFresh } from '../src/sources/realtime-ats-delta-fetcher.js';
 
 interface RawScrapedJob {
   title?: string;
@@ -121,11 +122,12 @@ export function syncHourlyFreshJobsFromOriginMain(dbPath?: string): {
 
     const candidateId = (() => { try { const c = JSON.parse(fs.readFileSync('state/autoapply/portal-review/candidate.json', 'utf8')); return require('node:crypto').createHash('sha256').update(String(c.personal?.email || '').trim().toLowerCase()).digest('hex').slice(0, 20); } catch { return '2e533f7f49798b955338'; } })();
     const insertStmt = db.prepare(`
-      INSERT OR IGNORE INTO applications (candidate_id, id, canonical_key, normalized_url, status, payload, owner, expires)
-      VALUES (?, ?, ?, ?, 'queued', ?, NULL, NULL)
+      INSERT OR IGNORE INTO applications (candidate_id, id, canonical_key, normalized_url, status, payload)
+      VALUES (?, ?, ?, ?, 'queued', ?)
     `);
     db.exec('BEGIN TRANSACTION');
     for (const raw of rawJobs) {
+      if ((raw as any).closedAt) continue;
       const rawUrl = String(raw.applyUrl || raw.url || '').trim();
       if (!rawUrl) continue;
       const unwrappedUrl = unwrapDirectAtsApplicationUrl(rawUrl);
@@ -146,6 +148,8 @@ export function syncHourlyFreshJobsFromOriginMain(dbPath?: string): {
 
       const jobId = 'autoaply_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
       const ats = raw.ats || inferAtsProvider(unwrappedUrl);
+      const publishedAt = employerPublishedAt(raw as Record<string, unknown>) || '';
+      const isFresh = isEmployerHourlyFresh(publishedAt);
       const payload = {
         id: jobId,
         externalJobId: '',
@@ -155,10 +159,10 @@ export function syncHourlyFreshJobsFromOriginMain(dbPath?: string): {
         url: unwrappedUrl,
         jobBoard: 'direct_ats',
         location: String(raw.location || 'India').trim(),
-        postedAt: String((raw as any).postedAt || (raw as any).firstSeen || ''),
+        postedAt: publishedAt,
         status: 'queued',
-        isHourlyFresh: true,
-        is_hourly_fresh: 2,
+        isHourlyFresh: isFresh,
+        is_hourly_fresh: isFresh ? 2 : 0,
         priorityBonus: fit.priorityBonus,
         ats,
       };
@@ -167,6 +171,11 @@ export function syncHourlyFreshJobsFromOriginMain(dbPath?: string): {
         insertStmt.run(candidateId, jobId, `${ats}:${payload.company}:${jobId}`, unwrappedUrl, JSON.stringify(payload));
         existingByUrl.set(unwrappedUrl, { id: jobId, status: 'queued', payload });
         insertedFresh++;
+        try {
+          const hourlyFile = path.resolve('state/autoapply/portal-review/hourly-discoveries.jsonl');
+          fs.mkdirSync(path.dirname(hourlyFile), { recursive: true });
+          fs.appendFileSync(hourlyFile, JSON.stringify(payload) + '\n', 'utf8');
+        } catch {}
       } catch {}
     }
     db.exec('COMMIT');

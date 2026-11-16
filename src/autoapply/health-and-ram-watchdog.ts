@@ -98,7 +98,8 @@ export function reapZombieChromeProcesses(maxAgeSeconds = 180, forceKillAll = fa
   remainingChromeCount: number; chromeWorkingSetMb: number; reapedCount: number;
 } {
   const empty = { remainingChromeCount: 0, chromeWorkingSetMb: 0, reapedCount: 0 };
-  if (process.platform !== 'win32' || hasJobsInFlight()) return empty;
+  if (process.platform !== 'win32') return empty;
+  const jobsInFlight = hasJobsInFlight();
   try {
     const script = `$now = Get-Date; @(Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | ForEach-Object { [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; commandLine=[string]$_.CommandLine; ageSeconds=($now - $_.CreationDate).TotalSeconds; workingSetMb=[double]$_.WorkingSetSize / 1MB } }) | ConvertTo-Json -Compress`;
     // Suppress PowerShell's progress stream: with stderr redirected to the daemon
@@ -108,7 +109,7 @@ export function reapZombieChromeProcesses(maxAgeSeconds = 180, forceKillAll = fa
     const data = raw.trim() ? JSON.parse(raw) : [];
     const processes: ChromeProcessSnapshot[] = Array.isArray(data) ? data : [data];
     const reaped = new Set<number>();
-    for (const pid of selectOwnedChromeForReaping(processes, process.pid, forceKillAll ? 0 : maxAgeSeconds)) {
+    for (const pid of jobsInFlight ? [] : selectOwnedChromeForReaping(processes, process.pid, forceKillAll ? 0 : maxAgeSeconds)) {
       try {
         execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', timeout: 6000, windowsHide: true });
         reaped.add(pid);
@@ -245,9 +246,7 @@ export function evaluateSystemHealthAndAdaptiveLanes(runReaper = true): SystemRa
 
   // If RAM is tight (< 2.8 GB free or > 82% used), reap stale chrome processes > 140s old; otherwise > 200s old
   const maxChromeAgeSec = freeRamGb < 2.8 || usedRamPct > 82 ? 140 : 200;
-  const reaperStats = runReaper
-    ? reapZombieChromeProcesses(maxChromeAgeSec, false)
-    : { remainingChromeCount: 0, chromeWorkingSetMb: 0, reapedCount: 0 };
+  const reaperStats = reapZombieChromeProcesses(runReaper ? maxChromeAgeSec : Infinity, false);
 
   if (!hasJobsInFlight() && (reaperStats.reapedCount > 0 || freeRamGb < 2.5)) {
     scrubBrowserCachesAndTempDirs();

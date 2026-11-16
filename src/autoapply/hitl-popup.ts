@@ -19,7 +19,7 @@ export async function runOnDemandHumanPopup(params: {
   pageToAssist?: Page;
 }): Promise<HitlInterventionResult> {
   // Never allow more than 1 human popup window at a time!
-  if (activeHitlPopupOpen || process.env.AUTOAPPLY_DISABLE_HITL_POPUP === '1' || process.env.DRY_RUN === '1') {
+  if (activeHitlPopupOpen || process.env.AUTOAPPLY_DISABLE_HITL_POPUP === '1' || process.env.DRY_RUN === '1' || !process.stdin?.isTTY) {
     return { intervened: false, captchaSolved: false, learnedFields: [] };
   }
   activeHitlPopupOpen = true;
@@ -28,10 +28,13 @@ export async function runOnDemandHumanPopup(params: {
   let popupBrowser = null;
   try {
     // Launch a single compact visible intervention window
-    popupBrowser = await chromium.launch({
-      headless: false,
-      args: ['--window-size=560,760', '--window-position=680,60', '--disable-blink-features=AutomationControlled'],
-    });
+    popupBrowser = await Promise.race([
+      chromium.launch({
+        headless: false,
+        args: ['--window-size=560,760', '--window-position=680,60', '--disable-blink-features=AutomationControlled'],
+      }),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('HITL popup launch timeout')), 5000)),
+    ]);
     const context = await popupBrowser.newContext({
       viewport: { width: 540, height: 680 },
       ...(params.storageStatePath ? { storageState: params.storageStatePath } : {}),

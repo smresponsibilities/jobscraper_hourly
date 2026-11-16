@@ -82,6 +82,8 @@ test('GEN-431: evaluateCandidateJobFit enforces zero-leak gating with whitelist 
     location: 'Bengaluru, India',
   });
   assert.equal(resWhitelisted.allowed, true, 'Software Engineer role must be whitelisted');
+  assert.equal(evaluateCandidateJobFit({ title: 'Data Warehouse Engineer', location: 'Bengaluru, India' }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ title: 'Software Sales Representative', location: 'Bengaluru, India' }).allowed, false);
 });
 
 test('GEN-431: scrubNonTechJobs purges non-tech queued rows from SQLite database', () => {

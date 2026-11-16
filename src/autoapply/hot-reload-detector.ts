@@ -22,7 +22,11 @@ export class BatchBoundaryHotReloadDetector {
   private readonly files: string[];
   private readonly initial = new Map<string, ArtifactSnapshot>();
 
-  constructor(files = [path.resolve('out/dist/src/autoapply/runner.js'), path.resolve('src/autoapply/runner.ts')]) {
+  constructor(files = [
+    'out/dist/src/autoapply/runner.js', 'src/autoapply/runner.ts',
+    'src/autoapply/authentication.ts', 'src/autoapply/health-and-ram-watchdog.ts',
+    'scripts/drain-backfill-and-hourly.ts', 'scripts/sync-github-actions-pillars.ts',
+  ].map(file => path.resolve(file))) {
     this.files = files.map(file => path.resolve(file));
     for (const file of this.files) {
       const value = snapshot(file);

@@ -288,7 +288,8 @@ export async function fastApiPreflightCheck(
   const identity = canonicalRequisition(jobUrl);
 
   let endpoint: string | undefined;
-  let provider: 'greenhouse' | 'lever' | undefined;
+  let provider: 'greenhouse' | 'lever' | 'smartrecruiters' | 'workday' | 'ashby' | undefined;
+  let targetJobId: string | undefined;
 
   if (
     identity?.provider === 'greenhouse' ||
@@ -317,21 +318,50 @@ export async function fastApiPreflightCheck(
     if (site && jobId) {
       endpoint = `https://api.lever.co/v0/postings/${encodeURIComponent(site)}/${encodeURIComponent(jobId)}`;
     }
+  } else if (identity?.provider === 'smartrecruiters' || host === 'jobs.smartrecruiters.com') {
+    provider = 'smartrecruiters';
+    const parts = parsedUrl.pathname.split('/').filter(Boolean);
+    const offset = parts.length >= 3 && /^[a-z]{2}(?:[-_][a-z]{2})?$/i.test(parts[0]!) && /^\d+(?:-|$)/.test(parts[2]!) ? 1 : 0;
+    const company = identity?.tenant || parts[offset];
+    const rawPosting = identity?.jobId || parts[offset + 1];
+    const jobId = rawPosting ? rawPosting.split('-')[0] : undefined;
+    if (company && jobId) {
+      endpoint = `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(company)}/postings/${encodeURIComponent(jobId)}`;
+    }
+  } else if (identity?.provider === 'workday' || host.endsWith('.myworkdayjobs.com')) {
+    provider = 'workday';
+    const tenant = identity?.tenant || host.split('.')[0];
+    const parts = parsedUrl.pathname.split('/').filter(Boolean);
+    const siteIdx = parts[0] && /^[a-z]{2}(?:-[a-z]{2})?$/i.test(parts[0]) ? 1 : 0;
+    const site = parts[siteIdx];
+    const jobPathIdx = parts.indexOf('job');
+    if (tenant && site && jobPathIdx !== -1) {
+      const rest = parts.slice(jobPathIdx).join('/');
+      endpoint = `${parsedUrl.origin}/wday/cxs/${tenant}/${site}/${rest}`;
+    }
+  } else if (identity?.provider === 'ashby' || host === 'jobs.ashbyhq.com') {
+    provider = 'ashby';
+    const parts = parsedUrl.pathname.split('/').filter(Boolean);
+    const tenant = identity?.tenant || parts[0];
+    targetJobId = identity?.jobId || (parts[1] && parts[1] !== 'application' ? parts[1] : undefined);
+    if (tenant) {
+      endpoint = `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(tenant)}`;
+    }
   }
 
-  // Workday, Ashby, and SmartRecruiters MUST be verified by the real browser
   if (!endpoint || !provider) {
     return { status: 'eligible', reason: 'browser_verification_required' };
   }
 
   try {
     const fetchFn = options.fetcher || fetch;
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? 5000);
     const response = await fetchFn(endpoint, {
-      signal: options.signal,
+      signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
       headers: { Accept: 'application/json' },
     });
 
-    if (response.status === 404 || response.status === 410) {
+    if (response.status === 404 || response.status === 410 || (provider === 'workday' && response.status === 403)) {
       return { status: 'skipped', reason: 'job_closed', httpStatus: response.status };
     }
 
@@ -366,6 +396,34 @@ export async function fastApiPreflightCheck(
         description += '\n' + data.additionalPlain;
       } else if (data.additional) {
         description += '\n' + toPlainText(data.additional);
+      }
+    } else if (provider === 'smartrecruiters') {
+      if (data.active === false || data.status === 'CLOSED' || data.visibility === 'INTERNAL' || data.released === false) {
+        return { status: 'skipped', reason: 'job_closed', httpStatus: response.status };
+      }
+      title = data.name || '';
+      const sections = data.jobAd?.sections || {};
+      description = [
+        sections.companyDescription?.text,
+        sections.jobDescription?.text,
+        sections.qualifications?.text,
+        sections.additionalInformation?.text,
+      ].filter(Boolean).map(toPlainText).join('\n\n');
+    } else if (provider === 'workday') {
+      if (data.errorCode === 'S22' || (data.jobPostingInfo && data.jobPostingInfo.canApply === false)) {
+        return { status: 'skipped', reason: 'job_closed', httpStatus: response.status };
+      }
+      title = data.jobPostingInfo?.title || '';
+      description = toPlainText(data.jobPostingInfo?.jobDescription || '');
+    } else if (provider === 'ashby') {
+      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+      if (targetJobId) {
+        const match = jobs.find((j: any) => j.id === targetJobId);
+        if (!match || match.isListed === false) {
+          return { status: 'skipped', reason: 'job_closed', httpStatus: response.status };
+        }
+        title = match.title || '';
+        description = toPlainText(match.descriptionHtml || match.descriptionPlain || '');
       }
     }
 

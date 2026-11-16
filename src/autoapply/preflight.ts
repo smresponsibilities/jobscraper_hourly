@@ -51,7 +51,7 @@ export function isAtsRootUrl(rawUrl: string): boolean {
   }
 }
 
-export const UNSUPPORTED_PROPRIETARY_PORTAL_REGEX = /(?:google\.com\/about\/careers|metacareers\.com|facebook\.com\/careers|jobs\.apple\.com|amazon\.jobs|careers\.microsoft\.com|jobs\.sap\.com|ibm\.com\/careers|oracle\.com\/careers|oraclecloud\.com|eightfold\.ai|ycombinator\.com|workatastartup\.com|linkedin\.com|news\.ycombinator\.com|turbohire\.co|successfactors\.com|taleo\.net|icims\.com|brassring\.com|darwinbox|keka\.com|freshteam\.com|zohorecruit\.com|adani\.com|datavail\.com|careers\.bajajauto\.com|jobs\.mahindracareers\.com)/i;
+export const UNSUPPORTED_PROPRIETARY_PORTAL_REGEX = /(?:google\.com\/about\/careers|metacareers\.com|facebook\.com\/careers|jobs\.apple\.com|careers\.microsoft\.com|jobs\.sap\.com|ibm\.com\/careers|oracle\.com\/careers|oraclecloud\.com|eightfold\.ai|linkedin\.com|news\.ycombinator\.com|turbohire\.co|successfactors\.com|taleo\.net|icims\.com|brassring\.com|darwinbox|keka\.com|freshteam\.com|zohorecruit\.com|adani\.com|datavail\.com|careers\.bajajauto\.com|jobs\.mahindracareers\.com)/i;
 
 export function isUnsupportedProprietaryPortal(urlStr: string): boolean {
   return UNSUPPORTED_PROPRIETARY_PORTAL_REGEX.test(urlStr);
@@ -70,7 +70,7 @@ export function isSupportedDirectAtsJobUrl(rawUrl: string): boolean {
   const path = parsed.pathname;
 
   // 1. Explicit rejection of known unsupported / aggregator / proprietary portals
-  const blockedHostOrUrl = /(?:oraclecloud\.com|eightfold\.ai|ycombinator\.com|workatastartup\.com|linkedin\.com|news\.ycombinator\.com|turbohire\.co|successfactors\.com|taleo\.net|icims\.com|brassring\.com|darwinbox|keka\.com|freshteam\.com|zohorecruit\.com|adani\.com|datavail\.com|bajajauto\.com|mahindra\.com)/i;
+  const blockedHostOrUrl = /(?:google\.com\/about\/careers|careers\.google\.com|oraclecloud\.com|eightfold\.ai|linkedin\.com|news\.ycombinator\.com|turbohire\.co|successfactors\.com|taleo\.net|icims\.com|brassring\.com|darwinbox|keka\.com|freshteam\.com|zohorecruit\.com|adani\.com|datavail\.com|bajajauto\.com|mahindra\.com)/i;
   if (blockedHostOrUrl.test(host) || blockedHostOrUrl.test(rawUrl)) {
     return false;
   }
@@ -128,6 +128,18 @@ export function isSupportedDirectAtsJobUrl(rawUrl: string): boolean {
   // 10. Teamtailor
   if (host.endsWith('.teamtailor.com') && /\/jobs\/[a-z0-9-]+/i.test(path)) {
     return true;
+  }
+
+  // 11. Amazon Jobs (Ticket 5)
+  if (host === 'amazon.jobs' || host.endsWith('.amazon.jobs')) {
+    const parts = path.split('/').filter(Boolean);
+    return parts.some(p => p.toLowerCase() === 'jobs') && parts.length >= 2;
+  }
+
+  // 12. Work at a Startup (YC) (Ticket 5)
+  if (host === 'workatastartup.com' || host.endsWith('.workatastartup.com') || host === 'ycombinator.com') {
+    const parts = path.split('/').filter(Boolean);
+    return parts.some(p => p.toLowerCase() === 'jobs' || p.toLowerCase() === 'companies') && parts.length >= 2;
   }
 
   return false;

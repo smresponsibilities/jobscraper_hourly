@@ -594,7 +594,7 @@ export function annotateQuestionClusters(elements: Element[]): void {
 
   for (const el of controls) {
     const input = el as HTMLInputElement;
-    const structural = el.closest('[data-automation-id^="formField-"],[data-field-path],.ashby-application-form-field-entry,li.application-question,fieldset,[role="radiogroup"]');
+    const structural = el.closest('[data-automation-id^="formField-"],[data-field-path],.ashby-application-form-field-entry,li.application-question,fieldset,[role="radiogroup"],spl-form-element,spl-radio-group,oc-form-element,oc-question');
     let box: Element = structural || el;
     if (!structural) {
       while (box.parentElement && !box.parentElement.matches('body,form')) {
@@ -641,7 +641,14 @@ export function annotateQuestionClusters(elements: Element[]): void {
         ''
       : '';
     const explicitTitle = box.querySelector('legend,.ashby-application-form-question-title,[data-automation-id$="-legend"],.application-label,.field-label')?.textContent?.trim();
-    const labels = isRadioOrCheckbox ? '' : Array.from((el as HTMLInputElement).labels || []).map(label => label.textContent || '').join(' ').trim();
+    const rawLabels = isRadioOrCheckbox ? '' : Array.from((el as HTMLInputElement).labels || []).map(label => label.textContent || '').join(' ').trim();
+    const isGenericDropzoneLabel = input.type === 'file' && /^(?:choose\s+a\s+file|or\s+drop\s+it\s+here|drop\s+files?|drag\s+and\s+drop|browse\s+files?|upload\s+file)/i.test(rawLabels);
+    const fileContainerLabel = input.type === 'file'
+      ? (box.querySelector('label:not([for*="dropzone"]), spl-label, [class*="field__label" i], [class*="label" i], legend, h3, h4')?.textContent?.trim() ||
+         el.closest('spl-form-element, oc-form-element, [class*="form-element" i], [class*="form-group" i], .field, [class*="fieldEntry" i], fieldset, [data-test*="upload" i], .c-field')?.querySelector('label:not([for*="dropzone"]), spl-label, [class*="field__label" i], [class*="label" i], legend')?.textContent?.trim() ||
+         (el.closest('[data-test*="resume" i], [class*="resume" i], [id*="resume" i]') ? 'Resume' : ''))
+      : '';
+    const labels = isGenericDropzoneLabel ? '' : rawLabels;
     const clone = box.cloneNode(true) as Element;
     clone.querySelectorAll('select, option, textarea, input, button, [role="listbox"], [role="option"], .error, [role="alert"], [class*="placeholder"], script, style').forEach(node => node.remove());
     if (isRadioOrCheckbox) {
@@ -649,11 +656,18 @@ export function annotateQuestionClusters(elements: Element[]): void {
     }
     let candidateText = clone.textContent?.replace(/\s+/g, ' ').trim() || '';
     if (/^(?:select|choose)\b|\.{3}/i.test(candidateText)) candidateText = '';
-    let question = groupPrompt || linked || explicitTitle || labels || candidateText;
+    let question = groupPrompt || linked || explicitTitle || fileContainerLabel || labels || candidateText;
     if (!question || question === 'Field' || /^cards\[[0-9a-f-]+\]\[[^\]]+\]$/i.test(question)) {
       if (el.id) {
         const explicitFor = (root as Document).querySelector?.(`label[for="${CSS.escape(el.id)}"]`);
         if (explicitFor?.textContent?.trim()) question = explicitFor.textContent.trim();
+      }
+      if (!question || question === 'Field') {
+        const container = el.closest('spl-form-element, spl-radio-group, spl-select, spl-autocomplete, [class*="form-element" i]');
+        if (container?.id) {
+          const explicitFor = (root as Document).querySelector?.(`label[for="${CSS.escape(container.id)}"]`);
+          if (explicitFor?.textContent?.trim()) question = explicitFor.textContent.trim();
+        }
       }
       if (!question || question === 'Field') {
         const wrapperLabel = el.closest('.select-shell, .input-wrapper, .field, [class*="field"], .application-question')?.querySelector('label');
@@ -664,7 +678,8 @@ export function annotateQuestionClusters(elements: Element[]): void {
       if (!question || question === 'Field') {
         const parentLabel = el.closest('.application-question,.custom-question,[class*="application-question"]')?.querySelector('.application-label,.field-label,.text,legend')?.textContent?.trim();
         const leverQuestionLabel = el.closest('.application-question, li.application-question')?.querySelector('.application-label, .text')?.textContent?.trim() || '';
-  const fallback = parentLabel || labels || leverQuestionLabel || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || el.id || 'Field';
+  const rawFallbackId = !el.id || /^question_[a-f0-9-]{10,}$/i.test(el.id) || /^spl-form-element/i.test(el.id) ? '' : el.id;
+  const fallback = parentLabel || labels || leverQuestionLabel || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || rawFallbackId || 'Field';
         question = fallback.replace(/\s+/g, ' ').trim();
       }
     }

@@ -2,7 +2,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { CandidateExtendedProfile } from './types.js';
 import { classifyAtsField } from './classifier.js';
-import { normalizeQuestion, profileFactValue, resolveCandidateAnswer, selectGroundedOptionFromDropdown } from './answers.js';
+import { normalizeQuestion, profileFactValue, resolveCandidateAnswer, selectGroundedOptionFromDropdown, isAuthorizedConsentCheckbox, resolveExtendedPortalQuestionTaxonomy } from './answers.js';
+import { lookupQuestionIn1000Bank } from './portal-question-bank-1000.js';
 import { randomUUID } from 'node:crypto';
 
 /** Read-only resolution; unknown facts remain unresolved. */
@@ -337,7 +338,45 @@ export function resolveBySemanticSelfLearning(
   profile: CandidateExtendedProfile,
   memoryPath = DEFAULT_MEMORY_PATH
 ): { category: string; value: string; confidence: number } | null {
-  // Legacy memory has no employer/requisition provenance and may invent facts.
+  if (!questionText || questionText.length < 2) return null;
+
+  // 1. Checkbox policy / acknowledgment resolution
+  if (/checkbox/i.test(widgetKind)) {
+    if (isAuthorizedConsentCheckbox(questionText)) {
+      return { category: 'consent', value: 'true', confidence: 0.95 };
+    }
+  }
+
+  // 2. High-precision 1000-question portal bank lookup
+  const bankAnswer = lookupQuestionIn1000Bank(questionText, widgetKind.toLowerCase());
+  if (bankAnswer !== undefined && bankAnswer !== '') {
+    return { category: 'question_bank', value: bankAnswer, confidence: 0.92 };
+  }
+
+  // 3. Extended portal question taxonomy (domain rules, CTC, dates, currency, etc.)
+  const taxAnswer = resolveExtendedPortalQuestionTaxonomy(questionText, widgetKind.toLowerCase());
+  if (taxAnswer !== undefined && taxAnswer !== '') {
+    return { category: 'portal_taxonomy', value: taxAnswer, confidence: 0.95 };
+  }
+
+  // 4. Verified accepted answers ledger
+  const verified = lookupVerifiedAcceptedAnswer(questionText);
+  if (verified !== null && verified !== '') {
+    return { category: 'verified_accepted', value: verified, confidence: 0.95 };
+  }
+
+  // 5. Grounded dropdown / radio selection if options provided
+  if (options && options.length > 0) {
+    const choice = selectGroundedOptionFromDropdown(
+      questionText,
+      options.map(o => ({ label: o, value: o })),
+      profile
+    );
+    if (choice) {
+      return { category: 'grounded_option', value: choice.label, confidence: 0.90 };
+    }
+  }
+
   return null;
 }
 

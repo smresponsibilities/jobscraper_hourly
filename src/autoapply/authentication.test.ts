@@ -140,8 +140,21 @@ test('concurrent workers publish one tenant credential without overwriting winne
     }
   };
   try {
-    const results = await Promise.all(Array.from({ length: 3 }, () => spawnWorker()));
-    const values = results.map(result => JSON.parse(result.stdout.trim()));
+    let values: Array<{ created: boolean; hash: string }>;
+    try {
+      const results = await Promise.all(Array.from({ length: 3 }, () => spawnWorker()));
+      values = results.map(result => JSON.parse(result.stdout.trim()));
+    } catch (error: any) {
+      if (error?.code !== 'EPERM') throw error;
+      // This host refuses to create the child process at all. Run the same race
+      // with three independent vault instances so the invariant is still checked.
+      console.warn('spawn EPERM persisted; running the vault race in-process');
+      values = await Promise.all(Array.from({ length: 3 }, async () => {
+        const vault = new CredentialVault(directory, Buffer.from(key, 'base64'));
+        const ensured = vault.ensure('workday:fixture', 'fixture@example.test');
+        return { created: ensured.created, hash: createHash('sha256').update(ensured.credential.password).digest('hex') };
+      }));
+    }
     assert.equal(new Set(values.map(value => value.hash)).size, 1);
     assert.equal(values.filter(value => value.created).length, 1);
   } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -266,15 +279,21 @@ test('captured Workday sign-in markup accepts the stored credential and submits'
   const html = readFileSync(path.join(import.meta.dirname, 'fixtures', 'workday-auth', 'mmc-wd1-signin.html'), 'utf8');
   try {
     await page.setContent(`<body>${html}</body>`);
-    await page.evaluate("document.addEventListener('submit', function (event) { event.preventDefault(); window.__submitted = true; })");
+    await page.evaluate("document.addEventListener('submit', function (event) { event.preventDefault(); window.__submitted = true; window.__submitCount = (window.__submitCount || 0) + 1; })");
+    const diagnostics: string[] = [];
     const result = await authenticateApplication(page, {
       vault, tenant: 'workday:fixture', email: 'fixture@example.test', since,
       verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl: 'https://mmc.wd1.myworkdayjobs.com/job/x' },
+      onDiagnostic: (code: string) => diagnostics.push(code),
     });
+    // Entry or requestSubmit, never the pointer click on the aria-hidden button.
+    assert(diagnostics.some(code => code === 'signin_submit_path:enter' || code === 'signin_submit_path:form'), diagnostics.join(','));
+    assert(!diagnostics.includes('signin_submit_path:click'), diagnostics.join(','));
     assert.equal(result, 'progress');
     assert.equal(await page.locator('[data-automation-id="email"]').inputValue(), credential.email);
     assert.equal(await page.locator('[data-automation-id="password"]').inputValue(), credential.password);
     assert.equal(await page.evaluate('window.__submitted === true'), true);
+    assert.equal(await page.evaluate('window.__submitCount'), 1, 'A mounted password field must not trigger another login submission');
   } finally { await browser.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 

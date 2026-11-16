@@ -83,7 +83,8 @@ export function evaluateCandidateJobFit(input: CandidateFitInput): CandidateFitR
 
   if (title) {
     // 1. Gating non-tech roles: runs before positive scoring or senior check
-    if (NON_TECH_TITLE_REGEX.test(title)) {
+    const explicitSoftwareRole = /\b(?:software|backend|back[- ]end|frontend|front[- ]end|full[- ]?stack|data warehouse|data platform|machine learning|devops|cloud|platform)\s+(?:engineer|developer)\b/i.test(title);
+    if (NON_TECH_TITLE_REGEX.test(title) && !explicitSoftwareRole) {
       const msg = `Disqualified non-tech role: matched NON_TECH_TITLE_REGEX for "${title}"`;
       return {
         allowed: false,

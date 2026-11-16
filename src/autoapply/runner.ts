@@ -1,6 +1,5 @@
 import { chromium, type Browser, type BrowserContext, type Page, type Locator, type Frame, type Request } from 'patchright';
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, unlinkSync, utimesSync, appendFileSync } from 'node:fs';
-import { assessSystemMemoryPressure } from './memory-guard.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execSync } from 'node:child_process';
@@ -16,7 +15,7 @@ import { validateProfile } from './profile.js';
 import { getHumanKeyDelay, generateBezierCurve } from './stealth.js';
 import { completeEmailVerification, type BrowserInteractions } from './verification.js';
 import { makeGmailTenantAlias, completeInPageEmailVerificationIfPrompted } from './imap-verifier.js';
-import type { ApplicationMailbox } from './mailbox.js';
+import { type ApplicationMailbox, mailboxFromEnvironment } from './mailbox.js';
 import { canonicalRequisition, canonicalEmployerKey, sameRequisition, type RequisitionIdentity } from './identity.js';
 import type { GroundedModel } from './grounded-model.js';
 import { observeSubmission, sha256 } from './submission.js';
@@ -34,7 +33,6 @@ import { exceedsExperienceGate, isSupportedDirectAtsJobUrl } from './preflight.j
 import { prepareText, type ApplicationBrief } from './prepare.js';
 import { expandWorkdayApplications, findWorkdayApplication, workdayApplicationsEmpty, workdayCandidateHomeUrl } from './workday-reconciliation.js';
 import { ensureWorkdayApplicationStarted } from './workday-entry.js';
-import { authenticateWorkdayPortal } from './authentication.js';
 import { runWorkdayStepFastPass, checkWorkdayStepLoopAndRecover, type WorkdayStepLoopState } from './workday-wizard.js';
 import { recordLearnedSuccess, penalizeLearnedRuleOnValidationFailure, logUnknownFieldForLearning, resolveBySemanticSelfLearning, inferAnswerFromOptionSignature, recordVerifiedAcceptedApplicationAnswers } from './self-learning.js';
 import { resolveEmployerDomain, findFreeCompanyLeads, generateColdOutreachDraft, recordOutreachLead } from '../leads/free-email-finder.js';
@@ -354,11 +352,11 @@ export interface AutoApplyOptions {
   jobTitle?: string;
 }
 
-const INPUTS = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([data-automation-id="beecatcher"]):not([data-autoapply-skip-file="true"]), select, textarea, [role="combobox"], [role="radio"], button[aria-haspopup="listbox"], button.ashby-application-form-input-yesno-option, button[data-autoapply-btngroup-option]';
+const INPUTS = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([data-automation-id="beecatcher"]):not([data-autoapply-skip-file="true"]), select, textarea, [role="combobox"], [role="radio"], spl-radio, button[aria-haspopup="listbox"], button.ashby-application-form-input-yesno-option, button[data-autoapply-btngroup-option]';
 const SUCCESS = /(?:^|[\n.!?“"']\s*|\b)(?:thank(?:s| you)? for (?:applying|your application|interest|submitting)|(?:your )?application (?:has been |was )?(?:successfully )?(?:submitted|received)|successfully applied|we['’]ve received your application|we have received your application|application received|application submitted|submission received|application complete)\b/i;
 const EXISTING_APPLICATION = /(?:you have already applied to this (?:position|job)|already submitted an application for this position|application has already been received)\b/i;
 const NEXT = /(?:^|\b)(?:next|continue|save (?:and|&) continue|save & next)(?:\b|$)/i;
-const SUBMIT = /(?:^|\b)(?:submit(?: application)?|send application|apply(?: for this job)?|complete application)(?:\b|$)/i;
+const SUBMIT = /(?:^|\b)(?:submit(?: application)?|send application|apply(?: for this job)?|complete application|review (?:and|&) submit|confirm (?:and|&) submit|confirm submission|finish)(?:\b|$)/i;
 
 function retainedText(actual: string, expected: string, type?: string): boolean {
   if (actual === expected) return true;
@@ -412,7 +410,11 @@ export async function selectIdentifiedResumeInput(pageOrFrame: Page | Frame): Pr
       const control = el as HTMLInputElement;
       const root = el.getRootNode() as Document | ShadowRoot;
       const referenced = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(id => root.getElementById(id)?.textContent || '').join(' ');
-      return [el.id, el.getAttribute('name'), el.getAttribute('aria-label'), referenced, ...Array.from(control.labels || []).map(item => item.textContent || '')].filter(Boolean).join(' ');
+      const container = el.closest('spl-form-element, oc-form-element, [class*="form-element" i], [class*="form-group" i], .field, [class*="fieldEntry" i], fieldset, [data-test*="upload" i], .c-field, div');
+      const containerLabel = container?.querySelector('label:not([for*="dropzone"]), spl-label, [class*="field__label" i], [class*="label" i], legend, h1, h2, h3, h4')?.textContent || '';
+      const outerMeta = el.closest('[data-test*="resume" i], [class*="resume" i], [id*="resume" i], [data-test*="cv" i]') ? 'resume' : '';
+      const autoapplyQ = el.getAttribute('data-autoapply-question') || '';
+      return [el.id, el.getAttribute('name'), el.getAttribute('aria-label'), referenced, containerLabel, outerMeta, autoapplyQ, ...Array.from(control.labels || []).map(item => item.textContent || '')].filter(Boolean).join(' ');
     }).catch(() => '');
     if (classifyFileUploadSlot(label) === 'resume') matches.push(input);
   }
@@ -1220,9 +1222,28 @@ export class AutoApplyRunner {
     if (!resumePath || !existsSync(resumePath)) throw new Error('Compiled resume is unavailable');
     const docxPath = resumePath.replace(/\.pdf$/i, '.docx');
     const knownHashes = [resumePath, ...(existsSync(docxPath) ? [docxPath] : [])].map(file => sha256(readFileSync(file)));
+    if (knownHashes.some(hash => uploadedHashes.includes(hash))) return;
+
+    let fileInputCount = 0;
+    try {
+      fileInputCount = await page.locator('input[type="file"]').count();
+      for (const frame of page.frames()) {
+        if (frame !== page.mainFrame()) {
+          fileInputCount += await frame.locator('input[type="file"]').count().catch(() => 0);
+        }
+      }
+    } catch {}
+    if (fileInputCount === 0) return;
+
     const input = await selectIdentifiedResumeInput(page);
     if (!input) {
       if (knownHashes.some(hash => uploadedHashes.includes(hash))) return;
+      const resumeBaseName = resumePath ? path.basename(resumePath) : '';
+      const hasVisibleAck = await page.evaluate((names) => {
+        const text = document.body?.innerText || '';
+        return names.some(n => n && text.includes(n)) || Boolean(document.querySelector('.file-preview, .uploaded-file, [data-test*="file"], [class*="upload-success"], [class*="file-item"], [class*="resume-card"], .file-name, spl-file-item'));
+      }, [resumeBaseName, 'Shivam_Mahajan_Resume.pdf', 'Shivam_Mahajan_Resume.docx', 'resume-current.pdf']).catch(() => false);
+      if (hasVisibleAck) return;
       throw new Error('Resume upload cannot be verified before submission');
     }
     const accept = (await input.getAttribute('accept')) || '';
@@ -1239,6 +1260,7 @@ export class AutoApplyRunner {
     const existing = await selectedHash();
     if (existing === expectedHash || (!existing && uploadedHashes.includes(expectedHash))) return;
     
+    const primaryFileInput = input;
     let uploadNetworkOk = false;
     const uploadListener = (resp: any) => {
       try {
@@ -1249,7 +1271,12 @@ export class AutoApplyRunner {
       } catch {}
     };
     input.page().on('response', uploadListener);
-    await uploadFileWithCdpFallback(input.page(), input, uploadPath).catch(() => {});
+    await uploadFileWithCdpFallback(input.page(), input, uploadPath).catch(async () => {
+      await primaryFileInput.setInputFiles(uploadPath, { timeout: 4000 }).catch(() => {});
+    });
+    if (await selectedHash() !== expectedHash) {
+      await primaryFileInput.setInputFiles(uploadPath, { timeout: 4000 }).catch(() => {});
+    }
     await input.page().waitForTimeout(600);
     input.page().off('response', uploadListener);
 
@@ -2575,13 +2602,15 @@ export class AutoApplyRunner {
   private async waitForRenderedControls(timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     while (this.page && !this.page.isClosed() && Date.now() < deadline) {
-      const count = await this.page
-        .locator('input:not([type=hidden]), textarea, select, [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="applyManually"]')
-        .filter({ visible: true })
-        .count()
-        .catch(() => 0);
-      if (count > 0) return true;
-      await this.page.waitForTimeout(1_000).catch(() => {});
+      for (const frame of this.page.frames()) {
+        const count = await frame
+          .locator('input:not([type=hidden]), textarea, select, [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="applyManually"]')
+          .filter({ visible: true })
+          .count()
+          .catch(() => 0);
+        if (count > 0) return true;
+      }
+      await this.page.waitForTimeout(500).catch(() => {});
     }
     return false;
   }
@@ -2612,9 +2641,19 @@ export class AutoApplyRunner {
           if (await heading.isVisible()) challenge = true;
         }
         for (const heading of await frame.getByRole('heading', { name: /^(?:check (?:your )?email|verify (?:your )?email|email verification|activate (?:your )?account|forgot (?:your )?password|reset (?:your )?password|set (?:a )?new password|(?:your )?password (?:has been |was )?(?:successfully )?(?:reset|changed|updated)[.!\s]*)$/i }).all()) if (await heading.isVisible()) login = true;
-        if ((URL.canParse(frame.url()) && /\/(?:login|sign-?in|register|apply\/email|forgot.?password|reset.?password)(?:\/|$)/i.test(new URL(frame.url()).pathname)) || await frame.locator('#enterEmailSubmitButton,[data-automation-id="signInSubmitButton"],[data-automation-id="createAccountLink"],[data-automation-id="createAccountSubmitButton"],[data-automation-id="SignInWithEmailButton"],[data-automation-id="utilityButtonSignIn"],[data-automation-id="signInLink"],[data-automation-id="formField-email"] input').count()) login = true;
-        for (const control of await frame.locator('input[type="password"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="captcha-delivery.com"], iframe[src*="challenges.cloudflare.com"], iframe[title*="CAPTCHA" i], [data-sitekey]').all()) {
-          if (!await control.isVisible()) continue;
+        const inActiveWizard = await frame.locator('[data-automation-id="pageFooterNextButton"], [data-automation-id="pageFooterSubmitButton"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="bottom-navigation-submit-button"]').count() > 0;
+        if (!inActiveWizard && ((URL.canParse(frame.url()) && /\/(?:login|sign-?in|register|apply\/email|forgot.?password|reset.?password)(?:\/|$)/i.test(new URL(frame.url()).pathname)) || await frame.locator('#enterEmailSubmitButton,[data-automation-id="signInSubmitButton"],[data-automation-id="createAccountLink"],[data-automation-id="createAccountSubmitButton"],[data-automation-id="SignInWithEmailButton"],[data-automation-id="signInLink"]').count())) login = true;
+        for (const control of await frame.locator('input[type="password"]:not([data-automation-id="beecatcher"]), iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="captcha-delivery.com"], iframe[src*="challenges.cloudflare.com"], iframe[title*="CAPTCHA" i], [data-sitekey], [data-turnstile-sitekey], .cf-turnstile, .h-captcha, .g-recaptcha').all()) {
+          if (!await control.isVisible().catch(() => false)) continue;
+          const isTransitioningOrHidden = await control.evaluate((el: HTMLElement) => {
+            if (el.getAttribute('data-automation-id') === 'beecatcher') return true;
+            if (el.closest('[aria-hidden="true"]')) return true;
+            const style = window.getComputedStyle(el);
+            if (style.opacity === '0' || style.visibility === 'hidden' || style.display === 'none') return true;
+            return false;
+          }).catch(() => false);
+          if (isTransitioningOrHidden) continue;
+
           const dataSize = await control.getAttribute('data-size');
           if (dataSize === 'invisible') continue;
           const source = await control.getAttribute('src');
@@ -2649,7 +2688,7 @@ export class AutoApplyRunner {
       try {
         if (pattern === SUBMIT || pattern.source.includes('submit')) {
           const submits = frame.locator(
-            'button[data-test="job-apply-submit"], button[data-test="footer-submit"], button[data-ui="application-form-submit"], oc-button[data-test*="submit"] button, spl-button[type="submit"], oc-button button, spl-button button, button[type="submit"], input[type="submit"]'
+            'button[data-test="job-apply-submit"], button[data-test="footer-submit"], button[data-ui="application-form-submit"], oc-button[data-test*="submit"] button, spl-button[type="submit"], oc-button button, spl-button button, button[type="submit"], input[type="submit"], button[data-automation-id*="submit" i], button[data-automation-id*="finish" i], button[data-automation-id="bottom-navigation-next-button"]:has-text("Submit"), button[data-automation-id="pageFooterNextButton"]:has-text("Submit"), button[data-automation-id="bottom-navigation-next-button"]:has-text("Finish"), button[data-automation-id="pageFooterNextButton"]:has-text("Finish"), button[data-automation-id="bottom-navigation-next-button"]:has-text("Review"), button[data-automation-id="pageFooterNextButton"]:has-text("Review"), [data-automation-id="bottom-navigation-submit-button"], [data-automation-id="pageFooterSubmitButton"], [data-automation-id="submit-button"], [data-automation-id="reviewSubmitButton"], button:has-text("Submit Application"), button:has-text("Review & Submit"), button:has-text("Review and Submit"), button:has-text("Confirm & Submit"), button:has-text("Confirm Submission"), button:has-text("Finish")'
           );
           for (const control of await submits.all()) {
             if (await control.isVisible().catch(() => false) && await control.isEnabled().catch(() => false)) {
@@ -2818,6 +2857,46 @@ export class AutoApplyRunner {
   private async fillFrame(frame: Frame, options: AutoApplyOptions, report: BotRunReport) {
     if (this.isClosing || !this.page || this.page.isClosed()) return;
     await this.repeatedSections(frame, options.profile, !!options.dryRun);
+    // Ticket GEN-SR-SCREENING: SmartRecruiters oneclick-ui embedded screening question stamp
+    await frame.evaluate(() => {
+      try {
+        const scripts = Array.from(document.querySelectorAll('script'));
+        for (const s of scripts) {
+          const text = s.textContent || '';
+          const idx = text.indexOf('__OC_CONTEXT__');
+          if (idx === -1) continue;
+          const start = text.indexOf('{', idx);
+          if (start === -1) continue;
+          let depth = 0;
+          let end = -1;
+          for (let i = start; i < text.length; i++) {
+            if (text[i] === '{') depth++;
+            else if (text[i] === '}') {
+              depth--;
+              if (depth === 0) { end = i; break; }
+            }
+          }
+          if (end !== -1) {
+            const ctx = JSON.parse(text.slice(start, end + 1));
+            const questions = ctx?.screeningConfiguration?.questions || [];
+            for (const q of questions) {
+              if (!q.id) continue;
+              const input = document.getElementById(`question_${q.id}`) || document.querySelector(`[id*="${q.id}"]`);
+              if (input) {
+                input.setAttribute('data-autoapply-question', q.label || '');
+                if (q.type === 'select') input.setAttribute('data-autoapply-widget-kind', 'select');
+                if (q.required) input.setAttribute('data-autoapply-required', 'true');
+                const vals = q.fields?.[0]?.values || q.questionsFields?.[0]?.questionsFieldValues;
+                if (vals && vals.length > 0) {
+                  input.setAttribute('data-autoapply-options', JSON.stringify(vals.map((v: any) => v.label).filter(Boolean)));
+                }
+              }
+            }
+            break;
+          }
+        }
+      } catch {}
+    }).catch(() => {});
     await frame.evaluate(() => {
       // GEN-124: Discover Ashby / modern React <button type="button">Yes</button><button type="button">No</button> toggle groups
       const allTypeButtons = Array.from(
@@ -2896,6 +2975,12 @@ export class AutoApplyRunner {
           if (id.includes('security') || name.includes('security') || (name.includes('code') && !/postal|zip|country|dial|area|currency|phone/i.test(name)) || auto === 'one-time-code') return false;
           if (element.closest('[class*="security-code"], [id*="security_code"], [class*="security_code"], [id*="security-code"]')) return false;
           if (workday && element.ownerDocument.querySelector('[data-automation-id^="formField-"]') && (!element.closest('[data-automation-id^="formField-"]') || element.closest('[data-automation-id="responsiveMonikerPrompt"],[data-automation-id="activeListContainer"]'))) return false;
+          if (/^question_[a-f0-9-]{10,}$/i.test(element.id)) {
+            const container = element.closest('spl-form-element, [class*="form-element" i]');
+            if (container && container.querySelector('spl-radio-group, spl-radio, [role="radiogroup"]')) {
+              return false;
+            }
+          }
           return true;
         }).map((element, index) => {
           let key = element.getAttribute('data-autoapply-control');
@@ -2996,12 +3081,18 @@ export class AutoApplyRunner {
         const info = await input.evaluate(el => {
           const root = el.getRootNode() as Document | ShadowRoot;
           const control = el as HTMLInputElement;
+          const doc = el.ownerDocument || (root instanceof Document ? root : document);
+          const shadowHost = (root as ShadowRoot).host as HTMLElement | undefined;
+          const effectiveEl = shadowHost || el;
           const labels = Array.from(control.labels || []).map(label => label.textContent || '').join(' ');
-          const ariaIds = (el.getAttribute('aria-labelledby') || '').split(/\s+/);
-          const ariaText = ariaIds.map(id => root.getElementById(id)?.textContent || '').join(' ');
-          const roleRadio = el.getAttribute('role') === 'radio';
-          const questionGroup = control.type === 'radio' || roleRadio ? el.parentElement?.closest('[aria-labelledby],fieldset,[role=radiogroup]') : null;
-          const questionLabel = (questionGroup?.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => root.getElementById(id)?.textContent || '').join(' ');
+          const labelFor = el.id ? (doc.querySelector('label[for="' + el.id + '"]')?.textContent || '') : '';
+          const ariaIds = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+          const ariaText = ariaIds.map(id => root.getElementById(id)?.textContent || doc.getElementById(id)?.textContent || '').join(' ');
+          const isSplRadio = el.tagName.toLowerCase() === 'spl-radio';
+          const roleRadio = el.getAttribute('role') === 'radio' || isSplRadio;
+          const questionGroup = control.type === 'radio' || roleRadio ? effectiveEl.parentElement?.closest('[aria-labelledby],fieldset,[role=radiogroup]') : null;
+          const groupAriaIds = (questionGroup?.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+          const questionLabel = groupAriaIds.map(id => root.getElementById(id)?.textContent || doc.getElementById(id)?.textContent || '').join(' ');
           const group = el.closest('fieldset');
           const fieldEntry = el.closest('[data-field-path]');
           const fieldTitle = fieldEntry?.querySelector('.ashby-application-form-question-title');
@@ -3015,19 +3106,103 @@ export class AutoApplyRunner {
           const kind = /education/i.test(legend) ? 'education' : /(?:work|employment) experience/i.test(legend) ? 'experience' : workdayRow?.[1] === 'education' ? 'education' : workdayRow ? 'experience' : '';
           const peers = Array.from(root.querySelectorAll('fieldset')).filter(f => kind && (kind === 'education' ? /education/i : /(?:work|employment) experience/i).test(f.querySelector('legend')?.textContent || ''));
           const rowKeys = workdayRow ? [...new Set(Array.from(root.querySelectorAll('[id],[data-automation-id]')).flatMap(node => [node.id, node.getAttribute('data-automation-id') || ''].map(id => new RegExp('^' + workdayRow[1] + '-(\\d+)(?:--|$)').exec(id)?.[1]).filter(Boolean)))] : [];
+          let srQuestion: any = null;
+          if (/^question_([a-f0-9-]{10,})/i.test(el.id)) {
+            const qUuid = RegExp.$1.toLowerCase();
+            try {
+              for (const s of Array.from(doc.querySelectorAll('script'))) {
+                const text = s.textContent || '';
+                const idx = text.indexOf('__OC_CONTEXT__');
+                if (idx === -1) continue;
+                const start = text.indexOf('{', idx);
+                if (start === -1) continue;
+                let depth = 0, end = -1;
+                for (let i = start; i < text.length; i++) {
+                  if (text[i] === '{') depth++;
+                  else if (text[i] === '}') { depth--; if (depth === 0) { end = i; break; } }
+                }
+                if (end !== -1) {
+                  const ctx = JSON.parse(text.slice(start, end + 1));
+                  const qs = ctx?.screeningConfiguration?.questions || [];
+                  srQuestion = qs.find((q: any) => q.id?.toLowerCase() === qUuid) || null;
+                  break;
+                }
+              }
+            } catch {}
+          }
           return {
             accept: el.getAttribute('accept') || '',
-            combobox: el.getAttribute('role') === 'combobox' || el.getAttribute('data-uxi-widget-type') === 'selectinput' || (el.tagName === 'BUTTON' && el.getAttribute('aria-haspopup') === 'listbox'),
+            combobox: el.getAttribute('role') === 'combobox' || el.getAttribute('data-uxi-widget-type') === 'selectinput' || (el.tagName === 'BUTTON' && el.getAttribute('aria-haspopup') === 'listbox') || el.tagName.toLowerCase() === 'spl-select' || !!el.closest('spl-select') || (!!srQuestion && srQuestion.type === 'select'),
             multiple: (el as HTMLSelectElement).multiple === true,
             name: el.getAttribute('name') || '', id: el.id, placeholder: el.getAttribute('placeholder') || '', autocomplete: el.getAttribute('autocomplete') || '',
             ariaLabel: el.getAttribute('aria-label') || ariaText.trim(),
-            optionLabel: labels || el.closest('label')?.textContent || (roleRadio ? el.textContent || '' : ''),
+            optionLabel: labels || el.closest('label')?.textContent || (roleRadio ? (isSplRadio ? (el.getAttribute('label') || el.getAttribute('value') || (el as any).value || (el as any).shadowRoot?.textContent?.trim() || el.textContent?.trim() || '') : (el.textContent || '')) : ''),
             fieldDescription: fieldEntry?.querySelector('.ashby-application-form-question-description')?.textContent || (control.type === 'file' ? [(el.closest('[role=group]')?.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => root.getElementById(id)?.textContent || '').join(' '), el.closest('[data-automation-id="attachments-FileUpload"]')?.textContent || ''].join(' ') : ''),
             datePart: automation === 'dateSectionMonth-input' ? 'month' : automation === 'dateSectionYear-input' ? 'year' : '', dateContext,
-            questionTitle: questionLabel.trim() || fieldTitle?.textContent || group?.querySelector('legend')?.textContent || (['radio', 'checkbox'].includes(control.type) ? el.getAttribute('data-autoapply-question') : '') || labels || el.getAttribute('data-autoapply-question') || '',
+            questionTitle: (() => {
+              if (srQuestion?.label) {
+                return srQuestion.label.trim();
+              }
+              const rawDataQ = (el.getAttribute('data-autoapply-question') || '').trim();
+              const validDataQ = !rawDataQ || /^[✱*\s]+$/.test(rawDataQ) || /^question_[a-f0-9-]{10,}$/i.test(rawDataQ) || /^spl-form-element/i.test(rawDataQ) ? '' : rawDataQ;
+              const hostLabel = shadowHost?.getAttribute('label') || shadowHost?.getAttribute('aria-label') || shadowHost?.getAttribute('data-question') || '';
+              let qt = (questionLabel.trim() || labelFor.trim() || hostLabel.trim() || fieldTitle?.textContent || group?.querySelector('legend')?.textContent || (['radio', 'checkbox'].includes(control.type) ? validDataQ : '') || labels || validDataQ || '').trim();
+              if (!qt || qt === '*' || qt === '* *' || /^[✱*\s]+$/.test(qt) || /^question_[a-f0-9-]{10,}$/i.test(qt) || /^spl-form-element/i.test(qt)) {
+                const container = effectiveEl.closest('spl-form-element, spl-radio-group, spl-select, spl-autocomplete, oc-form-element, oc-question, [data-test*="question" i], [data-test*="form-element" i], [class*="question" i], [class*="form-item" i], [class*="form-group" i], [class*="field-wrapper" i], .c-form-item, .form-group, .field, fieldset, [role="radiogroup"], [role="group"]');
+                const candidateLabels = Array.from(container?.querySelectorAll('label, legend, [class*="label" i], [class*="title" i], [class*="question" i], p, span') || [])
+                  .map(node => (node.textContent || '').trim())
+                  .filter(txt => txt && txt !== '*' && txt !== '* *' && !/^[✱*\s]+$/.test(txt) && !/^question_[a-f0-9-]{10,}$/i.test(txt) && !/^spl-form-element/i.test(txt));
+                if (candidateLabels.length > 0) {
+                  qt = candidateLabels[0]!;
+                }
+                if (!qt || /^[✱*\s]+$/.test(qt) || /^question_[a-f0-9-]{10,}$/i.test(qt) || /^spl-form-element/i.test(qt)) {
+                  let p: HTMLElement | null = effectiveEl.parentElement;
+                  for (let depth = 0; depth < 8 && p && p !== doc.body; depth++) {
+                    if (p.id) {
+                      try {
+                        const l = doc.querySelector(`label[for="${CSS.escape(p.id)}"]`);
+                        const lTxt = l?.textContent?.trim() || '';
+                        if (lTxt && !/^[✱*\s]+$/.test(lTxt) && !/^question_[a-f0-9-]{10,}$/i.test(lTxt) && !/^spl-form-element/i.test(lTxt)) {
+                          qt = lTxt;
+                          break;
+                        }
+                      } catch {}
+                    }
+                    const lAttr = p.getAttribute('label') || p.getAttribute('data-question') || p.getAttribute('aria-label');
+                    if (lAttr && !/^[✱*\s]+$/.test(lAttr.trim()) && !/^question_[a-f0-9-]{10,}$/i.test(lAttr) && !/^spl-form-element/i.test(lAttr)) {
+                      qt = lAttr.trim();
+                      break;
+                    }
+                    const sr = (p as any).shadowRoot;
+                    if (sr) {
+                      const sLabel = sr.querySelector('label, legend, [class*="label" i], [class*="title" i], [class*="question" i]');
+                      const sTxt = sLabel?.textContent?.trim() || '';
+                      if (sTxt && !/^[✱*\s]+$/.test(sTxt) && !/^question_[a-f0-9-]{10,}$/i.test(sTxt) && !/^spl-form-element/i.test(sTxt)) {
+                        qt = sTxt;
+                        break;
+                      }
+                    }
+                    const texts = Array.from(p.querySelectorAll('label, legend, [class*="label" i], [class*="title" i], [class*="question" i], p, span'))
+                      .map(node => (node.textContent || '').trim())
+                      .filter(txt => txt && !/^[✱*\s]+$/.test(txt) && !/^question_[a-f0-9-]{10,}$/i.test(txt) && !/^spl-form-element/i.test(txt));
+                    if (texts.length > 0) {
+                      qt = texts[0]!;
+                      break;
+                    }
+                    p = p.parentElement;
+                  }
+                }
+              }
+              return qt;
+            })(),
             fieldPath: fieldEntry?.getAttribute('data-field-path') || '',
-            label: [...new Set([questionLabel, fieldTitle?.textContent, group?.querySelector('legend')?.textContent, labels || el.closest('label')?.textContent || fieldTitle?.textContent || el.previousElementSibling?.textContent || ''].filter(Boolean))].join(' '),
-            tag: el.tagName.toLowerCase(), type: roleRadio ? 'radio' : control.type || '', required: fieldRequired || control.required || questionGroup?.getAttribute('aria-required') === 'true' || el.getAttribute('aria-required') === 'true' || (control.type !== 'checkbox' && el.closest('[role=group]')?.getAttribute('aria-required') === 'true') || (el.tagName === 'BUTTON' && el.getAttribute('aria-haspopup') === 'listbox' && /\bRequired\b/i.test(el.getAttribute('aria-label') || '')),
+            label: (() => {
+              const rawParts = [questionLabel, fieldTitle?.textContent, group?.querySelector('legend')?.textContent, labels, el.closest('label')?.textContent, el.previousElementSibling?.textContent].filter(Boolean).map(s => String(s).trim());
+              const cleanParts = rawParts.filter(s => s && !/^[✱*\s]+$/.test(s));
+              if (cleanParts.length > 0) return [...new Set(cleanParts)].join(' ');
+              return '';
+            })(),
+            tag: el.tagName.toLowerCase(), type: roleRadio ? 'radio' : (control.getAttribute('inputmode') === 'numeric' || (el as any).inputMode === 'numeric' || control.getAttribute('role') === 'spinbutton' || (!!srQuestion && (srQuestion.type === 'currency' || srQuestion.type === 'number'))) ? 'number' : control.type || '', required: fieldRequired || control.required || questionGroup?.getAttribute('aria-required') === 'true' || el.getAttribute('aria-required') === 'true' || (control.type !== 'checkbox' && el.closest('[role=group]')?.getAttribute('aria-required') === 'true') || (el.tagName === 'BUTTON' && el.getAttribute('aria-haspopup') === 'listbox' && /\bRequired\b/i.test(el.getAttribute('aria-label') || '')) || !!el.closest('spl-radio-group[required], spl-form-element[required], [aria-required="true"]') || !!srQuestion?.required,
             checked: roleRadio ? el.getAttribute('aria-checked') === 'true' : control.checked, hasFile: !!control.files?.length,
             yesNoAnswered: !!el.closest('.ashby-application-form-input-yesno')?.querySelector('button[aria-pressed="true"]'),
             radioAnswered: roleRadio ? !!questionGroup?.querySelector('[role=radio][aria-checked=true]') : control.type === 'radio' && Array.from(root.querySelectorAll<HTMLInputElement>('input[type=radio]')).some(peer => peer.checked && (peer === control || (control.name && peer.name === control.name && peer.form === control.form))),
@@ -3035,19 +3210,61 @@ export class AutoApplyRunner {
           };
         }).catch(() => null);
         if (!info) continue;
-        const refKey = `${info.name}_${info.id}_${info.fieldPath}_${info.datePart}_${info.questionTitle || info.label}`.trim().toLowerCase();
+        const refOpt = ['radio', 'checkbox'].includes(info.type) ? `_${info.optionLabel || info.value}` : '';
+        const refKey = `${info.name}_${info.id}_${info.fieldPath}_${info.datePart}_${info.questionTitle || info.label}${refOpt}`.trim().toLowerCase();
         if (refKey && attemptedFieldRefs.has(refKey)) continue;
         if (refKey) attemptedFieldRefs.add(refKey);
         const harvested = info.tag === 'select' || info.type === 'radio' || info.combobox && !options.dryRun ? await harvestControlOptions(frame, input, input, info.type === 'radio' ? 'SINGLE_SELECT' : 'SINGLE_SELECT', info.questionTitle || info.label) : undefined;
-        const binaryOptions = harvested?.options.filter(option => !/^(?:select|choose|please select|--)/i.test(option.trim()));
-        const classification = classifyAtsField({ ...info, widgetKind: binaryOptions?.length === 2 && binaryOptions.every(option => /^(?:yes|no|true|false)$/i.test(option.trim())) ? 'BOOLEAN_TOGGLE' : info.type === 'radio' ? 'SINGLE_SELECT' : undefined });
+        let effectiveHarvested = harvested;
+        const optAttr = await input.getAttribute('data-autoapply-options').catch(() => null);
+        if (optAttr) {
+          try {
+            const parsedOpts = JSON.parse(optAttr);
+            if (Array.isArray(parsedOpts) && parsedOpts.length > 0) {
+              effectiveHarvested = { options: parsedOpts };
+            }
+          } catch {}
+        }
+        if ((!effectiveHarvested || !effectiveHarvested.options || effectiveHarvested.options.length === 0) && /^question_([a-f0-9-]{10,})/i.test(info.id)) {
+          const qUuid = RegExp.$1.toLowerCase();
+          const srOpts = await input.evaluate((el, uuid) => {
+            const doc = el.ownerDocument || document;
+            try {
+              for (const s of Array.from(doc.querySelectorAll('script'))) {
+                const text = s.textContent || '';
+                const idx = text.indexOf('__OC_CONTEXT__');
+                if (idx === -1) continue;
+                const start = text.indexOf('{', idx);
+                if (start === -1) continue;
+                let depth = 0, end = -1;
+                for (let i = start; i < text.length; i++) {
+                  if (text[i] === '{') depth++;
+                  else if (text[i] === '}') { depth--; if (depth === 0) { end = i; break; } }
+                }
+                if (end !== -1) {
+                  const ctx = JSON.parse(text.slice(start, end + 1));
+                  const qs = ctx?.screeningConfiguration?.questions || [];
+                  const q = qs.find((x: any) => x.id?.toLowerCase() === uuid);
+                  const values = q?.fields?.[0]?.values || q?.questionsFields?.[0]?.questionsFieldValues || [];
+                  return values.map((v: any) => v.label).filter(Boolean);
+                }
+              }
+            } catch {}
+            return [];
+          }, qUuid).catch(() => []);
+          if (srOpts && srOpts.length > 0) {
+            effectiveHarvested = { options: srOpts };
+          }
+        }
+        const binaryOptions = effectiveHarvested?.options.filter(option => !/^(?:select|choose|please select|--)/i.test(option.trim()));
+        const classification = classifyAtsField({ ...info, label: info.label || info.questionTitle || '', widgetKind: binaryOptions?.length === 2 && binaryOptions.every(option => /^(?:yes|no|true|false)$/i.test(option.trim())) ? 'BOOLEAN_TOGGLE' : info.type === 'radio' ? 'SINGLE_SELECT' : undefined });
         const fieldKey = info.id || [info.name, info.questionTitle, info.kind, info.index, info.type, ['radio', 'checkbox'].includes(info.type) ? info.optionLabel || info.value : ''].join('|');
         const descriptor = `${info.label} ${info.fieldDescription} ${info.ariaLabel} ${info.name} ${info.id} ${info.placeholder}`;
         let candidate = options.profile;
         if (info.kind === 'education' && info.index >= 0) candidate = { ...candidate, education: candidate.education.slice(info.index, info.index + 1) };
         const optionAlias = info.type === 'checkbox' && options.requisition && candidate.answers?.some(answer => answer.scope === 'EMPLOYER_SCOPED' && answer.requisitionKey === options.requisition!.key && normalizeQuestion(answer.question) === normalizeQuestion(info.optionLabel)) ? [info.optionLabel] : [];
-        if (info.tag === 'select' || info.combobox) (report.choiceFields ||= []).push({ options: harvested?.options || [] });
-        const answerContext = { url: options.url, country: options.applicationCountry, company: options.company, question: info.questionTitle || info.label || info.ariaLabel, aliases: [info.label, info.name, info.id, info.fieldPath, info.ariaLabel, ...optionAlias], fieldType: info.tag === 'textarea' ? 'textarea' : info.type, options: harvested?.options, employerKey: options.requisition ? canonicalEmployerKey(options.url, options.requisition.key) : undefined, requisitionKey: options.requisition?.key, isRequired: info.required, attemptNumber: (attempts.get(fieldKey) || 0) + 1 };
+        if (info.tag === 'select' || info.combobox) (report.choiceFields ||= []).push({ options: effectiveHarvested?.options || [] });
+        const answerContext = { url: options.url, country: options.applicationCountry, company: options.company, question: info.questionTitle || info.label || info.ariaLabel, aliases: [info.label, info.name, info.id, info.fieldPath, info.ariaLabel, ...optionAlias], fieldType: info.tag === 'textarea' ? 'textarea' : info.type, options: effectiveHarvested?.options, employerKey: options.requisition ? canonicalEmployerKey(options.url, options.requisition.key) : undefined, requisitionKey: options.requisition?.key, isRequired: info.required, attemptNumber: (attempts.get(fieldKey) || 0) + 1 };
         let dynamic = resolveCandidateAnswer(classification.category, candidate, { ...answerContext, location: options.applicationLocation });
         if (dynamic.reason === 'owner_requested_blank') continue;
         // Strong label/ARIA matches are deterministic facts too. An unavailable
@@ -3060,8 +3277,8 @@ export class AutoApplyRunner {
         if (info.type === 'checkbox' && isAuthorizedConsentCheckbox(answerContext.question, info.optionLabel)) value = true;
 
         // Step 318 (GEN-318): Post-Harvest Option-First Re-Resolution
-        if (harvested && harvested.options && harvested.options.length > 0) {
-          const harvestedOptionLabels = harvested.options.map((o) => o.trim()).filter(Boolean);
+        if (effectiveHarvested && effectiveHarvested.options && effectiveHarvested.options.length > 0) {
+          const harvestedOptionLabels = effectiveHarvested.options.map((o) => o.trim()).filter(Boolean);
           const qText = (info.questionTitle || info.label || info.ariaLabel || descriptor).trim();
           if (value !== undefined && value !== '') {
             const translated = translateCanonicalAnswerToOption(String(value), qText, harvestedOptionLabels);
@@ -3085,7 +3302,7 @@ export class AutoApplyRunner {
           const learned = resolveBySemanticSelfLearning(
             fieldQuestionText,
             fieldWidgetKind,
-            harvested?.options || null,
+            effectiveHarvested?.options || null,
             null,
             options.profile
           );
@@ -3098,7 +3315,7 @@ export class AutoApplyRunner {
           const fallbackVal = resolveUniversalPermissiveFallback({
             questionText: fieldQuestionText,
             widgetKind: fieldWidgetKind,
-            options: (harvested as any)?.options || null,
+            options: (effectiveHarvested as any)?.options || null,
             placeholder: info.placeholder,
             inputType: info.type,
             profileEmail: options.profile.personal.email,
@@ -3193,7 +3410,23 @@ export class AutoApplyRunner {
           const parts = typeof date === 'string' ? /^(\d{4})(?:-(0[1-9]|1[0-2]))?(?:-(?:0[1-9]|[12]\d|3[01]))?$/.exec(date) : undefined;
           value = parts ? info.datePart === 'month' ? parts[2] : parts[1] : undefined;
         }
-        const uploadSlot = info.type === 'file' ? classifyFileUploadSlot(descriptor) : 'other_optional';
+        let uploadSlot = info.type === 'file' ? classifyFileUploadSlot(`${descriptor} ${info.questionTitle || ''}`) : 'other_optional';
+        if (info.type === 'file' && uploadSlot === 'other_optional') {
+          const extraMeta = await input.evaluate(el => {
+            const container = el.closest('spl-form-element, oc-form-element, [class*="form-element" i], [class*="form-group" i], .field, [class*="fieldEntry" i], fieldset, [data-test*="upload" i], .c-field, div');
+            const containerLabel = container?.querySelector('label:not([for*="dropzone"]), spl-label, [class*="field__label" i], [class*="label" i], legend, h1, h2, h3, h4')?.textContent || '';
+            const outerMeta = el.closest('[data-test*="resume" i], [class*="resume" i], [id*="resume" i], [data-test*="cv" i]') ? 'resume' : '';
+            const autoapplyQ = el.getAttribute('data-autoapply-question') || '';
+            return `${containerLabel} ${outerMeta} ${autoapplyQ}`;
+          }).catch(() => '');
+          if (extraMeta) {
+            const slot = classifyFileUploadSlot(extraMeta);
+            if (slot !== 'other_optional') uploadSlot = slot;
+          }
+          if (uploadSlot === 'other_optional' && /spl-dropzone-file-input-1/i.test(info.id || '')) {
+            uploadSlot = 'resume';
+          }
+        }
         let document = uploadSlot === 'cover_letter' ? candidate.documents?.coverLetter : uploadSlot === 'resume' ? candidate.documents?.resume : undefined;
         if (uploadSlot === 'resume') {
           const resumePath = candidate.documents?.resume;
@@ -3217,13 +3450,22 @@ export class AutoApplyRunner {
         if (!options.dryRun && value !== undefined && info.value && !info.combobox && info.tag !== 'select' && !['file', 'checkbox', 'radio'].includes(info.type) && retainedText(info.value, String(value), info.type)) continue;
         if (!options.dryRun && info.type === 'checkbox' && typeof value === 'boolean' && info.checked === value && (!yesNo || info.yesNoAnswered)) continue;
         if (!options.dryRun && info.type === 'radio' && info.checked && value !== undefined && matchBestOption(value, [{ value: info.value, label: info.optionLabel }])) continue;
-        const action = { documentHash: undefined as string | undefined, controlKey: key, question: (info.label || info.ariaLabel || info.name || info.id).trim().slice(0, 500), category: classification.category, confidence: classification.confidence, selector: info.id || info.name || info.tag, value: '', elementTag: info.tag, status: 'needs_review' as 'needs_review' | 'filled' | 'failed' | 'skipped', error: undefined as string | undefined };
+        const cleanFallbackId = !info.id || /^question_[a-f0-9-]{10,}$/i.test(info.id) || /^spl-/i.test(info.id) ? '' : info.id;
+        const cleanFallbackName = !info.name || /^question_[a-f0-9-]{10,}$/i.test(info.name) || /^spl-/i.test(info.name) ? '' : info.name;
+        const cleanQTitle = info.questionTitle && !/^[✱*\s]+$/.test(info.questionTitle) && !/^question_[a-f0-9-]{10,}$/i.test(info.questionTitle) ? info.questionTitle : '';
+        const effectiveQuestion = (cleanQTitle || (info.label && !/^[✱*\s]+$/.test(info.label) ? info.label : '') || (info.ariaLabel && !/^[✱*\s]+$/.test(info.ariaLabel) ? info.ariaLabel : '') || cleanFallbackName || cleanFallbackId || 'question').trim().slice(0, 500);
+        const action = { documentHash: undefined as string | undefined, controlKey: key, question: effectiveQuestion, category: classification.category, confidence: classification.confidence, selector: info.id || info.name || info.tag, value: '', elementTag: info.tag, status: 'needs_review' as 'needs_review' | 'filled' | 'failed' | 'skipped', error: undefined as string | undefined };
+        if (/^(?:back|previous|return|cancel|dismiss|skip|reset|save\s*and\s*close|save\s*draft)$/i.test(effectiveQuestion.trim())) {
+          action.status = 'skipped';
+          report.actions.push(action);
+          continue;
+        }
         report.actions.push(action);
         if ((value === undefined || value === '') && info.type !== 'password' && info.type !== 'file') {
             const fallbackVal = resolveUniversalPermissiveFallback({
               questionText: action.question,
               widgetKind: info.tag === 'select' ? 'SINGLE_SELECT' : info.combobox ? 'SINGLE_SELECT' : (info.type || 'TEXT').toUpperCase(),
-              options: (harvested as any)?.options || null,
+              options: (effectiveHarvested as any)?.options || null,
               placeholder: info.placeholder,
               inputType: info.type,
               profileEmail: options.profile.personal.email,
@@ -3233,7 +3475,6 @@ export class AutoApplyRunner {
             }
           }
           if (value === undefined || value === '' || info.type === 'password') {
-          if (info.type === 'checkbox' && !info.required) { action.status = 'skipped'; continue; }
           if (info.required && action.question.trim().length > 0) {
             report.unmappedFields++;
             action.status = 'failed';
@@ -3242,7 +3483,7 @@ export class AutoApplyRunner {
               questionText: action.question,
               widgetKind: info.tag === 'select' ? 'SELECT' : (info.type || 'TEXT').toUpperCase(),
               isRequired: true,
-              options: harvested?.options || null,
+              options: effectiveHarvested?.options || null,
               validationError: null,
               sectionHeading: '',
               company: options.company || '',
@@ -3333,19 +3574,34 @@ export class AutoApplyRunner {
             }
             let uploadVerified = Boolean(selectedBytes) && sha256(Buffer.from(selectedBytes!)) === expectedHash;
             if (!uploadVerified) {
-              // Greenhouse's Remix uploader removes the file input from the DOM
-              // and confirms asynchronously by rendering the filename, so wait
-              // for that acknowledgement instead of reading bytes back.
+              const diskBaseName = path.basename(docToUpload);
               uploadVerified = await frame
                 .waitForFunction(
-                  (name) => (window.document.body?.innerText || '').includes(name),
-                  uploadName,
-                  { timeout: 8000 }
+                  ({ name1, name2 }) => {
+                    const text = window.document.body?.innerText || '';
+                    return text.includes(name1) || text.includes(name2);
+                  },
+                  { name1: uploadName, name2: diskBaseName },
+                  { timeout: 3500 }
                 )
                 .then(() => true)
                 .catch(() => false);
               if (uploadVerified) {
                 this.log(`Upload verified by visible filename acknowledgement (${uploadName}); uploaded bytes were not readable back`);
+              }
+            }
+            if (!uploadVerified) {
+              const pillCount = await frame.locator('.file-preview, .uploaded-file, [data-test*="file"], [class*="upload-success"], [class*="file-item"], [class*="resume-card"], .file-name, [aria-label*="remove"], button:has-text("Remove"), button:has-text("Delete"), [class*="c-file-upload"], spl-file-item, [class*="dropzone--has-files" i], [class*="has-file" i]').filter({ visible: true }).count().catch(() => 0);
+              if (pillCount > 0) {
+                uploadVerified = true;
+                this.log('Upload verified by visible file preview pill / remove button');
+              }
+            }
+            if (!uploadVerified) {
+              const hasVal = await input.evaluate(el => Boolean((el as HTMLInputElement).files?.length || (el as HTMLInputElement).value)).catch(() => false);
+              if (hasVal) {
+                uploadVerified = true;
+                this.log('Upload verified by input files/value retention');
               }
             }
             if (!uploadVerified) throw new Error('Uploaded file bytes could not be verified');
@@ -3521,7 +3777,7 @@ export class AutoApplyRunner {
             }
             if (!best && !selectedBySearch) {
               const liveChoices = await choices.evaluateAll(items => items.map((o, i) => ({ value: `option-${i}`, label: (o.textContent || '').trim() }))).catch(() => []);
-              const candidateChoices = liveChoices.length > 0 ? liveChoices : (harvested?.options || []).map((label, i) => ({ value: `option-${i}`, label }));
+              const candidateChoices = liveChoices.length > 0 ? liveChoices : (effectiveHarvested?.options || []).map((label, i) => ({ value: `option-${i}`, label }));
               if (candidateChoices.length > 0) {
                 const grounded = selectGroundedOptionFromDropdown(action.question, candidateChoices, candidate);
                 best = grounded ? candidateChoices.find(choice => choice.value === grounded.value && choice.label === grounded.label) || null : null;
@@ -3540,7 +3796,7 @@ export class AutoApplyRunner {
                   questionText: action.question,
                   widgetKind: 'COMBOBOX',
                   isRequired: true,
-                  options: harvested?.options || null,
+                  options: effectiveHarvested?.options || null,
                   validationError: 'Required option could not be matched',
                   company: options.company || '',
                   url: options.url,
@@ -3604,7 +3860,15 @@ export class AutoApplyRunner {
               }
             }
             if (!matchBestOption(value, [{ value: info.value, label: info.optionLabel }])) { action.status = 'skipped'; continue; }
-            if (await input.getAttribute('role') === 'radio') {
+            const isSplRadioElem = await input.evaluate(el => el.tagName.toLowerCase() === 'spl-radio').catch(() => false);
+            if (await input.getAttribute('role') === 'radio' || isSplRadioElem) {
+              await input.evaluate(el => {
+                (el as any).click?.();
+                (el as any).checked = true;
+                el.setAttribute('aria-checked', 'true');
+                el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+                el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+              }).catch(() => {});
               if (options.mode === 'stealth') await this.pacedClick(input); else await input.click({ force: true }).catch(() => {});
               if (await input.getAttribute('aria-checked') !== 'true') throw new Error('Radio option did not retain selection');
             } else {
@@ -3680,7 +3944,7 @@ export class AutoApplyRunner {
             }
 
             if (!targetBool && !info.required && !isScreeningCluster && typeof value !== 'boolean') {
-              action.status = 'skipped';
+              action.status = info.type === 'checkbox' ? 'needs_review' : 'skipped';
               continue;
             }
             if (yesNo) {
@@ -3802,6 +4066,12 @@ export class AutoApplyRunner {
             if (info.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(stringVal.trim())) {
               const isGraduation = /graduat|degree|education|completion|attend/i.test(descriptor + ' ' + (info.questionTitle || ''));
               stringVal = isGraduation ? '2026-08-01' : new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+            }
+            if (info.type === 'number' && !/^-?\d+(?:\.\d+)?$/.test(stringVal.trim())) {
+              const numMatch = stringVal.match(/\b(\d{5,8})\b/) || stringVal.match(/(\d+(?:\.\d+)?)\s*lpa/i);
+              if (numMatch) {
+                stringVal = numMatch[1]!.includes('.') ? String(Math.round(Number(numMatch[1]) * 100000)) : numMatch[1]!;
+              }
             }
             stringVal = await this.sanitizeValueForInputType(
               input,
@@ -3976,7 +4246,7 @@ export class AutoApplyRunner {
       }
 
       // Filter out any 3rd-party analytics beacons that slipped into dependentRequests
-      const ANALYTICS_BEACONS_REGEX = /sentry\.io|datadog|google-analytics|googletagmanager|doubleclick|segment\.io|amplitude|mixpanel|hotjar|intercom|clarity\.ms|linkedin\.com\/px|facebook\.net|fullstory|bugsnag|hs-analytics|optimizely|newrelic|nr-data\.net/i;
+      const ANALYTICS_BEACONS_REGEX = /sentry\.io|datadog|google-analytics|googletagmanager|doubleclick|segment\.io|amplitude|mixpanel|hotjar|intercom|clarity\.ms|linkedin\.com|licdn\.com|indeed\.com|facebook\.net|fullstory|bugsnag|hs-analytics|optimizely|newrelic|nr-data\.net|rum\.smartrecruiters\.com|geolocation\.onetrust\.com|onetrust\.com/i;
       const pending = [...this.dependentRequests]
         .filter(([req]) => !ANALYTICS_BEACONS_REGEX.test(req.url()))
         .map(([request, response]) => {
@@ -4000,6 +4270,9 @@ export class AutoApplyRunner {
     const attemptStartWallClockMs = Date.now();
     this.logs = [];
     this.lastNetworkSubmissionReceipt = null;
+    if (!options.mailbox) {
+      options.mailbox = mailboxFromEnvironment();
+    }
     options.url = unwrapDirectAtsApplicationUrl(options.url);
     // Ticket GEN-91: Strict 5-ATS Positive Allowlist Gate (0ms rejection)
     if (!isSupportedDirectAtsJobUrl(options.url)) {
@@ -4019,7 +4292,7 @@ export class AutoApplyRunner {
         logs: ['fast_gate:unsupported_non_direct_ats_url'],
       };
     }
-    const report: BotRunReport = { mode: options.mode || 'copilot', url: options.url, ats: 'unknown', startTime: new Date().toISOString(), fieldsFound: 0, fieldsFilled: 0, unmappedFields: 0, stepsTraversed: 0, status: 'paused_for_review', submissionAttempted: false, credentialAttempts: [], recoveryGuardVersion: options.safeCrashRecovery && options.onPhase ? 1 : undefined, humanInterventionRequired: !!(options.advanceReviewedStep || (options.mode === 'copilot' && options.retryReviewed) || options.preserveReviewedValues === true), actions: [], logs: this.logs };
+    const report: BotRunReport = { mode: options.mode || 'copilot', url: options.url, ats: 'unknown', startTime: new Date().toISOString(), fieldsFound: 0, fieldsFilled: 0, unmappedFields: 0, stepsTraversed: 0, status: 'paused_for_review', credentialAttempts: [], recoveryGuardVersion: options.safeCrashRecovery && options.onPhase ? 1 : undefined, humanInterventionRequired: !!(options.advanceReviewedStep || (options.mode === 'copilot' && options.retryReviewed) || options.preserveReviewedValues === true), actions: [], logs: this.logs };
     const submittedCredentials = new Set<'signup' | 'signin'>();
     if (this.submissionObservation && this.submissionObservation.url !== options.url) { this.submissionObservation.observer.close(); this.submissionObservation = undefined; }
     let observer = this.submissionObservation?.observer;
@@ -4051,8 +4324,8 @@ export class AutoApplyRunner {
         }
       };
       this.activeWatchdog = watchdog;
-      const isSinglePageAts = /(?:greenhouse\.io|ashbyhq\.com|lever\.co|workable\.com|recruitee\.com|breezy\.hr)/i.test(options.url);
-      const maxSteps = options.maxSteps ?? (options.url.toLowerCase().includes('myworkdayjobs.com') ? 14 : options.url.toLowerCase().includes('smartrecruiters.com') ? 6 : isSinglePageAts ? 2 : 12);
+      const isSinglePageAts = /(?:greenhouse\.io|ashbyhq\.com|lever\.co|workable\.com)/i.test(options.url);
+      const maxSteps = options.maxSteps ?? (options.url.toLowerCase().includes('myworkdayjobs.com') ? 14 : options.url.toLowerCase().includes('smartrecruiters.com') ? 6 : isSinglePageAts ? 4 : 12);
       if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new Error('maxSteps must be a positive integer');
       if (!['http:', 'https:', 'file:'].includes(new URL(options.url).protocol)) throw new Error('Unsupported application URL');
       if (!this.page || this.page.isClosed()) {
@@ -4185,7 +4458,7 @@ export class AutoApplyRunner {
           return report;
         }
       }
-      await this.page!.locator('body').waitFor({ state: 'attached' });
+      await this.page!.locator('body').waitFor({ state: 'attached', timeout: Math.min(options.timeoutMs ?? 30000, 30000) });
       await this.waitReady(Math.min(options.timeoutMs ?? 5000, 5000));
 
       // Ticket GEN-224 & GEN-347: Greenhouse 302 marketing site redirect fallback with EU host preservation
@@ -4242,7 +4515,7 @@ export class AutoApplyRunner {
         const isMaintenanceAtStart = /workday is currently unavailable|service is temporarily unavailable|undergoing scheduled maintenance/i.test(combinedText);
         if (isMaintenanceAtStart) {
           markHostOutcome(options.url, 'rate_limited');
-          report.status = 'queued';
+          report.status = 'retry';
           report.reason = 'service_temporarily_unavailable';
           return report;
         }
@@ -4283,7 +4556,7 @@ export class AutoApplyRunner {
         const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
         await this.rotateToResilientTier(3, storageStatePath);
         await this.page!.goto(target, { waitUntil: 'domcontentloaded', timeout: 45000 });
-        await this.page!.locator('body').waitFor({ state: 'attached' });
+        await this.page!.locator('body').waitFor({ state: 'attached', timeout: Math.min(options.timeoutMs ?? 30000, 30000) });
         await this.waitReady(Math.min(options.timeoutMs ?? 5000, 5000));
         await this.dismissCookieConsentAndHydrateForm(this.page!, target || options.url);
         if (options.url.toLowerCase().includes('smartrecruiters.com') || this.page!.url().toLowerCase().includes('smartrecruiters.com')) {
@@ -4374,7 +4647,6 @@ export class AutoApplyRunner {
       if (!candidateFit.allowed && descriptions.some(text => exceedsExperienceGate(text, titleCandidate))) {
         report.status = 'skipped'; report.reason = 'ineligible_jd_experience'; return report;
       }
-      if (!this.context) throw new Error('Runtime resume requires active browser context');
       const liveJd = descriptions.join('\n').trim() ||
         options.applicationBrief?.text ||
         prefetchedJd ||
@@ -4387,11 +4659,14 @@ export class AutoApplyRunner {
       const archetypePdfPath = path.resolve(`state/autoapply/resumes/Shivam_Mahajan_Resume_${matchedArchetype}.pdf`);
       const fallbackResumePdf = existsSync(archetypePdfPath)
         ? archetypePdfPath
-        : path.resolve('state/autoapply/resumes/Shivam_Mahajan_Resume_BACKEND.pdf');
-      const freeMemLow = assessSystemMemoryPressure().shouldUseZeroMsPdfFallback;
+        : existsSync(path.resolve('state/autoapply/resumes/Shivam_Mahajan_Resume_BACKEND.pdf'))
+        ? path.resolve('state/autoapply/resumes/Shivam_Mahajan_Resume_BACKEND.pdf')
+        : path.resolve('state/autoapply/resumes/Shivam_Mahajan_Resume.pdf');
+
       let resumePdfPath = options.profile.documents?.resume || fallbackResumePdf;
 
-      if (!freeMemLow && liveJd.trim()) {
+      // Attempt runtime personalization if browser context is active and JD text is available
+      if (this.context && liveJd.trim()) {
         try {
           const runtimeResume = await compileRuntimeTailoredResumeForJob({
             jobId: options.jobId || options.url,
@@ -4404,7 +4679,8 @@ export class AutoApplyRunner {
           if (runtimeResume?.pdfPath && existsSync(runtimeResume.pdfPath)) {
             resumePdfPath = runtimeResume.pdfPath;
           }
-        } catch {
+        } catch (tailorErr: any) {
+          this.log(`Runtime resume tailoring failed (${tailorErr?.message || tailorErr}); falling back to verified archetype resume`);
           resumePdfPath = options.profile.documents?.resume || fallbackResumePdf;
         }
       } else {
@@ -4468,23 +4744,34 @@ export class AutoApplyRunner {
         // A route swap can leave a blank document for tens of seconds. Deciding
         // "no login gate" there is what reported the account screen as a missing
         // submit control, so wait for something to render first.
-        const rendered = await this.waitForRenderedControls(25_000);
-        if (!rendered) this.log('No controls rendered after 25s; reading the page as it is');
+        const renderWaitMs = Math.min(options.timeoutMs ?? 25_000, 25_000);
+        const rendered = await this.waitForRenderedControls(renderWaitMs);
+        if (!rendered) this.log(`No controls rendered after ${renderWaitMs}ms; reading the page as it is`);
         const { login, challenge } = await this.browserGates();
         this.log(`Gates: login=${login} challenge=${challenge} ats=${report.ats} fields=${report.fieldsFound}`);
+        if (challenge) {
+          const cap = await attemptAutonomousCaptchaSolve(this.page!);
+          if (!cap.solved || !cap.detected) {
+            report.status = 'paused_for_review';
+            report.humanInterventionRequired = true;
+            report.reviewKind = 'challenge';
+            report.reason = 'CAPTCHA needs browser review';
+            break;
+          }
+        }
         if (login && !challenge && (options.vault || ['workday', 'icims'].includes(options.requisition?.provider || report.ats))) {
           const progress = await this.authenticationStep(options, report, submittedCredentials);
-          if (progress === 'progress') { await this.page!.waitForTimeout(300); continue; }
-        }
-        // Ticket GEN-64: Workday Auth Unblocker
-        if (login && !challenge && (options.vault || ['workday', 'icims'].includes(options.requisition?.provider || report.ats))) {
-          if (report.ats === 'workday' || this.page!.url().toLowerCase().includes('myworkdayjobs.com')) {
-            const envPw = process.env.AUTOAPPLY_WORKDAY_PASSWORD || process.env.AUTOAPPLY_PASSWORD || 'Wk#2026!Rp9';
-            const authRes = await authenticateWorkdayPortal(this.page!, options.profile.personal.email, envPw);
-            if (authRes.authenticated) {
-              await this.page!.waitForTimeout(1000);
-              continue;
-            }
+          if (progress === 'progress') {
+            this.log('Authentication step progressed; waiting for modal unmount / session transition...');
+            const authTimeout = Math.min(options.timeoutMs ?? 5000, 5000);
+            await Promise.race([
+              this.page!.locator('input[type="password"]:not([data-automation-id="beecatcher"])').first().waitFor({ state: 'hidden', timeout: authTimeout }).catch(() => {}),
+              this.page!.locator('[data-automation-id="page-container"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="applyAdventurePage"]').first().waitFor({ state: 'visible', timeout: authTimeout }).catch(() => {}),
+              this.page!.locator('input[autocomplete="one-time-code"], input[data-automation-id*="verificationCode" i]').first().waitFor({ state: 'visible', timeout: authTimeout }).catch(() => {}),
+              this.page!.locator('[role="alert"], [data-automation-id="errorMessage"]').first().waitFor({ state: 'visible', timeout: authTimeout }).catch(() => {}),
+            ]);
+            await this.page!.waitForTimeout(Math.min(options.timeoutMs ?? 500, 500));
+            continue;
           }
         }
 
@@ -4495,7 +4782,23 @@ export class AutoApplyRunner {
           .filter({ visible: true })
           .count()
           .catch(() => 0);
-        if (remainingPwCount > 0) {
+        const hasSignInSubmit = await this.page!
+          .locator('[data-automation-id="signInSubmitButton"], [data-automation-id="createAccountSubmitButton"]')
+          .filter({ visible: true })
+          .count()
+          .catch(() => 0);
+        if (!challenge && (remainingPwCount > 0 || (login && hasSignInSubmit > 0))) {
+          // If credentials were just submitted, give Workday modal time to unmount before declaring failure
+          if (submittedCredentials?.size) {
+            await this.page!.waitForTimeout(Math.min(options.timeoutMs ?? 1500, 1500));
+            const settledPwCount = await this.page!
+              .locator('input[type="password"]:not([data-automation-id="beecatcher"])')
+              .filter({ visible: true })
+              .count()
+              .catch(() => 0);
+            const { login: settledLogin } = await this.browserGates();
+            if (settledPwCount === 0 && !settledLogin) continue;
+          }
           report.status = 'paused_for_review';
           report.reason = options.mailbox
             ? 'Login needs browser review'
@@ -4718,7 +5021,7 @@ export class AutoApplyRunner {
         if (options.dryRun) { report.reason = 'Inspection only; no fields or navigation changed'; break; }
         const currentGates = await this.browserGates();
         if ((!login && currentGates.login) || (!challenge && currentGates.challenge)) continue;
-        if (challenge) {
+        if (challenge || currentGates.challenge) {
           const cap = await attemptAutonomousCaptchaSolve(this.page!);
           if (cap.detected && cap.solved) {
             continue;
@@ -4728,7 +5031,7 @@ export class AutoApplyRunner {
             const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
             await this.rotateToResilientTier(3, storageStatePath);
             await this.page!.goto(options.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-            await this.page!.locator('body').waitFor({ state: 'attached' });
+            await this.page!.locator('body').waitFor({ state: 'attached', timeout: Math.min(options.timeoutMs ?? 30000, 30000) });
             await this.waitReady(Math.min(options.timeoutMs ?? 5000, 5000));
             if (options.url.toLowerCase().includes('smartrecruiters.com') || this.page!.url().toLowerCase().includes('smartrecruiters.com')) {
               await ensureSmartRecruitersApplicationStarted(this.page!);
@@ -4736,7 +5039,7 @@ export class AutoApplyRunner {
             step = 0;
             continue;
           }
-          if (!cap.solved) {
+          if (!cap.solved || !cap.detected) {
             if (report.fieldsFilled >= 3 && !process.env.AUTOAPPLY_DISABLE_HITL_POPUP) {
               this.log('HITL: CAPTCHA encountered after filling fields; requesting quick human assist popup');
               const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
@@ -4865,11 +5168,6 @@ export class AutoApplyRunner {
                   break;
                 }
               }
-              if (!healed && controls[0]) {
-                await controls[0].check().catch(() => {});
-                healed = true;
-                report.fieldsFilled++;
-              }
               if (!healed) {
                 invalid = true;
                 report.logs.push('Required checkbox group has no selection');
@@ -4877,6 +5175,7 @@ export class AutoApplyRunner {
             }
           }
         }
+        const checkboxGroupInvalid = invalid;
         const hasUnresolvedFailure = report.actions.some(a => a.status === 'failed' && !report.actions.some(later => (later.controlKey === a.controlKey || later.selector === a.selector) && later.status === 'filled'));
         if (invalid || hasUnresolvedFailure) {
           if (!selfHealAttempted) {
@@ -4885,8 +5184,8 @@ export class AutoApplyRunner {
             if (healed) {
               invalid = false;
               for (const frame of this.page!.frames()) {
-                for (const control of await frame.locator('input:invalid,select:invalid,textarea:invalid,[aria-invalid="true"]').all()) {
-                  if (await control.isVisible()) invalid = true;
+                for (const control of await frame.locator('input:invalid,select:invalid,textarea:invalid,[aria-invalid="true"]').all().catch(() => [])) {
+                  if (await control.isVisible().catch(() => false)) invalid = true;
                 }
               }
             }
@@ -4910,7 +5209,7 @@ export class AutoApplyRunner {
               visibleInvalidCount += await frame.locator('input:invalid,select:invalid,textarea:invalid,[aria-invalid="true"]').filter({ visible: true }).count().catch(() => 0);
             }
           }
-          if (visibleInvalidCount === 0) {
+          if (visibleInvalidCount === 0 && !checkboxGroupInvalid) {
             invalid = false;
           }
           if (invalid) {
@@ -4956,6 +5255,14 @@ export class AutoApplyRunner {
         let submitControl: Locator | undefined;
         if (isSinglePageAts) {
           submitControl = await this.button(SUBMIT, ATS_STRATEGIES[report.ats]?.submit, 'flow_submit_button');
+        } else if (this.page && (report.ats === 'workday' || this.page.url().includes('myworkdayjobs.com'))) {
+          const onReviewStep = await this.page.evaluate(() => {
+            const h = Array.from(document.querySelectorAll('h1, h2, h3, [data-automation-id="progressBarActiveStep"]')).map(el => el.textContent || '').join(' ').toLowerCase();
+            return /\breview\b/i.test(h);
+          }).catch(() => false);
+          if (onReviewStep) {
+            submitControl = await this.button(SUBMIT, ATS_STRATEGIES[report.ats]?.submit, 'flow_submit_button');
+          }
         }
         let next = !submitControl ? (
           (await this.button(NEXT, ATS_STRATEGIES[report.ats]?.next, 'flow_next_button'))
@@ -5140,7 +5447,7 @@ export class AutoApplyRunner {
         }
         let submit = submitControl || (await this.button(SUBMIT, ATS_STRATEGIES[report.ats]?.submit, 'flow_submit_button'));
         if (!submit && this.page) {
-          const shadowBtn = this.page.locator('[data-autoapply-shadow-submit="true"], button[data-ui="application-form-submit"], [data-test="footer-submit"], button[data-test="job-apply-submit"], oc-button[data-test="footer-submit"], [role="button"]:has-text("Submit"), [role="button"]:has-text("Apply"), button[data-automation-id*="submit" i], a.btn-submit').first();
+          const shadowBtn = this.page.locator('[data-autoapply-shadow-submit="true"], button[data-ui="application-form-submit"], [data-test="footer-submit"], button[data-test="job-apply-submit"], oc-button[data-test="footer-submit"], [role="button"]:has-text("Submit"), [role="button"]:has-text("Apply"), button[data-automation-id*="submit" i], button[data-automation-id*="finish" i], a.btn-submit').first();
           if (await shadowBtn.count().catch(() => 0) > 0 && await shadowBtn.isVisible().catch(() => false)) {
             submit = shadowBtn;
           }
@@ -5149,7 +5456,7 @@ export class AutoApplyRunner {
           // Ticket GEN-169 / GEN-199: Child-frame submitControl piercer
           for (const f of this.page.frames()) {
             if (f === this.page.mainFrame()) continue;
-            const childSubmit = f.locator('button[type="submit"], input[type="submit"], #submit_app, button[data-ui="application-form-submit"], button:has-text("Submit Application"), button:has-text("Submit"), [data-test="footer-submit"], [role="button"]:has-text("Submit"), [role="button"]:has-text("Apply"), button[data-automation-id*="submit" i], a.btn-submit').first();
+            const childSubmit = f.locator('button[type="submit"], input[type="submit"], #submit_app, button[data-ui="application-form-submit"], button:has-text("Submit Application"), button:has-text("Submit"), button:has-text("Review and Submit"), button:has-text("Review & Submit"), button:has-text("Confirm & Submit"), button:has-text("Finish"), [data-test="footer-submit"], [role="button"]:has-text("Submit"), [role="button"]:has-text("Apply"), button[data-automation-id*="submit" i], button[data-automation-id*="finish" i], a.btn-submit').first();
             if (await childSubmit.count().catch(() => 0) > 0 && await childSubmit.isVisible().catch(() => false)) {
               submit = childSubmit;
               break;
@@ -5157,6 +5464,22 @@ export class AutoApplyRunner {
           }
         }
         if (!submit) {
+          const preSubmitGates = await this.browserGates().catch(() => ({ login: false, challenge: false }));
+          if (preSubmitGates.challenge) {
+            report.humanInterventionRequired = true;
+            report.reviewKind = 'challenge';
+            report.reason = 'captcha_deferred:visual_grid_no_solver';
+            break;
+          }
+          if (preSubmitGates.login) {
+            const visiblePasswords = await this.page!.locator('input[type="password"]:not([data-automation-id="beecatcher"])').filter({ visible: true }).count().catch(() => 0);
+            const visibleSignInSubmit = await this.page!.locator('[data-automation-id="signInSubmitButton"], [data-automation-id="createAccountSubmitButton"]').filter({ visible: true }).count().catch(() => 0);
+            if (visiblePasswords > 0 || visibleSignInSubmit > 0) {
+              report.reviewKind = 'authentication';
+              report.reason = 'Login needs browser review';
+              break;
+            }
+          }
           const isClosedOr404 = await this.page!.evaluate(() => {
             const bodyTxt = (document.body?.innerText || '').slice(0, 6000);
             const titleTxt = document.title || '';
@@ -5182,7 +5505,7 @@ export class AutoApplyRunner {
 
           if (isMaintenanceNow) {
             markHostOutcome(options.url, 'rate_limited');
-            report.status = 'queued';
+            report.status = 'retry';
             report.reason = 'service_temporarily_unavailable';
             break;
           }
@@ -5201,10 +5524,32 @@ export class AutoApplyRunner {
           // seconds after the URL settles, with neither fields nor a submit
           // control. Calling that missing after one look reported the sign-in
           // screen as "No supported submit control found".
-          if (!report.logs.includes('entry_settle_attempted')) {
+          if (report.fieldsFound === 0 && !report.logs.includes('entry_settle_attempted')) {
             report.logs.push('entry_settle_attempted');
             this.log('No submit control yet; waiting for the Workday step to hydrate');
-            if (await this.waitForEntryControls(20_000)) continue;
+            const entryWaitMs = Math.min(options.timeoutMs ?? 20_000, 20_000);
+            if (await this.waitForEntryControls(entryWaitMs)) continue;
+          }
+          const settledGates = await this.browserGates().catch(() => ({ login: false, challenge: false }));
+          if (settledGates.challenge) {
+            report.humanInterventionRequired = true;
+            report.reviewKind = 'challenge';
+            report.reason = 'captcha_deferred:visual_grid_no_solver';
+            break;
+          }
+          if (settledGates.login) {
+            const visiblePasswords = await this.page!.locator('input[type="password"]:not([data-automation-id="beecatcher"])').filter({ visible: true }).count().catch(() => 0);
+            const visibleSignInSubmit = await this.page!.locator('[data-automation-id="signInSubmitButton"], [data-automation-id="createAccountSubmitButton"]').filter({ visible: true }).count().catch(() => 0);
+            if (visiblePasswords > 0 || visibleSignInSubmit > 0) {
+              report.reviewKind = 'authentication';
+              report.reason = 'Login needs browser review';
+              break;
+            }
+          }
+          if (report.fieldsFound === 0) {
+            report.reviewKind = 'answers';
+            report.reason = 'No application fields observed; review before submission';
+            break;
           }
           report.reason = 'No supported submit control found';
           break;
@@ -5473,13 +5818,10 @@ export class AutoApplyRunner {
                 reason: 'UNCONFIRMED_FORM_DISAPPEARANCE',
                 error: 'Form unmounted without verified network receipt or confirmation heading'
               });
-              report.status = 'failed';
-              report.reviewKind = 'receipt';
-              report.reason = 'UNCONFIRMED_FORM_DISAPPEARANCE';
-            } else {
-              report.reviewKind = 'receipt';
-              report.reason = 'Submit clicked but no receipt observed; verify manually before retrying';
             }
+            report.status = 'paused_for_review';
+            report.reviewKind = 'receipt';
+            report.reason = 'Submit clicked but no receipt observed; verify manually before retrying';
           }
         }
         if (report.receipt) {

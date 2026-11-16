@@ -359,7 +359,7 @@ export async function selectHarvestedOption(
 
   // GEN-127: Check if options / listbox are currently visible; if 0 visible options, re-open portal
   const countVisibleOpts = async () => {
-    return await frame.locator('[role="option"], .select__option, [data-automation-id="promptOption"], [class*="_option_"], [data-radix-collection-item], .MuiAutocomplete-option, .MuiMenuItem-root, .ant-select-item-option, [id^="headlessui-listbox-option"], [id*="downshift-"][role="option"], .select2-results__option, .chosen-results li.active-result, .pac-item, .itta-item').filter({ visible: true }).count().catch(() => 0);
+    return await frame.locator('[role="option"], spl-option, spl-select-option, .select__option, [data-automation-id="promptOption"], [class*="_option_"], [data-radix-collection-item], .MuiAutocomplete-option, .MuiMenuItem-root, .ant-select-item-option, [id^="headlessui-listbox-option"], [id*="downshift-"][role="option"], .select2-results__option, .chosen-results li.active-result, .pac-item, .itta-item').filter({ visible: true }).count().catch(() => 0);
   };
 
   let visibleCount = await countVisibleOpts();
@@ -381,14 +381,14 @@ export async function selectHarvestedOption(
   const popupId = await control.getAttribute('aria-controls') || await control.getAttribute('aria-owns');
   let popup = popupId
     ? frame.locator(`[id=${JSON.stringify(popupId)}]`)
-    : frame.locator('[role=listbox], .select__menu, [class*="-menu"], [data-automation-id="activeListContainer"], [data-radix-popper-content-wrapper], .MuiAutocomplete-popper, .ant-select-dropdown:not(.ant-select-dropdown-hidden), .select2-dropdown, .chosen-drop').filter({ visible: true });
+    : frame.locator('[role=listbox], spl-select, [class*="spl-select"], .select__menu, [class*="-menu"], [data-automation-id="activeListContainer"], [data-radix-popper-content-wrapper], .MuiAutocomplete-popper, .ant-select-dropdown:not(.ant-select-dropdown-hidden), .select2-dropdown, .chosen-drop').filter({ visible: true });
   if (await popup.count() > 1) popup = popup.last();
   if (await popup.count() === 0) {
     popup = frame.locator('.select__menu-portal, [role="listbox"], [data-radix-popper-content-wrapper]').filter({ visible: true });
     if (await popup.count() === 0) return false;
   }
 
-  const matchOptions = popup.locator('[role="option"], .select__option, [data-automation-id="promptOption"], [class*="_option_"], spl-select-option, li[role="option"], [data-radix-collection-item], .MuiAutocomplete-option, .MuiMenuItem-root, .ant-select-item-option, [id^="headlessui-listbox-option"], [id*="downshift-"][role="option"], .select2-results__option, .chosen-results li.active-result, .pac-item, .itta-item');
+  const matchOptions = popup.locator('[role="option"], spl-option, spl-select-option, .select__option, [data-automation-id="promptOption"], [class*="_option_"], li[role="option"], [data-radix-collection-item], .MuiAutocomplete-option, .MuiMenuItem-root, .ant-select-item-option, [id^="headlessui-listbox-option"], [id*="downshift-"][role="option"], .select2-results__option, .chosen-results li.active-result, .pac-item, .itta-item');
 
   // Ticket GEN-217, GEN-232 & GEN-274: Wait for async options if Loading/Searching is present, and filter placeholders
   let targetOption = option;

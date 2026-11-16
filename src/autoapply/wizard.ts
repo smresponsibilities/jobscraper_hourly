@@ -122,6 +122,7 @@ export function identifyEnterpriseAts(url: string, htmlSnippet = ''): 'workday' 
   if (
     lowerUrl.includes('taleo.net') ||
     lowerHtml.includes('requisitiondescriptioninterface') ||
+    lowerHtml.includes('tal-form') ||
     lowerHtml.includes('taleo')
   ) {
     return 'taleo';
@@ -228,6 +229,25 @@ export const ATS_STRATEGIES: Record<string, { domains: string[]; form: string; m
     form: 'form[action*="/apply"], form[action*="/jobs/"], .teamtailor-form',
     marker: /teamtailor|tt-candidate/i,
     submit: 'button[type="submit"], input[type="submit"], button.apply-button',
+  },
+  amazon: {
+    domains: ['amazon.jobs'],
+    form: '#apply-form, form[action*="/apply"], [data-test-component="apply-form"]',
+    marker: /amazon\.jobs|apply-form/i,
+    submit: 'button[type="submit"], input[type="submit"], #apply-button, button:has-text("Submit Application")',
+  },
+  workatastartup: {
+    domains: ['workatastartup.com', 'ycombinator.com'],
+    form: '#application-form, form[action*="/apply"], form',
+    marker: /workatastartup\.com|ycombinator\.com/i,
+    submit: 'button[type="submit"], input[type="submit"], button:has-text("Apply")',
+  },
+  taleo: {
+    domains: ['taleo.net'],
+    form: '.tal-form, #requisitionDescriptionInterface, iframe#requisitionDescriptionInterface, .tal-canvas',
+    marker: /\btal-form\b|\btaleo\b|requisitionDescriptionInterface/i,
+    next: 'input[value*="Save and Continue" i], input[value*="Next" i], input[id*="btnNext" i], a.wizard-btn-next',
+    submit: 'input[value*="Submit" i], input[id*="btnSubmit" i], button[type="submit"]',
   },
 };
 

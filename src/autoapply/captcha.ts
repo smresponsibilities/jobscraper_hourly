@@ -345,7 +345,7 @@ export async function attemptAutonomousCaptchaSolve(page: Page): Promise<Captcha
   const captchaFrames = page.frames().filter(f =>
     /hcaptcha\.com|challenges\.cloudflare\.com|recaptcha\/api2\/anchor/i.test(f.url())
   );
-  const hasCaptchaContainer = captchaFrames.length > 0 || (await page.locator('.h-captcha, .cf-turnstile, .g-recaptcha, iframe[src*="hcaptcha"], iframe[src*="turnstile"]').count().catch(() => 0)) > 0;
+  const hasCaptchaContainer = captchaFrames.length > 0 || (await page.locator('.h-captcha, .cf-turnstile, .g-recaptcha, iframe[src*="hcaptcha"], iframe[src*="turnstile"], [data-sitekey], [data-turnstile-sitekey]').count().catch(() => 0)) > 0;
 
   if (!hasCaptchaContainer) {
     return { detected: false, solved: true, method: 'none', kind: 'none' };
@@ -378,7 +378,7 @@ export async function attemptAutonomousCaptchaSolve(page: Page): Promise<Captcha
     const box = await turnstile.boundingBox({ timeout: 1000 }).catch(() => null);
     if (box && box.width >= 27 && box.height > 0) {
       await page.mouse.click(box.x + 27, box.y + Math.min(26, Math.floor(box.height / 2)), { delay: 140 }).catch(() => {});
-      for (let poll = 0; poll < 6; poll++) {
+      for (let poll = 0; poll < 12; poll++) {
         if (await hasPopulatedCaptchaToken(page)) return { detected: true, solved: true, method: 'checkbox_click' };
         await page.waitForTimeout(450).catch(() => {});
       }

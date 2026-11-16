@@ -592,6 +592,7 @@ async function main(): Promise<void> {
     const isContinuousSubmit = shouldSubmit;
     let batchNumber = 0;
     let pendingDiscovery: Promise<void> | null = null;
+    let lastPillarSyncAt = 0;
     // Per-cycle counters, reset at the top of every cycle.
     let processedCount = 0;
     let startedJobs = 0;
@@ -641,9 +642,10 @@ async function main(): Promise<void> {
         const fastAtsQueuedCount = countFastAtsQueued();
         if (fastAtsQueuedCount >= 30) {
           console.log(`[DRAIN] Fast-ATS queued count (${fastAtsQueuedCount} >= 30). Launching browser lanes immediately & triggering background hunt.yml pillar sync!`);
-          if (!skipSync) {
+          if (!skipSync && Date.now() - lastPillarSyncAt >= 30 * 60_000) {
+            lastPillarSyncAt = Date.now();
             syncGitHubActionsPillars(dbPath).then(ps => {
-              if (ps.newJobsIngested > 0) console.log(`[BG-PILLAR-SYNC] Ingested ${ps.newJobsIngested} fresh hunt.yml jobs!`);
+              console.log(`[BG-PILLAR-SYNC] fetched=${ps.fetched}, inserted=${ps.newJobsIngested} hunt.yml jobs`);
             }).catch(() => {});
           }
         } else if (!skipSync) {
@@ -745,7 +747,7 @@ async function main(): Promise<void> {
       const currentFastAtsPool = freshQueued.filter(j =>
         /(?:greenhouse\.io|gh_jid=|ashbyhq\.com|lever\.co|workable\.com|recruitee\.com|breezy\.hr)/i.test(j.jobUrl)
       ).length;
-      if (currentFastAtsPool < 80 && backgroundHarvestPromise === null && !skipSync) {
+      if (currentFastAtsPool < 80 && backgroundHarvestPromise === null && !skipSync && ramWatchdog.getSnapshot().healthStatus !== 'CRITICAL_RAM_RECOVERY') {
         console.log(`[ASYNC-HARVEST] Triggered low-watermark replenish (${currentFastAtsPool} < 80) in background without blocking browser lanes.`);
         backgroundHarvestPromise = (async () => {
           try {
@@ -969,6 +971,17 @@ async function main(): Promise<void> {
         const isNetDrop = isOfflineDinoOrNetworkError(err?.message || '') ||
           /\b(Wi-Fi \/ DNS drop|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_NETWORK_CHANGED|ERR_CONNECTION_TIMED_OUT|network.*offline)\b/i.test(err?.message || '');
 
+        const partial = readPartialRunnerReport(sessionDir, { jobId: job.id, url: job.jobUrl, startedAt: jobStartMs });
+        let checkpointReport: any = null;
+        try {
+          const cpFile = path.join(sessionDir, 'checkpoint.json');
+          if (fs.existsSync(cpFile)) checkpointReport = JSON.parse(fs.readFileSync(cpFile, 'utf8'))?.report;
+        } catch {}
+
+        const submitActuallyDispatched = checkpointReport?.submissionAttempted === true ||
+          checkpointReport?.submission?.phase === 'clicked' ||
+          partial?.actions?.some(a => a.type === 'submit');
+
         report = {
           mode: 'stealth',
           url: job.jobUrl,
@@ -976,34 +989,26 @@ async function main(): Promise<void> {
           startTime: jobStartedAt,
           endTime: new Date().toISOString(),
           durationMs: Date.now() - jobStartMs,
-          fieldsFound: 0,
-          fieldsFilled: 0,
-          unmappedFields: 0,
-          stepsTraversed: 0,
-          status: 'paused_for_review',
-          reason: isNetDrop ? 'Network failure after browser start; verify the employer receipt before retrying' : 'Runner interrupted; verify the employer receipt before retrying',
-          reviewKind: 'receipt',
-          humanInterventionRequired: true,
-          actions: [],
-          logs: [],
+          fieldsFound: partial?.fieldsFound ?? 0,
+          fieldsFilled: partial?.fieldsFilled ?? 0,
+          unmappedFields: partial?.unmappedFields ?? 0,
+          stepsTraversed: partial?.stepsTraversed ?? 0,
+          status: submitActuallyDispatched ? 'paused_for_review' : 'failed',
+          reason: submitActuallyDispatched
+            ? (isNetDrop ? 'Network failure after submit click; verify employer receipt before retrying' : 'Submit clicked but interrupted; verify employer receipt before retrying')
+            : `Runner timed out during form filling (${partial?.fieldsFilled ?? 0} filled of ${partial?.fieldsFound ?? 0}); safe to retry`,
+          reviewKind: submitActuallyDispatched ? 'receipt' : 'answers',
+          humanInterventionRequired: submitActuallyDispatched,
+          submissionAttempted: submitActuallyDispatched,
+          actions: partial?.actions ?? [],
+          logs: partial?.logs ?? [],
         };
-        const partial = readPartialRunnerReport(sessionDir, { jobId: job.id, url: job.jobUrl, startedAt: jobStartMs });
         if (partial) {
-          report.fieldsFound = partial.fieldsFound ?? 0;
-          report.fieldsFilled = partial.fieldsFilled ?? 0;
-          report.unmappedFields = partial.unmappedFields ?? 0;
-          report.stepsTraversed = partial.stepsTraversed ?? 0;
-          report.actions = partial.actions ?? [];
           report.logs = [...(partial.logs ?? []), `partial-report: ${partial.fieldsFilled ?? 0} field(s) filled before the hard timeout`];
-          // Say how far the run actually got. "Runner interrupted" alone told an
-          // operator nothing about whether the browser never navigated or the
-          // form was half filled.
-          report.reason = `${report.reason} (${report.fieldsFound} field(s) found, ${report.fieldsFilled} filled before the ${Math.round((report.durationMs || 0) / 1000)}s limit)`;
-          // A hard timeout used to leave no trace of where the runner was stuck.
           const trace = (partial.logs ?? []).slice(-4).map((line: string) => line.slice(0, 140));
           if (trace.length > 0) console.warn(`[DRAIN] Timeout trace for ${job.company}: ${trace.join(' | ')}`);
         }
-        if (isNetDrop) console.log(`[DRAIN] Network failure during ${job.company}; parked for receipt review.`);
+        if (isNetDrop) console.log(`[DRAIN] Network failure during ${job.company}; marked for retry.`);
       } finally {
         await childRunner.close().catch(() => {});
         if (/timed out/i.test(report?.reason || '') || /runner closed/i.test(report?.reason || '')) {
@@ -1264,7 +1269,7 @@ async function main(): Promise<void> {
       }
 
       // Ticket GEN-528: Run background discovery between 20-job batches with 45s hard cap
-      if (!stopping() && !skipSync && !pendingDiscovery && batchNumber < maxCycles) {
+      if (!stopping() && !skipSync && !pendingDiscovery && batchNumber < maxCycles && !hotReload.hasBuildChangedOnDisk().changed) {
         console.log(`[DRAIN] Running inter-cycle background discovery (45s hard cap)...`);
         try {
           const discovery = syncDiscovery().finally(() => { if (pendingDiscovery === discovery) pendingDiscovery = null; });

@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import type { BrowserContext, Page } from 'patchright';
 
 const BLOCKED_TRACKER_DOMAINS =
-  /(?:google-analytics\.com|googletagmanager\.com|doubleclick\.net|hotjar\.com|fullstory\.com|clarity\.ms|segment\.io|connect\.facebook\.net|bat\.bing\.com|tiktok\.com|muse\.ai|vimeo\.com|youtube\.com\/embed)/i;
+  /(?:google-analytics\.com|googletagmanager\.com|doubleclick\.net|hotjar\.com|fullstory\.com|clarity\.ms|segment\.io|connect\.facebook\.net|bat\.bing\.com|tiktok\.com|muse\.ai|vimeo\.com|youtube\.com\/embed|secure\.indeed\.com|px\.ads\.linkedin\.com|licdn\.com)/i;
 
 const PROTECTED_ATS_AND_SECURITY_DOMAINS =
   /(?:greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|workday\.com|smartrecruiters\.com|hcaptcha\.com|cloudflare\.com|recaptcha\.net|gstatic\.com|arkoselabs\.com)/i;
