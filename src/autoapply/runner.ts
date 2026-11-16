@@ -5269,11 +5269,29 @@ export class AutoApplyRunner {
             if (invalid && !report.logs.includes(`validation_heal_pass_step_${step}`)) {
               report.logs.push(`validation_heal_pass_step_${step}`);
               const invalidControls = await collectInvalidControlsFromDom(this.page!);
-              if (invalidControls.length > 0 && typeof countUnfilledVisibleRequiredControls === 'function') {
-                await countUnfilledVisibleRequiredControls(this.page!.mainFrame()).catch(() => 0);
+              let healedAny = false;
+              for (const inv of invalidControls) {
+                if (/\b(?:phoneNumber--phoneType|phone\s*device\s*type|device\s*type|firstNameLocal|phoneNumber--extension)\b/i.test(`${inv.selectorHint} ${inv.label}`)) {
+                  continue;
+                }
+                const loc = this.page!.locator(inv.selectorHint).filter({ visible: true }).first();
+                if (!(await loc.isVisible().catch(() => false))) continue;
+                if (inv.type === 'checkbox' && isAuthorizedConsentCheckbox(inv.label)) {
+                  await loc.check({ force: true, timeout: 2000 }).catch(() => {});
+                  healedAny = true;
+                } else if (inv.errorText && /number|numeric|digits|integer|decimal/i.test(inv.errorText) && inv.tag === 'input') {
+                  const digits = (inv.currentValue || '').replace(/\D/g, '') || '0';
+                  await loc.fill(digits, { timeout: 2000 }).catch(() => {});
+                  healedAny = true;
+                }
+              }
+              if (healedAny) {
+                const remainingInvalid = await collectInvalidControlsFromDom(this.page!);
+                if (remainingInvalid.length === 0) invalid = false;
               }
               if (typeof classifyPostSubmitClickState === 'function' && report.submissionAttempted && !report.receipt) {
-                const postCheck = await classifyPostSubmitClickState(this.page!, (this as any).exchanges || (report as any).exchanges || []);
+                const recordedExchanges = (this as any).exchanges || (report as any).exchanges || [];
+                const postCheck = await classifyPostSubmitClickState(this.page!, recordedExchanges);
                 if (postCheck.safeToRetryImmediately) report.submissionAttempted = false;
               }
             }
