@@ -41,6 +41,7 @@ export class ApplicationStore {
             status TEXT NOT NULL,payload TEXT NOT NULL,owner TEXT,expires INTEGER,
             PRIMARY KEY(candidate_id,id),UNIQUE(candidate_id,canonical_key),UNIQUE(candidate_id,normalized_url));
           CREATE INDEX IF NOT EXISTS application_status ON applications(candidate_id,status);`);
+        try { candidateDb.exec('ALTER TABLE applications ADD COLUMN last_error TEXT;'); } catch {}
         this.transaction(() => {
           const bound = this.db.prepare('SELECT value FROM metadata WHERE key=?').get('candidate') as { value: string } | undefined;
           if (bound && bound.value !== candidateId) throw new Error('Queue belongs to a different candidate');
@@ -144,11 +145,19 @@ export class ApplicationStore {
         try { process.kill(worker.pid, 0); }
         catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') alive = false; }
         if (!alive) {
-          this.db.prepare('UPDATE applications SET status=?,owner=NULL,expires=NULL WHERE owner=? AND status=?').run('paused_for_review', worker.owner, 'applying');
+          try {
+            this.db.prepare('UPDATE applications SET status=?,last_error=COALESCE(last_error, ?),owner=NULL,expires=NULL WHERE owner=? AND status=?').run('paused_for_review', 'Worker lease expired; check saved review', worker.owner, 'applying');
+          } catch {
+            this.db.prepare('UPDATE applications SET status=?,owner=NULL,expires=NULL WHERE owner=? AND status=?').run('paused_for_review', worker.owner, 'applying');
+          }
           this.db.prepare('DELETE FROM workers WHERE owner=?').run(worker.owner);
         }
       }
-      this.db.prepare('UPDATE applications SET status=?,owner=NULL,expires=NULL WHERE status=? AND expires<? AND (owner IS NULL OR owner NOT IN (SELECT owner FROM workers))').run('paused_for_review', 'applying', Date.now());
+      try {
+        this.db.prepare('UPDATE applications SET status=?,last_error=COALESCE(last_error, ?),owner=NULL,expires=NULL WHERE status=? AND expires<? AND (owner IS NULL OR owner NOT IN (SELECT owner FROM workers))').run('paused_for_review', 'Lease expired without active worker; check review', 'applying', Date.now());
+      } catch {
+        this.db.prepare('UPDATE applications SET status=?,owner=NULL,expires=NULL WHERE status=? AND expires<? AND (owner IS NULL OR owner NOT IN (SELECT owner FROM workers))').run('paused_for_review', 'applying', Date.now());
+      }
     });
   }
 
@@ -209,7 +218,12 @@ export class ApplicationStore {
     if (!job || !job.id) return;
     this.transaction(() => {
       const previous = this.db.prepare('SELECT status,payload FROM applications WHERE candidate_id=? AND id=?').get(this.candidateId, job.id) as { status: string; payload: string } | undefined;
-      this.db.prepare('UPDATE applications SET canonical_key=?,status=?,payload=?,owner=CASE WHEN ?=? THEN owner ELSE NULL END,expires=CASE WHEN ?=? THEN expires ELSE NULL END WHERE candidate_id=? AND id=?').run(job.canonicalKey || null, job.status, JSON.stringify(job), job.status, 'applying', job.status, 'applying', this.candidateId, job.id);
+      const errorReason = job.error || (job as any).reason || (job as any).lastStatusReason || null;
+      try {
+        this.db.prepare('UPDATE applications SET canonical_key=?,status=?,payload=?,last_error=COALESCE(?, last_error),owner=CASE WHEN ?=? THEN owner ELSE NULL END,expires=CASE WHEN ?=? THEN expires ELSE NULL END WHERE candidate_id=? AND id=?').run(job.canonicalKey || null, job.status, JSON.stringify(job), errorReason, job.status, 'applying', job.status, 'applying', this.candidateId, job.id);
+      } catch {
+        this.db.prepare('UPDATE applications SET canonical_key=?,status=?,payload=?,owner=CASE WHEN ?=? THEN owner ELSE NULL END,expires=CASE WHEN ?=? THEN expires ELSE NULL END WHERE candidate_id=? AND id=?').run(job.canonicalKey || null, job.status, JSON.stringify(job), job.status, 'applying', job.status, 'applying', this.candidateId, job.id);
+      }
       if (previous && (previous.status !== job.status || JSON.parse(previous.payload).reasonCode !== job.reasonCode)) this.recordEvent(job.id, job.status, job.reasonCode);
     });
   }
@@ -218,9 +232,15 @@ export class ApplicationStore {
     return this.transaction(() => {
       if (skipReason) {
         const code = /closed/i.test(skipReason) ? 'SKIPPED_CLOSED' : skipReason === 'ineligible_jd_experience' ? 'SKIPPED_YOE' : 'UNKNOWN';
-        const result = this.db.prepare(`UPDATE applications SET status='skipped', payload=json_set(payload, '$.status', 'skipped', '$.fitCheckedAt', ?, '$.error', ?, '$.reasonCode', ?) WHERE candidate_id=? AND id=? AND status='queued' AND COALESCE(TRIM(json_extract(payload, '$.description')), '')=''`).run(checkedAt, skipReason, code, this.candidateId, id);
-        if (result.changes) this.recordEvent(id, 'skipped', code);
-        return result.changes === 1;
+        try {
+          const result = this.db.prepare(`UPDATE applications SET status='skipped', last_error=?, payload=json_set(payload, '$.status', 'skipped', '$.fitCheckedAt', ?, '$.error', ?, '$.reasonCode', ?) WHERE candidate_id=? AND id=? AND status='queued' AND COALESCE(TRIM(json_extract(payload, '$.description')), '')=''`).run(skipReason, checkedAt, skipReason, code, this.candidateId, id);
+          if (result.changes) this.recordEvent(id, 'skipped', code);
+          return result.changes === 1;
+        } catch {
+          const result = this.db.prepare(`UPDATE applications SET status='skipped', payload=json_set(payload, '$.status', 'skipped', '$.fitCheckedAt', ?, '$.error', ?, '$.reasonCode', ?) WHERE candidate_id=? AND id=? AND status='queued' AND COALESCE(TRIM(json_extract(payload, '$.description')), '')=''`).run(checkedAt, skipReason, code, this.candidateId, id);
+          if (result.changes) this.recordEvent(id, 'skipped', code);
+          return result.changes === 1;
+        }
       }
       return this.db.prepare(`UPDATE applications SET payload=json_set(payload, '$.fitCheckedAt', ?, '$.description', COALESCE(?, json_extract(payload, '$.description'))) WHERE candidate_id=? AND id=? AND status='queued' AND COALESCE(TRIM(json_extract(payload, '$.description')), '')=''`).run(checkedAt, description?.trim() || null, this.candidateId, id).changes === 1;
     });
