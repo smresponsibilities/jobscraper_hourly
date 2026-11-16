@@ -30,7 +30,15 @@ function loadCandidateJobArrays(): RawScrapedJob[] {
   const results: RawScrapedJob[] = [];
   // 1. Fetch latest origin/main non-destructively
   try {
-    execSync('git fetch origin +refs/heads/main:refs/remotes/origin/main +refs/heads/data:refs/remotes/origin/data --quiet', { stdio: 'ignore', timeout: 20000 });
+    execSync('git fetch origin +refs/heads/main:refs/remotes/origin/main +refs/heads/data:refs/remotes/origin/data --quiet --no-tags', {
+      stdio: 'ignore',
+      timeout: 45000,
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never',
+      },
+    });
   } catch {}
 
   const candidatePaths = [

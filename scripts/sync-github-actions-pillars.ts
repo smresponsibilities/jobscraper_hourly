@@ -37,26 +37,42 @@ export async function syncGitHubActionsPillars(
     newJobsIngested: 0,
   };
 
-  // 1. Safe non-conflicting background fetch
+  // 1. Safe non-conflicting background fetch with non-interactive env and fallback
   try {
-    execSync('git fetch origin +refs/heads/main:refs/remotes/origin/main +refs/heads/data:refs/remotes/origin/data', {
-      timeout: 25000,
-      stdio: ['ignore', 'pipe', 'ignore'],
+    execSync('git fetch origin +refs/heads/main:refs/remotes/origin/main +refs/heads/data:refs/remotes/origin/data --quiet --no-tags', {
+      timeout: 45000,
+      stdio: ['ignore', 'ignore', 'ignore'],
       encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never',
+      },
     });
     result.fetched = true;
-  } catch {
-    console.warn('[HUNT-SYNC] Git fetch failed; queue was not refreshed.');
-    return result;
+  } catch (fetchErr) {
+    console.warn('[HUNT-SYNC] Git fetch failed or timed out; falling back to existing local refs and disk data.');
+    // Do NOT return early: continue to fall back to existing local refs, disk files, and HTTPS endpoints!
   }
 
   // 2. Sync verified India/Bengaluru offices from office-directory.yml (web/public/data/offices.json)
   try {
-    const remoteOfficesRaw = execSync('git show origin/main:web/public/data/offices.json', {
-      timeout: 10000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      encoding: 'utf8',
-    });
+    let remoteOfficesRaw = '';
+    try {
+      remoteOfficesRaw = execSync('git show origin/main:web/public/data/offices.json', {
+        timeout: 10000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf8',
+      });
+    } catch {
+      // Fallback: fetch directly from GitHub raw HTTP endpoint if git show fails
+      try {
+        const res = await fetch('https://raw.githubusercontent.com/smresponsibilities/jobscraper_hourly/main/web/public/data/offices.json', {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) remoteOfficesRaw = await res.text();
+      } catch {}
+    }
     if (remoteOfficesRaw && remoteOfficesRaw.trim().startsWith('{')) {
       const localOfficesPath = path.resolve('web/public/data/offices.json');
       fs.mkdirSync(path.dirname(localOfficesPath), { recursive: true });
@@ -67,11 +83,22 @@ export async function syncGitHubActionsPillars(
 
   // 3. Sync newly discovered company boards from discover.yml / discover-news.yml
   try {
-    const remoteCompaniesRaw = execSync('git show origin/main:companies.json', {
-      timeout: 10000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      encoding: 'utf8',
-    });
+    let remoteCompaniesRaw = '';
+    try {
+      remoteCompaniesRaw = execSync('git show origin/main:companies.json', {
+        timeout: 10000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf8',
+      });
+    } catch {
+      // Fallback: fetch directly from GitHub raw HTTP endpoint if git show fails
+      try {
+        const res = await fetch('https://raw.githubusercontent.com/smresponsibilities/jobscraper_hourly/main/companies.json', {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) remoteCompaniesRaw = await res.text();
+      } catch {}
+    }
     if (remoteCompaniesRaw && remoteCompaniesRaw.trim().startsWith('{')) {
       const localCompaniesPath = path.resolve('companies.json');
       const remoteData = JSON.parse(remoteCompaniesRaw);

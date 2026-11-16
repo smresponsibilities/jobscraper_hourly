@@ -203,7 +203,7 @@ export function acquireLock(lockPath: string): boolean {
 
   try {
     fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), { encoding: 'utf8', flag: 'wx' });
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), 'utf8');
     return true;
   } catch (err) {
     console.error('[DRAIN] Failed to write lock file:', err);

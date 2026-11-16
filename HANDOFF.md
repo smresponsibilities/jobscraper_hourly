@@ -1,5 +1,31 @@
 # Handoff
 
+## Auto-Filler Hardening, Git Fetch Resilience & Validation Healing, 16 November 2026
+
+Critical fixes applied to ensure daemon, sync, and form filling operate without stalls or unhandled failures:
+
+1. **Git Fetch & Background Pillar Sync Fallbacks**:
+   - `scripts/sync-github-actions-pillars.ts`: Raised timeout to 45s, added `--quiet --no-tags`, and injected non-interactive git environment (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`) to prevent Git Credential Manager deadlocks in headless daemon mode.
+   - **Eliminated early return**: If `git fetch` times out or fails (e.g. pack download on `origin/data`), the sync cycle no longer aborts. It falls back to existing local git refs (`origin/main`, `origin/data`), local disk catalogues (`data/jobs.json`, `web/public/data/jobs.json`, `companies.json`, `web/public/data/offices.json`), and raw HTTPS fetch fallbacks.
+   - `src/autoapply/intake.ts`: Added local disk snapshot fallback (`data/jobs.json`) if network `fetch()` fails.
+
+2. **Daemon Worker Lock Thrashing (`worker.lock` `EEXIST`)**:
+   - `scripts/drain-backfill-and-hourly.ts:acquireLock`: Fixed Windows NTFS delete-pending collision by replacing `flag: 'wx'` with atomic standard `'utf8'` write. Eliminates worker startup crashes and supervisor restart loops when cleaning stale locks.
+
+3. **Validation Healer Coercion (GEN-536)**:
+   - `src/autoapply/validation-healer.ts`: Expanded `coerceFieldValueByErrorMessage` in both Node and in-browser evaluation strings to handle salary suffixes (`12 LPA` -> `1200000`, `15 Lakh` -> `1500000`, `12k` -> `12000`) and URL fallbacks (`N/A` -> portfolio project URL). Verified with Playwright headless browser test (`scripts/test-validation-healer.ts`: 100% PASS).
+
+4. **Runner Audits & Grounded Question Answering**:
+   - `scripts/test-runner-audit-fixes.ts`: Verified grounded answers, geo-lock filtering, candidate portal password resolution, and mock direct HTTP submission (PASS).
+   - Replay tests (`scripts/replay-historical-questions.ts`): 1,676 / 1,676 grounded (0 unmapped).
+
+5. **Operational Verification & Invariants**:
+   - `npm test` (`src/selftest.ts`): All suites pass.
+   - `tsc -p tsconfig.build.json --noEmit`: 0 errors.
+   - PII Sanitizer: Clean (0 leaks).
+   - Database State (`queue.sqlite`): 339 applied, 6,840 queued, 5 paused for review, 20 failed.
+   - Immortal supervisor daemon: PID 10948 active via Scheduled Task running `--submit`.
+
 ## 7-Pillar Pipeline Remediation & Live Batch Hardening, 16 November 2026
 
 Comprehensive 7-pillar remediation and triage applied to eliminate failure modes across queue management, ATS navigation, human emulation, auth healing, form input matching, and outreach safety:

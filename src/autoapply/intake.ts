@@ -40,27 +40,60 @@ export class CatalogueIntake {
       if (snapshot?.version !== 1 || snapshot.source !== this.options.source || !Array.isArray(snapshot.jobs)) throw new Error('Invalid cached catalogue snapshot');
     }
     const fetcher = this.options.fetcher || fetch;
-    const response = await fetcher(this.options.source, { headers: snapshot?.etag ? { 'If-None-Match': snapshot.etag } : {}, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000) });
-    const fetched = response.status !== 304;
-    if (fetched) {
-      if (!response.ok) throw new Error(`Catalogue source returned HTTP ${response.status}`);
-      const raw = await response.text();
-      if (Buffer.byteLength(raw) > 50000000) throw new Error('Catalogue exceeds the supported size');
-      const parsed: unknown = JSON.parse(raw);
-      if (!Array.isArray(parsed)) throw new Error('Catalogue must be a JSON array');
-      // Some published postings have no application link. They cannot be queued.
-      const jobs: IntakeJob[] = parsed.filter(entry => !(entry && typeof entry === 'object' && 'url' in entry && entry.url === '')).map((entry: unknown) => {
-        if (!entry || typeof entry !== 'object') throw new Error('Invalid catalogue entry');
-        const row = entry as Record<string, unknown>;
-        if (typeof row.id !== 'string' || typeof row.url !== 'string' || typeof row.company !== 'string' || typeof row.title !== 'string' || !URL.canParse(row.url) || !['http:', 'https:'].includes(new URL(row.url).protocol)) throw new Error('Catalogue entries require valid id, url, company and title');
-        for (const key of ['location', 'postedAt', 'lastSeen', 'closedAt', 'text']) if (row[key] != null && typeof row[key] !== 'string') throw new Error(`Invalid catalogue ${key}`);
-        if (row.minYears !== undefined && row.minYears !== null && (typeof row.minYears !== 'number' || !Number.isFinite(row.minYears) || row.minYears < 0)) throw new Error('Invalid catalogue minYears');
-        return { id: row.id, url: row.url, company: row.company, title: row.title, location: (row.location ?? undefined) as string | undefined, postedAt: (row.postedAt ?? undefined) as string | undefined, lastSeen: (row.lastSeen ?? undefined) as string | undefined, closedAt: (row.closedAt ?? undefined) as string | undefined, text: (row.text ?? undefined) as string | undefined, minYears: row.minYears as number | null | undefined };
-      });
-      snapshot = { version: 1, source: this.options.source, fetchedAt: new Date().toISOString(), etag: response.headers.get('etag') || undefined, sha256: createHash('sha256').update(raw).digest('hex'), jobs };
-      const temporary = `${filename}.${randomUUID()}.tmp`;
-      writeFileSync(temporary, JSON.stringify(snapshot), { mode: 0o600 });
-      renameSync(temporary, filename);
+    let fetched = false;
+    try {
+      const response = await fetcher(this.options.source, { headers: snapshot?.etag ? { 'If-None-Match': snapshot.etag } : {}, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000) });
+      fetched = response.status !== 304;
+      if (fetched) {
+        if (!response.ok) throw new Error(`Catalogue source returned HTTP ${response.status}`);
+        const raw = await response.text();
+        if (Buffer.byteLength(raw) > 50000000) throw new Error('Catalogue exceeds the supported size');
+        const parsed: unknown = JSON.parse(raw);
+        if (!Array.isArray(parsed)) throw new Error('Catalogue must be a JSON array');
+        // Some published postings have no application link. They cannot be queued.
+        const jobs: IntakeJob[] = parsed.filter(entry => !(entry && typeof entry === 'object' && 'url' in entry && entry.url === '')).map((entry: unknown) => {
+          if (!entry || typeof entry !== 'object') throw new Error('Invalid catalogue entry');
+          const row = entry as Record<string, unknown>;
+          if (typeof row.id !== 'string' || typeof row.url !== 'string' || typeof row.company !== 'string' || typeof row.title !== 'string' || !URL.canParse(row.url) || !['http:', 'https:'].includes(new URL(row.url).protocol)) throw new Error('Catalogue entries require valid id, url, company and title');
+          for (const key of ['location', 'postedAt', 'lastSeen', 'closedAt', 'text']) if (row[key] != null && typeof row[key] !== 'string') throw new Error(`Invalid catalogue ${key}`);
+          if (row.minYears !== undefined && row.minYears !== null && (typeof row.minYears !== 'number' || !Number.isFinite(row.minYears) || row.minYears < 0)) throw new Error('Invalid catalogue minYears');
+          return { id: row.id, url: row.url, company: row.company, title: row.title, location: (row.location ?? undefined) as string | undefined, postedAt: (row.postedAt ?? undefined) as string | undefined, lastSeen: (row.lastSeen ?? undefined) as string | undefined, closedAt: (row.closedAt ?? undefined) as string | undefined, text: (row.text ?? undefined) as string | undefined, minYears: row.minYears as number | null | undefined };
+        });
+        snapshot = { version: 1, source: this.options.source, fetchedAt: new Date().toISOString(), etag: response.headers.get('etag') || undefined, sha256: createHash('sha256').update(raw).digest('hex'), jobs };
+        const temporary = `${filename}.${randomUUID()}.tmp`;
+        writeFileSync(temporary, JSON.stringify(snapshot), { mode: 0o600 });
+        renameSync(temporary, filename);
+      }
+    } catch (networkError) {
+      if (!snapshot) {
+        const localCandidates = ['data/jobs.json', 'web/public/data/jobs.json', 'jobs.json'];
+        for (const loc of localCandidates) {
+          if (existsSync(loc)) {
+            try {
+              const diskRaw = readFileSync(loc, 'utf8');
+              const diskParsed = JSON.parse(diskRaw);
+              const diskJobs: any[] = Array.isArray(diskParsed) ? diskParsed : Array.isArray(diskParsed?.jobs) ? diskParsed.jobs : [];
+              if (diskJobs.length > 0) {
+                const validJobs: IntakeJob[] = diskJobs.filter((e: any) => e && typeof e === 'object' && e.url && ['http:', 'https:'].includes(new URL(e.url).protocol)).map((e: any) => ({
+                  id: String(e.id || randomUUID()),
+                  url: String(e.url),
+                  company: String(e.company || 'Unknown'),
+                  title: String(e.title || 'Engineering'),
+                  location: e.location ? String(e.location) : undefined,
+                  postedAt: e.postedAt ? String(e.postedAt) : undefined,
+                  lastSeen: e.lastSeen ? String(e.lastSeen) : undefined,
+                  closedAt: e.closedAt ? String(e.closedAt) : undefined,
+                  text: e.text ? String(e.text) : undefined,
+                  minYears: typeof e.minYears === 'number' ? e.minYears : undefined,
+                }));
+                snapshot = { version: 1, source: this.options.source, fetchedAt: new Date().toISOString(), sha256: createHash('sha256').update(diskRaw).digest('hex'), jobs: validJobs };
+                break;
+              }
+            } catch {}
+          }
+        }
+      }
+      if (!snapshot) throw networkError;
     }
     if (!snapshot) throw new Error('Catalogue returned 304 without a cached snapshot');
     const latest = snapshot.jobs.reduce((maximum, job) => Number.isFinite(Date.parse(job.lastSeen || '')) ? Math.max(maximum, Date.parse(job.lastSeen!)) : maximum, -Infinity);

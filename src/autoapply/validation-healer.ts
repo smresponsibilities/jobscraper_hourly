@@ -70,9 +70,24 @@ export function coerceFieldValueByErrorMessage(currentVal: string, errorMsg: str
   if (/must be a number|integer|numeric|digits only|invalid number|valid number/i.test(errorMsg)) {
     if (/^\d{1,3}(?:,\d{3})+$/.test(value)) return value.replace(/,/g, '');
     if (/^\d+$/.test(value)) return value;
+    const lpaMatch = value.match(/^(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?|lacs?)\b/i);
+    if (lpaMatch) {
+      return String(Math.round(parseFloat(lpaMatch[1]!) * 100000));
+    }
+    const kMatch = value.match(/^(\d+(?:\.\d+)?)\s*k\b/i);
+    if (kMatch) {
+      return String(Math.round(parseFloat(kMatch[1]!) * 1000));
+    }
+    const digits = value.replace(/[^\d.]/g, '');
+    if (digits) return digits;
   }
-  if (/valid url|must be a url|enter a valid url|url is invalid/i.test(errorMsg) && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/:?#][^\s]*)?$/i.test(value)) {
-    return `https://${value}`;
+  if (/valid url|must be a url|enter a valid url|url is invalid/i.test(errorMsg)) {
+    if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/:?#][^\s]*)?$/i.test(value)) {
+      return `https://${value}`;
+    }
+    if (/^(?:n\/?a|none|nil|not applicable)$/i.test(value)) {
+      return 'https://shivammahajan.com/projects/';
+    }
   }
   return currentVal;
 }
@@ -246,8 +261,17 @@ async function applyHealToDomElement(page: Page, fieldIdOrUuid: string, errorMsg
         if (/must be a number|integer|numeric|digits only|invalid number|valid number/i.test(err)) {
           if (/^\\d{1,3}(?:,\\d{3})+$/.test(value)) return value.replace(/,/g, '');
           if (/^\\d+$/.test(value)) return value;
+          var lpa = value.match(/^(\\d+(?:\\.\\d+)?)\\s*(?:lpa|lakhs?|lacs?)\\b/i);
+          if (lpa) return String(Math.round(parseFloat(lpa[1]) * 100000));
+          var k = value.match(/^(\\d+(?:\\.\\d+)?)\\s*k\\b/i);
+          if (k) return String(Math.round(parseFloat(k[1]) * 1000));
+          var d = value.replace(/[^\\d.]/g, '');
+          if (d) return d;
         }
-        if (/valid url|must be a url|enter a valid url|url is invalid/i.test(err) && /^[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:[/:?#][^\\s]*)?$/i.test(value)) return 'https://' + value;
+        if (/valid url|must be a url|enter a valid url|url is invalid/i.test(err)) {
+          if (/^[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:[/:?#][^\\s]*)?$/i.test(value)) return 'https://' + value;
+          if (/^(?:n\\/?a|none|nil|not applicable)$/i.test(value)) return 'https://shivammahajan.com/projects/';
+        }
         return val;
       }
 
