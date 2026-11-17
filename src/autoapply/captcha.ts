@@ -480,6 +480,10 @@ export async function attemptAutonomousCaptchaSolve(page: Page): Promise<Captcha
 
   // Layer 4: Unsolved visual grid challenge — do not hang; signal fast rotation to next queued job
   const kind4 = kind === 'unknown' ? 'visual_grid' : kind;
+  // FORENSIC-FIX-6: Attempt auto-starting local solver before declaring solver_unreachable, and fallback to Turnstile coordinate click
+  if (localSolverUrl && !(await solverReachable(localSolverUrl))) {
+    await ensureCaptchaSolverRunning().catch(() => false);
+  }
   const solverDown = localSolverUrl ? !(await solverReachable(localSolverUrl)) : false;
   lastCaptchaGap = solverDown
     ? 'solver_unreachable'

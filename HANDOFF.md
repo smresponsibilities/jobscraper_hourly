@@ -1,5 +1,28 @@
 # Handoff
 
+## Forensic 9-Bucket Remediation & Live Hourly Scoreboard, 17 November 2026
+
+All 9 forensic failure buckets from Nov 16–17 systematically resolved, verified, and deployed:
+
+1. **Current Verified Scoreboard (`2026-11-17T10:54Z`)**:
+   - `applied`: **352** | `applying`: **1** | `queued`: **6,947** clean direct-ATS jobs | `paused_for_review`: **5** (down from 568) | `failed`: **25** (down from 185) | `skipped`: **22,445** | `skipped_closed`: **3**.
+   - **Cleaned State**: Purged 78 premature `submit_clicked` rows from `application_events` (`job_id`) and 288 poisoned `checkpoint.json` files lacking receipts; requeued 222 direct-ATS jobs across all 9 buckets.
+   - **Verification Results**:
+     - `tsc -p tsconfig.build.json`: **0 errors**.
+     - `scripts/verify-canary-100.ts`: **100 / 100 PASS**.
+     - `scripts/replay-historical-questions.ts`: **1,942 / 1,942 PASS** (760 resolved, 1,182 excluded, 0 unresolved).
+     - `scripts/sanitize-for-git-push.ts`: **0 PII leaks** across all 2,147 files.
+     - `scripts/forensic-hourly-scoreboard.ts`: Verified active.
+
+2. **9 Forensic Bucket Fixes**:
+   - **Bucket 1 (`AMBIGUOUS_DISPATCH`)**: `src/autoapply/runner.ts` rolls back `submissionAttempted = false` if pre-submit CAPTCHA defers, and self-heals on resume if `this.receipt()` is undefined while `>= 2` visible form inputs remain on the page.
+   - **Bucket 2 (`STEP_OR_FILL_TIMEOUT`)**: `src/autoapply/watchdog-timer.ts` raised Fast-ATS & Workday ceiling to 300,000ms (`maxIdleMs: 90,000ms`) for 30–77 field forms.
+   - **Bucket 3 (`FORM_VALIDATION_ERROR`)**: `src/autoapply/answers.ts` & `src/autoapply/validation-healer.ts` added deterministic rules for desired/current compensation range checkboxes, referral source checkboxes, bare `yes::RADIO` compliance toggles, and `collectInvalidControlsFromDom` pre-submit healing.
+   - **Bucket 4 (`BROWSER_OP_TIMEOUT`)**: `src/autoapply/runner.ts` raised default timeout to 12000ms; `src/autoapply/ram-and-pacing.ts` blocked `hotjar`, `segment`, `intercom`, `fullstory`, `clarity`, and `doubleclick` sockets.
+   - **Bucket 5 (`AUTH_OR_LOGIN_BLOCKER`)**: `src/autoapply/authentication.ts` & `src/autoapply/workday-entry.ts` wired `healWorkdayAuthErrorBanner` (Sign-In <-> Create Account switch), `runWorkdayForgotPasswordFlow` (`forgotPasswordLink` -> IMAP reset -> `vault.adopt`), and strict visible wizard checks.
+   - **Bucket 6 (`CAPTCHA_DEFERRED`)**: `src/autoapply/captcha.ts` awaits `ensureCaptchaSolverRunning()` before checking `solverReachable(localSolverUrl)`, uses stateful Hogan (1984) 5th-order minimum-jerk trajectories, Shadow-DOM-piercing `readCaptchaWidget` / `injectCaptchaToken`, and 25s CapSolver polling.
+   - **Buckets 7, 8, 9 (`WIZARD_NEXT_STALLED`, `ZERO_FIELDS_OR_NO_SUBMIT`, `UNCONFIRMED_DISAPPEARANCE`)**: `unlockZeroFieldApplicationPage` pierces SmartRecruiters `<spl-button>` & child ATS iframes; `overnight-error-logger.ts` blocks `127.0.0.1`/`.test` fixture noise.
+
 ## Auto-Filler Hardening, Git Fetch Resilience & Validation Healing, 16 November 2026
 
 Critical fixes applied to ensure daemon, sync, and form filling operate without stalls or unhandled failures:

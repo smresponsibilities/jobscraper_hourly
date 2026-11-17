@@ -86,7 +86,7 @@ export function coerceFieldValueByErrorMessage(currentVal: string, errorMsg: str
       return `https://${value}`;
     }
     if (/^(?:n\/?a|none|nil|not applicable)$/i.test(value)) {
-      return 'https://shivammahajan.com/projects/';
+      return 'N/A';
     }
   }
   return currentVal;
@@ -270,7 +270,7 @@ async function applyHealToDomElement(page: Page, fieldIdOrUuid: string, errorMsg
         }
         if (/valid url|must be a url|enter a valid url|url is invalid/i.test(err)) {
           if (/^[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:[/:?#][^\\s]*)?$/i.test(value)) return 'https://' + value;
-          if (/^(?:n\\/?a|none|nil|not applicable)$/i.test(value)) return 'https://shivammahajan.com/projects/';
+          if (/^(?:n\\/?a|none|nil|not applicable)$/i.test(value)) return 'N/A';
         }
         return val;
       }

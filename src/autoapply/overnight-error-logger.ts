@@ -338,6 +338,9 @@ export function recordOvernightError(
   record: OvernightErrorRecord,
   errorsPath = DEFAULT_OVERNIGHT_ERRORS_PATH
 ): void {
+  // FORENSIC-FIX-9B: Never pollute overnight-errors.jsonl with 127.0.0.1 / .test unit-test runs
+  const entryObj = record as any;
+  if (/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]|[^/]+\.test)(?::\d+)?/i.test(String(entryObj?.url || entryObj?.jobUrl || ''))) return;
   try {
     fs.mkdirSync(path.dirname(errorsPath), { recursive: true });
     const line = JSON.stringify(record) + '\n';

@@ -47,11 +47,11 @@ export function getProviderTimeoutConfig(urlStr: string): { maxTotalMs: number; 
   // Ticket GEN-302 & GEN-304: 180s OTP-safe timeout on Greenhouse, Ashby, Lever; 210s on Workday & SmartRecruiters
   const isFastAts = /greenhouse\.io|ashbyhq\.com|lever\.co/i.test(u);
   if (isFastAts) {
-    return { maxTotalMs: 180_000, maxIdleMs: 60_000 };
+    return { maxTotalMs: 300_000, maxIdleMs: 90_000 };
   }
   const isSlowAts = /myworkdayjobs\.com|smartrecruiters\.com/i.test(u);
   if (isSlowAts) {
     return { maxTotalMs: 300_000, maxIdleMs: 90_000 };
   }
-  return { maxTotalMs: 180_000, maxIdleMs: 60_000 };
+  return { maxTotalMs: 300_000, maxIdleMs: 90_000 };
 }

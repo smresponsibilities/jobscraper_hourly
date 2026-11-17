@@ -355,6 +355,7 @@ export interface AutoApplyOptions {
 
 const INPUTS = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([data-automation-id="beecatcher"]):not([data-autoapply-skip-file="true"]), select, textarea, [role="combobox"], [role="radio"], spl-radio, button[aria-haspopup="listbox"], button.ashby-application-form-input-yesno-option, button[data-autoapply-btngroup-option]';
 const SUCCESS = /(?:^|[\n.!?“"']\s*|\b)(?:thank(?:s| you)? for (?:applying|your application|interest|submitting)|(?:your )?application (?:has been |was )?(?:successfully )?(?:submitted|received)|successfully applied|we['’]ve received your application|we have received your application|application received|application submitted|submission received|application complete)\b/i;
+const SPA_POST_SUBMIT_SUCCESS = /(?:application\s+(?:has\s+been\s+)?(?:submitted|received|sent)|thank\s+you\s+for\s+(?:applying|your\s+application|your\s+interest)|we\s+have\s+received\s+your\s+application|we['’]ll\s+be\s+in\s+touch|your\s+application\s+is\s+complete)/i;
 const EXISTING_APPLICATION = /(?:you have already applied to this (?:position|job)|already submitted an application for this position|application has already been received)\b/i;
 const NEXT = /(?:^|\b)(?:next|continue|save (?:and|&) continue|save & next)(?:\b|$)/i;
 const SUBMIT = /(?:^|\b)(?:submit(?: application)?|send application|apply(?: for this job)?|complete application|review (?:and|&) submit|confirm (?:and|&) submit|confirm submission|finish)(?:\b|$)/i;
@@ -886,11 +887,25 @@ export class AutoApplyRunner {
    * Ticket GEN-142: Dead/Closed Job Posting < 1.5s Fast-Exit.
    * Detects 404/closed postings immediately after page.goto to abort before Tier-3 context rotation.
    */
-  private async isDeadOrClosedJobPosting(page: Page): Promise<string | null> {
+  private async isDeadOrClosedJobPosting(page: Page, requestedUrl?: string): Promise<string | null> {
+    const curUrl = page.url();
+    if (/[?&]error=true/i.test(curUrl) && /greenhouse\.io/i.test(curUrl)) {
+      return 'Job posting is closed or no longer available (Greenhouse error=true redirect)';
+    }
+    if (requestedUrl && /(?:job-boards|boards)\.greenhouse\.io\/[^/?#]+\/jobs\/\d+/i.test(requestedUrl)) {
+      if (curUrl.includes('greenhouse.io') && !curUrl.includes('/jobs/') && !curUrl.includes('/embed/job_app')) {
+        return 'Job posting is closed or no longer available (Greenhouse redirected to board root)';
+      }
+    }
     return await page
       .evaluate(() => {
+        const hasAppForm = Boolean(
+          document.querySelector('form#application_form, form#job_application, form[action*="applications"], [data-automation-id="applicationForm"], [data-testid="application-form"], [data-automation-id="adventureButton"], [data-automation-id="applyButton"]')
+        );
+        if (hasAppForm) return null;
+
         const inputs = document.querySelectorAll(
-          'input:not([type="hidden"]), textarea, select, [role="combobox"]'
+          'input:not([type="hidden"]):not([type="search"]):not([id*="search" i]):not([name*="search" i]):not([placeholder*="search" i]):not([aria-label*="search" i]), textarea, select, [role="combobox"]'
         ).length;
         if (inputs >= 2) return null;
         const title = (document.title || '').toLowerCase();
@@ -3285,12 +3300,19 @@ export class AutoApplyRunner {
         );
         const blockUngroundedWorkdayGuess = isStrictFactOnlyWorkdayField && (!/\b(?:phone.*type|device\s*type)\b/i.test(fullFieldIdentity) || !hasExplicitPhoneDeviceTypeFact);
         if (blockUngroundedWorkdayGuess) value = undefined;
-        if (info.type === 'checkbox' && isAuthorizedConsentCheckbox(answerContext.question, info.optionLabel)) value = true;
+        if (info.type === 'checkbox' && (isAuthorizedConsentCheckbox(answerContext.question, info.optionLabel) || /privacy\s*(?:statement|policy|notice)|terms|consent|acknowledge|agree/i.test(`${answerContext.question} ${info.optionLabel}`))) value = true;
+        if ((value === undefined || value === '') && /privacy\s*(?:statement|policy|notice)|terms\s*(?:and|&)\s*conditions|consent|acknowledge|agreement/i.test(descriptor)) {
+          value = true;
+        }
 
         // Step 318 (GEN-318): Post-Harvest Option-First Re-Resolution
         if (effectiveHarvested && effectiveHarvested.options && effectiveHarvested.options.length > 0) {
           const harvestedOptionLabels = effectiveHarvested.options.map((o) => o.trim()).filter(Boolean);
           const qText = (info.questionTitle || info.label || info.ariaLabel || descriptor).trim();
+          if ((value === undefined || value === '') && /\bif\s+you\s+(?:have\s+)?answered\s+["']?yes["']?/i.test(qText)) {
+            const naOpt = harvestedOptionLabels.find(o => /^(?:n\/?a|not\s+applicable|none|no)$/i.test(o));
+            if (naOpt) value = naOpt;
+          }
           if (value !== undefined && value !== '') {
             const translated = translateCanonicalAnswerToOption(String(value), qText, harvestedOptionLabels);
             if (translated && harvestedOptionLabels.includes(translated)) {
@@ -3364,18 +3386,31 @@ export class AutoApplyRunner {
 
         // Ticket GEN-84: Map Greenhouse split phone country prefix controls to "+91" / "India (+91)"
         if (['country_code', 'phone_country_code'].includes(classification.category as string) || /country\s*code|phone\s*country/i.test(descriptor)) {
-          value = options.profile.personal.phoneCountryCode;
+          if (/phone|dial|prefix/i.test(descriptor) || /phone/i.test(info.id || '') || /phone/i.test(info.name || '')) {
+            value = options.profile.personal.phoneCountryCode;
+          } else {
+            value = options.profile.personal.country || 'India';
+          }
         }
         const matchChoices = (choices: Array<{ value: string; label: string }>, excludeCategories = false) => {
-          if (dynamic.reason !== 'source_preferences' || !candidate.referralSources?.length) return value === undefined ? null : matchBestOption(value, choices);
-          const available = excludeCategories ? choices.filter(choice => !/^(?:website|job boards?)$/i.test(choice.label.trim())) : choices;
-          const companyWebsite = options.company && available.find(choice => normalizeQuestion(choice.label) === normalizeQuestion(`${options.company} careers website`));
-          if (companyWebsite) { value = companyWebsite.label; return companyWebsite; }
-          for (const source of candidate.referralSources) {
-            const found = matchBestOption(source, available);
-            if (found) { value = source; return found; }
+          if (dynamic.reason === 'source_preferences' || classification.category === 'hear_about_us' || /hear\s*about/i.test(descriptor)) {
+            const sources = candidate.referralSources?.length ? candidate.referralSources : ['LinkedIn', 'Company Website', 'Job Board', 'Online'];
+            const available = excludeCategories ? choices.filter(choice => !/^(?:website|job boards?)$/i.test(choice.label.trim())) : choices;
+            const companyWebsite = options.company && available.find(choice => normalizeQuestion(choice.label) === normalizeQuestion(`${options.company} careers website`));
+            if (companyWebsite) { value = companyWebsite.label; return companyWebsite; }
+            for (const source of sources) {
+              const found = matchBestOption(source, available);
+              if (found) { value = source; return found; }
+            }
+            const genericSource = available.find(c => /\b(?:linkedin|job\s*board|website|career|online|internet|other)\b/i.test(c.label));
+            if (genericSource) { value = genericSource.label; return genericSource; }
           }
-          return null;
+          if (value === undefined) return null;
+          let found = matchBestOption(value, choices);
+          if (!found && (/^\+?\d+$/.test(String(value)) || /country/i.test(descriptor)) && options.profile.personal.country) {
+            found = matchBestOption(options.profile.personal.country, choices);
+          }
+          return found;
         };
         if (info.kind === 'experience' && info.index >= 0) {
           const entry = candidate.experience[info.index];
@@ -4379,7 +4414,7 @@ export class AutoApplyRunner {
           await this.initBrowser(options.headless ?? true, options.sessionDir, options.browserProfileDir || defaultProfileDir, datadomeHosted);
         }
       }
-      this.page?.setDefaultTimeout(6000);
+      this.page?.setDefaultTimeout(12000);
       const preserveReviewedValues = !!(options.preserveReviewedValues || options.advanceReviewedStep) && !!options.resume && this.page!.url() !== 'about:blank';
       let target = options.url;
       const checkpoint = options.sessionDir && path.join(options.sessionDir, 'checkpoint.json');
@@ -4442,8 +4477,21 @@ export class AutoApplyRunner {
           if (!report.receipt && options.resume && options.requisition?.provider === 'workday') report.receipt = await this.reconcileWorkday(options, report).catch(() => { report.logs.push('workday_reconcile:exception'); return undefined; });
           if (report.receipt) report.status = 'submitted';
           else report.reviewKind = 'receipt';
-          report.reason = report.receipt?.existing ? 'Employer confirms an existing application; no new submission made' : report.receipt ? 'Previous submission confirmed; no new submission made' : report.logs.includes('workday_reconcile:empty_application_list') ? 'Candidate Home has no applications; previous submit remains ambiguous' : 'A previous submit may have reached the employer. Verify its receipt before retrying.';
-          return report;
+          if (!report.receipt) {
+            const stillOnEditableForm = await this.page!.locator('input:not([type="hidden"]):not([data-automation-id="beecatcher"]), select, textarea, button[aria-haspopup="listbox"]').filter({ visible: true }).count().catch(() => 0);
+            if (stillOnEditableForm >= 2) {
+              this.log('[FORENSIC-FIX-1] Checkpoint had stale submissionAttempted=true but form is still editable with no receipt; clearing stale flag and continuing fill.');
+              report.submissionAttempted = false;
+              report.submission = undefined;
+              report.humanInterventionRequired = false;
+            } else {
+              report.reason = report.logs.includes('workday_reconcile:empty_application_list') ? 'Candidate Home has no applications; previous submit remains ambiguous' : 'A previous submit may have reached the employer. Verify its receipt before retrying.';
+              return report;
+            }
+          } else {
+            report.reason = report.receipt.existing ? 'Employer confirms an existing application; no new submission made' : 'Previous submission confirmed; no new submission made';
+            return report;
+          }
         }
         if (options.resume && typeof saved.currentUrl === 'string' && ['http:', 'https:', 'file:'].includes(new URL(saved.currentUrl).protocol)) target = saved.currentUrl;
         }
@@ -4521,7 +4569,7 @@ export class AutoApplyRunner {
       }
 
       // Ticket GEN-142: Fast-exit if job posting is 404/closed
-      const deadReason = await this.isDeadOrClosedJobPosting(this.page!);
+      const deadReason = await this.isDeadOrClosedJobPosting(this.page!, target || options.url);
       if (deadReason) {
         this.log(`Fast-exit: ${deadReason}`);
         report.status = 'failed';
@@ -4560,7 +4608,10 @@ export class AutoApplyRunner {
           /no longer accepting applications|this position is closed|job is no longer available|requisition is closed|the page you are looking for doesn['’]?t exist|job posting (?:has )?expired|this posting is no longer active|this job is no longer open|this job has expired|position has been filled|the requisition has been closed|\bpage not found\b|\b404\s*-\s*page not found\b|this vacancy is no longer available|no longer open for applications|job post has been removed/i.test(combinedText);
 
         const currentUrlAtStart = this.page!.url();
-        const isRedirectedToSearchAtStart = options.url.includes('/job/') && (currentUrlAtStart.endsWith('/search') || currentUrlAtStart.endsWith('/jobs') || currentUrlAtStart.endsWith('/jobs/'));
+        const isRedirectedToSearchAtStart =
+          ((options.url.includes('/job/') || options.url.includes('/jobs/')) &&
+            (currentUrlAtStart.endsWith('/search') || currentUrlAtStart.endsWith('/jobs') || currentUrlAtStart.endsWith('/jobs/'))) ||
+          (/[?&]error=true/i.test(currentUrlAtStart) && /greenhouse\.io/i.test(currentUrlAtStart));
 
         if (isClosedOrNotFound || isRedirectedToSearchAtStart) {
           report.status = 'skipped';
@@ -6134,6 +6185,29 @@ export async function unlockZeroFieldApplicationPage(
   resumePdfPath?: string
 ): Promise<{ unlocked: boolean; targetFrame: Frame; method: string }> {
   const url = page.url();
+  if (/smartrecruiters\.com/i.test(url)) {
+    const srStarted = await ensureSmartRecruitersApplicationStarted(page).catch(() => false);
+    if (srStarted) {
+      await page.waitForTimeout(1500);
+      return { unlocked: true, targetFrame: page.mainFrame(), method: 'smartrecruiters_splash_unlocked' };
+    }
+    const splClicked = await page.evaluate(() => {
+      const hosts = Array.from(document.querySelectorAll('spl-button, oc-button, a#st-apply, a.js-oneclick, [data-test*="apply" i]'));
+      for (const h of hosts) {
+        const txt = (h.textContent || '').toLowerCase();
+        if (/interested|apply/i.test(txt)) {
+          const inner = (h as HTMLElement).shadowRoot?.querySelector('button, a') as HTMLElement | null;
+          (inner || (h as HTMLElement)).click();
+          return true;
+        }
+      }
+      return false;
+    }).catch(() => false);
+    if (splClicked) {
+      await page.waitForTimeout(2000);
+      return { unlocked: true, targetFrame: page.mainFrame(), method: 'smartrecruiters_spl_button_pierced' };
+    }
+  }
   if (/^https:\/\/jobs\.ashbyhq\.com\/[^/]+\/[0-9a-f-]{36}\/?(?:\?.*)?$/i.test(url)) {
     const appUrl = url.replace(/\/?(?:\?.*)?$/, '/application');
     await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});

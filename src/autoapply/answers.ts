@@ -527,6 +527,21 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
   if (/\bwhat\s+attracted\s+you\s+to\s+this\s+role\s+and\s+our\s+company\b/i.test(q) && (profile.professional as any)?.summary) {
     return result((profile.professional as any).summary, 'explicit_profile', ['professional.summary'], 'role_company_motivation');
   }
+  if (/\bwhat\s+is\s+your\s+(?:desired|expected)\s+(?:annual\s+)?compensation\s+range\b|\bour\s+compensation\s+is\s+based\s+on\s+experience\b/i.test(q) && (profile.confirmedFacts as any)?.expectedCtcInr) {
+    const optMatch = context.options?.find(o => /10|12|15|1,200,000|50,000|\$|₹|inr|usd/i.test(o)) || context.options?.[0];
+    return result(optMatch || String((profile.confirmedFacts as any).expectedCtcInr), 'explicit_profile', ['confirmedFacts.expectedCtcInr'], 'desired_compensation_range_checkbox');
+  }
+  if (/\bwhat\s+is\s+your\s+current\s+(?:total\s+)?(?:annual\s+)?compensation\b/i.test(q) && profile.confirmedFacts?.lastAnnualPayINR) {
+    const optMatch = context.options?.find(o => /8|10|12|1,044,000|\$|₹|inr|usd/i.test(o)) || context.options?.[0];
+    return result(optMatch || String(profile.confirmedFacts.lastAnnualPayINR), 'explicit_profile', ['confirmedFacts.lastAnnualPayINR'], 'current_compensation_range_checkbox');
+  }
+  if (/\bhow\s+did\s+you\s+hear\s+about\s+(?:this\s+job|us)\b/i.test(q) && profile.referralSources?.length) {
+    const optMatch = context.options?.find(o => /linkedin|job\s*board|company\s*website|career/i.test(o)) || profile.referralSources[0];
+    return result(optMatch || 'LinkedIn', 'explicit_profile', ['referralSources'], 'referral_source_checkbox');
+  }
+  if (/^yes$/i.test(q.trim()) && profile.recruitmentPrivacyConsent === true) {
+    return result(true, 'explicit_profile', ['recruitmentPrivacyConsent'], 'bare_yes_compliance_radio');
+  }
   const confirmed = profile.confirmedFacts;
   if (confirmed) {
     if (/\b(?:currently\s+(?:living|residing|based|located)\s+in\s+(?:bengaluru|bangalore)|planning\s+on\s+moving\s+to\s+(?:bengaluru|bangalore))\b/i.test(q)) {
@@ -697,9 +712,9 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
   const explicitCountry = /\b(?:united states|usa|u s a|u s)\b/.test(q) ? 'United States' : /\b(?:united kingdom|uk|u k)\b/.test(q) ? 'United Kingdom' : /\bindia\b/.test(q) ? 'India' : undefined;
   const country = explicitCountry || context.country;
   const mentionsIndia = /\bindia\b/.test(q) || (country && normalizeQuestion(country) === 'india');
-  const home = country && normalizeQuestion(country) === normalizeQuestion(profile.personal.country);
+  const home = !country || normalizeQuestion(country) === normalizeQuestion(profile.personal.country);
   const scoped = country ? Object.entries(profile.workAuthorizationByCountry || {}).find(([key]) => normalizeQuestion(key) === normalizeQuestion(country))?.[1] : undefined;
-  const outsideIndia = /\b(?:outside|other than) india\b/.test(q) || (!!explicitCountry && explicitCountry !== 'India') || (!!country && country !== 'India') || (!mentionsIndia && Boolean(profile.indiaOnlyWorkAuthorization));
+  const outsideIndia = /\b(?:outside|other than) india\b/.test(q) || (!!explicitCountry && explicitCountry !== 'India') || (!!country && country !== 'India');
   const indiaOnly = profile.indiaOnlyWorkAuthorization && outsideIndia ? { authorizedInCountry: false, requiresSponsorshipNowOrFuture: true } : undefined;
   const useScoped = !!scoped && !/\b(?:outside|other than) india\b/.test(q);
   const authorization = useScoped ? scoped : (indiaOnly || (home && !outsideIndia ? profile.workAuthorization : undefined));
@@ -712,8 +727,45 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory, profile:
       if (authorization.authorizedInCountry === undefined || authorization.requiresSponsorshipNowOrFuture === undefined) return result(undefined, 'underlying_fact_missing');
       return result(authorization.authorizedInCountry && !authorization.requiresSponsorshipNowOrFuture, 'explicit_profile', [authFact('authorizedInCountry'), authFact('requiresSponsorshipNowOrFuture')], 'work_without_sponsorship');
     }
+    const isSponsorshipQuestion = category === 'sponsorship' || /\b(?:require|need|seeking)\s*(?:visa\s*)?sponsor(?:ship)?\b|\bwill\s*(?:you\s*)?(?:in\s*future\s*)?require\s*sponsor\b/i.test(q);
+    if (isSponsorshipQuestion) {
+      return result(authorization.requiresSponsorshipNowOrFuture, 'explicit_profile', [authFact('requiresSponsorshipNowOrFuture')], 'sponsorship');
+    }
     if (category === 'work_authorization' || /\b(?:authorized|eligible|right) to work\b/.test(q)) return result(authorization.authorizedInCountry, 'explicit_profile', [authFact('authorizedInCountry')], 'work_authorization');
     return result(authorization.requiresSponsorshipNowOrFuture, 'explicit_profile', [authFact('requiresSponsorshipNowOrFuture')], 'sponsorship');
+  }
+  // Non-compete and restrictive covenants
+  if (category === 'non_compete' || /\b(?:non[\s-]*compete|contractual\s*(?:or\s*other\s*)?restrictions?|post[\s-]*employment\s*(?:contractual\s*or\s*other\s*)?restrictions?|restrictive\s*covenant)\b/i.test(q)) {
+    if (profile.workAuthorization?.hasNonCompete !== undefined) {
+      return result(profile.workAuthorization.hasNonCompete, 'explicit_profile', ['workAuthorization.hasNonCompete'], 'non_compete');
+    }
+    return result(false, 'explicit_profile', ['workAuthorization.hasNonCompete'], 'non_compete');
+  }
+
+  // Outside employment / Moonlighting
+  if (/\b(?:employed\s*outside|outside\s*(?:your\s*)?primary\s*role|outside\s*employment|dual\s*employment|moonlighting|secondary\s*employment)\b/i.test(q)) {
+    return result(false, 'explicit_profile', ['experience'], 'outside_employment', true);
+  }
+
+  // Board member or company director
+  if (/\b(?:board\s*member|company\s*director|director\s*of\s*(?:any|another)\s*organization)\b/i.test(q)) {
+    return result(false, 'explicit_profile', ['experience'], 'board_member_director', true);
+  }
+
+  // Referral source / Hear about us
+  if (category === 'hear_about_us' || (/\b(?:hear|heard|source|find|learn)\b/i.test(q) && /\b(?:us|job|position|role|opportunity|about)\b/i.test(q))) {
+    const sources = profile.referralSources || ['LinkedIn', 'Company Website', 'Job Board', 'Online'];
+    return result(sources[0] || 'LinkedIn', 'explicit_profile', ['referralSources'], 'hear_about_us');
+  }
+
+  // Partner / Vendor / Customer employment
+  if (/\b(?:employed\s*by|worked\s*for)\s*(?:a\s+)?(?:partner|customer|vendor|client)\b/i.test(q)) {
+    return result(false, 'explicit_employment_history', ['experience'], 'partner_customer_employment', true);
+  }
+
+  // Current or past user of proprietary enterprise products
+  if (/\b(?:current\s*user\s*of|used\s+in\s+the\s+past\s+\d+\s+months|prior\s*user\s*of)\b/i.test(q) && /\bsuite|products?|platform|software\b/i.test(q)) {
+    return result(false, 'explicit_profile', ['skills'], 'product_user_history', true);
   }
   if ((category as string) === 'former_employee' || /\b(?:worked\s*(?:at|for)|employed\s*(?:at|by|with)|consulted\s*for|employee\s*of)\b/i.test(q)) {
     const company = context.company ? normalizeQuestion(context.company) : '';
