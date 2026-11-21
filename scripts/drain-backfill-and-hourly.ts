@@ -1,14 +1,17 @@
 import { stopFlagPath, isStopRequested, waitForDaemonWake, hasObservedApplicationReceipt } from '../src/autoapply/daemon-control.js';
+process.env.ENABLE_SMARTRECRUITERS ||= '1';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import { acquireWorkerLock, releaseWorkerLock } from '../src/autoapply/worker-lock.js';
+import { FairLaneSlots } from '../src/autoapply/lane-slots.js';
 import { AutoaplyQueueManager } from '../src/autoapply/autoaply.js';
 import { BatchBoundaryHotReloadDetector } from '../src/autoapply/hot-reload-detector.js';
 import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.js';
 import { CatalogueIntake, HOURLY_CATALOGUE_URL } from '../src/autoapply/intake.js';
-import { preflightJob, isAtsRootUrl, isSupportedDirectAtsJobUrl } from '../src/autoapply/preflight.js';
+import { preflightJob, isAtsRootUrl, isSupportedDirectAtsJobUrl, type PreflightResult } from '../src/autoapply/preflight.js';
 import { canonicalRequisition, canonicalEmployerKey } from '../src/autoapply/identity.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
@@ -18,10 +21,10 @@ import type { AutoaplyJobItem, BotRunReport } from '../src/autoapply/types.js';
 import { fetchYcHiringCompanies, fetchHnWhoIsHiringLeads, probeStartupAts } from '../src/sources/yc-hn-discovery.js';
 import { fetchLinkedInLastHourJobs, matchLinkedInJobToCompany, getCompanyAtsUrl, appendCompanyRegistry, enrichLinkedInGuestJobDetail } from '../src/sources/linkedin-guest.js';
 import { resolveEmployerDomain, findFreeCompanyLeads, generateColdOutreachDraft, recordOutreachLead } from '../src/leads/free-email-finder.js';
-import { isHostReadyForRequest, markHostOutcome, interleaveJobsByProvider, getRateLimitKey } from '../src/autoapply/session-pool.js';
+import { isHostReadyForRequest, markHostOutcome, interleaveJobsByProvider, getRateLimitKey, recordClusterOutcome, extractWorkdayCluster } from '../src/autoapply/session-pool.js';
 import { reserveTenantRequest, recordTenantHttpOutcome } from '../src/autoapply/tenant-rate-limiter.js';
 import { fastApiPreflightCheck } from '../src/autoapply/tiered-fetcher.js';
-import { getProviderTimeoutConfig } from '../src/autoapply/watchdog-timer.js';
+import { getProviderTimeoutConfig, JobActivityWatchdog, MAX_ADAPTIVE_ATTEMPT_MS } from '../src/autoapply/watchdog-timer.js';
 import { generateParkIssuesScoreboard } from '../src/autoapply/park-telemetry.js';
 import { buildTailoredResumePair } from '../src/resume/deterministic-builder.js';
 import { appendJobRunHistory } from '../src/autoapply/run-history.js';
@@ -45,20 +48,27 @@ import { syncGitHubActionsPillars } from './sync-github-actions-pillars.js';
 import { ContinuousRamAndHealthWatchdog, check30MinZeroFillDroughtAndAutoHeal, ActiveJobRegistry, reapOrphanedAutomationBrowsers } from '../src/autoapply/health-and-ram-watchdog.js';
 import { syncInboxLifecycleEvents } from '../src/autoapply/inbox-lifecycle-tracker.js';
 import { selectDiversifiedMultiLaneChunk } from './run-overnight-marathon.js';
-import { harvestFastAtsJobs } from './harvest-fast-ats-jobs.js';
-
-// Ticket GEN-532: Module-scoped singleton for asynchronous non-blocking background harvester
-let backgroundHarvestPromise: Promise<void> | null = null;
+import { backgroundHarvestPromise, countFastAtsEmployerBreadth, requestFastAtsReplenishment } from './harvest-fast-ats-jobs.js';
+import {
+  AttemptDeadline,
+  AttemptTimeoutError,
+  runStepWithDeadline,
+  runWithHardTimeout,
+  evaluateAttemptEvidence,
+} from '../src/autoapply/attempt-deadline.js';
 
 const STOP_FLAG_PATH = path.resolve('state/autoapply/portal-review/STOP_AUTOAPPLY.flag');
 
-// Global crash shields: Never allow a stray Playwright/network promise rejection to kill the infinite daemon!
-process.on('uncaughtException', err => {
-  console.error(`[INFINITE-DAEMON] Caught uncaughtException (continuing loop): ${(err as any)?.message || err}`);
-});
-process.on('unhandledRejection', reason => {
-  console.error(`[INFINITE-DAEMON] Caught unhandledRejection (continuing loop): ${String(reason)}`);
-});
+export interface ActiveJobContext {
+  id: string;
+  attemptId?: string;
+  company: string;
+  jobUrl: string;
+  sessionDir: string;
+  runner?: AutoApplyRunner;
+  startedAt: number;
+  status?: 'starting' | 'running' | 'completed' | 'fatal_reviewed';
+}
 
 export function partitionJobsIntoProviderLanes<T extends { url?: string; jobUrl?: string; provider?: string; externalJobId?: string }>(jobs: T[]): Record<string, T[]> {
   const lanes: Record<string, T[]> = {
@@ -86,6 +96,65 @@ export function partitionJobsIntoProviderLanes<T extends { url?: string; jobUrl?
   return lanes;
 }
 
+export function createExecutionLanes<T extends { url?: string; jobUrl?: string; provider?: string; externalJobId?: string }>(
+  jobs: T[],
+  maxLanes = 4
+): Record<string, T[]> {
+  const baseLanes = partitionJobsIntoProviderLanes(jobs);
+  if (maxLanes <= 1) return baseLanes;
+
+  const activeKeys = (Object.keys(baseLanes) as Array<keyof typeof baseLanes>).filter(
+    k => (baseLanes[k]?.length ?? 0) > 0
+  );
+  if (activeKeys.length === 0 || activeKeys.length >= maxLanes) {
+    return baseLanes;
+  }
+
+  const executionLanes: Record<string, T[]> = {};
+  let availableSlots = maxLanes;
+  const sortedKeys = [...activeKeys].sort(
+    (a, b) => (baseLanes[b]?.length ?? 0) - (baseLanes[a]?.length ?? 0)
+  );
+
+  const slotsPerProvider = new Map<keyof typeof baseLanes, number>();
+  for (const key of sortedKeys) {
+    slotsPerProvider.set(key, 1);
+    availableSlots--;
+  }
+
+  while (availableSlots > 0) {
+    let assigned = false;
+    for (const key of sortedKeys) {
+      const jobCount = baseLanes[key]?.length ?? 0;
+      const currentSlots = slotsPerProvider.get(key) || 1;
+      if (jobCount > currentSlots && availableSlots > 0) {
+        slotsPerProvider.set(key, currentSlots + 1);
+        availableSlots--;
+        assigned = true;
+      }
+    }
+    if (!assigned) break;
+  }
+
+  for (const key of activeKeys) {
+    const providerJobs = baseLanes[key] || [];
+    const slots = slotsPerProvider.get(key) || 1;
+    if (slots <= 1 || providerJobs.length <= 1) {
+      executionLanes[key] = providerJobs;
+    } else {
+      for (let i = 0; i < slots; i++) {
+        executionLanes[`${key}-${i + 1}`] = [];
+      }
+      providerJobs.forEach((job, idx) => {
+        const subKey = `${key}-${(idx % slots) + 1}`;
+        executionLanes[subKey]!.push(job);
+      });
+    }
+  }
+
+  return executionLanes;
+}
+
 /**
  * Reads the runner's last on-disk fill progress. A hard timeout aborts the
  * drain's await, not the runner, so the synthetic timeout report would
@@ -95,9 +164,20 @@ export function readPartialRunnerReport(sessionDir: string, expected?: { jobId: 
   fieldsFound?: number;
   fieldsFilled?: number;
   unmappedFields?: number;
+  unmappedRequiredFields?: number;
+  validationErrors?: number;
   stepsTraversed?: number;
   actions?: BotRunReport['actions'];
   logs?: string[];
+  setupMs?: number;
+  navigationMs?: number;
+  authMs?: number;
+  formEntryMs?: number;
+  fillMs?: number;
+  validationMs?: number;
+  lastVerifiedProgress?: string;
+  phaseOfFailure?: string;
+  currentPhase?: string;
 } | undefined {
   try {
     const partialPath = path.join(sessionDir, 'partial-report.json');
@@ -112,24 +192,28 @@ export function readPartialRunnerReport(sessionDir: string, expected?: { jobId: 
       stepsTraversed: Number(parsed.stepsTraversed) || 0,
       actions: Array.isArray(parsed.actions) ? parsed.actions : [],
       logs: Array.isArray(parsed.logs) ? parsed.logs.filter((line: unknown) => typeof line === 'string') : [],
+      setupMs: Number(parsed.setupMs) || 0,
+      navigationMs: Number(parsed.navigationMs) || 0,
+      authMs: Number(parsed.authMs) || 0,
+      formEntryMs: Number(parsed.formEntryMs) || 0,
+      fillMs: Number(parsed.fillMs) || 0,
+      validationMs: Number(parsed.validationMs) || 0,
+      lastVerifiedProgress: typeof parsed.lastVerifiedProgress === 'string' ? parsed.lastVerifiedProgress : undefined,
+      phaseOfFailure: typeof parsed.currentPhase === 'string' ? parsed.currentPhase : (typeof parsed.phaseOfFailure === 'string' ? parsed.phaseOfFailure : undefined),
     };
   } catch {
     return undefined;
   }
 }
 
-// Ticket GEN-284: Hard timeout default capped at 95_000ms
-export async function runWithHardTimeout<T>(promise: Promise<T>, timeoutMs = 95_000, label = 'Job'): Promise<T> {
-  let timer: NodeJS.Timeout | null = null;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
-  });
-  try {
-    return await Promise.race([promise, timeoutPromise]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
+// Re-export attempt deadline helper functions
+export {
+  runWithHardTimeout,
+  AttemptDeadline,
+  AttemptTimeoutError,
+  runStepWithDeadline,
+  evaluateAttemptEvidence,
+};
 
 export { isHostReadyForRequest, markHostOutcome, interleaveJobsByProvider };
 
@@ -155,16 +239,9 @@ export function isPidRunningNode(pid: number): boolean {
       }).toLowerCase();
       if (out.includes('node.exe') || out.includes('"node"')) return true;
       if (out.includes('no tasks are running')) return false;
-    } catch {}
-    try {
-      const psOut = execSync(`powershell -NoProfile -Command "(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).ProcessName"`, {
-        encoding: 'utf8',
-        timeout: 4000,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-      return psOut.toLowerCase() === 'node';
-    } catch {
       return false;
+    } catch {
+      return true; // A live PID with unavailable identity information is not a stale lock.
     }
   } else {
     return true;
@@ -172,55 +249,11 @@ export function isPidRunningNode(pid: number): boolean {
 }
 
 export function acquireLock(lockPath: string): boolean {
-  try {
-    if (fs.existsSync(lockPath)) {
-      const content = fs.readFileSync(lockPath, 'utf8');
-      const info: WorkerLockInfo = JSON.parse(content);
-      if (info.pid === process.pid) {
-        // Windows recycles PIDs, so a lock left behind by an earlier worker can
-        // carry our own pid and its old start time. Keep the lock, refresh it.
-        try {
-          fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), 'utf8');
-        } catch {}
-        return true;
-      }
-      if (info.pid && info.pid !== process.pid) {
-        if (isPidRunningNode(info.pid)) {
-          console.log(`[DRAIN] Another worker PID ${info.pid} is actively running node.exe. Exiting cleanly.`);
-          return false;
-        } else {
-          console.log(`[DRAIN] Stale worker.lock detected (PID ${info.pid} not running node.exe). Clearing stale lock.`);
-          try {
-            fs.unlinkSync(lockPath);
-          } catch {}
-        }
-      }
-    }
-  } catch {
-    // An unreadable or partially published lock may belong to a live owner.
-    return false;
-  }
-
-  try {
-    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), 'utf8');
-    return true;
-  } catch (err) {
-    console.error('[DRAIN] Failed to write lock file:', err);
-    return false;
-  }
+  return acquireWorkerLock(lockPath, isPidRunningNode);
 }
 
 export function releaseLock(lockPath: string): void {
-  try {
-    if (fs.existsSync(lockPath)) {
-      const content = fs.readFileSync(lockPath, 'utf8');
-      const info: WorkerLockInfo = JSON.parse(content);
-      if (info.pid === process.pid) {
-        fs.unlinkSync(lockPath);
-      }
-    }
-  } catch {}
+  releaseWorkerLock(lockPath);
 }
 
 export function resetEligiblePausedJobs(dbPath: string): number {
@@ -257,7 +290,7 @@ async function main(): Promise<void> {
     if (['--submit', '--headless', '--skip-sync', '--force-sync', '--once', '--dry-run', '--no-submit'].includes(key)) {
       flags.add(key);
     } else if (
-      ['--profile', '--state', '--max-jobs', '--max-cycles', '--time-budget', '--time-budget-minutes', '--catalog-url'].includes(key) &&
+      ['--profile', '--state', '--max-jobs', '--max-cycles', '--time-budget', '--time-budget-minutes', '--catalog-url', '--lanes'].includes(key) &&
       args[i + 1] &&
       !args[i + 1]!.startsWith('--')
     ) {
@@ -287,6 +320,27 @@ async function main(): Promise<void> {
   // Phase A keeps its own timestamp: the pillar sync used to rewrite the shared
   // file, which made the next cycle skip a Phase A that had actually run.
   const discoveryCachePath = path.join(stateDir, 'last-phase-a-sync.json');
+
+  const rawLanes = values.get('--lanes') || process.env.AUTOAPPLY_LANES || process.env.LANES;
+  let configuredLanes = rawLanes ? Math.max(1, Math.min(8, parseInt(rawLanes, 10))) : undefined;
+  if (!configuredLanes) {
+    for (const checkFile of [path.join(stateDir, 'lanes.json'), path.resolve('state/autoapply/lanes.json')]) {
+      try {
+        if (fs.existsSync(checkFile)) {
+          const parsed = JSON.parse(fs.readFileSync(checkFile, 'utf8'));
+          const l = Number(parsed?.lanes || parsed?.recommendedLaneCount);
+          if (Number.isInteger(l) && l > 0) {
+            configuredLanes = Math.max(1, Math.min(8, l));
+            break;
+          }
+        }
+      } catch {}
+    }
+  }
+  if (configuredLanes) {
+    process.env.AUTOAPPLY_LANES = String(configuredLanes);
+    console.log(`[DRAIN] Active configured lane count: ${configuredLanes}`);
+  }
 
   if (!Number.isInteger(maxJobs) || maxJobs < 1 || !Number.isFinite(timeBudgetMinutes) || timeBudgetMinutes <= 0) {
     throw new Error('Job count and time budget must be positive numbers');
@@ -349,6 +403,93 @@ async function main(): Promise<void> {
     infiniteMode: true,
   });
 
+  // Track all active attempts in a Map scoped to main to handle multi-lane concurrency
+  const activeAttempts = new Map<string, ActiveJobContext>();
+  const pendingBrowserSetups = new WeakSet<AutoApplyRunner>();
+
+  // Entrypoint-only supervisor-led fatal recovery:
+  // Node guidance strictly rejects continuing loop after uncaughtException/unhandledRejection.
+  // We freeze all runners synchronously, preserve in-flight review semantics for all active attempts,
+  // execute bounded cleanup without async recovery, and exit with code 1.
+  let isFatalRecovering = false;
+  const fatalRecoveryHandler = (type: string, error: any) => {
+    if (isFatalRecovering) return;
+    isFatalRecovering = true;
+    console.error(`[FATAL-RECOVERY] ${type} encountered: ${error?.stack || error}`);
+
+    // 1. Freeze ALL runners synchronously before inspecting any evidence or awaiting cleanup
+    for (const attempt of activeAttempts.values()) {
+      try {
+        attempt.runner?.abort();
+      } catch {}
+      attempt.status = 'fatal_reviewed';
+    }
+
+    // 2. Conservative review for ALL in-flight active attempts
+    for (const attempt of activeAttempts.values()) {
+      const { id, company, sessionDir, jobUrl } = attempt;
+      let cpReport: any = null;
+      let cpReadable = false;
+      let cpMissing = false;
+      try {
+        const cpFile = path.join(sessionDir, 'checkpoint.json');
+        if (fs.existsSync(cpFile)) {
+          const raw = fs.readFileSync(cpFile, 'utf8');
+          const saved = JSON.parse(raw);
+          cpReport = saved?.report;
+          cpReadable = !!cpReport && typeof cpReport === 'object' && saved.applicationUrl === jobUrl;
+        } else {
+          cpMissing = true;
+        }
+      } catch {
+        cpReadable = false;
+      }
+
+      let hasSubmitEvents = false;
+      try {
+        hasSubmitEvents = !!queue.submissionClickAt(id);
+      } catch {}
+
+      const assessment = evaluateAttemptEvidence({
+        checkpointReport: cpReport,
+        isCheckpointReadable: cpReadable,
+        isCheckpointMissing: cpMissing,
+        hasPersistedSubmitEvents: hasSubmitEvents,
+      });
+
+      try {
+        if (assessment.isConfirmedReceipt && assessment.receipt) {
+          console.error(`[FATAL-RECOVERY] In-flight job ${id} (${company}) has confirmed receipt; preserving applied.`);
+          queue.markApplied(id, assessment.receipt as any);
+        } else if (assessment.isAmbiguous) {
+          console.error(`[FATAL-RECOVERY] In-flight job ${id} (${company}) outcome ambiguous / submit dispatched / corrupt checkpoint; preserving review semantics (paused_for_review).`);
+          queue.pauseForReview(id, 'Fatal worker crash during execution; ambiguous outcome, verify employer receipt before retrying');
+        } else {
+          console.error(`[FATAL-RECOVERY] In-flight job ${id} (${company}) had trustworthy evidence of no submit; marking failed for supervisor retry.`);
+          queue.markFailed(id, `Fatal worker crash (${type}): ${error?.message || 'unknown error'}`);
+        }
+      } catch (qErr) {
+        console.error(`[FATAL-RECOVERY] Failed to record queue status for ${id}:`, qErr);
+      }
+    }
+
+    // Never yield into normal job continuations after an uncaught exception.
+    for (const attempt of activeAttempts.values()) void attempt.runner?.close().catch(() => {});
+
+    try {
+      queue.close();
+    } catch {}
+
+    // Do not release worker lock before process actually stops; process.once('exit') / OS handles it on exit
+    console.error(`[FATAL-RECOVERY] Exiting worker process with code 1 for immortal supervisor recovery.`);
+    process.exit(1);
+  };
+
+  const onUncaughtException = (err: any) => { void fatalRecoveryHandler('uncaughtException', err); };
+  const onUnhandledRejection = (reason: any) => { void fatalRecoveryHandler('unhandledRejection', reason); };
+  process.on('uncaughtException', onUncaughtException);
+  process.on('unhandledRejection', onUnhandledRejection);
+
   const mailbox = mailboxFromEnvironment();
   const vault = new CredentialVault(path.join(stateDir, 'vault'));
 
@@ -359,21 +500,13 @@ async function main(): Promise<void> {
     .catch(() => {});
 
   try {
-    const FAST_ATS_REGEX = /(?:greenhouse\.io|gh_jid=|ashbyhq\.com|lever\.co|workable\.com|recruitee\.com|breezy\.hr)/i;
     const countFastAtsQueued = (): number => {
       try {
-        const dbCheck = new DatabaseSync(dbPath);
-        const rows = dbCheck.prepare(`SELECT normalized_url, payload FROM applications WHERE status = 'queued'`).all() as Array<{ normalized_url: string; payload: string }>;
-        dbCheck.close();
-        let count = 0;
-        for (const r of rows) {
-          let prov = '';
-          try { prov = JSON.parse(r.payload)?.provider || ''; } catch {}
-          if (['greenhouse', 'ashby', 'lever', 'workable', 'recruitee', 'breezy'].includes(prov) || FAST_ATS_REGEX.test(r.normalized_url)) {
-            count++;
-          }
-        }
-        return count;
+        const dbCheck = new DatabaseSync(dbPath, { readOnly: true });
+        try {
+          const rows = dbCheck.prepare(`SELECT normalized_url, json_extract(payload, '$.company') AS company, json_extract(payload, '$.title') AS title, json_extract(payload, '$.location') AS location FROM applications WHERE status = 'queued'`).all() as Array<{ normalized_url: string; company?: string; title?: string; location?: string }>;
+          return countFastAtsEmployerBreadth(rows);
+        } finally { dbCheck.close(); }
       } catch {
         return 0;
       }
@@ -382,13 +515,9 @@ async function main(): Promise<void> {
     let discoveryHasRun = false;
     const syncDiscovery = async () => {
       if (skipSync) return;
-      // Ticket GEN-528: Ingest fast-ATS jobs from companies.json ONLY if depleted (< 30)
+      // A duplicate-heavy queue must not suppress new employer discovery.
       if (countFastAtsQueued() < 30) {
-        try {
-          await harvestFastAtsJobs(dbPath, 30);
-        } catch (err: any) {
-          console.warn(`[DRAIN] Fast-ATS harvest warning: ${err?.message || err}`);
-        }
+        void requestFastAtsReplenishment(dbPath, ramWatchdog.getSnapshot().healthStatus === 'CRITICAL_RAM_RECOVERY');
       }
 
     // Phase A: Hourly Fresh Sync (fetch fresh postings from catalogue + YC/HN/LinkedIn)
@@ -597,7 +726,6 @@ async function main(): Promise<void> {
     let processedCount = 0;
     let startedJobs = 0;
     let appliedCount = 0;
-    let runningLanes = 0;
     const loggedDeferredHosts = new Set<string>();
 
     while (!stopping() && batchNumber < maxCycles) {
@@ -605,7 +733,10 @@ async function main(): Promise<void> {
         const changed = hotReload.hasBuildChangedOnDisk();
         if (changed.changed) {
           const pending = [backgroundHarvestPromise, pendingDiscovery].filter((promise): promise is Promise<void> => !!promise);
-          await Promise.allSettled(pending);
+          await Promise.race([
+            Promise.allSettled(pending),
+            new Promise<void>(resolve => setTimeout(resolve, 5000))
+          ]);
           const checkpointDb = new DatabaseSync(dbPath);
           try {
             checkpointDb.exec('PRAGMA busy_timeout = 5000');
@@ -638,26 +769,23 @@ async function main(): Promise<void> {
           break;
         }
 
-        // Ticket GEN-528: Start browser lanes immediately in 0.5s when >= 30 fast-ATS jobs already queued
+        // Replenishment must never hold ready browser lanes behind discovery.
         const fastAtsQueuedCount = countFastAtsQueued();
-        if (fastAtsQueuedCount >= 30) {
-          console.log(`[DRAIN] Fast-ATS queued count (${fastAtsQueuedCount} >= 30). Launching browser lanes immediately & triggering background hunt.yml pillar sync!`);
-          if (!skipSync && Date.now() - lastPillarSyncAt >= 30 * 60_000) {
-            lastPillarSyncAt = Date.now();
-            syncGitHubActionsPillars(dbPath).then(ps => {
-              console.log(`[BG-PILLAR-SYNC] fetched=${ps.fetched}, inserted=${ps.newJobsIngested} hunt.yml jobs`);
-            }).catch(() => {});
+        console.log(`[DRAIN] Eligible fast-ATS employer breadth: ${fastAtsQueuedCount}. Starting available lanes without waiting for discovery.`);
+        if (fastAtsQueuedCount < 30 && !skipSync) {
+          void requestFastAtsReplenishment(dbPath, ramWatchdog.getSnapshot().healthStatus === 'CRITICAL_RAM_RECOVERY');
+          if (!pendingDiscovery && (forceSync || ramWatchdog.getSnapshot().healthStatus !== 'CRITICAL_RAM_RECOVERY')) {
+            const discovery = syncDiscovery()
+              .catch((err: any) => console.warn(`[DRAIN] Background discovery warning: ${err?.message || err}`))
+              .finally(() => { if (pendingDiscovery === discovery) pendingDiscovery = null; });
+            pendingDiscovery = discovery;
           }
-        } else if (!skipSync) {
-          console.log(`[DRAIN] Fast-ATS queued count (${fastAtsQueuedCount} < 30). Running fast discovery (45s hard budget)...`);
-          try {
-            await Promise.race([
-              syncDiscovery(),
-              new Promise<void>(resolve => setTimeout(resolve, 45_000))
-            ]);
-          } catch (syncErr: any) {
-            console.warn(`[DRAIN] Discovery sync timed out or warning: ${syncErr?.message || syncErr}`);
-          }
+        }
+        if (!skipSync && Date.now() - lastPillarSyncAt >= 30 * 60_000) {
+          lastPillarSyncAt = Date.now();
+          syncGitHubActionsPillars(dbPath).then(ps => {
+            console.log(`[BG-PILLAR-SYNC] fetched=${ps.fetched}, inserted=${ps.newJobsIngested} hunt.yml jobs`);
+          }).catch(() => {});
         }
         if (stopping()) break;
 
@@ -674,9 +802,15 @@ async function main(): Promise<void> {
           } catch {}
         }
 
-        const allJobs = queue.list();
+        const selectionStartedAt = Date.now();
+        console.log('[DRAIN] Loading queue for candidate selection...');
+        const allJobs = queue.list('queued');
+        console.log(`[DRAIN] Loaded ${allJobs.length} queue rows in ${Date.now() - selectionStartedAt}ms; checking eligibility...`);
         const eligible: AutoaplyJobItem[] = [];
+        let scannedJobs = 0;
         for (const job of allJobs) {
+          if (++scannedJobs % 100 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+          if (stopping()) break;
           if (job.status !== 'queued') continue;
           // SmartRecruiters needs no account: its oneclick-ui is behind DataDome,
           // which the runner clears with a headful window for that host only.
@@ -689,6 +823,8 @@ async function main(): Promise<void> {
           eligible.push(job);
         }
 
+        console.log(`[DRAIN] Candidate selection: ${eligible.length} eligible in ${Date.now() - selectionStartedAt}ms`);
+        if (stopping()) break;
         if (eligible.length === 0) {
           if ((!isContinuousSubmit && maxCycles === Infinity) || batchNumber >= maxCycles) break;
           console.log('[DRAIN] Queue idle; waiting for new work.');
@@ -696,17 +832,9 @@ async function main(): Promise<void> {
           continue;
         }
 
-        // Ticket GEN-524 & GEN-528: Auto-refill fast-ATS pool if queued fast-ATS jobs are low (< 30)
-        const queuedFastAtsCount = eligible.filter(j =>
-          /(?:greenhouse\.io|gh_jid=|ashbyhq\.com|lever\.co|workable\.com|recruitee\.com|breezy\.hr)/i.test(j.jobUrl)
-        ).length;
+        const queuedFastAtsCount = countFastAtsEmployerBreadth(eligible);
         if (queuedFastAtsCount < 30 && !skipSync) {
-          console.log(`[DRAIN] Queued fast-ATS count (${queuedFastAtsCount}) below 30. Auto-harvesting next 800 boards...`);
-          try {
-            await harvestFastAtsJobs(dbPath, 120);
-          } catch (err: any) {
-            console.warn(`[DRAIN] Auto-harvest warning: ${err?.message || err}`);
-          }
+          void requestFastAtsReplenishment(dbPath, ramWatchdog.getSnapshot().healthStatus === 'CRITICAL_RAM_RECOVERY');
         }
 
         // Ticket GEN-474: Filter out previously attempted jobs while treating SQLite status = 'queued' as authoritative
@@ -744,20 +872,9 @@ async function main(): Promise<void> {
       const hostHealthPath = path.join(stateDir, 'host-health.json');
 
       // Ticket GEN-532: Asynchronous background harvest when fast-ATS pool < 80 (low-watermark)
-      const currentFastAtsPool = freshQueued.filter(j =>
-        /(?:greenhouse\.io|gh_jid=|ashbyhq\.com|lever\.co|workable\.com|recruitee\.com|breezy\.hr)/i.test(j.jobUrl)
-      ).length;
-      if (currentFastAtsPool < 80 && backgroundHarvestPromise === null && !skipSync && ramWatchdog.getSnapshot().healthStatus !== 'CRITICAL_RAM_RECOVERY') {
-        console.log(`[ASYNC-HARVEST] Triggered low-watermark replenish (${currentFastAtsPool} < 80) in background without blocking browser lanes.`);
-        backgroundHarvestPromise = (async () => {
-          try {
-            await harvestFastAtsJobs(dbPath, 120);
-          } catch (err: any) {
-            console.warn(`[ASYNC-HARVEST] Background harvest warning: ${err?.message || err}`);
-          } finally {
-            backgroundHarvestPromise = null;
-          }
-        })();
+      const currentFastAtsPool = countFastAtsEmployerBreadth(freshQueued);
+      if (currentFastAtsPool < 80 && !skipSync) {
+        void requestFastAtsReplenishment(dbPath, ramWatchdog.getSnapshot().healthStatus === 'CRITICAL_RAM_RECOVERY');
       }
 
       // Ticket GEN-513, GEN-520, GEN-524 & GEN-532: Multi-lane DRR chunk selection capping Workday <= 2 and SR <= 2
@@ -779,17 +896,8 @@ async function main(): Promise<void> {
         if (isWd && workdayInChunk >= Math.max(12, Math.floor(targetChunkSize * 0.6))) continue;
         if (isSr && srInChunk >= Math.max(10, Math.floor(targetChunkSize * 0.5))) continue;
 
-        const preflight = await fastApiPreflightCheck(cand.jobUrl).catch(() => ({ status: 'eligible' as const }));
-        if (preflight.status === 'skipped') {
-          try {
-            queue.skip(cand.id, preflight.reason || 'fast_api_preflight_skipped');
-            const dbFast = new DatabaseSync(dbPath);
-            dbFast.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 15000;');
-            dbFast.prepare(`UPDATE applications SET status = 'skipped', last_error = ? WHERE id = ?`).run(`preflight_${preflight.reason || 'skipped'}`, cand.id);
-            dbFast.close();
-          } catch {}
-          continue;
-        }
+        // processSingleJob owns API preflight, inside its attempt deadline and
+        // before browser setup. Checking here too serializes all provider starts.
         if (isWd) workdayInChunk++;
         if (isSr) srInChunk++;
         verifiedChunkJobs.push(cand);
@@ -801,16 +909,18 @@ async function main(): Promise<void> {
         continue;
       }
       const candidatePool = verifiedChunkJobs;
-      const lanes = partitionJobsIntoProviderLanes(candidatePool);
+      const targetLanes = Math.min(configuredLanes || ramWatchdog.getRecommendedLanes(), ramWatchdog.getRecommendedLanes());
+      const lanes = createExecutionLanes(candidatePool, targetLanes);
       const activeLanes = (Object.keys(lanes) as Array<keyof typeof lanes>).filter(k => (lanes[k]?.length ?? 0) > 0);
       console.log(
-        `[DRAIN] Selected ${candidatePool.length} diversified multi-lane chunk jobs (out of ${eligible.length} queued) partitioned into: ${activeLanes.map(k => `${k}(${lanes[k]?.length ?? 0})`).join(', ')}. Running drain (budget: ${(cycleBudgetMs / 60000).toFixed(0)}m, max: ${targetChunkSize})...`
+        `[DRAIN] Selected ${candidatePool.length} diversified multi-lane chunk jobs (out of ${eligible.length} queued) partitioned into: ${activeLanes.map(k => `${k}(${lanes[k]?.length ?? 0})`).join(', ')}. Running drain (lanes: ${targetLanes}, budget: ${(cycleBudgetMs / 60000).toFixed(0)}m, max: ${targetChunkSize})...`
       );
 
     const startTime = Date.now();
     const maxDurationMs = timeBudgetMinutes * 60 * 1000;
     // Reset per-cycle counters (declared at cycle scope above)
-    processedCount = 0; startedJobs = 0; appliedCount = 0; runningLanes = 0;
+    processedCount = 0; startedJobs = 0; appliedCount = 0;
+    const laneSlots = new FairLaneSlots(() => Math.min(targetLanes, ramWatchdog.getRecommendedLanes()));
     loggedDeferredHosts.clear();
     // Hoist applied-list snapshot once per cycle (not per job) — O(N) SQLite scan amortized
     const cycleAppliedList = queue.list('applied');
@@ -821,13 +931,36 @@ async function main(): Promise<void> {
       laneProfileDir: string,
       laneKey = 'default'
     ): Promise<void> => {
-      if (stopping() || startedJobs >= maxJobs || Date.now() - startTime >= maxDurationMs) return;
+      if (stopping() || isFatalRecovering || pendingBrowserSetups.has(laneRunner) || startedJobs >= maxJobs || Date.now() - startTime >= maxDurationMs) return;
       const intakeStartMs = Date.now();
+      const attemptTimestamp = intakeStartMs;
+      const attemptId = `${job.id}:${attemptTimestamp}`;
+      const timeoutConfig = getProviderTimeoutConfig(job.jobUrl);
+      const totalBudgetMs = timeoutConfig.maxTotalMs;
+      const deadline = new AttemptDeadline(totalBudgetMs, intakeStartMs);
+
+      const sessionDir = path.join(
+        stateDir,
+        'applications',
+        createHash('sha256').update(job.canonicalKey || job.jobUrl).digest('hex').slice(0, 20)
+      );
+
+      const attemptCtx: ActiveJobContext = {
+        id: job.id,
+        attemptId,
+        company: job.company,
+        jobUrl: job.jobUrl,
+        sessionDir,
+        startedAt: intakeStartMs,
+        status: 'starting',
+      };
+      activeAttempts.set(job.id, attemptCtx);
 
       // GEN-470: 30-Day Duplicate Role Dedup Guard (0ms check, using cycle-snapshot)
       if (isAlreadyAppliedSameCompanyRoleWithin30Days(job.company, job.title, cycleAppliedList)) {
         queue.skip(job.id, 'already_applied_same_company_role_30d');
         console.log(`[DRAIN] Dedup guard 0ms skipped ${job.company} - ${job.title}: already applied in last 30 days.`);
+        activeAttempts.delete(job.id);
         return;
       }
 
@@ -838,96 +971,220 @@ async function main(): Promise<void> {
           loggedDeferredHosts.add(hostKey);
           console.log(`[DRAIN] Host cooldown/backoff active for ${hostKey}, deferring job.`);
         }
+        activeAttempts.delete(job.id);
         return;
       }
       const rateLimitKey = getRateLimitKey(job.jobUrl);
       try {
-        if (rateLimitKey === 'unknown' || !reserveTenantRequest(rateLimitKey)) return;
+        if (rateLimitKey === 'unknown' || !reserveTenantRequest(rateLimitKey)) {
+          activeAttempts.delete(job.id);
+          return;
+        }
       } catch {
         console.warn('[DRAIN] Tenant rate-limit state unavailable; deferring job.');
+        activeAttempts.delete(job.id);
         return;
       }
       markHostOutcome(job.jobUrl, 'request', hostHealthPath);
 
       // Fast JSON API Preflight Check (GEN-29: Greenhouse / Lever fast check before browser launch)
-      const fastApi = await fastApiPreflightCheck(job.jobUrl).catch(() => ({ status: 'eligible' as const }));
+      const fastApi = await runStepWithDeadline(deadline, 'API Preflight', () => fastApiPreflightCheck(job.jobUrl)).catch(error => {
+        if (error instanceof AttemptTimeoutError) throw error;
+        return { status: 'eligible' as const };
+      });
+      if (fastApi.status === 'retry' && fastApi.reason === 'service_temporarily_unavailable') {
+        recordClusterOutcome(job.jobUrl, '503', hostHealthPath);
+        console.log(`[DRAIN] Fast API preflight deferred 503 maintenance on ${job.company}`);
+        activeAttempts.delete(job.id);
+        return;
+      }
       if (fastApi.status === 'skipped') {
         queue.skip(job.id, fastApi.reason || 'fast_api_preflight_skipped');
         console.log(`[DRAIN] Fast API preflight skipped ${job.company}: ${fastApi.reason}`);
+        activeAttempts.delete(job.id);
         return;
       }
 
-      // Preflight validation
-      const preflight = await preflightJob(
-        {
-          externalJobId: job.externalJobId,
-          title: job.title,
-          company: job.company,
-          jobUrl: job.jobUrl,
-          location: job.location,
-        },
-        profile,
-        { signal: AbortSignal.timeout(15000) }
-      ).catch(() => ({ status: 'eligible' as const, reason: '', checkedAt: new Date().toISOString(), description: undefined as string | undefined }));
+      // Preflight validation with budget-aware deadline
+      let preflight: PreflightResult = { status: 'eligible', reason: '', checkedAt: new Date().toISOString() };
+      try {
+        preflight = await runStepWithDeadline(
+          deadline,
+          'Preflight',
+          async (signal) => {
+            return preflightJob(
+              {
+                externalJobId: job.externalJobId,
+                title: job.title,
+                company: job.company,
+                jobUrl: job.jobUrl,
+                location: job.location,
+              },
+              profile,
+              { signal }
+            );
+          },
+          { clampMs: 15_000 }
+        );
+      } catch (err: any) {
+        if (err instanceof AttemptTimeoutError || deadline.isExpired()) {
+          queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms during preflight; safe to retry`);
+          activeAttempts.delete(job.id);
+          return;
+        }
+        preflight = { status: 'eligible', reason: '', description: undefined, checkedAt: new Date().toISOString() };
+      }
 
       if (preflight.status === 'skipped') {
         queue.skip(job.id, preflight.reason || 'preflight_ineligible');
+        activeAttempts.delete(job.id);
         return;
       }
 
-      const sessionDir = path.join(
-        stateDir,
-        'applications',
-        createHash('sha256').update(job.canonicalKey || job.jobUrl).digest('hex').slice(0, 20)
-      );
-
-      if (!laneRunner.isConnected()) {
-        await laneRunner.close().catch(() => {});
-        await laneRunner.initBrowser(headless, undefined, laneProfileDir).catch(() => {});
+      if (deadline.isExpired()) {
+        queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms before browser fork; safe to retry`);
+        activeAttempts.delete(job.id);
+        return;
       }
 
       let childRunner: AutoApplyRunner;
       try {
-        childRunner = await laneRunner.forkApplicationContext(path.join(sessionDir, 'storage-state.json'));
-      } catch {
-        await laneRunner.close().catch(() => {});
-        await laneRunner.initBrowser(headless, undefined, laneProfileDir).catch(() => {});
+        childRunner = await runStepWithDeadline(
+          deadline,
+          'Browser Fork',
+          async (signal) => {
+            pendingBrowserSetups.add(laneRunner);
+            try {
+              if (!laneRunner.isConnected()) {
+                await laneRunner.close().catch(() => {});
+                signal.throwIfAborted();
+                await laneRunner.initBrowser(headless, undefined, laneProfileDir);
+                signal.throwIfAborted();
+              }
+              try {
+                return await laneRunner.forkApplicationContext(path.join(sessionDir, 'storage-state.json'));
+              } catch {
+                signal.throwIfAborted();
+                await laneRunner.close().catch(() => {});
+                signal.throwIfAborted();
+                await laneRunner.initBrowser(headless, undefined, laneProfileDir);
+                signal.throwIfAborted();
+                try {
+                  return await laneRunner.forkApplicationContext(path.join(sessionDir, 'storage-state.json'));
+                } catch {
+                  signal.throwIfAborted();
+                  return await laneRunner.forkApplication(laneProfileDir, headless);
+                }
+              }
+            } finally {
+              if (signal.aborted) await laneRunner.close().catch(() => {});
+              pendingBrowserSetups.delete(laneRunner);
+            }
+          },
+          {
+            onLateResource: async (lateChild) => {
+              console.warn(`[DRAIN] Disposing late forked browser context for ${job.company}`);
+              try {
+                await lateChild.close();
+              } catch {}
+            },
+          }
+        );
+      } catch (err: any) {
+        queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms before browser fork; safe to retry`);
+        activeAttempts.delete(job.id);
+        return;
+      }
+
+      attemptCtx.runner = childRunner;
+      attemptCtx.status = 'running';
+
+      // Generate tailored resume for the job archetype (GEN-42) bounded by remaining budget
+      let jobProfile = profile;
+      if (!deadline.isExpired()) {
         try {
-          childRunner = await laneRunner.forkApplicationContext(path.join(sessionDir, 'storage-state.json'));
-        } catch {
-          childRunner = await laneRunner.forkApplication(laneProfileDir, headless);
+          const tailored = await runStepWithDeadline(
+            deadline,
+            'Resume Generation',
+            async (signal) => {
+              return buildTailoredResumePair(
+                {
+                  title: job.title,
+                  description: preflight.description || (job as any).description || (job as any).payload?.jdText || job.title,
+                  company: job.company,
+                },
+                profile,
+                path.join(sessionDir, 'resume'),
+                { signal, context: childRunner.getBrowserContext() ?? undefined }
+              );
+            }
+          );
+          if (tailored && tailored.pdfPath && fs.existsSync(tailored.pdfPath)) {
+            jobProfile = {
+              ...profile,
+              documents: {
+                ...profile.documents,
+                resume: tailored.pdfPath,
+              },
+            };
+          }
+        } catch (err: any) {
+          if (err instanceof AttemptTimeoutError || deadline.isExpired()) {
+            await childRunner.close().catch(() => {});
+            queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms during resume generation; safe to retry`);
+            activeAttempts.delete(job.id);
+            return;
+          }
+          console.warn(`[DRAIN] Tailored resume generation failed for ${job.company}, using default profile: ${err?.message || err}`);
+        }
+      } else {
+        await childRunner.close().catch(() => {});
+        queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms before resume generation; safe to retry`);
+        activeAttempts.delete(job.id);
+        return;
+      }
+
+      // Bounded network readiness check
+      if (deadline.isExpired()) {
+        await childRunner.close().catch(() => {});
+        queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms before network check; safe to retry`);
+        activeAttempts.delete(job.id);
+        return;
+      }
+
+      try {
+        await runStepWithDeadline(
+          deadline,
+          'Network Check',
+          async (_signal, budget) => {
+            const netBudget = Math.min(45_000, budget);
+            return waitUntilNetworkOnline(5000, netBudget);
+          },
+          { clampMs: 45_000 }
+        );
+      } catch (err: any) {
+        if (err instanceof AttemptTimeoutError || deadline.isExpired()) {
+          await childRunner.close().catch(() => {});
+          queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms before network check; safe to retry`);
+          activeAttempts.delete(job.id);
+          return;
         }
       }
 
-      const timeoutConfig = getProviderTimeoutConfig(job.jobUrl);
-      // The provider budget is wall time for the whole attempt. Preflight, resume
-      // compilation and the browser fork happened before this point and used to
-      // be free, so 180s of runner work became 200-280s of wall time and the
-      // drain's own deadline checks fired late.
-      const intakeElapsedMs = Date.now() - intakeStartMs;
+      // Compute exact remaining wall-time budget covering all setup phases
+      const remainingBudgetMs = deadline.remainingMs();
+      if (remainingBudgetMs <= 0 || deadline.isExpired()) {
+        await childRunner.close().catch(() => {});
+        queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms against ${totalBudgetMs}ms budget before runner start; safe to retry`);
+        activeAttempts.delete(job.id);
+        return;
+      }
 
-      // Generate tailored resume for the job archetype (GEN-42)
-      let jobProfile = profile;
-      try {
-        const tailored = await buildTailoredResumePair(
-          { title: job.title, description: preflight.description || (job as any).description || (job as any).payload?.jdText || job.title, company: job.company },
-          profile,
-          path.join(sessionDir, 'resume')
-        );
-        if (tailored && tailored.pdfPath && fs.existsSync(tailored.pdfPath)) {
-          jobProfile = {
-            ...profile,
-            documents: {
-              ...profile.documents,
-              resume: tailored.pdfPath,
-            },
-          };
-        }
-      } catch {}
-
+      const activityWatchdog = new JobActivityWatchdog(remainingBudgetMs, timeoutConfig.maxIdleMs, MAX_ADAPTIVE_ATTEMPT_MS - deadline.elapsedMs());
       const options: AutoApplyOptions = {
         url: job.jobUrl,
         jobId: job.id,
+        attemptId,
         lane: String(laneKey),
         profile: jobProfile,
         mode: 'stealth',
@@ -948,39 +1205,115 @@ async function main(): Promise<void> {
         mailbox,
         vault,
         requisition: canonicalRequisition(job.jobUrl, job.externalJobId),
-        timeoutMs: timeoutConfig.maxTotalMs,
+        timeoutMs: remainingBudgetMs,
+        activityWatchdog,
       };
 
       // Claim before opening the application; a failed claim must not navigate the employer site.
-      if (!queue.markApplying(job.id)) { await childRunner.close().catch(() => {}); return; }
+      if (!queue.markApplying(job.id, attemptId)) {
+        await childRunner.close().catch(() => {});
+        activeAttempts.delete(job.id);
+        return;
+      }
       startedJobs++;
       const jobStartedAt = new Date().toISOString();
       const jobStartMs = Date.now();
       let report: BotRunReport | undefined;
-      // Ticket GEN-102: Wait until network online BEFORE starting hard timeout clock.
-      // The default wait is ten minutes, so a single DNS blip held a job (and its
-      // lane) for most of a batch. Bounded now, and the wait counts against the
-      // attempt's wall-time budget below.
-      const networkReady = await waitUntilNetworkOnline(5000, 45_000);
-      if (!networkReady) console.warn(`[DRAIN] Network still unresolved after 45s for ${job.company}; continuing with the job budget.`);
+
+      // FIX 3: Pre-Browser Bootstrap Checkpoint to prevent false paused_for_review on early timeout
+      const cpFile = path.join(sessionDir, 'checkpoint.json');
+      let shouldWriteBootstrap = true;
+      try {
+        if (fs.existsSync(cpFile)) {
+          const existing = JSON.parse(fs.readFileSync(cpFile, 'utf8'));
+          if (
+            existing?.submissionAttempted === true ||
+            existing?.report?.submissionAttempted === true ||
+            (existing?.report && hasObservedApplicationReceipt(existing.report))
+          ) {
+            shouldWriteBootstrap = false;
+          }
+        }
+      } catch {
+        shouldWriteBootstrap = true;
+      }
+      if (shouldWriteBootstrap) {
+        fs.mkdirSync(sessionDir, { recursive: true });
+        fs.writeFileSync(
+          cpFile,
+          JSON.stringify(
+            {
+              applicationUrl: job.jobUrl,
+              jobId: job.id,
+              phase: 'bootstrap',
+              report: {
+                url: job.jobUrl,
+                status: 'applying',
+                submissionAttempted: false,
+                fieldsFound: 0,
+                fieldsFilled: 0,
+                startTime: jobStartedAt,
+                logs: [],
+              },
+            },
+            null,
+            2
+          ),
+          'utf8'
+        );
+      }
 
       try {
-        const remainingBudgetMs = Math.max(60_000, timeoutConfig.maxTotalMs - intakeElapsedMs);
-        report = await runWithHardTimeout(childRunner.run(options), remainingBudgetMs, `Job ${job.company}`);
+        report = await runWithHardTimeout(
+          childRunner.run(options),
+          remainingBudgetMs,
+          `Job ${job.company}`,
+          () => {
+            // Synchronously freeze runner on deadline expiration
+            childRunner.abort();
+            void childRunner.close().catch(() => {});
+          },
+          () => activityWatchdog.remainingMs(),
+          () => (childRunner as any).getLastVerifiedProgress?.(),
+        );
       } catch (err: any) {
+        // Freeze synchronously FIRST before reading evidence!
+        childRunner.abort();
+
         const isNetDrop = isOfflineDinoOrNetworkError(err?.message || '') ||
           /\b(Wi-Fi \/ DNS drop|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_NETWORK_CHANGED|ERR_CONNECTION_TIMED_OUT|network.*offline)\b/i.test(err?.message || '');
 
+        // Read evidence safely while runner is frozen, BEFORE closing runner
         const partial = readPartialRunnerReport(sessionDir, { jobId: job.id, url: job.jobUrl, startedAt: jobStartMs });
         let checkpointReport: any = null;
+        let isCheckpointReadable = false;
+        let isCheckpointMissing = false;
         try {
           const cpFile = path.join(sessionDir, 'checkpoint.json');
-          if (fs.existsSync(cpFile)) checkpointReport = JSON.parse(fs.readFileSync(cpFile, 'utf8'))?.report;
+          if (fs.existsSync(cpFile)) {
+            const parsed = JSON.parse(fs.readFileSync(cpFile, 'utf8'));
+            checkpointReport = parsed?.report;
+            isCheckpointReadable = !!checkpointReport && typeof checkpointReport === 'object' && parsed.applicationUrl === job.jobUrl;
+          } else {
+            isCheckpointMissing = true;
+          }
+        } catch {
+          isCheckpointReadable = false;
+        }
+
+        let hasPersistedSubmitEvents = false;
+        try {
+          hasPersistedSubmitEvents = !!queue.submissionClickAt(job.id);
         } catch {}
 
-        const submitActuallyDispatched = checkpointReport?.submissionAttempted === true ||
-          checkpointReport?.submission?.phase === 'clicked' ||
-          partial?.actions?.some(a => a.type === 'submit');
+        const assessment = evaluateAttemptEvidence({
+          checkpointReport,
+          isCheckpointReadable,
+          isCheckpointMissing,
+          hasPersistedSubmitEvents,
+          partialReport: partial,
+          isNetworkDrop: isNetDrop,
+        });
 
         report = {
           mode: 'stealth',
@@ -989,20 +1322,33 @@ async function main(): Promise<void> {
           startTime: jobStartedAt,
           endTime: new Date().toISOString(),
           durationMs: Date.now() - jobStartMs,
+          setupMs: partial?.setupMs ?? 0,
+          navigationMs: partial?.navigationMs ?? 0,
+          authMs: partial?.authMs ?? 0,
+          formEntryMs: partial?.formEntryMs ?? 0,
+          fillMs: partial?.fillMs ?? 0,
+          validationMs: partial?.validationMs ?? 0,
+          lastVerifiedProgress: partial?.lastVerifiedProgress || 'unknown',
+          phaseOfFailure: partial?.phaseOfFailure || 'form_filling',
           fieldsFound: partial?.fieldsFound ?? 0,
           fieldsFilled: partial?.fieldsFilled ?? 0,
           unmappedFields: partial?.unmappedFields ?? 0,
+          unmappedRequiredFields: partial?.unmappedRequiredFields ?? (partial?.unmappedFields ?? 1),
+          validationErrors: partial?.validationErrors ?? 0,
+          reachesReviewStep: false,
+          isFullyCompleted: false,
           stepsTraversed: partial?.stepsTraversed ?? 0,
-          status: submitActuallyDispatched ? 'paused_for_review' : 'failed',
-          reason: submitActuallyDispatched
-            ? (isNetDrop ? 'Network failure after submit click; verify employer receipt before retrying' : 'Submit clicked but interrupted; verify employer receipt before retrying')
-            : `Runner timed out during form filling (${partial?.fieldsFilled ?? 0} filled of ${partial?.fieldsFound ?? 0}); safe to retry`,
-          reviewKind: submitActuallyDispatched ? 'receipt' : 'answers',
-          humanInterventionRequired: submitActuallyDispatched,
-          submissionAttempted: submitActuallyDispatched,
+          status: assessment.status,
+          reason: assessment.reason,
+          reviewKind: assessment.reviewKind,
+          humanInterventionRequired: assessment.isAmbiguous,
+          submissionAttempted: assessment.submissionAttempted,
+          receipt: assessment.receipt as any,
           actions: partial?.actions ?? [],
           logs: partial?.logs ?? [],
+          attemptId,
         };
+
         if (partial) {
           report.logs = [...(partial.logs ?? []), `partial-report: ${partial.fieldsFilled ?? 0} field(s) filled before the hard timeout`];
           const trace = (partial.logs ?? []).slice(-4).map((line: string) => line.slice(0, 140));
@@ -1011,12 +1357,18 @@ async function main(): Promise<void> {
         if (isNetDrop) console.log(`[DRAIN] Network failure during ${job.company}; marked for retry.`);
       } finally {
         await childRunner.close().catch(() => {});
-        if (/timed out/i.test(report?.reason || '') || /runner closed/i.test(report?.reason || '')) {
+        activeAttempts.delete(job.id);
+        if (/timed out|runner closed|browser page closed/i.test(report?.reason || '')) {
           await laneRunner.close().catch(() => {});
           for (const lockFile of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
             try { fs.unlinkSync(path.join(laneProfileDir, lockFile)); } catch {}
           }
         }
+      }
+
+      if (isFatalRecovering || (attemptCtx.status as string) === 'fatal_reviewed' || !report) {
+        // Fatal handler already adjudicated this job. Drop normal continuation.
+        return;
       }
 
       const jobFinishedAt = report.endTime || new Date().toISOString();
@@ -1061,6 +1413,7 @@ async function main(): Promise<void> {
         report.reason = 'Submission lacks observed receipt; reconcile before retrying';
       }
       if (isConfirmedApplied) {
+        recordClusterOutcome(job.jobUrl, 'success', hostHealthPath);
         report.status = 'submitted';
         appliedCount++;
         queue.markApplied(job.id, report.receipt!);
@@ -1080,6 +1433,10 @@ async function main(): Promise<void> {
       } else if (statusForRouting === 'queued' || report.reason === 'service_temporarily_unavailable' || report.reason === 'wifi_drop_requeued') {
         if (report.reason === 'service_temporarily_unavailable') {
           markHostOutcome(job.jobUrl, 'rate_limited', hostHealthPath);
+          const clusterRes = recordClusterOutcome(job.jobUrl, 'service_temporarily_unavailable', hostHealthPath);
+          if (clusterRes?.backoffUntil && clusterRes.backoffUntil > Date.now()) {
+            console.warn(`[DRAIN] Cluster ${clusterRes.cluster} entered 15-minute cooldown (${clusterRes.consecutiveFailures} consecutive service_temporarily_unavailable). Rotating to healthy clusters.`);
+          }
         }
         console.log(`[DRAIN] Maintenance/network retry on ${job.company}; kept queued with 0 attempt penalty.`);
       } else {
@@ -1097,9 +1454,11 @@ async function main(): Promise<void> {
       const finalStatus = statusMap[report.status] || 'failed';
       const provider = (job as any).provider || canonicalRequisition(job.jobUrl, job.externalJobId)?.provider || report.ats || 'ats';
 
-      // Always write run-history; appendJobRunHistory has its own 5s dedup guard
+      // Always write run-history; deduplicated by canonical attemptId
+      report.attemptId ||= attemptId;
       {
         appendJobRunHistory({
+          attemptId,
           jobId: job.id,
           company: job.company,
           title: job.title,
@@ -1109,12 +1468,42 @@ async function main(): Promise<void> {
           status: finalStatus,
           reason: report.reason || finalStatus,
           fieldsFilled: report.fieldsFilled || 0,
+          fieldsFound: report.fieldsFound,
+          unmappedRequiredFields: report.unmappedRequiredFields,
+          validationErrors: report.validationErrors,
+          reachesReviewStep: report.reachesReviewStep,
+          isFullyCompleted: report.isFullyCompleted,
           startedAt: jobStartedAt,
           finishedAt: jobFinishedAt,
           durationMs,
           receiptVerified: isConfirmedApplied,
+          phaseOfFailure: report.phaseOfFailure,
+          lastVerifiedProgress: report.lastVerifiedProgress,
+          setupMs: report.setupMs,
+          navigationMs: report.navigationMs,
+          authMs: report.authMs,
+          formEntryMs: report.formEntryMs,
+          fillMs: report.fillMs,
+          validationMs: report.validationMs,
         });
       }
+
+      // AP-MEASURE-01: Terminal Outcome Deduplication in WAL SQLite
+      try {
+        queue.recordAttemptOutcome({
+          attemptId,
+          jobId: job.id,
+          status: finalStatus,
+          reason: report.reason || finalStatus,
+          fieldsFilled: report.fieldsFilled || 0,
+          unmappedRequiredFields: report.unmappedRequiredFields,
+          validationErrors: report.validationErrors,
+          reachesReviewStep: report.reachesReviewStep,
+          isFullyCompleted: report.isFullyCompleted,
+          receiptVerified: isConfirmedApplied,
+          durationMs,
+        });
+      } catch {}
 
       // Ticket GEN-474: Record attempted job to persistent registry
       if (statusForRouting !== 'queued' && report.reason !== 'service_temporarily_unavailable' && report.reason !== 'wifi_drop_requeued') {
@@ -1146,13 +1535,14 @@ async function main(): Promise<void> {
             '$.durationMs', ?,
             '$.fieldsFilled', ?,
             '$.lane', ?,
-            '$.provider', ?
+            '$.provider', ?,
+            '$.lastAttemptId', ?
           )
           WHERE id = ?
-        `).run(jobStartedAt, jobFinishedAt, durationMs, report.fieldsFilled || 0, String(laneKey), provider, job.id);
+        `).run(jobStartedAt, jobFinishedAt, durationMs, report.fieldsFilled || 0, String(laneKey), provider, attemptId, job.id);
       } catch {}
 
-      const remainingBackfill = queue.list().filter(j => j.status === 'queued').length;
+      const remainingBackfill = queue.list('queued').length;
       console.log(
         `[DRAIN ${processedCount}/${maxJobs}] ${report.status === 'submitted' ? 'Applied' : 'Processed'}: ${job.company} (${report.status}${report.reason ? ': ' + report.reason : ''}) | Duration: ${(durationMs / 1000).toFixed(1)}s | Remaining Backfill: ${remainingBackfill}`
       );
@@ -1161,46 +1551,12 @@ async function main(): Promise<void> {
     const runLane = async (laneKey: keyof typeof lanes): Promise<void> => {
       const jobs = lanes[laneKey] || [];
       if (jobs.length === 0) return;
-      // Reserve the slot synchronously. Checking the count, awaiting, then
-      // incrementing let two lanes both see the same free slot and launch one
-      // browser more than the RAM budget allows.
-      const acquireLaneSlot = (): boolean => {
-        if (runningLanes >= ramWatchdog.getRecommendedLanes()) return false;
-        runningLanes++;
-        return true;
-      };
-      let laneSlot = false;
-      while (!laneSlot && !stopping() && Date.now() - startTime < maxDurationMs) {
-        laneSlot = acquireLaneSlot();
-        if (!laneSlot) await waitForDaemonWake(stateDir, 100, stopping);
-      }
-      if (!laneSlot || stopping() || startedJobs >= maxJobs || Date.now() - startTime >= maxDurationMs) {
-        if (laneSlot) runningLanes--;
-        return;
-      }
-      ActiveJobRegistry.add(`drain-lane:${laneKey}`);
       const laneProfileDir = path.resolve('state/autoapply', `browser-profile-lane-${laneKey}`);
       const laneRunner = new AutoApplyRunner();
       try {
         fs.mkdirSync(laneProfileDir, { recursive: true });
-        let initialized = false;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          try {
-            await laneRunner.initBrowser(headless, undefined, laneProfileDir);
-            initialized = true;
-            break;
-          } catch (initErr: any) {
-            console.warn(`[DRAIN] Lane ${laneKey} launch attempt ${attempt} failed: ${initErr?.message || initErr}. Retrying in ${attempt * 3}s...`);
-            await new Promise(r => setTimeout(r, attempt * 3000));
-          }
-        }
-        if (!initialized) {
-          console.error(`[DRAIN] Lane ${laneKey} failed to initialize after 3 attempts.`);
-          return;
-        }
-
         for (const job of jobs) {
-          if (stopping() || startedJobs >= targetChunkSize || Date.now() >= cycleDeadline) break;
+          if (stopping() || isFatalRecovering || startedJobs >= targetChunkSize || Date.now() >= cycleDeadline) break;
           // A rebuild should not wait for the whole cycle. Stop starting jobs as
           // soon as the artifacts change; the cycle boundary then exits cleanly
           // so the supervisor reloads the new code.
@@ -1208,22 +1564,34 @@ async function main(): Promise<void> {
             console.log(`[DRAIN] Build changed mid-cycle; no new jobs will start in this cycle.`);
             break;
           }
+          let acquired = false;
+          while (!acquired && !stopping() && !isFatalRecovering && Date.now() < cycleDeadline) {
+            acquired = laneSlots.tryAcquire(String(laneKey));
+            if (!acquired) await waitForDaemonWake(stateDir, 100, stopping);
+          }
+          if (!acquired || stopping() || isFatalRecovering || startedJobs >= targetChunkSize || Date.now() >= cycleDeadline) {
+            laneSlots.release(String(laneKey));
+            break;
+          }
+          ActiveJobRegistry.add(`drain-lane:${laneKey}`);
           try {
-            if (!laneRunner.isConnected()) {
-              await laneRunner.close().catch(() => {});
-              await laneRunner.initBrowser(headless, undefined, laneProfileDir).catch(() => {});
-            }
             await processSingleJob(job, laneRunner, laneProfileDir, String(laneKey));
           } catch (err: any) {
             console.error(`[DRAIN] Unhandled error processing job ${job.company} in lane ${laneKey}:`, err?.message || err);
             await laneRunner.close().catch(() => {});
+          } finally {
+            // Idle browser roots still consume RAM. Close before giving their
+            // slot to a waiting provider or honoring a smaller RAM budget.
+            if (laneSlots.shouldCloseBeforeRelease(String(laneKey))) await laneRunner.close().catch(() => {});
+            laneSlots.release(String(laneKey));
+            ActiveJobRegistry.delete(`drain-lane:${laneKey}`);
           }
         }
       } catch (err: any) {
         console.error(`[DRAIN] Lane ${laneKey} error:`, err?.message || err);
       } finally {
         await laneRunner.close().catch(() => {});
-        runningLanes--;
+        laneSlots.release(String(laneKey));
         ActiveJobRegistry.delete(`drain-lane:${laneKey}`);
       }
     };
@@ -1272,7 +1640,7 @@ async function main(): Promise<void> {
       }
 
       // Ticket GEN-528: Run background discovery between 20-job batches with 45s hard cap
-      if (!stopping() && !skipSync && !pendingDiscovery && batchNumber < maxCycles && !hotReload.hasBuildChangedOnDisk().changed) {
+      if (!stopping() && !skipSync && !pendingDiscovery && (forceSync || ramWatchdog.getSnapshot().healthStatus !== 'CRITICAL_RAM_RECOVERY') && batchNumber < maxCycles && !hotReload.hasBuildChangedOnDisk().changed) {
         console.log(`[DRAIN] Running inter-cycle background discovery (45s hard cap)...`);
         try {
           const discovery = syncDiscovery().finally(() => { if (pendingDiscovery === discovery) pendingDiscovery = null; });
@@ -1292,6 +1660,8 @@ async function main(): Promise<void> {
       await new Promise(r => setTimeout(r, breatherMs));
     }
 } finally {
+    process.off('uncaughtException', onUncaughtException);
+    process.off('unhandledRejection', onUnhandledRejection);
     ramWatchdog.stop();
     process.off('SIGINT', requestStop);
     process.off('SIGTERM', requestStop);
@@ -1304,7 +1674,6 @@ async function main(): Promise<void> {
       console.error('[DRAIN] Failed to generate park scoreboard:', e);
     }
     queue.close();
-    releaseLock(lockPath);
     ramWatchdog.performInterChunkFullCleanup();
     const freed = scrubBrowserProfileCaches(stateDir);
     if (freed > 0) {

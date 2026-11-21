@@ -40,8 +40,15 @@ export class ApplicationStore {
             candidate_id TEXT NOT NULL,id TEXT NOT NULL,canonical_key TEXT,normalized_url TEXT NOT NULL,
             status TEXT NOT NULL,payload TEXT NOT NULL,owner TEXT,expires INTEGER,
             PRIMARY KEY(candidate_id,id),UNIQUE(candidate_id,canonical_key),UNIQUE(candidate_id,normalized_url));
-          CREATE INDEX IF NOT EXISTS application_status ON applications(candidate_id,status);`);
+          CREATE INDEX IF NOT EXISTS application_status ON applications(candidate_id,status);
+          CREATE TABLE IF NOT EXISTS attempt_outcomes(
+            attempt_id TEXT PRIMARY KEY,candidate_id TEXT NOT NULL,job_id TEXT NOT NULL,status TEXT NOT NULL,
+            reason TEXT,fields_filled INTEGER,unmapped_required_fields INTEGER,validation_errors INTEGER,
+            reaches_review_step INTEGER,is_fully_completed INTEGER,receipt_verified INTEGER,
+            duration_ms INTEGER,created_at TEXT NOT NULL);
+          CREATE INDEX IF NOT EXISTS attempt_outcomes_job ON attempt_outcomes(candidate_id,job_id);`);
         try { candidateDb.exec('ALTER TABLE applications ADD COLUMN last_error TEXT;'); } catch {}
+        try { candidateDb.exec('ALTER TABLE application_events ADD COLUMN attempt_id TEXT;'); } catch {}
         this.transaction(() => {
           const bound = this.db.prepare('SELECT value FROM metadata WHERE key=?').get('candidate') as { value: string } | undefined;
           if (bound && bound.value !== candidateId) throw new Error('Queue belongs to a different candidate');
@@ -246,16 +253,62 @@ export class ApplicationStore {
     });
   }
 
-  claim(id: string): boolean {
+  claim(id: string, attemptId?: string): boolean {
     return this.transaction(() => {
       const result = this.db.prepare('UPDATE applications SET status=?,owner=?,expires=? WHERE candidate_id=? AND id=? AND status=?').run('applying', this.owner, Date.now() + 120000, this.candidateId, id, 'queued');
-      if (result.changes === 1) this.recordEvent(id, 'claimed');
+      if (result.changes === 1) this.recordEvent(id, 'claimed', undefined, undefined, attemptId);
       return result.changes === 1;
     });
   }
 
-  recordEvent(jobId: string, phase: string, reasonCode?: AutoaplyJobItem['reasonCode'], stepIndex?: number): void {
-    this.db.prepare('INSERT INTO application_events VALUES(?,?,?,?,?,?)').run(this.candidateId, jobId, new Date().toISOString(), phase, reasonCode || null, stepIndex ?? null);
+  recordEvent(jobId: string, phase: string, reasonCode?: AutoaplyJobItem['reasonCode'], stepIndex?: number, attemptId?: string): void {
+    try {
+      this.db.prepare('INSERT INTO application_events(candidate_id,job_id,timestamp,phase,reason_code,step_index,attempt_id) VALUES(?,?,?,?,?,?,?)').run(this.candidateId, jobId, new Date().toISOString(), phase, reasonCode || null, stepIndex ?? null, attemptId || null);
+    } catch {
+      this.db.prepare('INSERT INTO application_events(candidate_id,job_id,timestamp,phase,reason_code,step_index) VALUES(?,?,?,?,?,?)').run(this.candidateId, jobId, new Date().toISOString(), phase, reasonCode || null, stepIndex ?? null);
+    }
+  }
+
+  recordAttemptOutcome(outcome: {
+    attemptId: string;
+    jobId: string;
+    status: string;
+    reason?: string;
+    fieldsFilled?: number;
+    unmappedRequiredFields?: number;
+    validationErrors?: number;
+    reachesReviewStep?: boolean;
+    isFullyCompleted?: boolean;
+    receiptVerified?: boolean;
+    durationMs?: number;
+  }): boolean {
+    return this.transaction(() => {
+      const stmt = this.db.prepare(`
+        INSERT INTO attempt_outcomes(
+          attempt_id, candidate_id, job_id, status, reason,
+          fields_filled, unmapped_required_fields, validation_errors,
+          reaches_review_step, is_fully_completed, receipt_verified,
+          duration_ms, created_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(attempt_id) DO NOTHING
+      `);
+      const result = stmt.run(
+        outcome.attemptId,
+        this.candidateId,
+        outcome.jobId,
+        outcome.status,
+        outcome.reason || null,
+        outcome.fieldsFilled ?? 0,
+        outcome.unmappedRequiredFields ?? null,
+        outcome.validationErrors ?? 0,
+        outcome.reachesReviewStep ? 1 : 0,
+        outcome.isFullyCompleted ? 1 : 0,
+        outcome.receiptVerified ? 1 : 0,
+        outcome.durationMs ?? 0,
+        new Date().toISOString()
+      );
+      return result.changes === 1;
+    });
   }
 
   submissionClickAt(jobId: string): string | undefined {

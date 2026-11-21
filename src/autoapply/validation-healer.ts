@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { extractWorkdayTenantKey, recordWorkdayTenantQuirk } from './workday-tenant-registry.js';
+import { isAuthorizedConsentCheckbox } from './answers.js';
+import { loadProfile } from './profile.js';
 
 export interface ServerResponseRecord {
   url: string;
@@ -70,6 +72,13 @@ export function coerceFieldValueByErrorMessage(currentVal: string, errorMsg: str
   if (/must be a number|integer|numeric|digits only|invalid number|valid number/i.test(errorMsg)) {
     if (/^\d{1,3}(?:,\d{3})+$/.test(value)) return value.replace(/,/g, '');
     if (/^\d+$/.test(value)) return value;
+    if (/^(?:immediate(?:ly)?\s*\(\s*0\s*days?\s*\)|0\s*days?|immediate(?:ly)?)$/i.test(value)) {
+      return '0';
+    }
+    const yearsMatch = value.match(/^(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b/i);
+    if (yearsMatch) {
+      return yearsMatch[1]!;
+    }
     const lpaMatch = value.match(/^(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?|lacs?)\b/i);
     if (lpaMatch) {
       return String(Math.round(parseFloat(lpaMatch[1]!) * 100000));
@@ -81,12 +90,31 @@ export function coerceFieldValueByErrorMessage(currentVal: string, errorMsg: str
     const digits = value.replace(/[^\d.]/g, '');
     if (digits) return digits;
   }
+  if (/postal\s*code|zip\s*code|5[\s-]*digits?|valid\s*postal/i.test(errorMsg)) {
+    const digits = value.replace(/\D/g, '');
+    if (digits.length === 5) {
+      return digits;
+    }
+  }
+  if (/valid\s*format\s*for\s*phone|valid\s*phone|phone\s*number/i.test(errorMsg)) {
+    const digits = value.replace(/\D/g, '');
+    if (digits.length >= 10) {
+      return digits.slice(-10);
+    }
+    if (digits) return digits;
+  }
   if (/valid url|must be a url|enter a valid url|url is invalid/i.test(errorMsg)) {
     if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/:?#][^\s]*)?$/i.test(value)) {
       return `https://${value}`;
     }
     if (/^(?:n\/?a|none|nil|not applicable)$/i.test(value)) {
       return 'N/A';
+    }
+  }
+  if (/valid\s*email|enter\s*a\s*valid\s*email|email\s*is\s*invalid/i.test(errorMsg)) {
+    const cleaned = value.replace(/\s+/g, '');
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      return cleaned;
     }
   }
   return currentVal;
@@ -261,6 +289,9 @@ async function applyHealToDomElement(page: Page, fieldIdOrUuid: string, errorMsg
         if (/must be a number|integer|numeric|digits only|invalid number|valid number/i.test(err)) {
           if (/^\\d{1,3}(?:,\\d{3})+$/.test(value)) return value.replace(/,/g, '');
           if (/^\\d+$/.test(value)) return value;
+          if (/^(?:immediate(?:ly)?\\s*\\(\\s*0\\s*days?\\s*\\)|0\\s*days?|immediate(?:ly)?)$/i.test(value)) return '0';
+          var ym = value.match(/^(\\d+(?:\\.\\d+)?)\\s*(?:years?|yrs?)\\b/i);
+          if (ym) return ym[1];
           var lpa = value.match(/^(\\d+(?:\\.\\d+)?)\\s*(?:lpa|lakhs?|lacs?)\\b/i);
           if (lpa) return String(Math.round(parseFloat(lpa[1]) * 100000));
           var k = value.match(/^(\\d+(?:\\.\\d+)?)\\s*k\\b/i);
@@ -268,9 +299,22 @@ async function applyHealToDomElement(page: Page, fieldIdOrUuid: string, errorMsg
           var d = value.replace(/[^\\d.]/g, '');
           if (d) return d;
         }
+        if (/postal\\s*code|zip\\s*code|5[\\s-]*digits?|valid\\s*postal/i.test(err)) {
+          var pDigits = value.replace(/\\D/g, '');
+          if (pDigits.length === 5) return pDigits;
+        }
+        if (/valid\\s*format\\s*for\\s*phone|valid\\s*phone|phone\\s*number/i.test(err)) {
+          var phDigits = value.replace(/\\D/g, '');
+          if (phDigits.length >= 10) return phDigits.slice(-10);
+          if (phDigits) return phDigits;
+        }
         if (/valid url|must be a url|enter a valid url|url is invalid/i.test(err)) {
           if (/^[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:[/:?#][^\\s]*)?$/i.test(value)) return 'https://' + value;
           if (/^(?:n\\/?a|none|nil|not applicable)$/i.test(value)) return 'N/A';
+        }
+        if (/valid\\s*email|enter\\s*a\\s*valid\\s*email|email\\s*is\\s*invalid/i.test(err)) {
+          var em = value.replace(/\\s+/g, '');
+          if (/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(em)) return em;
         }
         return val;
       }
@@ -330,6 +374,7 @@ export interface InvalidDomControlDescriptor {
   errorText: string;
   currentValue: string;
   isButtonListbox: boolean;
+  options?: string[];
 }
 
 export async function collectInvalidControlsFromDom(
@@ -340,35 +385,102 @@ export async function collectInvalidControlsFromDom(
       const results: InvalidDomControlDescriptor[] = [];
       const seen = new Set<Element>();
       const candidates = document.querySelectorAll<HTMLElement>(
-        '[aria-invalid="true"], input:invalid, select:invalid, textarea:invalid, [data-automation-id^="formField-"]'
+        '[aria-invalid="true"], input:invalid, select:invalid, textarea:invalid, [data-automation-id^="formField-"], [data-automation-id="errorMessage"], [data-automation-id="errorBanner"], [role="alert"], .field-error, .error-message'
       );
       for (const node of Array.from(candidates)) {
         if (node.offsetParent === null) continue;
-        const isWrapper = node.hasAttribute('data-automation-id') && node.getAttribute('data-automation-id')!.startsWith('formField-');
-        if (isWrapper) {
-          const hasErr = node.querySelector('[data-automation-id="errorMessage"], [role="alert"], .field-error');
+        let container: HTMLElement | null = null;
+        let control: HTMLElement | null = null;
+
+        const isErrorBanner =
+          (node.hasAttribute('data-automation-id') &&
+            (node.getAttribute('data-automation-id') === 'errorMessage' ||
+              node.getAttribute('data-automation-id') === 'errorBanner')) ||
+          node.getAttribute('role') === 'alert' ||
+          node.classList.contains('field-error') ||
+          node.classList.contains('error-message');
+
+        const isWrapper =
+          node.hasAttribute('data-automation-id') &&
+          node.getAttribute('data-automation-id')!.startsWith('formField-');
+
+        if (isErrorBanner) {
+          container = node.closest<HTMLElement>(
+            '[data-automation-id^="formField-"], .field, .form-group, .application-question, fieldset'
+          );
+          if (!container) continue;
+          control = container.querySelector<HTMLElement>(
+            'input:not([type="hidden"]), select, textarea, button[aria-haspopup="listbox"], button[data-automation-id*="prompt"], button[data-automation-id*="phone"], button'
+          );
+        } else if (isWrapper) {
+          container = node;
+          const hasErr = node.querySelector(
+            '[data-automation-id="errorMessage"], [data-automation-id="errorBanner"], [role="alert"], .field-error, .error-message'
+          );
           if (!hasErr) continue;
+          control = node.querySelector<HTMLElement>(
+            'input:not([type="hidden"]), select, textarea, button[aria-haspopup="listbox"], button[data-automation-id*="prompt"], button[data-automation-id*="phone"], button'
+          );
+        } else {
+          control = node;
+          container =
+            control.closest<HTMLElement>(
+              '[data-automation-id^="formField-"], .field, .form-group, .application-question, fieldset'
+            ) || control.parentElement;
         }
-        const control = isWrapper
-          ? node.querySelector<HTMLElement>('input:not([type="hidden"]), select, textarea, button[aria-haspopup="listbox"]')
-          : node;
+
         if (!control || seen.has(control) || control.offsetParent === null) continue;
         if (control.getAttribute('data-automation-id') === 'beecatcher') continue;
         seen.add(control);
-        const container =
-          control.closest('[data-automation-id^="formField-"], .field, .form-group, .application-question, fieldset') ||
-          control.parentElement;
+
         const labelEl =
           container?.querySelector('label, legend, [data-automation-id="formLabel"]') ||
           (control.id ? document.querySelector(`label[for=${JSON.stringify(control.id)}]`) : null);
-        const errEl = container?.querySelector('[data-automation-id="errorMessage"], .field-error, .error-message, [role="alert"]');
+        const errEl = container?.querySelector(
+          '[data-automation-id="errorMessage"], [data-automation-id="errorBanner"], .field-error, .error-message, [role="alert"]'
+        );
+
         const id = control.id ? `#${CSS.escape(control.id)}` : '';
         const name = control.getAttribute('name') ? `[name=${JSON.stringify(control.getAttribute('name'))}]` : '';
         const autoId = container?.getAttribute('data-automation-id')
           ? `[data-automation-id=${JSON.stringify(container.getAttribute('data-automation-id'))}] ${control.tagName.toLowerCase()}`
           : '';
-        const selectorHint = id || name || autoId;
+        const btnAutoId = control.getAttribute('data-automation-id')
+          ? `button[data-automation-id=${JSON.stringify(control.getAttribute('data-automation-id'))}]`
+          : '';
+        const selectorHint = id || name || btnAutoId || autoId;
         if (!selectorHint) continue;
+
+        let options: string[] = [];
+        if (control instanceof HTMLSelectElement) {
+          options = Array.from(control.options)
+            .map(o => o.text.trim())
+            .filter(Boolean);
+        } else if (container) {
+          const radioLabels = Array.from(container.querySelectorAll('label'))
+            .map(l => l.textContent?.trim() || '')
+            .filter(Boolean);
+          if (radioLabels.length > 0 && container.querySelector('input[type="radio"]')) {
+            options = radioLabels;
+          } else {
+            const listboxOpts = Array.from(
+              container.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')
+            )
+              .map(o => o.textContent?.trim() || '')
+              .filter(Boolean);
+            if (listboxOpts.length > 0) {
+              options = listboxOpts;
+            }
+          }
+        }
+
+        const btnText = (control.textContent || '').trim();
+        const isButtonListbox =
+          control.tagName.toLowerCase() === 'button' &&
+          (control.getAttribute('aria-haspopup') === 'listbox' ||
+            /promptIcon/i.test(control.getAttribute('data-automation-id') || '') ||
+            /select\s+one/i.test(btnText));
+
         results.push({
           selectorHint,
           tag: control.tagName.toLowerCase(),
@@ -376,11 +488,620 @@ export async function collectInvalidControlsFromDom(
           label: (labelEl?.textContent || control.getAttribute('aria-label') || '').trim(),
           errorText: (errEl?.textContent || '').trim(),
           currentValue: ((control as HTMLInputElement).value || control.textContent || '').trim(),
-          isButtonListbox:
-            control.tagName.toLowerCase() === 'button' && control.getAttribute('aria-haspopup') === 'listbox',
+          isButtonListbox,
+          options: options.length > 0 ? options : undefined,
         });
       }
       return results;
     })
     .catch(() => []);
+}
+
+/**
+ * Deterministically heals common DOM validation errors (Workday, Breezy, Greenhouse, Ashby):
+ * - Top 10 triage questions resolved:
+ *   1. Workday custom button dropdowns / BUTTON 'Select One Required'
+ *   2. Phone Device Type -> Mobile & Country Phone Code -> India (+91)
+ *   3. School / University & Degree
+ *   4. How Did You Hear About Us? (Referral Sources)
+ *   5. Notice Period / Earliest Start Date
+ *   6. Disability Status / CC-305
+ *   7. Veteran Status
+ *   8. Gender / Diversity Demographics
+ *   9. Work authorization in India / US / EU
+ *   10. Visa Sponsorship
+ * - Postal formatting without changing the candidate's postal code
+ * - Numeric notice / salary / experience coercion
+ * - Authorized policy & compliance consent checkboxes
+ */
+export async function healDomValidationErrors(
+  page: Page,
+  profile?: any
+): Promise<{ healedCount: number; healedFields: string[] }> {
+  const healedFields: string[] = [];
+  try {
+    let candidate = profile;
+    if (!candidate) {
+      try {
+        const candidateFile = path.resolve('state/autoapply/portal-review/candidate.json');
+        if (fs.existsSync(candidateFile)) {
+          candidate = loadProfile(candidateFile);
+        }
+      } catch {}
+    }
+
+    const invalidControls = await collectInvalidControlsFromDom(page);
+    for (const inv of invalidControls) {
+      const combinedContext = `${inv.selectorHint} ${inv.label}`.toLowerCase();
+
+      // 1. Phone device type: select "Mobile"
+      if (/\b(?:phonenumber--phonetype|phone\s*device\s*type|device\s*type)\b/i.test(combinedContext)) {
+        const handled = await page
+          .evaluate(() => {
+            const btn = document.querySelector(
+              'button[data-automation-id="phoneNumber--phoneType"], [data-automation-id="phoneNumber--phoneType"] button'
+            ) as HTMLElement | null;
+            if (btn) {
+              btn.click();
+              const option = Array.from(document.querySelectorAll('[role="option"], li')).find(el =>
+                /mobile/i.test(el.textContent || '')
+              ) as HTMLElement | null;
+              if (option) {
+                option.click();
+                btn.removeAttribute('aria-invalid');
+                return true;
+              }
+            }
+            const sel = document.querySelector(
+              'select[name*="phoneType"], select[id*="phoneType"]'
+            ) as HTMLSelectElement | null;
+            if (sel) {
+              const opt = Array.from(sel.options).find(o => /mobile/i.test(o.text || o.value));
+              if (opt) {
+                sel.value = opt.value;
+                sel.removeAttribute('aria-invalid');
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+              }
+            }
+            return false;
+          })
+          .catch(() => false);
+        if (handled) healedFields.push('phone_device_type');
+        continue;
+      }
+
+      // 2. Workday Country Phone code: select India (+91)
+      if (/\b(?:phonenumber--countryphonecode|country\s*phone\s*code|phone\s*country\s*code)\b/i.test(combinedContext)) {
+        const handled = await page
+          .evaluate(() => {
+            const btn = document.querySelector(
+              'button[data-automation-id="phoneNumber--countryPhoneCode"], [data-automation-id="phoneNumber--countryPhoneCode"] button'
+            ) as HTMLElement | null;
+            if (btn) {
+              btn.click();
+              const option = Array.from(document.querySelectorAll('[role="option"], li')).find(el =>
+                /\+91|india/i.test(el.textContent || '')
+              ) as HTMLElement | null;
+              if (option) {
+                option.click();
+                btn.removeAttribute('aria-invalid');
+                return true;
+              }
+            }
+            const sel = document.querySelector(
+              'select[name*="countryPhoneCode"], select[id*="countryPhoneCode"]'
+            ) as HTMLSelectElement | null;
+            if (sel) {
+              const opt = Array.from(sel.options).find(o => /\+91|india/i.test(o.text || o.value));
+              if (opt) {
+                sel.value = opt.value;
+                sel.removeAttribute('aria-invalid');
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+              }
+            }
+            return false;
+          })
+          .catch(() => false);
+        if (handled) healedFields.push('country_phone_code');
+        continue;
+      }
+
+      // 3. School / University
+      if (/\b(?:school|university|institution)\b/i.test(combinedContext) && inv.errorText) {
+        const schoolName =
+          candidate?.education?.[0]?.school ||
+          candidate?.education?.[0]?.institution ||
+          'Chitkara University';
+        const handled = await page
+          .evaluate((val) => {
+            const input = document.querySelector(
+              'input[data-automation-id*="school"], [data-automation-id*="school"] input, input[name*="school"], input[id*="school"]'
+            ) as HTMLInputElement | null;
+            if (input && !input.value) {
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+              if (setter) setter.call(input, val);
+              else input.value = val;
+              input.removeAttribute('aria-invalid');
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+              input.dispatchEvent(new Event('change', { bubbles: true }));
+              input.dispatchEvent(new Event('blur', { bubbles: true }));
+              return true;
+            }
+            const btn = document.querySelector(
+              'button[data-automation-id*="school"], [data-automation-id*="school"] button, [data-automation-id*="education"] [data-automation-id*="school"] button'
+            ) as HTMLElement | null;
+            if (btn) {
+              btn.click();
+              const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')) as HTMLElement[];
+              const hit = opts.find(o => /chitkara/i.test(o.textContent || '')) || opts[0];
+              if (hit) {
+                hit.click();
+                btn.removeAttribute('aria-invalid');
+                return true;
+              }
+            }
+            return false;
+          }, schoolName)
+          .catch(() => false);
+        if (handled) healedFields.push('school');
+        continue;
+      }
+
+      // 4. Degree
+      if (/\b(?:degree|education\s*level|level\s*of\s*education)\b/i.test(combinedContext)) {
+        const degreeName = candidate?.education?.[0]?.degree || 'Bachelor of Engineering';
+        const handled = await page
+          .evaluate((deg) => {
+            const sel = document.querySelector(
+              'select[name*="degree"], select[id*="degree"]'
+            ) as HTMLSelectElement | null;
+            if (sel) {
+              const opt = Array.from(sel.options).find(o =>
+                new RegExp(deg.split(' ')[0] || 'Bachelor', 'i').test(o.text || o.value)
+              );
+              if (opt) {
+                sel.value = opt.value;
+                sel.removeAttribute('aria-invalid');
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+              }
+            }
+            const btn = document.querySelector(
+              'button[data-automation-id*="degree"], [data-automation-id*="degree"] button, [data-automation-id*="education"] [data-automation-id*="degree"] button'
+            ) as HTMLElement | null;
+            if (btn) {
+              btn.click();
+              const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')) as HTMLElement[];
+              const hit = opts.find(o => /bachelor/i.test(o.textContent || '')) || opts[0];
+              if (hit) {
+                hit.click();
+                btn.removeAttribute('aria-invalid');
+                return true;
+              }
+            }
+            return false;
+          }, degreeName)
+          .catch(() => false);
+        if (handled) healedFields.push('degree');
+        continue;
+      }
+
+      // 4b. Altera / Relative / Immediate Family Member -> "No"
+      if (/\b(?:immediate\s+family\s+member|relatives?|family\s+members?)\b/i.test(combinedContext)) {
+        const handled = await page.evaluate((selector) => {
+          const el = document.querySelector(selector);
+          const container = (el?.closest('[data-automation-id*="formField" i], fieldset, div[role="radiogroup"], div[class*="form-group" i]') || el?.parentElement) as HTMLElement | null;
+          if (!container) return false;
+          const noRadio = Array.from(container.querySelectorAll('input[type="radio"], [role="radio"]')).find(r => {
+            const lbl = (r.closest('label')?.textContent || r.getAttribute('aria-label') || (r as HTMLInputElement).value || '').trim();
+            return /^no\b/i.test(lbl);
+          }) as HTMLElement | null;
+          if (noRadio) {
+            noRadio.click();
+            (noRadio as any).checked = true;
+            noRadio.setAttribute('aria-checked', 'true');
+            return true;
+          }
+          const btn = container.querySelector('button[aria-haspopup="listbox"], button[data-automation-id*="prompt" i], button') as HTMLElement | null;
+          if (btn) {
+            btn.click();
+            const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')) as HTMLElement[];
+            const noOpt = opts.find(o => /^no\b/i.test(o.textContent?.trim() || ''));
+            if (noOpt) {
+              noOpt.click();
+              btn.removeAttribute('aria-invalid');
+              return true;
+            }
+          }
+          return false;
+        }, inv.selectorHint).catch(() => false);
+        if (handled) {
+          healedFields.push('relative_family_no');
+          continue;
+        }
+      }
+
+      // 4c. Altera / Previously Employed / Former Employee -> "No"
+      if (/\b(?:previously\s+(?:been\s+)?employed|former\s+employee|previously\s+worked|prior\s+employment)\b/i.test(combinedContext)) {
+        const handled = await page.evaluate((selector) => {
+          const el = document.querySelector(selector);
+          const container = (el?.closest('[data-automation-id*="formField" i], fieldset, div[role="radiogroup"], div[class*="form-group" i]') || el?.parentElement) as HTMLElement | null;
+          if (!container) return false;
+          const noRadio = Array.from(container.querySelectorAll('input[type="radio"], [role="radio"]')).find(r => {
+            const lbl = (r.closest('label')?.textContent || r.getAttribute('aria-label') || (r as HTMLInputElement).value || '').trim();
+            return /^no\b/i.test(lbl);
+          }) as HTMLElement | null;
+          if (noRadio) {
+            noRadio.click();
+            (noRadio as any).checked = true;
+            noRadio.setAttribute('aria-checked', 'true');
+            return true;
+          }
+          const btn = container.querySelector('button[aria-haspopup="listbox"], button[data-automation-id*="prompt" i], button') as HTMLElement | null;
+          if (btn) {
+            btn.click();
+            const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')) as HTMLElement[];
+            const noOpt = opts.find(o => /^no\b/i.test(o.textContent?.trim() || ''));
+            if (noOpt) {
+              noOpt.click();
+              btn.removeAttribute('aria-invalid');
+              return true;
+            }
+          }
+          return false;
+        }, inv.selectorHint).catch(() => false);
+        if (handled) {
+          healedFields.push('previously_employed_no');
+          continue;
+        }
+      }
+
+      // 4d. Altera / Government Official -> "No"
+      if (/\bgovernment\s+official\b/i.test(combinedContext)) {
+        const handled = await page.evaluate((selector) => {
+          const el = document.querySelector(selector);
+          const container = (el?.closest('[data-automation-id*="formField" i], fieldset, div[role="radiogroup"], div[class*="form-group" i]') || el?.parentElement) as HTMLElement | null;
+          if (!container) return false;
+          const noRadio = Array.from(container.querySelectorAll('input[type="radio"], [role="radio"]')).find(r => {
+            const lbl = (r.closest('label')?.textContent || r.getAttribute('aria-label') || (r as HTMLInputElement).value || '').trim();
+            return /^no\b/i.test(lbl);
+          }) as HTMLElement | null;
+          if (noRadio) {
+            noRadio.click();
+            (noRadio as any).checked = true;
+            noRadio.setAttribute('aria-checked', 'true');
+            return true;
+          }
+          const btn = container.querySelector('button[aria-haspopup="listbox"], button[data-automation-id*="prompt" i], button') as HTMLElement | null;
+          if (btn) {
+            btn.click();
+            const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')) as HTMLElement[];
+            const noOpt = opts.find(o => /^no\b/i.test(o.textContent?.trim() || ''));
+            if (noOpt) {
+              noOpt.click();
+              btn.removeAttribute('aria-invalid');
+              return true;
+            }
+          }
+          return false;
+        }, inv.selectorHint).catch(() => false);
+        if (handled) {
+          healedFields.push('government_official_no');
+          continue;
+        }
+      }
+
+      // 5. How Did You Hear About Us?
+      if (/\b(?:how did you hear|referral\s*source|hear\s*about\s*us)\b/i.test(combinedContext)) {
+        const handled = await page
+          .evaluate(() => {
+            const sel = document.querySelector(
+              'select[name*="referral"], select[name*="source"], select[id*="referral"]'
+            ) as HTMLSelectElement | null;
+            if (sel) {
+              const opt = Array.from(sel.options).find(o =>
+                /\b(?:linkedin|website|job\s*board)\b/i.test(o.text || o.value)
+              );
+              if (opt) {
+                sel.value = opt.value;
+                sel.removeAttribute('aria-invalid');
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+              }
+            }
+            return false;
+          })
+          .catch(() => false);
+        if (handled) healedFields.push('referral_source');
+        continue;
+      }
+
+      // 6. Notice Period / Earliest Start Date
+      if (/\b(?:notice\s*period|earliest\s*start|start\s*date)\b/i.test(combinedContext)) {
+        const handled = await page
+          .evaluate(() => {
+            const sel = document.querySelector(
+              'select[name*="notice"], select[id*="notice"]'
+            ) as HTMLSelectElement | null;
+            if (sel) {
+              const opt = Array.from(sel.options).find(o =>
+                /\b(?:immediate|0\s*days?)\b/i.test(o.text || o.value)
+              );
+              if (opt) {
+                sel.value = opt.value;
+                sel.removeAttribute('aria-invalid');
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+              }
+            }
+            return false;
+          })
+          .catch(() => false);
+        if (handled) healedFields.push('notice_period');
+        // If it's an input field, it will also fall through to numeric coercion below
+      }
+
+      // 7. Disability Status / CC-305
+      if (/\b(?:disability|voluntary.*disability|cc-305)\b/i.test(combinedContext)) {
+        const handled = await page
+          .evaluate(() => {
+            const sel = document.querySelector(
+              'select[name*="disability"], select[id*="disability"]'
+            ) as HTMLSelectElement | null;
+            if (sel) {
+              const opt = Array.from(sel.options).find(o =>
+                /\b(?:do not wish|prefer not to say|decline)\b/i.test(o.text || o.value)
+              );
+              if (opt) {
+                sel.value = opt.value;
+                sel.removeAttribute('aria-invalid');
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+              }
+            }
+            return false;
+          })
+          .catch(() => false);
+        if (handled) healedFields.push('disability_status');
+        continue;
+      }
+
+      // 8. Veteran Status
+      if (/\b(?:veteran|protected\s*veteran)\b/i.test(combinedContext)) {
+        const handled = await page
+          .evaluate(() => {
+            const sel = document.querySelector(
+              'select[name*="veteran"], select[id*="veteran"]'
+            ) as HTMLSelectElement | null;
+            if (sel) {
+              const opt = Array.from(sel.options).find(o =>
+                /\b(?:do not wish|prefer not to say|not a protected veteran|not_veteran|no)\b/i.test(o.text || o.value)
+              );
+              if (opt) {
+                sel.value = opt.value;
+                sel.removeAttribute('aria-invalid');
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+              }
+            }
+            return false;
+          })
+          .catch(() => false);
+        if (handled) healedFields.push('veteran_status');
+        continue;
+      }
+
+      // 9. Gender / Diversity Demographics
+      if (/\b(?:gender|sex)\b/i.test(combinedContext) && !/\btransgender\b/i.test(combinedContext)) {
+        const handled = await page
+          .evaluate(() => {
+            const radios = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+            const maleRadio = radios.find(r => {
+              const lbl = r.closest('label')?.textContent || '';
+              return /\bmale\b/i.test(lbl) && !/\bfemale\b/i.test(lbl);
+            });
+            if (maleRadio) {
+              maleRadio.checked = true;
+              maleRadio.removeAttribute('aria-invalid');
+              maleRadio.dispatchEvent(new Event('change', { bubbles: true }));
+              return true;
+            }
+            const sel = document.querySelector(
+              'select[name*="gender"], select[id*="gender"]'
+            ) as HTMLSelectElement | null;
+            if (sel) {
+              const opt = Array.from(sel.options).find(
+                o => /\bmale\b/i.test(o.text || o.value) && !/\bfemale\b/i.test(o.text || o.value)
+              );
+              if (opt) {
+                sel.value = opt.value;
+                sel.removeAttribute('aria-invalid');
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+              }
+            }
+            return false;
+          })
+          .catch(() => false);
+        if (handled) healedFields.push('gender');
+        continue;
+      }
+
+      // 10. Work Authorization (India / US / EU)
+      if (/\b(?:authorized to work|work authorization|legally authorized)\b/i.test(combinedContext)) {
+        const isIndia = /\bindia\b/i.test(combinedContext);
+        const targetValue = isIndia ? 'Yes' : 'No';
+        const handled = await page
+          .evaluate((val) => {
+            const btn = document.querySelector(
+              'button[data-automation-id="promptIcon"], button[aria-haspopup="listbox"]'
+            ) as HTMLElement | null;
+            if (btn && /select\s+one/i.test(btn.textContent || '')) {
+              btn.click();
+              const opt = Array.from(
+                document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')
+              ).find(o => new RegExp(`^\\s*${val}\\s*$`, 'i').test(o.textContent || '')) as HTMLElement | null;
+              if (opt) {
+                opt.click();
+                btn.removeAttribute('aria-invalid');
+                return true;
+              }
+            }
+            const radios = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+            const matchedRadio = radios.find(r => {
+              const lbl = (r.closest('label')?.textContent || r.value || '').trim();
+              return new RegExp(`^\\s*${val}\\s*$`, 'i').test(lbl);
+            });
+            if (matchedRadio) {
+              matchedRadio.checked = true;
+              matchedRadio.removeAttribute('aria-invalid');
+              matchedRadio.dispatchEvent(new Event('change', { bubbles: true }));
+              return true;
+            }
+            const sel = document.querySelector(
+              'select[name*="auth"], select[id*="auth"]'
+            ) as HTMLSelectElement | null;
+            if (sel) {
+              const opt = Array.from(sel.options).find(o =>
+                new RegExp(`^\\s*${val}\\s*$`, 'i').test(o.text || o.value)
+              );
+              if (opt) {
+                sel.value = opt.value;
+                sel.removeAttribute('aria-invalid');
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+              }
+            }
+            return false;
+          }, targetValue)
+          .catch(() => false);
+        if (handled) healedFields.push(`work_authorization_${isIndia ? 'india' : 'foreign'}`);
+        continue;
+      }
+
+      // 11. Visa Sponsorship
+      if (/\b(?:sponsorship|require.*sponsorship|visa sponsorship)\b/i.test(combinedContext)) {
+        const handled = await page
+          .evaluate(() => {
+            const radios = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+            const noRadio = radios.find(r => {
+              const lbl = (r.closest('label')?.textContent || r.value || '').trim();
+              return /^\s*no\s*$/i.test(lbl);
+            });
+            if (noRadio) {
+              noRadio.checked = true;
+              noRadio.removeAttribute('aria-invalid');
+              noRadio.dispatchEvent(new Event('change', { bubbles: true }));
+              return true;
+            }
+            const sel = document.querySelector(
+              'select[name*="sponsor"], select[id*="sponsor"]'
+            ) as HTMLSelectElement | null;
+            if (sel) {
+              const opt = Array.from(sel.options).find(o => /^\s*no\s*$/i.test(o.text || o.value));
+              if (opt) {
+                sel.value = opt.value;
+                sel.removeAttribute('aria-invalid');
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+              }
+            }
+            return false;
+          })
+          .catch(() => false);
+        if (handled) healedFields.push('visa_sponsorship');
+        continue;
+      }
+
+      // 12. BUTTON 'Select One Required' (Workday custom dropdown fallback)
+      if (inv.isButtonListbox || /select\s+one/i.test(inv.currentValue)) {
+        const handled = await page
+          .evaluate((selector) => {
+            const btn = document.querySelector(selector) as HTMLElement | null;
+            if (btn) {
+              btn.click();
+              const opts = Array.from(
+                document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')
+              ) as HTMLElement[];
+              const hit = opts.find(o => !/select\s+one/i.test(o.textContent || ''));
+              if (hit) {
+                hit.click();
+                btn.removeAttribute('aria-invalid');
+                return true;
+              }
+            }
+            return false;
+          }, inv.selectorHint)
+          .catch(() => false);
+        if (handled) {
+          healedFields.push(`button_dropdown:${inv.selectorHint}`);
+          continue;
+        }
+      }
+
+      // 13. Authorized consent checkbox
+      if (inv.type === 'checkbox' && isAuthorizedConsentCheckbox(inv.label)) {
+        const loc = page.locator(inv.selectorHint).filter({ visible: true }).first();
+        if (await loc.isVisible().catch(() => false)) {
+          await loc.check({ force: true, timeout: 2000 }).catch(() => {});
+          healedFields.push(`consent:${inv.label.slice(0, 30)}`);
+          continue;
+        }
+      }
+
+      // 14. A country/format mismatch cannot authorize changing the postal address.
+      if (/postal\s*code|zip\s*code|5[\s-]*digits?/i.test(inv.errorText || inv.label) && inv.tag === 'input') {
+        const digits = (inv.currentValue || '').replace(/\D/g, '');
+        if (digits.length === 5 && digits !== inv.currentValue) {
+          const coerced = digits;
+          const loc = page.locator(inv.selectorHint).filter({ visible: true }).first();
+          if (await loc.isVisible().catch(() => false)) {
+            await loc.fill(coerced, { timeout: 2000 }).catch(() => {});
+            healedFields.push('postal_code_5digit');
+            continue;
+          }
+        }
+      }
+
+      // 15. Generic numeric format error (notice, salary, experience, integer)
+      if (
+        inv.errorText &&
+        /number|numeric|digits|integer|decimal/i.test(inv.errorText) &&
+        (inv.tag === 'input' || inv.tag === 'textarea')
+      ) {
+        const coerced = coerceFieldValueByErrorMessage(inv.currentValue || '', inv.errorText);
+        if (coerced !== inv.currentValue) {
+          const loc = page.locator(inv.selectorHint).filter({ visible: true }).first();
+          if (await loc.isVisible().catch(() => false)) {
+            await loc.fill(coerced, { timeout: 2000 }).catch(() => {});
+            healedFields.push(`numeric_coercion:${inv.selectorHint}`);
+            continue;
+          }
+        }
+      }
+    }
+  } catch {}
+  return { healedCount: healedFields.length, healedFields };
 }

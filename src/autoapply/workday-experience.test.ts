@@ -25,7 +25,7 @@ async function fixture(profile: CandidateExtendedProfile, check: (page: Page, re
   const runner = new AutoApplyRunner();
   try {
     await runner.initBrowser(true);
-    const report = await runner.run({ url: `http://127.0.0.1:${address.port}/`, profile, headless: false });
+    const report = await runner.run({ url: `http://127.0.0.1:${address.port}/`, profile, headless: false, recordHistory: false });
     await check((runner as unknown as { page: Page }).page, report);
   } finally { await runner.close(); await new Promise<void>(resolve => server.close(() => resolve())); }
 }
@@ -40,7 +40,7 @@ test('Workday education Add scrolls clear of a fixed footer before native click'
   try {
     await runner.initBrowser(true);
     const profile = { ...base, education: [{ school: 'Fixture University' }], experience: [] } as unknown as CandidateExtendedProfile;
-    const report = await runner.run({ url: `http://127.0.0.1:${address.port}/`, profile, headless: false });
+    const report = await runner.run({ url: `http://127.0.0.1:${address.port}/`, profile, headless: false, recordHistory: false });
     assert.match(report.reason || '', /Ready for submission review/);
     assert.equal(await (runner as unknown as { page: Page }).page.locator('[id="education-8--school"]').inputValue(), 'Fixture University');
     assert.equal(!!report.submissionAttempted, false);
@@ -73,3 +73,35 @@ test('Workday split-date months remain unknown when the profile supplies only ye
     assert.equal(await page.locator('[id="education-6--endDate-year"]').inputValue(), '2026');
   });
 });
+
+test('Workday repeated section handles competing Add buttons without fatal crash and fills existing fields', async () => {
+  const competingHtml = `
+    <form>
+      <h1>My Experience</h1>
+      <div id="workExperienceSection" data-automation-id="workExperienceSection" role="group" aria-label="Work Experience">
+        <button type="button" class="btn-add">Add</button>
+        <button type="button" class="btn-add-secondary">Add</button>
+        <div id="workExperience-1">
+          <label>Job Title<input id="workExperience-1--jobTitle" required></label>
+          <label>Company<input id="workExperience-1--company" required></label>
+        </div>
+      </div>
+      <button>Submit application</button>
+    </form>
+  `;
+  const server = createServer((_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(competingHtml); });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address(); assert(address && typeof address !== 'string');
+  const runner = new AutoApplyRunner();
+  try {
+    await runner.initBrowser(true);
+    const profile = { ...base, education: [], experience: [{ company: 'ABB Inc', title: 'Senior Engineer' }, { company: 'Second Co', title: 'Developer' }] } as unknown as CandidateExtendedProfile;
+    const report = await runner.run({ url: `http://127.0.0.1:${address.port}/`, profile, keepOpen: true, recordHistory: false, requisition: { provider: 'workday', tenant: 'abb', jobId: '1', key: 'workday:abb:1' } });
+    assert.notEqual(report.reason, 'Workday repeated section has no unique Add control');
+    assert.equal(await (runner as unknown as { page: Page }).page.locator('[id="workExperience-1--company"]').inputValue(), 'ABB Inc');
+  } finally {
+    await runner.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+

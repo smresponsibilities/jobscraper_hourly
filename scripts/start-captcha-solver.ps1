@@ -10,11 +10,28 @@ if (-not (Test-Path -LiteralPath $secretPath)) { throw 'Local solver secret is m
 $secret = (Get-Content -Raw -LiteralPath $secretPath).Trim()
 if ($secret.Length -lt 32) { throw 'Local solver secret is invalid.' }
 if (Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
+    try {
+        $r = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
+        if ($r.StatusCode -eq 200) {
+            Write-Output "Solver already running and healthy on port $Port."
+            return
+        }
+    } catch {}
     throw "Port $Port is already in use; no process was started."
 }
 $logDir = Join-Path $repoRoot 'out'
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $wrapper = Join-Path $repoRoot 'scripts/captcha-solver-local.py'
-$argsList = @("`"$wrapper`"", '--port', "$Port", '--secret', $secret)
-$process = Start-Process -FilePath $python -ArgumentList $argsList -WorkingDirectory $solverDir -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logDir 'captcha-solver.log') -RedirectStandardError (Join-Path $logDir 'captcha-solver.err.log')
+$argsString = "-u `"$wrapper`" --port $Port --secret `"$secret`""
+$process = Start-Process -FilePath $python -ArgumentList $argsString -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logDir 'captcha-solver.log') -RedirectStandardError (Join-Path $logDir 'captcha-solver.err.log')
+for ($i = 0; $i -lt 10; $i++) {
+    Start-Sleep -Milliseconds 500
+    try {
+        $r = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 1 -UseBasicParsing -ErrorAction Stop
+        if ($r.StatusCode -eq 200) {
+            Write-Output "Started local solver process $($process.Id) (healthy on port $Port)."
+            return
+        }
+    } catch {}
+}
 Write-Output "Started local solver process $($process.Id)."

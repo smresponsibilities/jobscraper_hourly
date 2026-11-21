@@ -86,14 +86,14 @@ test('GEN-172: evaluateCandidateJobFit allows target roles in Bengaluru/India an
   assert.equal(stripeJob.allowed, false, 'Stripe must be filtered as isolated tenant');
 });
 
-test('GEN-173: syncHourlyFreshJobsFromOriginMain runs cleanly and is wired into scripts/run-overnight-marathon.ts', () => {
+test('GEN-173: syncHourlyFreshJobsFromOriginMain handles missing databases and remains wired into marathon', async () => {
   const marathonSrc = fs.readFileSync('scripts/run-overnight-marathon.ts', 'utf8');
   assert.ok(
     marathonSrc.includes('syncHourlyFreshJobsFromOriginMain'),
     'run-overnight-marathon.ts must import and call syncHourlyFreshJobsFromOriginMain'
   );
 
-  const res = syncHourlyFreshJobsFromOriginMain();
+  const res = await syncHourlyFreshJobsFromOriginMain(`missing-queue-${Date.now()}-${Math.random()}.sqlite`);
   assert.ok(typeof res.inspected === 'number', 'inspected count must be a number');
   assert.ok(typeof res.insertedFresh === 'number', 'insertedFresh count must be a number');
   assert.ok(typeof res.boostedExisting === 'number', 'boostedExisting count must be a number');

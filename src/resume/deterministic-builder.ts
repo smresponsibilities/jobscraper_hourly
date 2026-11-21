@@ -1,7 +1,7 @@
 // src/resume/deterministic-builder.ts
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   Document,
   Packer,
@@ -12,7 +12,7 @@ import {
   BorderStyle,
   AlignmentType,
 } from 'docx';
-import { chromium, type Browser, type Page } from 'patchright';
+import { chromium, type Browser, type BrowserContext, type Page } from 'patchright';
 import type { CandidateExtendedProfile } from '../autoapply/types.js';
 
 export type DynamicArchetype =
@@ -1426,7 +1426,7 @@ export async function generateDualAtsResume(
 
   // 1. Generate DOCX
   const docxBuffer = await buildDocxWithLibrary(candidateProfile, archetype);
-  fs.writeFileSync(docxPath, docxBuffer);
+  // Publish both artifacts only after PDF generation succeeds.
 
   // 2. Generate PDF via headless browser
   const normArch = String(archetype).toUpperCase();
@@ -1513,8 +1513,13 @@ export async function generateDualAtsResume(
 export async function buildTailoredResumePair(
   job: { title: string; description?: string; company?: string },
   profile?: CandidateExtendedProfile,
-  outputDir = 'state/autoapply/portal-review'
+  outputDir = 'state/autoapply/portal-review',
+  options?: { signal?: AbortSignal; context?: BrowserContext }
 ): Promise<TailoredResumeResult> {
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    throw new Error('Resume generation aborted before starting');
+  }
   const candidateJsonPath = path.resolve('state/autoapply/portal-review/candidate.json');
   let loadedProfile: CandidateExtendedProfile | undefined = profile;
   if (!loadedProfile && fs.existsSync(candidateJsonPath)) {
@@ -1564,22 +1569,60 @@ export async function buildTailoredResumePair(
   const baseName = `resume_${sanitizedCompany}_${archetype.toLowerCase()}`;
   const pdfPath = path.resolve(outputDir, `${baseName}.pdf`);
   const docxPath = path.resolve(outputDir, `${baseName}.docx`);
+  const pendingPdfPath = `${pdfPath}.${randomUUID()}.tmp`;
+  const pendingDocxPath = `${docxPath}.${randomUUID()}.tmp`;
 
   // 1. Generate DOCX
+  if (signal?.aborted) {
+    throw new Error('Resume generation aborted before docx generation');
+  }
   const docxBuffer = await buildDocxWithLibrary(candidateProfile, archetype, job.title, job.description || '');
-  fs.writeFileSync(docxPath, docxBuffer);
+  if (signal?.aborted) {
+    throw new Error('Resume generation aborted after docx generation');
+  }
+  // Publish both artifacts only after PDF generation succeeds.
 
   // 2. Generate PDF via headless browser
-  let browser = null;
-  try {
-    browser = await chromium.launch({
-      channel: 'chrome',
-      headless: true,
-      args: ['--no-sandbox', '--disable-gpu'],
-    });
-    const page = await browser.newPage();
+  let browser: Browser | null = null;
+  let page: Page | null = null;
+  let generated = false;
+  const closeWithTimeout = async (resource: Page | Browser | null) => {
+    if (!resource) return;
+    let timer: NodeJS.Timeout | undefined;
     try {
+      await Promise.race([
+        Promise.resolve().then(() => resource.close()).catch(() => {}),
+        new Promise<void>(resolve => { timer = setTimeout(resolve, 3500); }),
+      ]);
+    } finally { clearTimeout(timer); }
+  };
+  const onAbort = () => {
+    void closeWithTimeout(page);
+    void closeWithTimeout(browser);
+  };
+  if (signal) {
+    if (signal.aborted) {
+      throw new Error('Resume generation aborted before browser launch');
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+
+  try {
+    if (!options?.context) {
+      browser = await chromium.launch({
+        channel: 'chrome',
+        headless: true,
+        args: ['--no-sandbox', '--disable-gpu'],
+      });
+    }
+    if (signal?.aborted) {
+      throw new Error('Resume generation aborted after browser launch');
+    }
+    page = await (options?.context ? options.context.newPage() : browser!.newPage());
+    try {
+      if (signal?.aborted) throw new Error('Resume generation aborted');
       await page.setContent(html, { waitUntil: 'load' });
+      if (signal?.aborted) throw new Error('Resume generation aborted');
       await page.evaluate(() => {
         var __name = (globalThis as any).__name || function(fn: any) { return fn; };
         const maxHeight = 1040; // Strict single-page A4 threshold
@@ -1598,17 +1641,35 @@ export async function buildTailoredResumePair(
           }
         }
       });
+      if (signal?.aborted) throw new Error('Resume generation aborted');
       await page.pdf({
-        path: pdfPath,
+        path: pendingPdfPath,
         format: 'A4',
         printBackground: true,
         margin: { top: '0.5in', bottom: '0.5in', left: '0.5in', right: '0.5in' },
       });
+      if (signal?.aborted) throw new Error('Resume generation aborted');
+      generated = true;
     } finally {
-      await page.close().catch(() => {});
+      await closeWithTimeout(page);
     }
   } finally {
-    if (browser) await browser.close().catch(() => {});
+    if (signal) {
+      signal.removeEventListener('abort', onAbort);
+    }
+    await closeWithTimeout(browser);
+    if (!generated || signal?.aborted) {
+      try { fs.unlinkSync(pendingPdfPath); } catch {}
+    }
+  }
+  try {
+    if (signal?.aborted) throw new Error('Resume generation aborted before publishing');
+    fs.writeFileSync(pendingDocxPath, docxBuffer);
+    fs.renameSync(pendingDocxPath, docxPath);
+    fs.renameSync(pendingPdfPath, pdfPath);
+  } finally {
+    try { fs.unlinkSync(pendingPdfPath); } catch {}
+    try { fs.unlinkSync(pendingDocxPath); } catch {}
   }
 
   const skillsIncluded = Object.values(getArchetypeCategorizedSkills(roleArch, job.title, job.description || '')).flat();

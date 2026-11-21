@@ -164,9 +164,14 @@ export class AutoaplyQueueManager {
   }
 
   list(status?: AutoaplyJobItem['status']): AutoaplyJobItem[] {
-    if (this.store) for (const row of this.store.list(status)) {
-      const cached = this.queue.get(row.id);
-      this.queue.set(row.id, cached ? Object.assign(cached, row) : row);
+    if (this.store) {
+      const rows = this.store.list(status).map(row => {
+        const cached = this.queue.get(row.id);
+        const current = cached ? Object.assign(cached, row) : row;
+        this.queue.set(row.id, current);
+        return current;
+      });
+      if (status) return rows;
     }
     const all = Array.from(this.queue.values());
     return status ? all.filter(j => j.status === status) : all;
@@ -323,13 +328,21 @@ export class AutoaplyQueueManager {
   /**
    * Marks a job as actively applying.
    */
-  markApplying(jobId: string): boolean {
+  markApplying(jobId: string, attemptId?: string): boolean {
     const item = this.getItem(jobId);
     if (!item || item.status !== 'queued') return false;
-    if (this.store && !this.store.claim(jobId)) return false;
+    if (this.store && !this.store.claim(jobId, attemptId)) return false;
     item.status = 'applying';
     this.persist(item);
     return true;
+  }
+
+  /**
+   * AP-MEASURE-01: Terminal Outcome Deduplication in WAL SQLite.
+   * Guarantees exactly one terminal outcome write per attempt.
+   */
+  recordAttemptOutcome(outcome: Parameters<ApplicationStore['recordAttemptOutcome']>[0]): boolean {
+    return this.store?.recordAttemptOutcome(outcome) ?? false;
   }
 
   /**

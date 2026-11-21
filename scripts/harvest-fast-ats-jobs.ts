@@ -9,6 +9,19 @@ import { canonicalRequisition } from '../src/autoapply/identity.js';
 import { createRequire } from 'node:module';
 const _require = createRequire(import.meta.url);
 
+export let backgroundHarvestPromise: Promise<void> | null = null;
+
+/** Share replenishment across discovery and drain cycles without blocking lanes. */
+export function requestFastAtsReplenishment(dbPath: string, lowMemory = false): Promise<void> {
+  if (backgroundHarvestPromise) return backgroundHarvestPromise;
+  backgroundHarvestPromise = Promise.resolve()
+    .then(() => harvestFastAtsJobs(dbPath, lowMemory ? 12 : 120, { lowMemory }))
+    .then(() => {})
+    .catch((err: any) => console.warn(`[ASYNC-HARVEST] Background harvest warning: ${err?.message || err}`))
+    .finally(() => { backgroundHarvestPromise = null; });
+  return backgroundHarvestPromise;
+}
+
 interface CompanyEntry {
   name: string;
   ats: string;
@@ -38,6 +51,21 @@ export function isStrictIndiaLocation(location: string, title = ''): boolean {
   return false;
 }
 
+/** Usable employer breadth, rather than repeated jobs on one ATS tenant. */
+export function countFastAtsEmployerBreadth(jobs: Iterable<{ jobUrl?: string; normalized_url?: string; company?: string; title?: string; location?: string }>): number {
+  const tenants = new Set<string>();
+  const companies = new Set<string>();
+  for (const job of jobs) {
+    if (!isStrictTechRole(job.title || '') || !isStrictIndiaLocation(job.location || '', job.title || '')) continue;
+    const identity = canonicalRequisition(job.jobUrl || job.normalized_url || '');
+    if (!identity || !['greenhouse', 'ashby', 'lever', 'workable', 'recruitee', 'breezy'].includes(identity.provider)) continue;
+    const tenant = `${identity.provider}:${identity.tenant}`;
+    tenants.add(tenant);
+    companies.add(job.company?.trim().toLowerCase() || tenant);
+  }
+  return Math.min(tenants.size, companies.size);
+}
+
 async function fetchWithTimeout(url: string, timeoutMs = 4500): Promise<any | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -58,8 +86,8 @@ async function fetchWithTimeout(url: string, timeoutMs = 4500): Promise<any | nu
   }
 }
 
-export async function fetchGreenhouseJobs(slug: string, companyName: string): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
-  const data = await fetchWithTimeout(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`);
+export async function fetchGreenhouseJobs(slug: string, companyName: string, timeoutMs = 4500): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`, timeoutMs);
   if (!data?.jobs || !Array.isArray(data.jobs)) return [];
   const results = [];
   for (const j of data.jobs) {
@@ -76,8 +104,8 @@ export async function fetchGreenhouseJobs(slug: string, companyName: string): Pr
   return results;
 }
 
-export async function fetchAshbyJobs(slug: string, companyName: string): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
-  const data = await fetchWithTimeout(`https://api.ashbyhq.com/posting-api/job-board/${slug}`);
+export async function fetchAshbyJobs(slug: string, companyName: string, timeoutMs = 4500): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://api.ashbyhq.com/posting-api/job-board/${slug}`, timeoutMs);
   if (!data?.jobs || !Array.isArray(data.jobs)) return [];
   const results = [];
   for (const j of data.jobs) {
@@ -98,8 +126,8 @@ export async function fetchAshbyJobs(slug: string, companyName: string): Promise
   return results;
 }
 
-export async function fetchLeverJobs(slug: string, companyName: string): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
-  const data = await fetchWithTimeout(`https://api.lever.co/v0/postings/${slug}?mode=json`);
+export async function fetchLeverJobs(slug: string, companyName: string, timeoutMs = 4500): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://api.lever.co/v0/postings/${slug}?mode=json`, timeoutMs);
   if (!data || !Array.isArray(data)) return [];
   const results = [];
   for (const j of data) {
@@ -117,8 +145,8 @@ export async function fetchLeverJobs(slug: string, companyName: string): Promise
   return results;
 }
 
-export async function fetchWorkableJobs(slug: string, companyName: string): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
-  const data = await fetchWithTimeout(`https://apply.workable.com/api/v3/accounts/${slug}/jobs`);
+export async function fetchWorkableJobs(slug: string, companyName: string, timeoutMs = 4500): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://apply.workable.com/api/v3/accounts/${slug}/jobs`, timeoutMs);
   if (!data?.results || !Array.isArray(data.results)) return [];
   const results = [];
   for (const j of data.results) {
@@ -140,7 +168,8 @@ export async function fetchWorkableJobs(slug: string, companyName: string): Prom
 
 export async function harvestFastAtsJobs(
   dbPath = 'state/autoapply/portal-review/queue.sqlite',
-  targetFreshCount = 120
+  targetFreshCount = 120,
+  options: { lowMemory?: boolean } = {}
 ): Promise<number> {
   console.log(`[HARVEST] Starting Strict Fast-ATS Harvest target >= ${targetFreshCount} fresh jobs...`);
   const raw = fs.readFileSync('companies.json', 'utf8');
@@ -148,6 +177,7 @@ export async function harvestFastAtsJobs(
 
   const eligibleCompanies = allCompanies.filter((c) =>
     ['greenhouse', 'ashby', 'lever', 'workable', 'recruitee', 'breezy'].includes(c.ats.toLowerCase()) &&
+    (!options.lowMemory || ['greenhouse', 'ashby', 'lever', 'workable'].includes(c.ats.toLowerCase())) &&
     (c.token || (c as any).slug)
   );
 
@@ -160,18 +190,15 @@ export async function harvestFastAtsJobs(
     }
   } catch {}
 
-  if (currentOffset >= eligibleCompanies.length) currentOffset = 0;
-  const BOARDS_TO_SCAN = 800;
+  if (eligibleCompanies.length === 0) return 0;
+  if (!Number.isInteger(currentOffset) || currentOffset < 0 || currentOffset >= eligibleCompanies.length) currentOffset = 0;
+  const BOARDS_TO_SCAN = Math.min(options.lowMemory ? 12 : 800, eligibleCompanies.length);
+  const deadline = Date.now() + (options.lowMemory ? 45_000 : 120_000);
   const slicedBoards: CompanyEntry[] = [];
   for (let i = 0; i < BOARDS_TO_SCAN; i++) {
     const idx = (currentOffset + i) % eligibleCompanies.length;
     slicedBoards.push(eligibleCompanies[idx]!);
   }
-  const nextOffset = (currentOffset + BOARDS_TO_SCAN) % eligibleCompanies.length;
-  try {
-    fs.mkdirSync(path.dirname(cursorFile), { recursive: true });
-    fs.writeFileSync(cursorFile, JSON.stringify({ nextOffset, lastRunAt: new Date().toISOString() }, null, 2), 'utf8');
-  } catch {}
 
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 15000;');
@@ -190,9 +217,9 @@ export async function harvestFastAtsJobs(
 
   let insertedCount = 0;
   let companiesPolled = 0;
-  const BATCH_SIZE = 35;
+  const BATCH_SIZE = options.lowMemory ? 1 : 4;
 
-  for (let i = 0; i < slicedBoards.length && insertedCount < targetFreshCount; i += BATCH_SIZE) {
+  for (let i = 0; i < slicedBoards.length && insertedCount < targetFreshCount && Date.now() < deadline; i += BATCH_SIZE) {
     const batch = slicedBoards.slice(i, i + BATCH_SIZE);
     companiesPolled += batch.length;
 
@@ -206,10 +233,11 @@ export async function harvestFastAtsJobs(
             const jobs = await adapter({ ...company, token: slug } as any);
             return { company, jobs: jobs.map(job => ({ title: job.title, url: job.url, location: job.location || '', publishedAt: employerPublishedAt(job as unknown as Record<string, unknown>) })) };
           }
-          if (ats === 'greenhouse') return { company, jobs: await fetchGreenhouseJobs(slug, company.name) };
-          if (ats === 'ashby') return { company, jobs: await fetchAshbyJobs(slug, company.name) };
-          if (ats === 'lever') return { company, jobs: await fetchLeverJobs(slug, company.name) };
-          if (ats === 'workable') return { company, jobs: await fetchWorkableJobs(slug, company.name) };
+          const timeoutMs = Math.max(1, Math.min(4500, deadline - Date.now()));
+          if (ats === 'greenhouse') return { company, jobs: await fetchGreenhouseJobs(slug, company.name, timeoutMs) };
+          if (ats === 'ashby') return { company, jobs: await fetchAshbyJobs(slug, company.name, timeoutMs) };
+          if (ats === 'lever') return { company, jobs: await fetchLeverJobs(slug, company.name, timeoutMs) };
+          if (ats === 'workable') return { company, jobs: await fetchWorkableJobs(slug, company.name, timeoutMs) };
         } catch {
           return { company, jobs: [] };
         }
@@ -275,6 +303,11 @@ export async function harvestFastAtsJobs(
   }
 
   db.close();
+  const nextOffset = (currentOffset + companiesPolled) % eligibleCompanies.length;
+  try {
+    fs.mkdirSync(path.dirname(cursorFile), { recursive: true });
+    fs.writeFileSync(cursorFile, JSON.stringify({ nextOffset, lastRunAt: new Date().toISOString() }, null, 2), 'utf8');
+  } catch {}
   try {
     const summaryPath = path.resolve('scripts/sync-summary.mjs');
     if (fs.existsSync(summaryPath)) {

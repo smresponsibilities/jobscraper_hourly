@@ -6,6 +6,8 @@ import { isSupportedDirectAtsJobUrl } from './preflight.js';
 import { evaluateCandidateJobFit } from './candidate-fit-filter.js';
 import { computeJobSurvivalPriorityScore } from './survival-priority-scorer.js';
 import { identifyApplicationAts } from './wizard.js';
+import { extractWorkdayCluster, isClusterCoolingDown } from './session-pool.js';
+export { extractWorkdayCluster, isClusterCoolingDown };
 
 export interface QueuedJobCandidate {
   id: string;
@@ -83,7 +85,7 @@ export function hasConfirmedOffice(company: string): boolean {
   return false;
 }
 
-export const FILLABLE_ATS_REGEX = /greenhouse\.io|gh_jid=|ashbyhq\.com|lever\.co|myworkdayjobs\.com|workable\.com/i;
+export const FILLABLE_ATS_REGEX = /greenhouse\.io|gh_jid=|ashbyhq\.com|lever\.co|myworkdayjobs\.com|workable\.com|smartrecruiters\.com|smartr\.me/i;
 
 export function isFillableAtsUrl(url?: string): boolean {
   if (!url) return false;
@@ -168,6 +170,7 @@ export function computeJobPriorityScore(job: QueuedJobCandidate, nowMs = Date.no
   if (u.includes('boards.greenhouse.io') || u.includes('job-boards.greenhouse.io')) score += 250;
   else if (u.includes('jobs.ashbyhq.com')) score += 240;
   else if (u.includes('gh_jid=')) score += 220; // Will be unwrapped to direct embed URL by GEN-49!
+  else if (u.includes('smartrecruiters.com') || u.includes('smartr.me')) score += 200;
   else if (u.includes('myworkdayjobs.com')) score += 150;
   else if (u.includes('jobs.lever.co')) score += 100;
 
@@ -180,6 +183,8 @@ export function computeJobPriorityScore(job: QueuedJobCandidate, nowMs = Date.no
   // Fast Zero-Login ATS Conversion Multiplier (Pandey & Olston WWW 2005)
   if (['greenhouse', 'ashby', 'breezy', 'recruitee', 'workable'].includes(provider)) {
     score += 15000;
+  } else if (provider === 'smartrecruiters') {
+    score += 10000;
   } else if (provider === 'lever') {
     score += 6000;
   }
@@ -209,6 +214,11 @@ export function computeJobPriorityScore(job: QueuedJobCandidate, nowMs = Date.no
   }
 
   const jobUrl = job.url || job.payload?.url || '';
+  // Workday cluster-level cooldown penalty (-200,000 pts when cluster is cooling down, e.g. wd1 maintenance)
+  if (jobUrl && isClusterCoolingDown(jobUrl)) {
+    score -= 200000;
+  }
+
   const prov = job.provider || (/greenhouse/i.test(jobUrl) ? 'greenhouse' : /ashbyhq/i.test(jobUrl) ? 'ashby' : /lever\.co/i.test(jobUrl) ? 'lever' : /smartrecruiters/i.test(jobUrl) ? 'smartrecruiters' : /myworkdayjobs/i.test(jobUrl) ? 'workday' : 'other');
   score += computeEmpiricalProviderYieldBonus(prov);
   return score;
@@ -223,7 +233,7 @@ export function computeEmpiricalProviderYieldBonus(
     greenhouse: { count: 44, applied: 9, totalMs: 4_500_000 },
     ashby: { count: 28, applied: 2, totalMs: 2_800_000 },
     lever: { count: 12, applied: 1, totalMs: 1_100_000 },
-    smartrecruiters: { count: 21, applied: 1, totalMs: 4_200_000 },
+    smartrecruiters: { count: 21, applied: 4, totalMs: 2_400_000 },
     workday: { count: 36, applied: 1, totalMs: 5_400_000 },
   };
   const stats = (telemetry || defaultTelemetry)[provider];

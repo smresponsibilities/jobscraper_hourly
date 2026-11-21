@@ -10,7 +10,7 @@ import type { BrowserContext } from 'patchright';
 const execFileAsync = promisify(execFile);
 
 export interface FastApiPreflightResult {
-  status: 'eligible' | 'skipped' | 'unsupported';
+  status: 'eligible' | 'skipped' | 'unsupported' | 'retry';
   reason?: string;
   description?: string;
   title?: string;
@@ -336,7 +336,7 @@ export async function fastApiPreflightCheck(
     const site = parts[siteIdx];
     const jobPathIdx = parts.indexOf('job');
     if (tenant && site && jobPathIdx !== -1) {
-      const rest = parts.slice(jobPathIdx).join('/');
+      const rest = parts.slice(jobPathIdx).join('/').replace(/\/apply(?:\/.*)?$/i, '');
       endpoint = `${parsedUrl.origin}/wday/cxs/${tenant}/${site}/${rest}`;
     }
   } else if (identity?.provider === 'ashby' || host === 'jobs.ashbyhq.com') {
@@ -361,16 +361,55 @@ export async function fastApiPreflightCheck(
       headers: { Accept: 'application/json' },
     });
 
+    if (provider === 'workday') {
+      if (
+        response.status === 503 ||
+        response.status === 502 ||
+        (response.url && response.url.includes('maintenance-page'))
+      ) {
+        return { status: 'retry', reason: 'service_temporarily_unavailable', httpStatus: response.status };
+      }
+    }
+
     if (response.status === 404 || response.status === 410 || (provider === 'workday' && response.status === 403)) {
       return { status: 'skipped', reason: 'job_closed', httpStatus: response.status };
     }
 
     if (!response.ok) {
+      if (provider === 'workday') {
+        const text = typeof response.text === 'function' ? await response.text().catch(() => '') : '';
+        if (/undergoing scheduled maintenance|service is temporarily unavailable/i.test(text)) {
+          return { status: 'retry', reason: 'service_temporarily_unavailable', httpStatus: response.status };
+        }
+      }
       return { status: 'eligible', reason: `api_http_${response.status}`, httpStatus: response.status };
     }
 
-    const data = (await response.json()) as any;
+    let data: any = null;
+    let rawText = '';
+    if (typeof response.text === 'function') {
+      try {
+        rawText = await response.text();
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+      } catch {
+        rawText = '';
+      }
+    }
+    if (!data && typeof response.json === 'function') {
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+    }
     if (!data || typeof data !== 'object') {
+      if (provider === 'workday' && /undergoing scheduled maintenance|service is temporarily unavailable/i.test(rawText)) {
+        return { status: 'retry', reason: 'service_temporarily_unavailable', httpStatus: response.status };
+      }
       return { status: 'eligible', reason: 'invalid_json_response' };
     }
 
@@ -410,7 +449,7 @@ export async function fastApiPreflightCheck(
         sections.additionalInformation?.text,
       ].filter(Boolean).map(toPlainText).join('\n\n');
     } else if (provider === 'workday') {
-      if (data.errorCode === 'S22' || (data.jobPostingInfo && data.jobPostingInfo.canApply === false)) {
+      if (data.jobPostingInfo?.canApply === false || data.open === false || data.errorCode) {
         return { status: 'skipped', reason: 'job_closed', httpStatus: response.status };
       }
       title = data.jobPostingInfo?.title || '';

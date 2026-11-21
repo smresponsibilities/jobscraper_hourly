@@ -45,20 +45,30 @@ test('GEN-434: identifyOrphanedChromePids distinguishes active vs orphaned zombi
 });
 
 test('GEN-434: computeRecommendedLanes calibrates concurrency based on RAM thresholds', () => {
-  // 1. < 500 MB free RAM -> 1 lane, CRITICAL_RAM_RECOVERY
-  const critical = computeRecommendedLanes(0.35, 96);
+  // Daytime (sleepMode=false) -> strict 1 lane
+  const daytime = computeRecommendedLanes(3.8, 50, 0, false);
+  assert.equal(daytime.recommendedLaneCount, 1);
+
+  // Overnight sleep mode (sleepMode=true) on 7.36 GB host:
+  // 1. Emergency floor < 0.8 GB free RAM -> 1 lane, CRITICAL_RAM_RECOVERY
+  const critical = computeRecommendedLanes(0.35, 96, 0, true);
   assert.equal(critical.recommendedLaneCount, 1);
   assert.equal(critical.healthStatus, 'CRITICAL_RAM_RECOVERY');
 
-  // 2. 500 MB - 1000 MB free RAM -> 2 lanes, THROTTLE_DOWN_LOW_RAM
-  const lowRam = computeRecommendedLanes(0.75, 88);
-  assert.equal(lowRam.recommendedLaneCount, 2);
+  // 2. < 1.8 GB free RAM -> 1 lane, THROTTLE_DOWN_LOW_RAM
+  const lowRam = computeRecommendedLanes(1.4, 75, 0, true);
+  assert.equal(lowRam.recommendedLaneCount, 1);
   assert.equal(lowRam.healthStatus, 'THROTTLE_DOWN_LOW_RAM');
 
-  // 3. > 1000 MB free RAM -> 4 lanes, NORMAL
-  const normal = computeRecommendedLanes(1.8, 75);
-  assert.equal(normal.recommendedLaneCount, 4);
+  // 3. 1.8 GB - 3.2 GB free RAM -> 2 lanes, NORMAL
+  const normal = computeRecommendedLanes(2.5, 65, 0, true);
+  assert.equal(normal.recommendedLaneCount, 2);
   assert.equal(normal.healthStatus, 'NORMAL');
+
+  // 4. > 3.5 GB free RAM -> 3 lanes, OPTIMAL_SCALE_UP (hard cap = 3; never 4)
+  const optimal = computeRecommendedLanes(3.8, 50, 0, true);
+  assert.equal(optimal.recommendedLaneCount, 3);
+  assert.equal(optimal.healthStatus, 'OPTIMAL_SCALE_UP');
 });
 
 test('GEN-434: evaluateSystemHealthAndAdaptiveLanes writes telemetry snapshot', () => {

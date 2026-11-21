@@ -20,11 +20,12 @@ playwright = None
 browser = None
 
 
-@app.before_serving
-async def start_browser():
+async def ensure_browser():
     global playwright, browser
-    playwright = await async_playwright().start()
-    browser = await playwright.chromium.launch(channel="chrome", headless=True)
+    if browser is None:
+        playwright = await async_playwright().start()
+        browser = await playwright.chromium.launch(channel="chrome", headless=True)
+    return browser
 
 
 @app.after_serving
@@ -33,6 +34,11 @@ async def close_browser():
         await browser.close()
     if playwright:
         await playwright.stop()
+
+
+@app.get("/health")
+async def health():
+    return jsonify(status="ok"), 200
 
 
 @app.get("/solve")
@@ -60,9 +66,10 @@ async def solve():
         return jsonify(error="invalid user agent"), 400
     document = f'<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script><div class="cf-turnstile" {attributes}></div>'
     async with semaphore:
+        b = await ensure_browser()
         context = None
         try:
-            context = await browser.new_context(**({"user_agent": user_agent} if user_agent else {}))
+            context = await b.new_context(**({"user_agent": user_agent} if user_agent else {}))
             page = await context.new_page()
             await page.route(url, lambda route: route.fulfill(status=200, content_type="text/html", body=document))
             await page.goto(url, wait_until="domcontentloaded", timeout=15000)
@@ -77,7 +84,20 @@ async def solve():
 
 
 if __name__ == "__main__":
+    import socket
+    def is_port_available(p: int) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", p))
+                return True
+            except OSError:
+                return False
+
     config = Config()
-    config.bind = [f"127.0.0.1:{args.port}"]
+    binds = [f"127.0.0.1:{args.port}"]
+    for extra_port in (5000, 8088):
+        if extra_port != args.port and is_port_available(extra_port):
+            binds.append(f"127.0.0.1:{extra_port}")
+    config.bind = binds
     config.accesslog = None
     asyncio.run(serve(app, config))

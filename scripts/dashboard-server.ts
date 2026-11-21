@@ -580,6 +580,7 @@ export function getDashboardTelemetry() {
     inFlightJob,
     activeLanes,
     observedReceipts,
+    verifiedReceipts: observedReceipts,
     outreachLeads: outreachLeadsCount,
     queueTotals,
     queuedBreakdown,

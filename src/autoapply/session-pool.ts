@@ -163,6 +163,76 @@ export function getRateLimitKey(urlStr: string): string {
   return host;
 }
 
+export function extractWorkdayCluster(urlStr: string): string | null {
+  try {
+    const parsed = new URL(urlStr.startsWith('http') ? urlStr : `https://${urlStr}`);
+    const host = parsed.hostname.toLowerCase();
+    const match = host.match(/\.(wd\d+(?:-[a-z0-9]+)?)\.myworkdayjobs\.com$/i) ||
+                  host.match(/^((?:wd\d+(?:-[a-z0-9]+)?))\.myworkdayjobs\.com$/i);
+    if (match?.[1]) {
+      return match[1].toLowerCase();
+    }
+  } catch {}
+  return null;
+}
+
+export function isClusterCoolingDown(urlStr: string, stateFilePath?: string): boolean {
+  const cluster = extractWorkdayCluster(urlStr);
+  if (!cluster) return false;
+
+  const clusterKey = `cluster:${cluster}.myworkdayjobs.com`;
+  const health = loadHostHealth(stateFilePath || DEFAULT_HOST_HEALTH_PATH);
+  const entry = health[clusterKey];
+  if (!entry) return false;
+
+  const now = Date.now();
+  return Boolean(entry.backoffUntil && now < entry.backoffUntil);
+}
+
+export function recordClusterOutcome(
+  urlStr: string,
+  outcome: 'service_temporarily_unavailable' | 'success' | '503',
+  stateFilePath?: string
+): { cluster: string; backoffUntil?: number; consecutiveFailures: number } | null {
+  const cluster = extractWorkdayCluster(urlStr);
+  if (!cluster) return null;
+
+  const clusterKey = `cluster:${cluster}.myworkdayjobs.com`;
+  const filePath = stateFilePath || DEFAULT_HOST_HEALTH_PATH;
+  const health = loadHostHealth(filePath);
+  const entry = health[clusterKey] || {
+    hostname: clusterKey,
+    lastRequestAt: 0,
+  };
+
+  const now = Date.now();
+  entry.lastRequestAt = now;
+
+  if (outcome === 'service_temporarily_unavailable' || outcome === '503') {
+    const failures = (entry.consecutiveFailures || 0) + 1;
+    entry.consecutiveFailures = failures;
+    entry.lastOutcome = 'rate_limited';
+    if (failures >= 2) {
+      // 15-minute cluster backoff
+      entry.backoffUntil = now + 15 * 60 * 1000;
+    }
+  } else if (outcome === 'success') {
+    entry.consecutiveFailures = 0;
+    entry.lastOutcome = 'success';
+    entry.backoffUntil = undefined;
+  }
+
+  entry.updatedAt = new Date().toISOString();
+  health[clusterKey] = entry;
+  saveHostHealth(health, filePath);
+
+  return {
+    cluster,
+    backoffUntil: entry.backoffUntil,
+    consecutiveFailures: entry.consecutiveFailures || 0,
+  };
+}
+
 export function isHostReadyForRequest(
   urlStr: string,
   minGapMs: number = 45000,
@@ -172,10 +242,21 @@ export function isHostReadyForRequest(
   if (hostKey === 'unknown') return false;
 
   const health = loadHostHealth(stateFilePath);
+  const now = Date.now();
+
+  // Check cluster-level cooldown first (e.g. wd1 15-min backoff)
+  const cluster = extractWorkdayCluster(urlStr);
+  if (cluster) {
+    const clusterKey = `cluster:${cluster}.myworkdayjobs.com`;
+    const clusterEntry = health[clusterKey];
+    if (clusterEntry?.backoffUntil && now < clusterEntry.backoffUntil) {
+      return false;
+    }
+  }
+
   const entry = health[hostKey];
   if (!entry) return true;
 
-  const now = Date.now();
   if (entry.backoffUntil && now < entry.backoffUntil) {
     return false;
   }

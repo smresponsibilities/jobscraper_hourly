@@ -1,7 +1,8 @@
 // scripts/sync-github-actions-pillars.ts
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { canonicalRequisition } from '../src/autoapply/identity.js';
 import { isStrictlyIsolatedTenant, isEligibleEngineeringRoleTitle } from '../src/autoapply/priority-scheduler.js';
@@ -9,6 +10,8 @@ import { employerPublishedAt, isEmployerHourlyFresh } from '../src/sources/realt
 import { filterAndDeduplicateDiscoveredJobs } from '../src/discovery/sync-github-discoveries.js';
 import { computeRoleDedupSignature } from '../src/autoapply/role-dedup-shield.js';
 import { syncHourlyFreshJobsFromOriginMain } from './sync-hourly-from-origin.js';
+
+const runGit = promisify(execFile);
 
 export interface PillarSyncResult {
   fetched: boolean;
@@ -39,9 +42,9 @@ export async function syncGitHubActionsPillars(
 
   // 1. Safe non-conflicting background fetch with non-interactive env and fallback
   try {
-    execSync('git fetch origin +refs/heads/main:refs/remotes/origin/main +refs/heads/data:refs/remotes/origin/data --quiet --no-tags', {
+    await runGit('git', ['fetch', 'origin', '+refs/heads/main:refs/remotes/origin/main', '+refs/heads/data:refs/remotes/origin/data', '--quiet', '--no-tags'], {
       timeout: 45000,
-      stdio: ['ignore', 'ignore', 'ignore'],
+      windowsHide: true,
       encoding: 'utf8',
       env: {
         ...process.env,
@@ -59,11 +62,12 @@ export async function syncGitHubActionsPillars(
   try {
     let remoteOfficesRaw = '';
     try {
-      remoteOfficesRaw = execSync('git show origin/main:web/public/data/offices.json', {
+      ({ stdout: remoteOfficesRaw } = await runGit('git', ['show', 'origin/main:web/public/data/offices.json'], {
         timeout: 10000,
-        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+        maxBuffer: 64 * 1024 * 1024,
         encoding: 'utf8',
-      });
+      }));
     } catch {
       // Fallback: fetch directly from GitHub raw HTTP endpoint if git show fails
       try {
@@ -85,11 +89,12 @@ export async function syncGitHubActionsPillars(
   try {
     let remoteCompaniesRaw = '';
     try {
-      remoteCompaniesRaw = execSync('git show origin/main:companies.json', {
+      ({ stdout: remoteCompaniesRaw } = await runGit('git', ['show', 'origin/main:companies.json'], {
         timeout: 10000,
-        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+        maxBuffer: 64 * 1024 * 1024,
         encoding: 'utf8',
-      });
+      }));
     } catch {
       // Fallback: fetch directly from GitHub raw HTTP endpoint if git show fails
       try {
@@ -128,7 +133,7 @@ export async function syncGitHubActionsPillars(
   const resolvedDbPath = path.resolve(sqlitePath);
   if (fs.existsSync(resolvedDbPath)) {
     try {
-      const syncRes = syncHourlyFreshJobsFromOriginMain(resolvedDbPath);
+      const syncRes = await syncHourlyFreshJobsFromOriginMain(resolvedDbPath, { fetchLatest: false });
       result.newJobsIngested = syncRes.insertedFresh;
     } catch (error) {
       console.warn('[HUNT-SYNC] Queue sync failed:', error instanceof Error ? error.message : 'unknown error');

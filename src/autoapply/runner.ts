@@ -1,8 +1,11 @@
 import { chromium, type Browser, type BrowserContext, type Page, type Locator, type Frame, type Request } from 'patchright';
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, unlinkSync, utimesSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { execSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 import type { BotRunReport, CandidateExtendedProfile, RunnerMode } from './types.js';
 import { classifyAtsField, classifyFileUploadSlot } from './classifier.js';
 import { prefetchPublicPosting } from './public-posting-preflight.js';
@@ -15,13 +18,13 @@ import { validateProfile } from './profile.js';
 import { getHumanKeyDelay, generateBezierCurve } from './stealth.js';
 import { completeEmailVerification, type BrowserInteractions } from './verification.js';
 import { makeGmailTenantAlias, completeInPageEmailVerificationIfPrompted } from './imap-verifier.js';
-import { type ApplicationMailbox, mailboxFromEnvironment } from './mailbox.js';
+import { type ApplicationMailbox, mailboxFromEnvironment, pollVerification } from './mailbox.js';
 import { canonicalRequisition, canonicalEmployerKey, sameRequisition, type RequisitionIdentity } from './identity.js';
 import type { GroundedModel } from './grounded-model.js';
 import { observeSubmission, sha256, classifyPostSubmitClickState } from './submission.js';
 import { collectInvalidControlsFromDom } from './validation-healer.js';
 import { captureEvidence, sanitizedDocument } from './evidence.js';
-import { authenticateApplication, hasEmailAuthenticationGate } from './authentication.js';
+import { authenticateApplication, hasEmailAuthenticationGate, markWorkdayHostVerified } from './authentication.js';
 import type { CredentialVault } from './vault.js';
 import { attemptAutonomousCaptchaSolve, lastCaptchaDeferralCode } from './captcha.js';
 import { comboboxSelection, isVisibleApplicationControl, harvestControlOptions, stealthClick, fillAsyncLocationCombobox, fillSmartRecruitersCountryCombobox, selectAshbyYesNoOrCheckboxGroup, selectHarvestedOption, translateCanonicalAnswerToOption, fillLeverLocationInput, fillPhoneInputSmart, getActiveFormFrame, waitForReactiveQuiescence, uploadFileWithCdpFallback } from './widgets.js';
@@ -38,10 +41,11 @@ import { runWorkdayStepFastPass, checkWorkdayStepLoopAndRecover, type WorkdaySte
 import { recordLearnedSuccess, penalizeLearnedRuleOnValidationFailure, logUnknownFieldForLearning, resolveBySemanticSelfLearning, inferAnswerFromOptionSignature, recordVerifiedAcceptedApplicationAnswers } from './self-learning.js';
 import { resolveEmployerDomain, findFreeCompanyLeads, generateColdOutreachDraft, recordOutreachLead } from '../leads/free-email-finder.js';
 import { captureElementFingerprint, saveAdaptiveFingerprint, findAdaptiveLocator } from './adaptive-relocator.js';
-import { loadHostSessionState, markHostOutcome } from './session-pool.js';
+import { loadHostSessionState, saveHostSessionState, markHostOutcome } from './session-pool.js';
 import { fastApiPreflightCheck } from './tiered-fetcher.js';
 import { createResilientBrowserContext, getResilientContextTier } from './resilient-context.js';
 import { JobActivityWatchdog, getProviderTimeoutConfig } from './watchdog-timer.js';
+import { AttemptTimeoutError } from './attempt-deadline.js';
 import { applyClubbedValueTransform } from './clubbing.js';
 import { runOnDemandHumanPopup } from './hitl-popup.js';
 import { compileRuntimeTailoredResumeForJob, selectBestArchetypeByJdHardMatch } from '../resume/deterministic-builder.js';
@@ -321,14 +325,18 @@ export interface AutoApplyOptions {
   profile: CandidateExtendedProfile;
   mode?: RunnerMode;
   headless?: boolean;
+  browser?: Browser;
   keepOpen?: boolean;
   maxSteps?: number;
   dryRun?: boolean;
+  /** Disable production history and summary writes for isolated fill-only canaries. */
+  recordHistory?: boolean;
   submit?: boolean;
   sessionDir?: string;
   browserProfileDir?: string;
   lane?: string;
   jobId?: string;
+  attemptId?: string;
   candidateId?: string;
   resume?: boolean;
   preserveReviewedValues?: boolean;
@@ -337,6 +345,7 @@ export interface AutoApplyOptions {
   retryReviewed?: boolean;
   safeCrashRecovery?: boolean;
   timeoutMs?: number;
+  activityWatchdog?: JobActivityWatchdog;
   onBeforeSubmit?: () => void;
   reserveSubmission?: () => boolean | 'ok' | 'daily' | 'tenant';
   onPhase?: (phase: 'step' | 'submit_prepared' | 'submit_clicked' | 'submit_dispatched' | 'submit_confirmed', step?: number) => void;
@@ -504,39 +513,29 @@ export async function ensureStepReadyBeforeNext(frame: Frame, resumePath?: strin
  */
 export async function ensureSmartRecruitersApplicationStarted(
   page: Page,
-  originalEntryUrl?: string
+  originalEntryUrl?: string,
+  onActivity?: (stage: string) => void
 ): Promise<boolean> {
   const url = page.url();
   if (!/smartrecruiters\.com/i.test(url)) {
     return false;
   }
 
+  // AP-ENTRY-03: Playwright locator natively pierces open shadow roots of <spl-input>, <oc-input>
   const countShadowAndLightInputs = async (): Promise<number> => {
     return await page
-      .evaluate(() => {
-        const countInRoot = (root: Document | ShadowRoot | Element): number => {
-          let total = root.querySelectorAll(
-            'input:not([type="hidden"]), textarea, select, [role="combobox"], input[type="file"]'
-          ).length;
-          const all = root.querySelectorAll('*');
-          for (const el of Array.from(all)) {
-            const sr = (el as HTMLElement).shadowRoot;
-            if (sr) total += countInRoot(sr);
-          }
-          return total;
-        };
-        return countInRoot(document);
-      })
+      .locator('input:not([type="hidden"]), textarea, select, [role="combobox"], input[type="file"]')
+      .count()
       .catch(() => 0);
   };
 
-  const waitForOneClickInputs = async (timeoutMs = 10000): Promise<boolean> => {
+  const waitForOneClickInputs = async (timeoutMs = 8000): Promise<boolean> => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if ((await countShadowAndLightInputs()) >= 2) {
         return true;
       }
-      await page.waitForTimeout(350).catch(() => {});
+      await page.waitForTimeout(250).catch(() => {});
     }
     return false;
   };
@@ -549,11 +548,12 @@ export async function ensureSmartRecruitersApplicationStarted(
       .isVisible()
       .catch(() => false);
     if (!hasDataDome && (await waitForOneClickInputs(4000))) {
+      onActivity?.('smartrecruiters_oneclick_transition');
       return true;
     }
     // If DataDome blocked a direct /oneclick-ui/ load and we have the public overview URL, go back to overview
     if (originalEntryUrl && !/\/oneclick-ui\//i.test(originalEntryUrl)) {
-      await page.goto(originalEntryUrl, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+      await page.goto(originalEntryUrl, { waitUntil: 'domcontentloaded', timeout: 8000 }).catch(() => {});
     }
   }
 
@@ -563,86 +563,135 @@ export async function ensureSmartRecruitersApplicationStarted(
     await cookieBtn.click({ timeout: 2500 }).catch(() => {});
   }
 
-  // Ensure a#st-apply opens in the SAME tab to preserve Referer and cookies
-  await page
-    .evaluate(() => {
-      const links = document.querySelectorAll(
-        'a#st-apply, a[data-test="apply-button"], a[href*="/oneclick-ui/"]'
-      );
-      for (const a of Array.from(links)) {
-        a.removeAttribute('target');
+  // AP-ENTRY-03: Direct Route Transition — resolve publication UUID and navigate directly with Referer preserved
+  if (!/\/oneclick-ui\//i.test(page.url())) {
+    // 1. Check if overview DOM contains an explicit anchor to /oneclick-ui/ with publication UUID
+    const oneClickHref = await page
+      .locator('a#st-apply, a.js-oneclick, a[data-test="apply-button"], a[href*="/oneclick-ui/"]')
+      .first()
+      .getAttribute('href')
+      .catch(() => null);
+
+    if (oneClickHref && /\/oneclick-ui\/company\/[^/]+\/publication\/[0-9a-f-]{20,}/i.test(oneClickHref)) {
+      const targetUrl = oneClickHref.startsWith('http') ? oneClickHref : new URL(oneClickHref, page.url()).href;
+      const referer = page.url();
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 8000, referer }).catch(() => {});
+      if (/\/oneclick-ui\//i.test(page.url())) {
+        onActivity?.('smartrecruiters_oneclick_transition');
       }
-    })
-    .catch(() => {});
-
-  // Ticket GEN-160: SmartRecruiters a.js-oneclick + in-page location.assign(href) Referer Fallback
-  const applySelectors = [
-    'a#st-apply',
-    'a.js-oneclick',
-    '[data-test="apply-button"]',
-    'a[href*="/oneclick-ui/"]',
-    'a:has-text("I\'m interested")',
-    'button:has-text("I\'m interested")',
-    'oc-button:has-text("I\'m interested")',
-  ];
-
-  for (const sel of applySelectors) {
-    const loc = page.locator(sel).first();
-    if (await loc.isVisible().catch(() => false)) {
-      await loc.scrollIntoViewIfNeeded().catch(() => {});
-      await loc.click({ timeout: 6000 }).catch(() => {});
-      break;
     }
-  }
 
-  // Wait up to 3500ms for URL transition to /oneclick-ui/
-  await page.waitForTimeout(1000).catch(() => {});
-  if (!/\/oneclick-ui\//i.test(page.url())) {
-    const triggeredInPageAssign = await page
-      .evaluate(() => {
-        const a = document.querySelector<HTMLAnchorElement>(
-          'a#st-apply, a.js-oneclick, a[data-test="apply-button"], a[href*="/oneclick-ui/"]'
-        );
-        if (a && a.href && /\/oneclick-ui\//i.test(a.href)) {
-          a.removeAttribute('target');
-          a.click();
-          setTimeout(() => {
-            if (!window.location.href.includes('/oneclick-ui/')) {
-              window.location.assign(a.href);
-            }
-          }, 600);
-          return true;
-        }
-        return false;
-      })
-      .catch(() => false);
-
-    if (triggeredInPageAssign) {
-      await page
-        .waitForURL((u) => /\/oneclick-ui\//i.test(u.toString()), { timeout: 8000 })
-        .catch(() => {});
-    }
-  }
-
-  // Ticket GEN-453: Resolve 36-char UUID from SmartRecruiters API if not transitioned to /oneclick-ui/
-  if (!/\/oneclick-ui\//i.test(page.url())) {
-    try {
-      const match = page.url().match(/smartrecruiters\.com\/(?:ni\/)?([^/?#]+)\/([a-f0-9-]{15,}|[0-9]{10,})/i);
-      if (match && match[1] && match[2]) {
+    // 2. Resolve 36-char publication UUID from SmartRecruiters API if not transitioned
+    if (!/\/oneclick-ui\//i.test(page.url())) {
+      const currentUrl = page.url();
+      const match = currentUrl.match(/smartrecruiters\.com\/(?:ni\/)?([^/?#]+)\/([a-zA-Z0-9_-]+)/i) ||
+                    (originalEntryUrl ? originalEntryUrl.match(/smartrecruiters\.com\/(?:ni\/)?([^/?#]+)\/([a-zA-Z0-9_-]+)/i) : null);
+      if (match && match[1] && match[2] && !match[2].startsWith('oneclick-ui')) {
         const company = match[1];
-        const postingId = match[2];
-        const apiUrl = `https://api.smartrecruiters.com/v1/companies/${company}/postings/${postingId}`;
-        const res = await page.request.get(apiUrl, { timeout: 5000 }).catch(() => null);
-        if (res && res.ok()) {
-          const json = (await res.json().catch(() => null)) as { id?: string } | null;
-          const uuid = json?.id;
-          if (uuid && typeof uuid === 'string' && uuid.length >= 32) {
-            const oneClickUrl = `https://www.smartrecruiters.com/oneclick-ui/company/${company}/publication/${uuid}`;
-            await page.goto(oneClickUrl, { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+        const rawId = match[2];
+        const postingId = rawId.match(/^(\d{10,}|[a-f0-9-]{36})/i)?.[1] || (rawId.includes('-') && /^\d+/.test(rawId) ? rawId.split('-')[0] : rawId);
+        try {
+          const apiUrl = `https://api.smartrecruiters.com/v1/companies/${company}/postings/${postingId}`;
+          let uuid: string | undefined;
+          const inPageJson = await page.evaluate(async (endpoint) => {
+            try {
+              const r = await fetch(endpoint);
+              return r.ok ? await r.json() : null;
+            } catch {
+              return null;
+            }
+          }, apiUrl).catch(() => null);
+
+          if (inPageJson?.id && typeof inPageJson.id === 'string' && inPageJson.id.length >= 32) {
+            uuid = inPageJson.id;
           }
-        }
+          if (!uuid) {
+            const res = await page.request.get(apiUrl, { timeout: 5000 }).catch(() => null);
+            if (res && res.ok()) {
+              const json = (await res.json().catch(() => null)) as { id?: string } | null;
+              if (json?.id && typeof json.id === 'string' && json.id.length >= 32) {
+                uuid = json.id;
+              }
+            }
+          }
+          if (uuid) {
+            const oneClickUrl = `https://www.smartrecruiters.com/oneclick-ui/company/${company}/publication/${uuid}`;
+            const referer = currentUrl || originalEntryUrl || `https://jobs.smartrecruiters.com/${company}/${postingId}`;
+            await page.goto(oneClickUrl, { waitUntil: 'domcontentloaded', timeout: 8000, referer }).catch(() => {});
+            if (/\/oneclick-ui\//i.test(page.url())) {
+              onActivity?.('smartrecruiters_oneclick_transition');
+            }
+          }
+        } catch {}
       }
-    } catch {}
+    }
+  }
+
+  // Fallback in-page click if direct route transition did not switch URL
+  if (!/\/oneclick-ui\//i.test(page.url())) {
+    await page
+      .evaluate(() => {
+        const links = document.querySelectorAll(
+          'a#st-apply, a[data-test="apply-button"], a[href*="/oneclick-ui/"]'
+        );
+        for (const a of Array.from(links)) {
+          a.removeAttribute('target');
+        }
+      })
+      .catch(() => {});
+
+    // Ticket GEN-160: SmartRecruiters a.js-oneclick + in-page location.assign(href) Referer Fallback
+    const applySelectors = [
+      'a#st-apply',
+      'a.js-oneclick',
+      '[data-test="apply-button"]',
+      'a[href*="/oneclick-ui/"]',
+      'a:has-text("I\'m interested")',
+      'button:has-text("I\'m interested")',
+      'oc-button:has-text("I\'m interested")',
+      'spl-button:has-text("I\'m interested")',
+    ];
+
+    for (const sel of applySelectors) {
+      const loc = page.locator(sel).first();
+      if (await loc.isVisible().catch(() => false)) {
+        await loc.scrollIntoViewIfNeeded().catch(() => {});
+        await loc.click({ timeout: 5000 }).catch(() => {});
+        break;
+      }
+    }
+
+    // Wait up to 3500ms for URL transition to /oneclick-ui/
+    await page.waitForURL((u) => /\/oneclick-ui\//i.test(u.toString()), { timeout: 3500 }).catch(() => {});
+    if (/\/oneclick-ui\//i.test(page.url())) {
+      onActivity?.('smartrecruiters_oneclick_transition');
+    }
+    if (!/\/oneclick-ui\//i.test(page.url())) {
+      const triggeredInPageAssign = await page
+        .evaluate(() => {
+          const a = document.querySelector<HTMLAnchorElement>(
+            'a#st-apply, a.js-oneclick, a[data-test="apply-button"], a[href*="/oneclick-ui/"]'
+          );
+          if (a && a.href && /\/oneclick-ui\//i.test(a.href)) {
+            a.removeAttribute('target');
+            a.click();
+            setTimeout(() => {
+              if (!window.location.href.includes('/oneclick-ui/')) {
+                window.location.assign(a.href);
+              }
+            }, 600);
+            return true;
+          }
+          return false;
+        })
+        .catch(() => false);
+
+      if (triggeredInPageAssign) {
+        await page
+          .waitForURL((u) => /\/oneclick-ui\//i.test(u.toString()), { timeout: 8000 })
+          .catch(() => {});
+      }
+    }
   }
 
   const ready = await waitForOneClickInputs(15000);
@@ -725,6 +774,20 @@ export class AutoApplyRunner {
   private logs: string[] = [];
   private cursor = { x: 0, y: 0 };
   private ownsContext = true;
+
+  constructor(options?: { browser?: Browser }) {
+    if (options?.browser) {
+      this.browser = options.browser;
+      this.ownsContext = false;
+      this.ownsIsolatedContext = true;
+    }
+  }
+
+  public attachBrowser(browser: Browser): void {
+    this.browser = browser;
+    this.ownsContext = false;
+    this.ownsIsolatedContext = true;
+  }
   private applicationPages = new Set<Page>();
   private dependentRequests = new Map<Request, { epoch: number; status?: number; contentType?: string }>();
   private frameEpochs = new Map<Frame, number>();
@@ -732,6 +795,17 @@ export class AutoApplyRunner {
   private submissionObservation?: { url: string; report: BotRunReport; observer: ReturnType<typeof observeSubmission> };
   private learnedFields: Array<{ questionText: string; category: string; value: string }> = [];
   private activeWatchdog?: JobActivityWatchdog;
+  private currentPhase: 'setup' | 'navigation' | 'auth' | 'form_entry' | 'fill' | 'validation' | 'submission' = 'setup';
+  private lastVerifiedProgress = 'init';
+  public getLastVerifiedProgress(): string { return this.lastVerifiedProgress; }
+  public getCurrentPhase(): string { return this.currentPhase; }
+  private recordFieldFillProgress(report: BotRunReport, categoryOrKey: string): void {
+    report.fieldsFilled++;
+    const progress = `filled:${categoryOrKey || 'field'}`;
+    report.lastVerifiedProgress = progress;
+    this.lastVerifiedProgress = progress;
+    this.activeWatchdog?.heartbeat(`filled_${categoryOrKey || 'field'}`);
+  }
   private lastNetworkSubmissionReceipt: { url: string; status: number; timestamp: number } | null = null;
   // GEN-439: Store parsed field errors from HTTP 400/422 submit responses for closed-loop healing
   private lastNetworkValidationErrors: Array<{ field?: string; message: string }> = [];
@@ -1026,18 +1100,16 @@ export class AutoApplyRunner {
     if (clickedCookieDialog || isAshby) {
       const hydrateDeadline = Date.now() + 5000;
       while (Date.now() < hydrateDeadline) {
-        const ready = await page
-          .evaluate(() => {
-            const inputs = document.querySelectorAll(
-              'input:not([type="hidden"]), textarea, select, [role="combobox"], input[type="file"]'
-            ).length;
-            const submitBtn = Array.from(document.querySelectorAll('button, input[type="submit"]')).some((b) =>
-              /submit application|submit|apply/i.test((b.textContent || (b as HTMLInputElement).value || '').trim())
-            );
-            return inputs >= 2 || submitBtn;
-          })
-          .catch(() => false);
-        if (ready) break;
+        const inputCount = await page
+          .locator('input:not([type="hidden"]), textarea, select, [role="combobox"], input[type="file"]')
+          .count()
+          .catch(() => 0);
+        const submitBtnCount = await page
+          .locator('button, input[type="submit"]')
+          .filter({ hasText: /submit application|submit|apply/i })
+          .count()
+          .catch(() => 0);
+        if (inputCount >= 2 || submitBtnCount > 0) break;
         await page.waitForTimeout(300).catch(() => {});
       }
     }
@@ -1048,9 +1120,10 @@ export class AutoApplyRunner {
                     (fallbackUrl ? fallbackUrl.match(/(?:boards|job-boards(?:\.eu)?)\.greenhouse\.io\/([^/?#]+)\/jobs\/(\d+)/i) : null);
 
     if (/greenhouse\.io\/embed\/job_app/i.test(page.url())) {
-      const embedCount = await page.evaluate(() => {
-        return document.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]').length;
-      }).catch(() => 0);
+      const embedCount = await page
+        .locator('input:not([type="hidden"]), textarea, select, [role="combobox"]')
+        .count()
+        .catch(() => 0);
 
       if (embedCount < 2) {
         const ready = await page.waitForFunction(() => {
@@ -1287,6 +1360,7 @@ export class AutoApplyRunner {
       } catch {}
     };
     input.page().on('response', uploadListener);
+    this.activeWatchdog?.recordActivity('resume_upload_start');
     await uploadFileWithCdpFallback(input.page(), input, uploadPath).catch(async () => {
       await primaryFileInput.setInputFiles(uploadPath, { timeout: 4000 }).catch(() => {});
     });
@@ -1301,6 +1375,7 @@ export class AutoApplyRunner {
     if (hashAfter !== expectedHash && !uploadNetworkOk && pillOrSuccess === 0) {
       throw new Error('Resume upload cannot be verified before submission');
     }
+    this.activeWatchdog?.recordActivity('resume_upload_end');
   }
 
   /**
@@ -1531,11 +1606,49 @@ export class AutoApplyRunner {
   }
 
   private async authenticationStep(options: AutoApplyOptions, report: BotRunReport, submittedCredentials?: Set<'signup' | 'signin'>): Promise<'progress' | 'review'> {
-    return authenticateApplication(this.page!, { vault: options.vault, tenant: options.requisition ? canonicalEmployerKey(options.url, options.requisition.key) : new URL(options.url).hostname, email: options.profile.personal.email, recruitmentPrivacyConsent: options.profile.recruitmentPrivacyConsent, candidateNames: [options.profile.personal.firstName, options.profile.personal.lastName || ''], mailbox: options.mailbox, interaction: this.interactions(options), submittedCredentials, beforeCredentialSubmit: submittedCredentials ? async () => { report.credentialAttempts = [...submittedCredentials]; await this.checkpoint(options, report); } : undefined, since: new Date(report.startTime), onDiagnostic: code => report.logs.push(`workday_reconcile:auth_${code}`), verification: { provider: options.requisition?.provider || report.ats, recipient: options.profile.personal.email, since: new Date(report.startTime), applicationUrl: options.url, company: options.company, claim: options.claimMail }     }).catch((error: unknown) => {
+    const since = new Date(report.verificationRequestedAt || report.startTime);
+    const beforeVerificationRequest = async () => {
+      report.verificationRequestedAt ||= new Date().toISOString();
+      report.verificationRecipientHash = createHash('sha256').update(options.profile.personal.email.trim().toLowerCase()).digest('hex');
+      since.setTime(Date.parse(report.verificationRequestedAt));
+      await this.checkpoint(options, report);
+    };
+    return authenticateApplication(this.page!, {
+      vault: options.vault,
+      tenant: options.requisition ? canonicalEmployerKey(options.url, options.requisition.key) : new URL(options.url).hostname,
+      email: options.profile.personal.email,
+      recruitmentPrivacyConsent: options.profile.recruitmentPrivacyConsent,
+      candidateNames: [options.profile.personal.firstName, options.profile.personal.lastName || ''],
+      mailbox: options.mailbox,
+      interaction: this.interactions(options),
+      submittedCredentials,
+      beforeCredentialSubmit: async () => { report.credentialAttempts = [...(submittedCredentials || [])]; await beforeVerificationRequest(); },
+      beforeVerificationRequest,
+      beforeActivation: async messageId => { report.verificationRequestedAt ||= report.startTime; report.verificationMessageId = messageId; await beforeVerificationRequest(); },
+      since,
+      onDiagnostic: code => {
+        report.logs.push(`workday_reconcile:auth_${code}`);
+        this.activeWatchdog?.recordActivity(`auth_${code}`);
+      },
+      verification: { provider: options.requisition?.provider || report.ats, recipient: options.profile.personal.email, since, applicationUrl: options.url, company: options.company, claim: id => id !== report.verificationMessageId && (!options.claimMail || options.claimMail(id)) }
+    }).catch((error: unknown) => {
       const detail = error instanceof Error ? error.message : String(error);
       report.logs.push(`workday_reconcile:auth_exception:${detail.slice(0, 120)}`);
       return 'review' as const;
     });
+  }
+
+  private restoreVerificationRequest(saved: BotRunReport, report: BotRunReport, options: AutoApplyOptions, previousCredentialAttempt: boolean): void {
+    if (saved.receipt || options.retryReviewed) return;
+    const recipientHash = createHash('sha256').update(options.profile.personal.email.trim().toLowerCase()).digest('hex');
+    if (saved.verificationRecipientHash && saved.verificationRecipientHash !== recipientHash) return;
+    if (saved.verificationRequestedAt && !saved.verificationRecipientHash) return;
+    const requestedAt = saved.verificationRequestedAt || (previousCredentialAttempt ? saved.startTime : undefined);
+    const requestedMs = typeof requestedAt === 'string' ? Date.parse(requestedAt) : NaN;
+    if (!Number.isFinite(requestedMs) || requestedMs > Date.now()) return;
+    report.verificationRequestedAt = new Date(requestedMs).toISOString();
+    report.verificationRecipientHash = recipientHash;
+    if (typeof saved.verificationMessageId === 'string') report.verificationMessageId = saved.verificationMessageId;
   }
 
   private async reconcileWorkday(options: AutoApplyOptions, report: BotRunReport): Promise<BotRunReport['receipt'] | undefined> {
@@ -1604,19 +1717,58 @@ export class AutoApplyRunner {
   private ownsIsolatedContext = false;
   private isClosing = false;
   private contextClosed = false;
+  private ownedBrowserProcess?: { pid?: number; token: string };
 
-  async close(): Promise<void> {
+  private async launchOwnedBrowser(headless: boolean, args: string[]): Promise<Browser> {
+    const token = randomUUID();
+    const browser = await chromium.launch({ channel: 'chrome', headless, args: [...args, `--autoapply-owner=${token}`] });
+    this.browser = browser;
+    this.ownsContext = true;
+    this.ownedBrowserProcess = { token };
+    let timer: NodeJS.Timeout | undefined;
+    let timedOut = false;
+    try {
+      await Promise.race([
+        (async () => {
+          const session = await browser.newBrowserCDPSession();
+          try {
+            if (timedOut) return;
+            const { processInfo } = await session.send('SystemInfo.getProcessInfo');
+            const pid = processInfo.find(info => info.type === 'browser')?.id;
+            if (!timedOut && this.browser === browser && Number.isSafeInteger(pid) && pid! > 0) this.ownedBrowserProcess = { pid: pid!, token };
+          } finally { void session.detach().catch(() => {}); }
+        })(),
+        new Promise<void>(resolve => { timer = setTimeout(() => { timedOut = true; resolve(); }, 2000); }),
+      ]);
+    } catch { /* The unique launch token still permits ownership-checked cleanup. */ }
+    finally { clearTimeout(timer); }
+    return browser;
+  }
+
+  private async terminateOwnedBrowser(): Promise<void> {
+    const owned = this.ownedBrowserProcess;
+    this.ownedBrowserProcess = undefined;
+    if (!this.ownsContext || !owned || process.platform !== 'win32') return;
+    // A per-launch token prevents PID reuse or a shared browser from authorizing cleanup.
+    const filter = owned.pid ? `ProcessId = ${owned.pid}` : `Name = 'chrome.exe' AND ParentProcessId = ${process.pid}`;
+    const script = `$p = @(Get-CimInstance Win32_Process -Filter "${filter}" | Where-Object { $_.Name -eq 'chrome.exe' -and $_.ParentProcessId -eq ${process.pid} -and ([string]$_.CommandLine).Contains('--autoapply-owner=${owned.token}') }); if ($p.Count -eq 1) { & taskkill.exe /F /T /PID $p[0].ProcessId | Out-Null }`;
+    try {
+      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { timeout: 5000, windowsHide: true });
+    } catch { /* The browser may have already exited during graceful close. */ }
+  }
+
+  async close(timeoutMs = 3500): Promise<void> {
     this.isClosing = true;
     this.submissionObservation?.observer.close();
     this.submissionObservation = undefined;
 
-    const closeWithTimeout = async (action: () => Promise<any>, timeoutMs = 3500) => {
+    const closeWithTimeout = async (action: () => Promise<any>) => {
       let timer: NodeJS.Timeout;
       const timeoutPromise = new Promise((resolve) => {
         timer = setTimeout(resolve, timeoutMs);
       });
       try {
-        await Promise.race([action().catch(() => {}), timeoutPromise]);
+        await Promise.race([Promise.resolve().then(action).catch(() => {}), timeoutPromise]);
       } finally {
         clearTimeout(timer!);
       }
@@ -1625,6 +1777,7 @@ export class AutoApplyRunner {
     if (this.ownsContext) {
       await closeWithTimeout(() => this.context?.close() ?? Promise.resolve());
       await closeWithTimeout(() => this.browser?.close() ?? Promise.resolve());
+      await this.terminateOwnedBrowser();
     } else if (this.ownsIsolatedContext) {
       await closeWithTimeout(() => this.context?.close() ?? Promise.resolve());
     } else {
@@ -1645,50 +1798,14 @@ export class AutoApplyRunner {
 
   public aborted = false;
 
-  public async forceKillBrowser(): Promise<void> {
+  public abort(): void {
     this.aborted = true;
     this.isClosing = true;
-    const browserPid = (this.browser as any)?.process?.()?.pid;
-    const closeWithTimeout = async (action: () => Promise<any>, timeoutMs = 2500) => {
-      let timer: NodeJS.Timeout;
-      const timeoutPromise = new Promise((resolve) => {
-        timer = setTimeout(resolve, timeoutMs);
-      });
-      try {
-        await Promise.race([action().catch(() => {}), timeoutPromise]);
-      } finally {
-        clearTimeout(timer!);
-      }
-    };
+  }
 
-    try {
-      if (this.ownsContext) {
-        await closeWithTimeout(() => this.context?.close() ?? Promise.resolve(), 2500);
-        await closeWithTimeout(() => this.browser?.close() ?? Promise.resolve(), 2500);
-      } else if (this.ownsIsolatedContext) {
-        await closeWithTimeout(() => this.context?.close() ?? Promise.resolve(), 2500);
-      } else {
-        for (const page of this.applicationPages) {
-          await closeWithTimeout(() => page.close(), 2500);
-        }
-        if (this.page && !this.applicationPages.has(this.page)) {
-          await closeWithTimeout(() => this.page!.close(), 2500);
-        }
-      }
-    } catch {}
-
-    if (browserPid && process.platform === 'win32') {
-      try {
-        execSync(`taskkill /F /T /PID ${browserPid}`, { stdio: 'ignore', timeout: 3000 });
-      } catch {}
-    }
-
-    this.browser = null;
-    this.context = null;
-    this.page = null;
-    this.applicationPages.clear();
-    this.dependentRequests.clear();
-    this.frameEpochs.clear();
+  public async forceKillBrowser(): Promise<void> {
+    this.abort();
+    await this.close(2500);
   }
 
   public isConnected(): boolean {
@@ -1702,6 +1819,10 @@ export class AutoApplyRunner {
       }
     }
     return false;
+  }
+
+  getBrowserContext(): BrowserContext | null {
+    return this.context;
   }
 
   async forkApplicationContext(storageStatePath?: string): Promise<AutoApplyRunner> {
@@ -1796,7 +1917,7 @@ export class AutoApplyRunner {
     if (report.submissionAttempted) {
       if ((await this.browserGates()).challenge) { report.humanInterventionRequired = true; if (options) await this.checkpoint(options, report); return false; }
       if (options?.mailbox) {
-        const verification = await completeEmailVerification(this.page, options.mailbox, { provider: options.requisition?.provider || report.ats, applicationUrl: options.url, recipient: options.profile.personal.email, since: new Date(report.startTime), company: options.company, claim: options.claimMail }, this.interactions(options));
+        const verification = await completeEmailVerification(this.page, options.mailbox, { provider: options.requisition?.provider || report.ats, applicationUrl: options.url, recipient: options.profile.personal.email, since: new Date(report.verificationRequestedAt || report.startTime), company: options.company, claim: options.claimMail }, this.interactions(options));
         if (verification.messageId) { report.verificationMessageId = verification.messageId; await this.checkpoint(options, report); }
       }
       return !!(report.receipt || await this.receipt());
@@ -1813,13 +1934,38 @@ export class AutoApplyRunner {
     return !gates.login && !gates.challenge;
   }
 
+  public activeLogTag = '';
+
   private log(message: string) {
-    const line = `[${new Date().toISOString().slice(11, 19)}] ${message}`;
+    const line = `[${new Date().toISOString().slice(11, 19)}] ${this.activeLogTag}${message}`;
     this.logs.push(line);
     console.log(line);
   }
 
   async initBrowser(headless = true, sessionDir?: string, browserProfileDir = sessionDir ? path.join(sessionDir, 'browser') : undefined, forceHeadful = false): Promise<void> {
+    this.aborted = false;
+    this.isClosing = false;
+    this.contextClosed = false;
+
+    // Reuse existing running browser instance across jobs via lightweight browser.newContext()
+    if (this.browser && this.browser.isConnected()) {
+      const storageStatePath = sessionDir ? path.join(sessionDir, 'storage-state.json') : undefined;
+      this.context = await createResilientBrowserContext(this.browser, storageStatePath);
+      this.ownsContext = false;
+      this.ownsIsolatedContext = true;
+      this.context.on('close', () => {
+        this.contextClosed = true;
+      });
+      await installRamDietRouteFilter(this.context).catch(() => {});
+      this.context.setDefaultTimeout(5000);
+      this.context.setDefaultNavigationTimeout(45000);
+      this.page = this.context.pages()[0] || await this.context.newPage();
+      this.page.setDefaultTimeout(6000);
+      this.trackPage(this.page);
+      return;
+    }
+
+    this.ownsIsolatedContext = false;
     const showBrowser = process.env.DEBUG_SHOW_BROWSER === '1';
     const effectiveHeadless = showBrowser || forceHeadful ? false : (headless ?? true);
     const baseArgs = [
@@ -1857,19 +2003,19 @@ export class AutoApplyRunner {
           for (const lockFile of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
             try { unlinkSync(path.join(browserProfileDir, lockFile)); } catch {}
           }
-          this.browser = await chromium.launch({ channel: 'chrome', headless: effectiveHeadless, args });
+          this.browser = await this.launchOwnedBrowser(effectiveHeadless, args);
           const storageStatePath = sessionDir ? path.join(sessionDir, 'storage-state.json') : undefined;
           this.context = await createResilientBrowserContext(this.browser, storageStatePath);
           this.ownsContext = true;
         }
       } else {
-        this.browser = await chromium.launch({ channel: 'chrome', headless: effectiveHeadless, args });
+        this.browser = await this.launchOwnedBrowser(effectiveHeadless, args);
         const storageStatePath = sessionDir ? path.join(sessionDir, 'storage-state.json') : undefined;
         this.context = await createResilientBrowserContext(this.browser, storageStatePath);
         this.ownsContext = true;
       }
     } else {
-      this.browser = await chromium.launch({ channel: 'chrome', headless: effectiveHeadless, args });
+      this.browser = await this.launchOwnedBrowser(effectiveHeadless, args);
       const storageStatePath = sessionDir ? path.join(sessionDir, 'storage-state.json') : undefined;
       this.context = await createResilientBrowserContext(this.browser, storageStatePath);
       this.contextClosed = false;
@@ -1905,7 +2051,7 @@ export class AutoApplyRunner {
         ...LOW_RAM_CHROMIUM_ARGS.filter(a => effectiveHeadless || !a.startsWith('--headless')),
       ];
       const args = Array.from(new Set(baseArgs));
-      this.browser = await chromium.launch({ channel: 'chrome', headless: effectiveHeadless, args });
+      this.browser = await this.launchOwnedBrowser(effectiveHeadless, args);
       this.ownsContext = true;
       this.ownsIsolatedContext = false;
     }
@@ -2171,7 +2317,12 @@ export class AutoApplyRunner {
     }
   }
 
+  private assertActive(): void {
+    if (this.aborted || this.isClosing) throw new Error('Job cancelled or runner closed');
+  }
+
   private async pacedClick(control: Locator): Promise<void> {
+    this.assertActive();
     await control.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
     await this.approach(control).catch(() => {});
     await control.hover({ timeout: 2000 }).catch(() => {});
@@ -2182,15 +2333,20 @@ export class AutoApplyRunner {
       return !!target?.closest('[data-automation-id="click_filter"]') && !!element.parentElement?.contains(target);
     }).catch(() => false);
     const overlay = control.locator('..').locator('[data-automation-id="click_filter"]').filter({ visible: true });
-    if (covered && await overlay.count() === 1) await overlay.click();
+    const overlayVisible = covered && await overlay.count() === 1;
+    this.assertActive();
+    if (overlayVisible) await overlay.click();
     else {
       try {
         await control.click({ timeout: 3500 });
       } catch {
+        this.assertActive();
         await this.page!.keyboard.press('Escape').catch(() => {});
         try {
+          this.assertActive();
           await control.click({ force: true, timeout: 3000 });
         } catch {
+          this.assertActive();
           await control.dispatchEvent('click').catch(() => {});
         }
       }
@@ -2614,36 +2770,104 @@ export class AutoApplyRunner {
    * Wait until the current document actually has controls. Workday swaps the
    * apply route through an empty shell, so a gate check taken mid-swap sees a
    * blank page and skips sign-in entirely.
+   *
+   * AP-ENTRY-03: Challenge Interstitial Fast-Exit (<500ms).
    */
-  private async waitForRenderedControls(timeoutMs: number): Promise<boolean> {
+  private async waitForRenderedControls(timeoutMs: number): Promise<boolean | 'challenge' | 'closed'> {
     const deadline = Date.now() + timeoutMs;
+    const challengeSelector = 'iframe[src*="captcha-delivery.com"], iframe[src*="challenges.cloudflare.com"], iframe[src*="datadome"], iframe[title*="CAPTCHA" i], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]';
+    const controlSelector = 'input:not([type=hidden]), textarea, select, [role="combobox"], [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="bottom-navigation-submit-button"], [data-automation-id="pageFooterNextButton"], [data-automation-id="applyManually"], [data-automation-id="adventureButton"], [data-automation-id="autofillWithResume"], [data-automation-id="useMyLastApplication"], [data-automation-id="signInSubmitButton"], [data-automation-id="createAccountSubmitButton"], #enterEmailSubmitButton';
+
     while (this.page && !this.page.isClosed() && Date.now() < deadline) {
+      this.activeWatchdog?.recordActivity('wait_controls');
+      // 1. Challenge frame selectors checked first for fast exit (<500ms)
+      for (const frame of this.page.frames()) {
+        const challengeCount = await frame
+          .locator(challengeSelector)
+          .filter({ visible: true })
+          .count()
+          .catch(() => 0);
+        if (challengeCount > 0) return 'challenge';
+      }
+
+      // 2. Check for closed/404 fast-exit
+      const dead = await this.isDeadOrClosedJobPosting(this.page).catch(() => null);
+      if (dead) return 'closed';
+
+      // 3. Form controls and wizard entry elements
       for (const frame of this.page.frames()) {
         const count = await frame
-          .locator('input:not([type=hidden]), textarea, select, [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="applyManually"]')
+          .locator(controlSelector)
           .filter({ visible: true })
           .count()
           .catch(() => 0);
         if (count > 0) return true;
       }
-      await this.page.waitForTimeout(500).catch(() => {});
+      await this.page.waitForTimeout(200).catch(() => {});
     }
     return false;
   }
 
-  /** Wait for a Workday step to paint its fields, auth form, or start chooser. */
+  /**
+   * Wait for a Workday step to paint its wizard action buttons, auth form, or controls.
+   * AP-ENTRY-03: Waits for wizard action buttons (applyManually, bottom-navigation-next-button)
+   * or auth forms to paint before sampling gates so empty document shells are not misdiagnosed.
+   */
   private async waitForEntryControls(timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
+    const wizardOrAuthSelector = [
+      '[data-automation-id="applyManually"]',
+      '[data-automation-id="bottom-navigation-next-button"]',
+      '[data-automation-id="bottom-navigation-submit-button"]',
+      '[data-automation-id="pageFooterNextButton"]',
+      '[data-automation-id="pageFooterSubmitButton"]',
+      '[data-automation-id="autofillWithResume"]',
+      '[data-automation-id="useMyLastApplication"]',
+      '[data-automation-id="adventureButton"]',
+      '[data-automation-id="signInContent"]',
+      '[data-automation-id="createAccountContent"]',
+      '[data-automation-id="signInSubmitButton"]',
+      '[data-automation-id="createAccountSubmitButton"]',
+      '#enterEmailSubmitButton',
+      'input[type="password"]:not([data-automation-id="beecatcher"])',
+      'input:not([type="hidden"]):not([data-automation-id="beecatcher"])',
+      'textarea',
+      'select',
+      '[role="combobox"]',
+      'iframe[src*="captcha-delivery.com"]',
+      'iframe[src*="challenges.cloudflare.com"]',
+      'iframe[src*="recaptcha"]',
+      'iframe[src*="hcaptcha"]',
+      'iframe[title*="CAPTCHA" i]',
+    ].join(', ');
+
     while (this.page && !this.page.isClosed() && Date.now() < deadline) {
-      const gates = await this.browserGates().catch(() => ({ login: false, challenge: false }));
-      if (gates.login || gates.challenge) return true;
-      const controls = await this.page
-        .locator('input:not([type=hidden]):not([data-automation-id="beecatcher"]), textarea, select, [data-automation-id="bottom-navigation-next-button"], [data-automation-id="applyManually"], [data-automation-id="autofillWithResume"], [data-automation-id="useMyLastApplication"]')
-        .filter({ visible: true })
-        .count()
-        .catch(() => 0);
-      if (controls > 0) return true;
-      await this.page.waitForTimeout(1_000).catch(() => {});
+      // 1. Wait for wizard action buttons, auth forms, or controls to paint before sampling gates
+      let painted = false;
+      for (const frame of this.page.frames()) {
+        const count = await frame
+          .locator(wizardOrAuthSelector)
+          .filter({ visible: true })
+          .count()
+          .catch(() => 0);
+        if (count > 0) {
+          painted = true;
+          break;
+        }
+      }
+
+      if (painted) {
+        const gates = await this.browserGates().catch(() => ({ login: false, challenge: false }));
+        if (gates.login || gates.challenge) return true;
+        const controls = await this.page
+          .locator('input:not([type=hidden]):not([data-automation-id="beecatcher"]), textarea, select, [data-automation-id="bottom-navigation-next-button"], [data-automation-id="applyManually"], [data-automation-id="autofillWithResume"], [data-automation-id="useMyLastApplication"]')
+          .filter({ visible: true })
+          .count()
+          .catch(() => 0);
+        if (controls > 0) return true;
+      }
+
+      await this.page.waitForTimeout(250).catch(() => {});
     }
     return false;
   }
@@ -2828,6 +3052,15 @@ export class AutoApplyRunner {
           ats: report.ats,
           actions: report.actions,
           logs: report.logs.slice(-40),
+          setupMs: report.setupMs || 0,
+          navigationMs: report.navigationMs || 0,
+          authMs: report.authMs || 0,
+          formEntryMs: report.formEntryMs || 0,
+          fillMs: report.fillMs || 0,
+          validationMs: report.validationMs || 0,
+          lastVerifiedProgress: report.lastVerifiedProgress || this.lastVerifiedProgress,
+          currentPhase: this.currentPhase,
+          phaseOfFailure: report.phaseOfFailure || this.currentPhase,
         },
         null,
         2
@@ -2852,20 +3085,58 @@ export class AutoApplyRunner {
       }
       if (count || !entries.length) continue;
       const prefix = kind === 'education' ? 'education' : 'workExperience';
-      const section = frame.locator(`[data-automation-id="${prefix}Section"]`).or(frame.getByRole('group', { name: title }));
-      if (await section.count() !== 1) continue;
-      const countRows = () => section.locator('[id],[data-automation-id]').evaluateAll((elements, prefix) => new Set(elements.flatMap(element => [element.id, element.getAttribute('data-automation-id') || ''].map(id => new RegExp('^' + prefix + '-(\\d+)(?:--|$)').exec(id)?.[1]).filter(Boolean))).size, prefix);
-      let rows = await countRows();
-      if (!rows && await section.locator('input:not([type=hidden]),select,textarea').count()) throw new Error('Workday repeated section has unrecognized row identifiers');
-      const addRow = section.getByRole('button', { name: /^(?:add|add (?:another )?(?:education|work experience))$/i });
+      let section = frame.locator(`[data-automation-id="${prefix}Section"]`).first();
+      let hasSection = (await section.count().catch(() => 0)) > 0 && (await section.isVisible().catch(() => false));
+      if (!hasSection) {
+        const groupSection = frame.getByRole('group', { name: title }).first();
+        if ((await groupSection.count().catch(() => 0)) > 0 && (await groupSection.isVisible().catch(() => false))) {
+          section = groupSection;
+          hasSection = true;
+        }
+      }
+      if (!hasSection) {
+        const heading = frame.locator('h1, h2, h3, h4, h5, h6, [role="heading"]').filter({ hasText: title }).first();
+        if ((await heading.count().catch(() => 0)) > 0 && (await heading.isVisible().catch(() => false))) {
+          const headingAncestor = heading.locator('xpath=ancestor::*[self::section or self::div or self::fieldset][@data-automation-id or @id or contains(@class, "section")][1]').first();
+          if ((await headingAncestor.count().catch(() => 0)) > 0) {
+            section = headingAncestor;
+            hasSection = true;
+          } else {
+            const fallbackAncestor = heading.locator('xpath=ancestor::*[self::section or self::fieldset or self::div][1]').first();
+            if ((await fallbackAncestor.count().catch(() => 0)) > 0) {
+              section = fallbackAncestor;
+              hasSection = true;
+            }
+          }
+        }
+      }
+      if (!hasSection) continue;
+      const countRows = () => section.locator('[id],[data-automation-id]').evaluateAll((elements, pfx) => new Set(elements.flatMap(element => [element.id, element.getAttribute('data-automation-id') || ''].map(id => new RegExp('^' + pfx + '-(\\d+)(?:--|$)').exec(id)?.[1]).filter(Boolean))).size, prefix);
+      let rows = await countRows().catch(() => 0);
+      if (!rows && await section.locator('input:not([type=hidden]),select,textarea').count().catch(() => 0)) {
+        this.log(`[repeatedSections] Workday repeated section ${kind} has unrecognized row identifiers; continuing with existing fields`);
+        continue;
+      }
+      let addRow = section.getByRole('button', { name: kind === 'education' ? /^(?:add|add (?:another )?education)$/i : /^(?:add|add (?:another )?(?:work )?experience)$/i }).filter({ visible: true });
+      if ((await addRow.count().catch(() => 0)) === 0) {
+        addRow = section.getByRole('button', { name: /^add(?: another)?$/i }).filter({ visible: true });
+      }
       while (rows < entries.length) {
-        if (await addRow.count() !== 1 || !await addRow.isVisible()) throw new Error('Workday repeated section has no unique Add control');
-        await addRow.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
-        await addRow.click();
+        const addCount = await addRow.count().catch(() => 0);
+        if (addCount !== 1 || !await addRow.first().isVisible().catch(() => false)) {
+          this.log(`[repeatedSections] Workday repeated section ${kind} has ${addCount === 0 ? 'no' : 'competing (' + addCount + ')'} Add control(s); continuing with existing fields (${rows} rows present)`);
+          break;
+        }
+        const targetBtn = addRow.first();
+        await targetBtn.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
+        await targetBtn.click();
         const previous = rows;
         const deadline = Date.now() + 5000;
-        do { rows = await countRows(); if (rows > previous) break; await this.page!.waitForTimeout(100); } while (Date.now() < deadline);
-        if (rows <= previous) throw new Error('Workday Add did not create a new row');
+        do { rows = await countRows().catch(() => previous); if (rows > previous) break; await this.page!.waitForTimeout(100); } while (Date.now() < deadline);
+        if (rows <= previous) {
+          this.log(`[repeatedSections] Workday Add did not create a new row for ${kind} after click; continuing with existing fields (${rows} rows)`);
+          break;
+        }
       }
     }
   }
@@ -3040,6 +3311,7 @@ export class AutoApplyRunner {
           field.state += JSON.stringify(await frame.locator(`[data-autoapply-control=${JSON.stringify(field.key)}]`).evaluate(comboboxSelection).catch(() => []));
         }
       }
+      this.activeWatchdog?.observeForm(Math.max(fields.length, report.fieldsFound), report.fieldsFilled);
       const unprocessed = fields.filter(field => processed.get(field.key) !== field.state);
       if (!unprocessed.length) {
         const inFlight = [...this.dependentRequests.values()].filter(p => !p.status);
@@ -3283,9 +3555,11 @@ export class AutoApplyRunner {
         const answerContext = { url: options.url, country: options.applicationCountry, company: options.company, question: info.questionTitle || info.label || info.ariaLabel, aliases: [info.label, info.name, info.id, info.fieldPath, info.ariaLabel, ...optionAlias], fieldType: info.tag === 'textarea' ? 'textarea' : info.type, options: effectiveHarvested?.options, employerKey: options.requisition ? canonicalEmployerKey(options.url, options.requisition.key) : undefined, requisitionKey: options.requisition?.key, isRequired: info.required, attemptNumber: (attempts.get(fieldKey) || 0) + 1 };
         let dynamic = resolveCandidateAnswer(classification.category, candidate, { ...answerContext, location: options.applicationLocation });
         if (dynamic.reason === 'owner_requested_blank') continue;
+        if (dynamic.reason === 'preferred_name_unprovided' && !info.required) continue;
+        const resolvedPreferredName = dynamic.canonicalIntent === 'preferred_name' && dynamic.reason === 'explicit_profile' && info.type === 'checkbox';
         // Strong label/ARIA matches are deterministic facts too. An unavailable
         // model must not erase them merely because the input has no name or ID.
-        if (options.model && !info.datePart && dynamic.reason !== 'qa_bank_match' && (dynamic.value === undefined || classification.source === 'fuzzy') && !['file', 'password'].includes(info.type)) {
+        if (options.model && !info.datePart && !resolvedPreferredName && dynamic.reason !== 'preferred_name_unprovided' && dynamic.reason !== 'qa_bank_match' && (dynamic.value === undefined || classification.source === 'fuzzy') && !['file', 'password'].includes(info.type)) {
           const choices = info.tag === 'select' ? await input.locator('option').evaluateAll(items => items.map(item => ({ value: (item as HTMLOptionElement).value, label: item.textContent || '' }))) : [];
           dynamic = await options.model.resolve(candidate, answerContext, choices) || { ...dynamic, value: undefined, confidence: 0, reason: 'grounded_model_unavailable' };
         }
@@ -3369,7 +3643,8 @@ export class AutoApplyRunner {
         }
 
         // Ticket GEN-84/GEN-96: When a TEXTAREA resolves to a bare number ("0" or 0 from skill_experience), replace with grounded narrative
-        if (info.tag === 'textarea' && (value === undefined || value === '0' || value === 0 || typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value.trim())))) {
+        const resolvedCompensation = dynamic.value !== undefined && ['current_salary', 'expected_salary'].includes(dynamic.canonicalIntent);
+        if (info.tag === 'textarea' && !resolvedCompensation && (value === undefined || typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value.trim())))) {
           value = composeGroundedNarrative(fieldQuestionText, options.profile) || resolveUniversalPermissiveFallback({
             questionText: fieldQuestionText,
             widgetKind: 'TEXTAREA',
@@ -3555,6 +3830,7 @@ export class AutoApplyRunner {
           continue;
         }
         attempts.set(fieldKey, (attempts.get(fieldKey) || 0) + 1);
+        this.activeWatchdog?.recordActivity(`widget_fill:${fieldKey || 'attempt'}`);
         try {
           const isSinglePageAts = ['greenhouse', 'ashby', 'lever'].includes(report.ats);
           if (options.mode === 'stealth') await this.page!.waitForTimeout(isSinglePageAts ? 100 + Math.random() * 150 : 300 + Math.random() * 300);
@@ -3583,6 +3859,7 @@ export class AutoApplyRunner {
             if (/\.docx$/i.test(docToUpload)) {
               uploadName = isCoverLetter ? 'Shivam_Mahajan_Cover_Letter.docx' : 'Shivam_Mahajan_Resume.docx';
             }
+            this.activeWatchdog?.recordActivity('resume_upload_start');
             await input.setInputFiles({
               name: uploadName,
               mimeType: /\.pdf$/i.test(docToUpload) ? 'application/pdf' : /\.docx$/i.test(docToUpload) ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/octet-stream',
@@ -3667,6 +3944,7 @@ export class AutoApplyRunner {
               }
             }
             if (!uploadVerified) throw new Error('Uploaded file bytes could not be verified');
+            this.activeWatchdog?.recordActivity('resume_upload_end');
             action.documentHash = expectedHash;
             if (/lever\.co/i.test(frame.url())) {
               // Wait up to 5000ms for Lever's async resume parser (.resume-upload-working / .resume-upload-success) to settle
@@ -3696,7 +3974,7 @@ export class AutoApplyRunner {
             if (selectedFast) {
               action.status = 'filled';
               action.value = String(value);
-              report.fieldsFilled++;
+              this.recordFieldFillProgress(report, action.question || classification.category || key);
               continue;
             }
             const choices = await input.locator('option').evaluateAll(options => options.filter(o => !(o as HTMLOptionElement).disabled).map(o => ({ value: (o as HTMLOptionElement).value, label: o.textContent || '' })));
@@ -3750,7 +4028,7 @@ export class AutoApplyRunner {
               if (handled) {
                 action.status = 'filled';
                 action.value = countryVal;
-                report.fieldsFilled++;
+                this.recordFieldFillProgress(report, classification.category || 'country');
                 continue;
               }
             }
@@ -3760,7 +4038,7 @@ export class AutoApplyRunner {
               if (handled) {
                 action.status = 'filled';
                 action.value = city;
-                report.fieldsFilled++;
+                this.recordFieldFillProgress(report, classification.category || 'city');
                 continue;
               }
             }
@@ -3769,7 +4047,7 @@ export class AutoApplyRunner {
               if (selectedComboFast) {
                 action.status = 'filled';
                 action.value = String(value);
-                report.fieldsFilled++;
+                this.recordFieldFillProgress(report, action.question || classification.category || key);
                 continue;
               }
             }
@@ -3781,14 +4059,14 @@ export class AutoApplyRunner {
             const editable = info.tag === 'input' && (!!await input.getAttribute('aria-autocomplete') || await input.getAttribute('data-uxi-widget-type') === 'selectinput');
             const workdayInput = await input.getAttribute('data-uxi-widget-type') === 'selectinput';
             const alreadyOpenListbox = info.tag === 'button' && (await frame.getByRole('option').filter({ visible: true }).count().catch(() => 0)) > 0;
-            if (!alreadyOpenListbox && !(options.mode === 'stealth' && editable)) { if (options.mode === 'stealth' && !isSinglePageAts) await this.pacedClick(input); else await input.click(); }
+            if (!alreadyOpenListbox && !(options.mode === 'stealth' && editable)) { if (options.mode === 'stealth' && !isSinglePageAts) await this.pacedClick(input); else await input.click({ timeout: 5000 }).catch(() => {}); }
             if (editable) {
               const text = typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
-              if (options.mode === 'stealth') await this.humanType(input, text, false); else await input.fill(text);
+              if (options.mode === 'stealth') await this.humanType(input, text, false); else await input.fill(text, { timeout: 5000 }).catch(() => {});
             }
             const popupId = await input.getAttribute('aria-controls') || await input.getAttribute('aria-owns');
             const workdayPrompt = frame.locator('[data-automation-id="activeListContainer"]').filter({ visible: true }).last();
-            if (workdayInput) await input.press('Enter');
+            if (workdayInput) await input.press('Enter', { timeout: 3000 }).catch(() => {});
             const choices = (workdayInput ? workdayPrompt.locator('[data-automation-id="promptOption"],[role="option"]') : popupId ? frame.locator(`[id=${JSON.stringify(popupId)}]`).getByRole('option') : frame.getByRole('option')).and(frame.locator(':not([data-automation-id="selectedItem"])')).filter({ visible: true });
             let best: ReturnType<typeof matchBestOption> = null;
             let selectedBySearch = false;
@@ -3801,7 +4079,7 @@ export class AutoApplyRunner {
               if (selectedComboFast) {
                 action.status = 'filled';
                 action.value = String(value);
-                report.fieldsFilled++;
+                this.recordFieldFillProgress(report, action.question || classification.category || key);
                 continue;
               }
             }
@@ -3821,7 +4099,7 @@ export class AutoApplyRunner {
             // between different degree subjects.
             if (!best && !selectedBySearch && editable && classification.category === 'degree'
               && /^(?:b\.?\s*(?:e|tech|sc)\.?|bachelor(?:'s)?(?:\s+of\s+.+)?)$/i.test(String(value).trim())) {
-              if (options.mode === 'stealth') await this.humanType(input, 'Bachelor', false); else await input.fill('Bachelor');
+              if (options.mode === 'stealth') await this.humanType(input, 'Bachelor', false); else await input.fill('Bachelor', { timeout: 5000 }).catch(() => {});
               const deadline = Date.now() + 5000;
               do {
                 const data = await choices.evaluateAll(items => items.map((item, index) => ({ value: `option-${index}`, label: (item.textContent || '').trim() })));
@@ -3833,12 +4111,12 @@ export class AutoApplyRunner {
             // Traverse an identified source category only to reach the requested
             // leaf. Never choose an unrelated school/source merely to advance.
             if (!best && !selectedBySearch && workdayInput && classification.category === 'hear_about_us') {
-              await input.fill(''); await input.press('Enter');
+              await input.fill('', { timeout: 3000 }).catch(() => {}); await input.press('Enter', { timeout: 3000 }).catch(() => {});
               const category = /website|career/i.test(String(value)) ? /^(?:website|company website|careers website|career site)$/i : /job board/i.test(String(value)) ? /^job boards?$/i : undefined;
               if (category) {
                 const categories = choices.filter({ hasText: category });
                 if (await categories.count() === 1) {
-                  await categories.click();
+                  await categories.click({ timeout: 5000 }).catch(() => {});
                   const leafDeadline = Date.now() + 5000;
                   do {
                     best = matchChoices(await choices.evaluateAll(items => items.map((item, index) => ({ value: `option-${index}`, label: item.textContent || '' }))));
@@ -3881,7 +4159,7 @@ export class AutoApplyRunner {
               // Ticket GEN-92.2: React-Select onMouseDown dispatch
               const option = choices.nth(Number(best!.value.slice(7)));
               await option.dispatchEvent('mousedown').catch(() => {});
-              if (options.mode === 'stealth') await this.pacedClick(option); else await option.click({ force: true }).catch(() => {});
+              if (options.mode === 'stealth') await this.pacedClick(option); else await option.click({ force: true, timeout: 5000 }).catch(() => {});
               await option.dispatchEvent('mouseup').catch(() => {});
               await this.page!.keyboard.press('Enter').catch(() => {});
               await this.page!.waitForTimeout(200);
@@ -3928,7 +4206,7 @@ export class AutoApplyRunner {
               if (handled) {
                 action.status = 'filled';
                 action.value = String(value ?? 'Yes');
-                report.fieldsFilled++;
+                this.recordFieldFillProgress(report, action.question || classification.category || key);
                 continue;
               }
             }
@@ -3979,7 +4257,7 @@ export class AutoApplyRunner {
               if (handled) {
                 action.status = 'filled';
                 action.value = value ? 'Yes' : 'No';
-                report.fieldsFilled++;
+                this.recordFieldFillProgress(report, action.question || classification.category || key);
                 continue;
               }
             }
@@ -4022,7 +4300,7 @@ export class AutoApplyRunner {
             }
             if (yesNo) {
               const option = input.locator('..').locator(`button[data-option="${targetBool ? 'yes' : 'no'}"]`);
-              if (options.mode === 'stealth') await this.pacedClick(option); else await option.click({ force: true }).catch(() => {});
+              if (options.mode === 'stealth') await this.pacedClick(option); else await option.click({ force: true, timeout: 5000 }).catch(() => {});
               if (await option.getAttribute('aria-pressed') !== 'true' && await option.getAttribute('aria-checked') !== 'true' && !(targetBool && await input.isChecked())) throw new Error('Yes/No option did not retain selection');
             } else {
               if (options.mode === 'stealth') await this.approach(input);
@@ -4076,8 +4354,7 @@ export class AutoApplyRunner {
             if (handled) {
               action.status = 'filled';
               action.value = String(value ?? 'Yes');
-              report.fieldsFilled++;
-              this.activeWatchdog?.heartbeat(`filled_${key}`);
+              this.recordFieldFillProgress(report, classification.category || key);
               continue;
             } else {
               action.status = 'skipped';
@@ -4095,7 +4372,7 @@ export class AutoApplyRunner {
               if (handled) {
                 action.status = 'filled';
                 action.value = countryVal;
-                report.fieldsFilled++;
+                this.recordFieldFillProgress(report, classification.category || 'country');
                 continue;
               }
             }
@@ -4105,7 +4382,7 @@ export class AutoApplyRunner {
               if (handled) {
                 action.status = 'filled';
                 action.value = city;
-                report.fieldsFilled++;
+                this.recordFieldFillProgress(report, classification.category || 'city');
                 continue;
               }
             }
@@ -4125,7 +4402,7 @@ export class AutoApplyRunner {
               }).catch(() => '5');
               action.status = 'filled';
               action.value = appliedVal || '5';
-              report.fieldsFilled++;
+              this.recordFieldFillProgress(report, classification.category || key);
               continue;
             }
             let stringVal = typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
@@ -4166,8 +4443,7 @@ export class AutoApplyRunner {
             ) {
               action.status = 'filled';
               action.value = info.type === 'password' ? '' : String(value);
-              report.fieldsFilled++;
-              this.activeWatchdog?.heartbeat(`prefilled_${key}`);
+              this.recordFieldFillProgress(report, classification.category || key);
               continue;
             }
 
@@ -4211,8 +4487,7 @@ export class AutoApplyRunner {
             this.learnedFields.push({ questionText: action.question, category: dynamic.canonicalIntent, value: String(dynamic.value) });
           }
           if (info.type === 'file' && document) uploadedFiles.set(key, document);
-          report.fieldsFilled++;
-          this.activeWatchdog?.heartbeat(`filled_${key}`);
+          this.recordFieldFillProgress(report, classification.category || key);
           if (report.fieldsFilled === 1 || report.fieldsFilled % 4 === 0) void this.checkpoint(options, report);
           const isLargeForm = fields.length >= 10 || ['greenhouse', 'ashby', 'lever'].includes(report.ats);
           if (options.mode === 'stealth') {
@@ -4341,6 +4616,34 @@ export class AutoApplyRunner {
     const attemptStartWallClockMs = Date.now();
     this.logs = [];
     this.lastNetworkSubmissionReceipt = null;
+    const tagParts: string[] = [];
+    if (options.lane) tagParts.push(`lane:${options.lane}`);
+    if (options.company) tagParts.push(`co:${options.company}`);
+    if (options.jobId) tagParts.push(`job:${options.jobId}`);
+    this.activeLogTag = tagParts.length > 0 ? `[${tagParts.join(' ')}] ` : '';
+
+    if (this.aborted || this.isClosing) {
+      this.log('Job cancelled or runner closed before run started');
+      this.activeLogTag = '';
+      return {
+        mode: options.mode || 'copilot',
+        url: options.url,
+        ats: 'unknown',
+        startTime: new Date().toISOString(),
+        endTime: new Date().toISOString(),
+        durationMs: 0,
+        fieldsFound: 0,
+        fieldsFilled: 0,
+        unmappedFields: 0,
+        stepsTraversed: 0,
+        status: 'failed',
+        reason: 'Job cancelled or runner closed before run started',
+        humanInterventionRequired: false,
+        actions: [],
+        logs: this.logs,
+      };
+    }
+
     if (!options.mailbox) {
       options.mailbox = mailboxFromEnvironment();
     }
@@ -4363,7 +4666,37 @@ export class AutoApplyRunner {
         logs: ['fast_gate:unsupported_non_direct_ats_url'],
       };
     }
-    const report: BotRunReport = { mode: options.mode || 'copilot', url: options.url, ats: 'unknown', startTime: new Date().toISOString(), fieldsFound: 0, fieldsFilled: 0, unmappedFields: 0, stepsTraversed: 0, status: 'paused_for_review', credentialAttempts: [], recoveryGuardVersion: options.safeCrashRecovery && options.onPhase ? 1 : undefined, humanInterventionRequired: !!(options.advanceReviewedStep || (options.mode === 'copilot' && options.retryReviewed) || options.preserveReviewedValues === true), actions: [], logs: this.logs };
+    const report: BotRunReport = {
+      mode: options.mode || 'copilot',
+      url: options.url,
+      ats: 'unknown',
+      startTime: new Date().toISOString(),
+      durationMs: 0,
+      setupMs: 0,
+      navigationMs: 0,
+      authMs: 0,
+      formEntryMs: 0,
+      fillMs: 0,
+      validationMs: 0,
+      lastVerifiedProgress: 'init',
+      phaseOfFailure: undefined,
+      fieldsFound: 0,
+      fieldsFilled: 0,
+      unmappedFields: 0,
+      unmappedRequiredFields: 0,
+      validationErrors: 0,
+      reachesReviewStep: false,
+      isFullyCompleted: false,
+      stepsTraversed: 0,
+      status: 'paused_for_review',
+      submissionAttempted: false,
+      credentialAttempts: [],
+      recoveryGuardVersion: options.safeCrashRecovery && options.onPhase ? 1 : undefined,
+      humanInterventionRequired: !!(options.advanceReviewedStep || (options.mode === 'copilot' && options.retryReviewed) || options.preserveReviewedValues === true),
+      actions: [],
+      logs: this.logs,
+      attemptId: options.attemptId,
+    };
     const submittedCredentials = new Set<'signup' | 'signin'>();
     if (this.submissionObservation && this.submissionObservation.url !== options.url) { this.submissionObservation.observer.close(); this.submissionObservation = undefined; }
     let observer = this.submissionObservation?.observer;
@@ -4381,9 +4714,10 @@ export class AutoApplyRunner {
       validateProfile(options.profile);
       this.profile = options.profile;
       const timeoutConfig = getProviderTimeoutConfig(options.url);
-      const effectiveMaxTotalMs = Math.max(timeoutConfig.maxTotalMs, options.timeoutMs ?? 0);
-      const watchdog = new JobActivityWatchdog(effectiveMaxTotalMs, timeoutConfig.maxIdleMs);
+      const effectiveMaxTotalMs = Math.max(1, options.timeoutMs ?? timeoutConfig.maxTotalMs);
+      const watchdog = options.activityWatchdog ?? new JobActivityWatchdog(effectiveMaxTotalMs, timeoutConfig.maxIdleMs);
       watchdog.onHeartbeat = () => {
+        watchdog.observeForm(report.fieldsFound, report.fieldsFilled);
         if (options.sessionDir) {
           try {
             const cpPath = path.join(options.sessionDir, 'checkpoint.json');
@@ -4395,10 +4729,32 @@ export class AutoApplyRunner {
         }
       };
       this.activeWatchdog = watchdog;
+      if (options.sessionDir && !options.dryRun) {
+        try {
+          mkdirSync(options.sessionDir, { recursive: true });
+          const cpPath = path.join(options.sessionDir, 'checkpoint.json');
+          if (!existsSync(cpPath)) {
+            writeFileSync(cpPath, JSON.stringify({
+              applicationUrl: options.url,
+              currentUrl: options.url,
+              phase: 'bootstrap',
+              submissionAttempted: false,
+              report,
+            }, null, 2), { mode: 0o600 });
+          }
+        } catch {}
+      }
       const isSinglePageAts = /(?:greenhouse\.io|ashbyhq\.com|lever\.co|workable\.com)/i.test(options.url);
       const maxSteps = options.maxSteps ?? (options.url.toLowerCase().includes('myworkdayjobs.com') ? 14 : options.url.toLowerCase().includes('smartrecruiters.com') ? 6 : isSinglePageAts ? 4 : 12);
       if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new Error('maxSteps must be a positive integer');
       if (!['http:', 'https:', 'file:'].includes(new URL(options.url).protocol)) throw new Error('Unsupported application URL');
+      this.currentPhase = 'setup';
+      const setupStart = Date.now();
+      if (options.browser && options.browser.isConnected()) {
+        this.browser = options.browser;
+        this.ownsContext = false;
+        this.ownsIsolatedContext = true;
+      }
       if (!this.page || this.page.isClosed()) {
         if (this.context && this.isConnected()) {
           this.page = await this.context.newPage();
@@ -4415,6 +4771,9 @@ export class AutoApplyRunner {
         }
       }
       this.page?.setDefaultTimeout(12000);
+      report.setupMs = (report.setupMs || 0) + (Date.now() - setupStart);
+      report.lastVerifiedProgress = 'setup:browser_ready';
+      this.lastVerifiedProgress = report.lastVerifiedProgress;
       const preserveReviewedValues = !!(options.preserveReviewedValues || options.advanceReviewedStep) && !!options.resume && this.page!.url() !== 'about:blank';
       let target = options.url;
       const checkpoint = options.sessionDir && path.join(options.sessionDir, 'checkpoint.json');
@@ -4458,6 +4817,7 @@ export class AutoApplyRunner {
           for (const action of ['signup', 'signin'] as const) if (saved.report?.logs?.includes(`workday_reconcile:auth_${action}_submitted`)) submittedCredentials.add(action);
           report.credentialAttempts = [...submittedCredentials];
         }
+        this.restoreVerificationRequest(saved.report, report, options, previousCredentialAttempt);
         report.reconcileAfter = saved.report?.reconcileAfter;
         if (!options.retryReviewed && saved.report?.humanInterventionRequired !== false) report.humanInterventionRequired = true;
         if (!options.retryReviewed && (saved.report?.submissionAttempted || ['clicked', 'dispatched', 'confirmed'].includes(saved.report?.submission?.phase))) {
@@ -4499,6 +4859,10 @@ export class AutoApplyRunner {
       if (this.context && /(?:myworkdayjobs\.com|myworkdaysite\.com|smartrecruiters\.com|smartr\.me)/i.test(new URL(target).hostname)) {
         await loadHostSessionState(this.context, target).catch(() => false);
       }
+      this.currentPhase = 'navigation';
+      this.activeWatchdog?.recordActivity('navigating');
+      watchdog.heartbeat('navigating');
+      const navStart = Date.now();
       if (!options.resume || this.page!.url() === 'about:blank') {
         try {
           // DataDome stalls DOMContentLoaded on SmartRecruiters, so the document
@@ -4544,6 +4908,13 @@ export class AutoApplyRunner {
       }
       await this.page!.locator('body').waitFor({ state: 'attached', timeout: Math.min(options.timeoutMs ?? 30000, 30000) });
       await this.waitReady(Math.min(options.timeoutMs ?? 5000, 5000));
+      report.navigationMs = (report.navigationMs || 0) + (Date.now() - navStart);
+      try {
+        report.lastVerifiedProgress = `navigated:${new URL(target).hostname}`;
+      } catch {
+        report.lastVerifiedProgress = 'navigated:target';
+      }
+      this.lastVerifiedProgress = report.lastVerifiedProgress;
 
       // Ticket GEN-224 & GEN-347: Greenhouse 302 marketing site redirect fallback with EU host preservation
       const ghNavMatch = (target || options.url).match(/(?:(?:boards|job-boards)(?:\.eu)?)\.greenhouse\.io\/([^/?#]+)\/jobs\/(\d+)/i);
@@ -4572,8 +4943,8 @@ export class AutoApplyRunner {
       const deadReason = await this.isDeadOrClosedJobPosting(this.page!, target || options.url);
       if (deadReason) {
         this.log(`Fast-exit: ${deadReason}`);
-        report.status = 'failed';
-        report.reason = deadReason;
+        report.status = 'skipped';
+        report.reason = 'job_closed';
         return report;
       }
       const isWorkdayHost = options.url.toLowerCase().includes('myworkdayjobs.com') || this.page!.url().toLowerCase().includes('myworkdayjobs.com');
@@ -4661,6 +5032,8 @@ export class AutoApplyRunner {
         await this.waitReady(Math.min(options.timeoutMs ?? 5000, 5000));
       }
       // Ticket GEN-63: Workday Overview-to-Wizard Entry State Machine
+      this.currentPhase = 'form_entry';
+      const formEntryStart = Date.now();
       if (options.url.toLowerCase().includes('myworkdayjobs.com') || this.page!.url().toLowerCase().includes('myworkdayjobs.com')) {
         // Entry decisions taken before the posting hydrates find no Apply button,
         // no chooser and no auth form, which is how a live tenant ended up on the
@@ -4709,6 +5082,9 @@ export class AutoApplyRunner {
         }
       }
       report.ats = identifyApplicationAts(this.page!.url(), await this.page!.content());
+      report.formEntryMs = (report.formEntryMs || 0) + (Date.now() - formEntryStart);
+      report.lastVerifiedProgress = `entered_form:${report.ats || 'ats'}`;
+      this.lastVerifiedProgress = report.lastVerifiedProgress;
       this.activeAts = report.ats;
       const expectedIdentity = options.requisition || canonicalRequisition(options.url);
       const loadedIdentity = canonicalRequisition(this.page!.url());
@@ -4786,15 +5162,17 @@ export class AutoApplyRunner {
       const workdayLoopState: WorkdayStepLoopState = { lastStepHash: '', consecutiveCount: 0 };
       for (let step = 1; step <= maxSteps; step++) {
         this.attemptedFieldRefs = new Set<string>();
-        if (this.isClosing || !this.page || this.page.isClosed()) {
+        if (this.isClosing || this.aborted || !this.page || this.page.isClosed()) {
           report.status = report.submissionAttempted ? 'paused_for_review' : 'failed';
           if (report.submissionAttempted) report.reviewKind = 'receipt';
-          report.reason = 'Job timed out or runner closed';
+          report.reason = this.aborted || this.isClosing ? 'Runner closed or cancelled before form step' : 'Browser page closed before form step';
           return report;
         }
         options.onPhase?.('step', step);
         const stepStarted = Date.now();
         report.stepsTraversed = step;
+        report.lastVerifiedProgress = `stepped:${report.ats ? report.ats + '_' : ''}step_${step}`;
+        this.lastVerifiedProgress = report.lastVerifiedProgress;
         watchdog.heartbeat(`step_${step}`);
         watchdog.checkOrThrow();
         await this.checkpoint(options, report);
@@ -4802,7 +5180,10 @@ export class AutoApplyRunner {
         // Ticket GEN-106: Ensure SmartRecruiters is on valid /oneclick-ui/ UUID form inside Step 1
         if (step === 1 && (options.url.toLowerCase().includes('smartrecruiters.com') || this.page!.url().toLowerCase().includes('smartrecruiters.com'))) {
           if (!/\/oneclick-ui\/.*\/publication\/[0-9a-f-]{20,}/i.test(this.page!.url())) {
-            await ensureSmartRecruitersApplicationStarted(this.page!);
+            await ensureSmartRecruitersApplicationStarted(this.page!, options.url, (stg) => this.activeWatchdog?.recordActivity(stg));
+            if (/\/oneclick-ui\//i.test(this.page!.url())) {
+              this.activeWatchdog?.recordActivity('smartrecruiters_oneclick_transition');
+            }
           }
         }
         await this.dismissCookieConsentAndHydrateForm(this.page!, target || options.url);
@@ -4833,6 +5214,20 @@ export class AutoApplyRunner {
         // submit control, so wait for something to render first.
         const renderWaitMs = Math.min(options.timeoutMs ?? 25_000, 25_000);
         const rendered = await this.waitForRenderedControls(renderWaitMs);
+        if (rendered === 'challenge') {
+          this.log(`Challenge interstitial intercepted in <500ms; fast-exiting with reviewKind: 'challenge'`);
+          report.status = 'paused_for_review';
+          report.humanInterventionRequired = true;
+          report.reviewKind = 'challenge';
+          report.reason = 'CAPTCHA needs browser review';
+          break;
+        }
+        if (rendered === 'closed') {
+          this.log(`Job closed/404 fast-exit in <500ms`);
+          report.status = 'skipped';
+          report.reason = 'job_closed';
+          break;
+        }
         if (!rendered) this.log(`No controls rendered after ${renderWaitMs}ms; reading the page as it is`);
         const { login, challenge } = await this.browserGates();
         this.log(`Gates: login=${login} challenge=${challenge} ats=${report.ats} fields=${report.fieldsFound}`);
@@ -4847,7 +5242,12 @@ export class AutoApplyRunner {
           }
         }
         if (login && !challenge && (options.vault || ['workday', 'icims'].includes(options.requisition?.provider || report.ats))) {
+          this.currentPhase = 'auth';
+          const authStart = Date.now();
           const progress = await this.authenticationStep(options, report, submittedCredentials);
+          report.authMs = (report.authMs || 0) + (Date.now() - authStart);
+          report.lastVerifiedProgress = `auth_progress:${report.ats || 'auth'}`;
+          this.lastVerifiedProgress = report.lastVerifiedProgress;
           if (progress === 'progress') {
             this.log('Authentication step progressed; waiting for modal unmount / session transition...');
             const authTimeout = Math.min(options.timeoutMs ?? 5000, 5000);
@@ -4856,8 +5256,86 @@ export class AutoApplyRunner {
               this.page!.locator('[data-automation-id="page-container"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="applyAdventurePage"]').first().waitFor({ state: 'visible', timeout: authTimeout }).catch(() => {}),
               this.page!.locator('input[autocomplete="one-time-code"], input[data-automation-id*="verificationCode" i]').first().waitFor({ state: 'visible', timeout: authTimeout }).catch(() => {}),
               this.page!.locator('[role="alert"], [data-automation-id="errorMessage"]').first().waitFor({ state: 'visible', timeout: authTimeout }).catch(() => {}),
+              this.page!.getByRole('heading', { name: /check (?:your )?email|verify (?:your )?email|email verification|activate (?:your )?account/i }).first().waitFor({ state: 'visible', timeout: authTimeout }).catch(() => {}),
             ]);
             await this.page!.waitForTimeout(Math.min(options.timeoutMs ?? 500, 500));
+
+            // Explicitly check for OTP code input OR "Check your email to verify your account" banner
+            const otpInput = this.page!.locator('input[autocomplete="one-time-code"]:not([data-automation-id="beecatcher"]), input[data-automation-id*="verificationCode" i], input[name*="otp" i], input[id*="otp" i]').filter({ visible: true }).first();
+            const hasOtp = (await otpInput.count().catch(() => 0)) > 0;
+            const hasEmailGate = (await hasEmailAuthenticationGate(this.page!).catch(() => false))
+              || (await this.page!.getByRole('heading', { name: /check (?:your )?email|verify (?:your )?email|email verification|activate (?:your )?account/i }).filter({ visible: true }).count().catch(() => 0)) > 0
+              || (await this.page!.getByText(/verify your account before you sign in|check your email|an email has been sent/i).filter({ visible: true }).count().catch(() => 0)) > 0;
+
+            if (hasOtp || hasEmailGate) {
+              if (!options.mailbox) {
+                this.log('[auth-verify] Verification needed but no mailbox provided; pausing for review');
+                report.status = 'paused_for_review';
+                report.reason = 'Login needs mailbox access; rerun with mailbox configured';
+                report.reviewKind = 'authentication';
+                break;
+              }
+              report.verificationRequestedAt ||= new Date().toISOString();
+              report.verificationRecipientHash = createHash('sha256').update(options.profile.personal.email.trim().toLowerCase()).digest('hex');
+              report.automaticVerificationPending = true;
+              await this.checkpoint(options, report);
+              const since = new Date(report.verificationRequestedAt);
+              this.log(`[auth-verify] Polling IMAP for Workday verification (${hasOtp ? 'OTP' : 'email link'}), since ${since.toISOString()} for up to 90s...`);
+              const mail = await pollVerification(options.mailbox, {
+                provider: options.requisition?.provider || report.ats || 'workday',
+                recipient: options.profile.personal.email,
+                since,
+                applicationUrl: options.url,
+                company: options.company,
+                claim: id => id !== report.verificationMessageId && (!options.claimMail || options.claimMail(id)),
+              }, 90_000, 3_000, () => this.activeWatchdog?.recordActivity('auth_otp_poll'));
+
+              if (mail?.code && hasOtp) {
+                this.log(`[auth-verify] Received OTP code; entering and clicking verify`);
+                await otpInput.fill(mail.code);
+                const verifyControl = this.page!.locator('button, input[type=submit], [role="button"]')
+                  .filter({ hasText: /\b(?:verify|submit|continue|sign in|next)\b/i })
+                  .filter({ visible: true });
+                if (await verifyControl.count() >= 1) await verifyControl.first().click();
+                await this.page!.waitForTimeout(3000);
+                await saveHostSessionState(this.page!.context(), this.page!.url()).catch(() => {});
+                report.automaticVerificationPending = false;
+                continue;
+              } else if (mail?.activationUrl) {
+                this.log(`[auth-verify] Received activation link; opening in same browser context`);
+                report.verificationMessageId = mail.messageId;
+                await this.checkpoint(options, report);
+                const activation = await this.page!.context().newPage();
+                try {
+                  await activation.goto(mail.activationUrl, { waitUntil: 'domcontentloaded' });
+                  await activation.locator('h1, h2, h3, [role="heading"], [role="status"], [role="alert"], p, div')
+                    .filter({ hasText: /account (?:is )?(?:verified|activated)|email (?:is )?verified|successfully (?:verified|activated)|verification (?:is )?complete|thank you for verifying/i })
+                    .first()
+                    .waitFor({ state: 'visible', timeout: 15_000 })
+                    .catch(() => {});
+                } finally {
+                  await activation.close();
+                }
+                const host = new URL(options.url).hostname;
+                markWorkdayHostVerified(host);
+                this.log(`[auth-verify] Account activated; navigating back to jobUrl ${options.url}`);
+                await this.page!.goto(options.url, { waitUntil: 'domcontentloaded' });
+                await this.page!.waitForTimeout(2000);
+                submittedCredentials?.delete('signin');
+                submittedCredentials?.delete('signup');
+                await this.authenticationStep(options, report, submittedCredentials);
+                await this.page!.waitForTimeout(2000);
+                report.automaticVerificationPending = false;
+                continue;
+              } else {
+                this.log(`[auth-verify] Verification email did not arrive within 90s window; pausing for review`);
+                report.status = 'paused_for_review';
+                report.reason = 'Login needs browser review';
+                report.reviewKind = 'authentication';
+                report.automaticVerificationPending = false;
+                break;
+              }
+            }
             continue;
           }
         }
@@ -4903,17 +5381,9 @@ export class AutoApplyRunner {
           }
 
           const ghVisibleInputCount = await this.page!
-            .evaluate(() => {
-              const inputs = Array.from(
-                document.querySelectorAll<HTMLElement>(
-                  '#application-form input:not([type="hidden"]), #application-form textarea, #application-form [role="combobox"], input#first_name, input#last_name, input#email'
-                )
-              );
-              return inputs.filter((el) => {
-                const rect = el.getBoundingClientRect();
-                return rect.width > 0 && rect.height > 0 && window.getComputedStyle(el).visibility !== 'hidden';
-              }).length;
-            })
+            .locator('#application-form input:not([type="hidden"]), #application-form textarea, #application-form [role="combobox"], input#first_name, input#last_name, input#email, input:not([type="hidden"])')
+            .filter({ visible: true })
+            .count()
             .catch(() => 0);
 
           if (ghVisibleInputCount < 2) {
@@ -4958,13 +5428,9 @@ export class AutoApplyRunner {
           }
 
           const ashbyInputCount = await this.page!
-            .evaluate(() => {
-              const inputs = Array.from(document.querySelectorAll<HTMLElement>('input:not([type="hidden"]), textarea, [role="combobox"]'));
-              return inputs.filter((el) => {
-                const rect = el.getBoundingClientRect();
-                return rect.width > 0 && rect.height > 0;
-              }).length;
-            })
+            .locator('input:not([type="hidden"]), textarea, [role="combobox"]')
+            .filter({ visible: true })
+            .count()
             .catch(() => 0);
 
           if (ashbyInputCount < 2) {
@@ -4994,13 +5460,9 @@ export class AutoApplyRunner {
         // Lever form expander
         if (report.ats === 'lever' || this.page!.url().toLowerCase().includes('lever.co')) {
           const leverInputCount = await this.page!
-            .evaluate(() => {
-              const inputs = Array.from(document.querySelectorAll<HTMLElement>('input:not([type="hidden"]), textarea'));
-              return inputs.filter((el) => {
-                const rect = el.getBoundingClientRect();
-                return rect.width > 0 && rect.height > 0;
-              }).length;
-            })
+            .locator('input:not([type="hidden"]), textarea')
+            .filter({ visible: true })
+            .count()
             .catch(() => 0);
 
           if (leverInputCount < 2) {
@@ -5017,14 +5479,11 @@ export class AutoApplyRunner {
           }
         }
         // Step 319.2: Click [role="tab"]:has-text("Application") / Apply triggers when interactive inputs < 2
+        // AP-ENTRY-03: Playwright locator natively pierces open shadow roots of custom Web Components (<spl-input>, <oc-input>)
         const interactiveInputsCount = await this.page!
-          .evaluate(() => {
-            const inputs = Array.from(document.querySelectorAll<HTMLElement>('input:not([type="hidden"]), textarea, select, [role="combobox"]'));
-            return inputs.filter((el) => {
-              const rect = el.getBoundingClientRect();
-              return rect.width > 0 && rect.height > 0;
-            }).length;
-          })
+          .locator('input:not([type="hidden"]), textarea, select, [role="combobox"]')
+          .filter({ visible: true })
+          .count()
           .catch(() => 0);
 
         if (interactiveInputsCount < 2) {
@@ -5057,17 +5516,21 @@ export class AutoApplyRunner {
 
         if (step === 1 && report.ats === 'ashby') await ensureAshbyFormHydrated(this.page!);
         // Multi-Frame (page.frames()) Prioritization: Order frames so the frame with highest number of distilled/interactive controls is processed first
+        // AP-ENTRY-03: Playwright locator pierces custom Web Components shadow roots across child frames
         const allCandidateFrames = this.page!.frames();
         const frameScores: { frame: Frame; count: number }[] = [];
         for (const f of allCandidateFrames) {
-          const c = await f.evaluate(() => {
-            return document.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]').length;
-          }).catch(() => 0);
+          const c = await f
+            .locator('input:not([type="hidden"]), textarea, select, [role="combobox"]')
+            .count()
+            .catch(() => 0);
           frameScores.push({ frame: f, count: c });
         }
         frameScores.sort((a, b) => b.count - a.count);
         const sortedFrames = frameScores.map((fs) => fs.frame);
 
+        this.currentPhase = 'fill';
+        const fillStart = Date.now();
         for (const frame of sortedFrames) {
           if (step === 1 && /(?:^|\.)greenhouse\.io$/i.test(URL.canParse(frame.url()) ? new URL(frame.url()).hostname : '')) await ensureGreenhouseFormHydrated(frame);
           // Ticket GEN-65: Run Workday step fast-pass accelerator
@@ -5076,6 +5539,7 @@ export class AutoApplyRunner {
           }
           // Ticket GEN-487.1: Run full distillFormStep + fillFrame pass on each step
           await distillFormStep(frame).catch(() => []);
+          this.activeWatchdog?.recordActivity('distill_form_step_complete');
           try { await this.fillFrame(frame, { ...options, resume: preserveReviewedValues && step === 1 }, report); }
           catch (error: any) {
             const confirmedReceipt = await this.receipt().catch(() => undefined);
@@ -5105,6 +5569,7 @@ export class AutoApplyRunner {
             if (!frame.isDetached() && !/execution context was destroyed/i.test(error?.message || '')) throw error;
           }
         }
+        report.fillMs = (report.fillMs || 0) + (Date.now() - fillStart);
         if (options.dryRun) { report.reason = 'Inspection only; no fields or navigation changed'; break; }
         const currentGates = await this.browserGates();
         if ((!login && currentGates.login) || (!challenge && currentGates.challenge)) continue;
@@ -5155,6 +5620,8 @@ export class AutoApplyRunner {
         }
 
         // Ticket GEN-515: In-place heal pass over all :invalid / [aria-invalid="true"] controls BEFORE checking/logging invalid
+        this.currentPhase = 'validation';
+        const valStart = Date.now();
         for (const frame of this.page!.frames()) {
           await healInvalidFieldsAndRetrySubmit(
             frame,
@@ -5251,7 +5718,7 @@ export class AutoApplyRunner {
                 if (/none|none of the above|n\/a|not applicable|other|neither|no experience|sql/i.test(labelText)) {
                   await control.check().catch(() => {});
                   healed = true;
-                  report.fieldsFilled++;
+                  this.recordFieldFillProgress(report, 'checkbox_group');
                   break;
                 }
               }
@@ -5357,6 +5824,7 @@ export class AutoApplyRunner {
               }
             }
             if (invalid) {
+              report.validationMs = (report.validationMs || 0) + (Date.now() - valStart);
               report.reviewKind = 'answers';
               report.reason = 'Validation or field errors require review';
               await this.recordUnknownFieldsFromErrors(options, report);
@@ -5364,6 +5832,7 @@ export class AutoApplyRunner {
             }
           }
         }
+        report.validationMs = (report.validationMs || 0) + (Date.now() - valStart);
         for (const frame of this.page!.frames()) {
           await ensureStepReadyBeforeNext(frame, options.profile.documents?.resume, options.applicationBrief?.title, options.applicationBrief?.text);
         }
@@ -5476,6 +5945,8 @@ export class AutoApplyRunner {
             }
             if (!await reserveStateAction(this.page!.mainFrame(), next, 'next')) break;
             if (options.mode === 'stealth') await this.pacedClick(next); else await next.click();
+            this.activeWatchdog?.recordActivity('step_transition');
+            this.activeWatchdog?.extendRunway(20_000);
             // Ticket GEN-487.1: SmartRecruiters Step-2 loop: On /oneclick-ui/, wait 2000ms for Step 2 screening questions to mount
             if (report.ats === 'smartrecruiters' || (this.page && (/\/oneclick-ui\//i.test(this.page.url()) || this.page.url().includes('smartrecruiters.com')))) {
               await this.page!.waitForTimeout(2000).catch(() => {});
@@ -5490,6 +5961,8 @@ export class AutoApplyRunner {
               const healed = await this.selfHealValidationErrors(options, report);
               if (healed) {
                 if (options.mode === 'stealth') await this.pacedClick(next); else await next.click();
+            this.activeWatchdog?.recordActivity('step_transition');
+            this.activeWatchdog?.extendRunway(20_000);
                 if (await this.waitChanged(before, timeout, workdayStep)) { changed = true; break; }
               }
             }
@@ -5559,6 +6032,8 @@ export class AutoApplyRunner {
           this.learnedFields = [];
           selfHealAttempted = false;
           watchdog.heartbeat(`advanced_step_${step}`);
+          report.lastVerifiedProgress = `stepped:${report.ats ? report.ats + '_' : ''}step_${step + 1}`;
+          this.lastVerifiedProgress = report.lastVerifiedProgress;
           if (report.ats === 'smartrecruiters' || this.page!.url().includes('smartrecruiters.com') || /\/oneclick-ui\//i.test(this.page!.url())) {
             await this.page!.waitForTimeout(2000).catch(() => {});
           }
@@ -5582,6 +6057,14 @@ export class AutoApplyRunner {
             }
           }
         }
+        const recoverEmptyApplication = async (): Promise<boolean> => {
+          if (report.logs.includes('zero_field_unlock_attempted')) return false;
+          report.logs.push('zero_field_unlock_attempted');
+          const recovered = await unlockZeroFieldApplicationPage(this.page!, options.profile.documents?.resume).catch(() => ({ unlocked: false, method: 'error' }));
+          if (!recovered.unlocked) return false;
+          this.log(`[UPGRADE-A] Unlocked 0-field page via ${recovered.method}; re-distilling step`);
+          return true;
+        };
         if (!submit) {
           const preSubmitGates = await this.browserGates().catch(() => ({ login: false, challenge: false }));
           if (preSubmitGates.challenge) {
@@ -5666,6 +6149,7 @@ export class AutoApplyRunner {
             }
           }
           if (report.fieldsFound === 0) {
+            if (/myworkdayjobs\.com/i.test(this.page!.url()) && await recoverEmptyApplication()) continue;
             report.reviewKind = 'answers';
             report.reason = 'No application fields observed; review before submission';
             break;
@@ -5674,14 +6158,7 @@ export class AutoApplyRunner {
           break;
         }
         if (report.fieldsFound === 0) {
-          if (!report.logs.includes('zero_field_unlock_attempted')) {
-            report.logs.push('zero_field_unlock_attempted');
-            const unlockRes = await unlockZeroFieldApplicationPage(this.page!, options.profile.documents?.resume).catch(() => ({ unlocked: false, method: 'error' }));
-            if (unlockRes.unlocked) {
-              this.log(`[UPGRADE-A] Unlocked 0-field page via ${unlockRes.method}; re-distilling step`);
-              continue;
-            }
-          }
+          if (await recoverEmptyApplication()) continue;
           report.reviewKind = 'answers';
           report.reason = 'No application fields observed; review before submission';
           break;
@@ -5698,7 +6175,14 @@ export class AutoApplyRunner {
           report.reason = 'Validation or field errors require review';
           break;
         }
-        if (!options.submit) { report.reason = 'Ready for submission review; use --submit to send'; break; }
+        if (!options.submit) {
+          report.reason = 'Ready for submission review; use --submit to send';
+          report.reachesReviewStep = true;
+          report.unmappedRequiredFields = 0;
+          report.validationErrors = 0;
+          report.isFullyCompleted = (report.fieldsFound > 0);
+          break;
+        }
         if (options.mode === 'stealth') {
           const currentSignature = await this.signature();
           if (reviewedSignature !== currentSignature) {
@@ -5730,6 +6214,13 @@ export class AutoApplyRunner {
           const activeResumePath = options.profile?.documents?.resume;
           await this.ensureResumeUploadedBeforeSubmit(this.page, activeResumePath, report.actions.flatMap(action => action.documentHash ? [action.documentHash] : []));
         }
+        if (this.aborted || this.isClosing) {
+          this.log('Runner cancelled before submit preparation; skipping submit');
+          report.status = report.submissionAttempted ? 'paused_for_review' : 'failed';
+          if (report.submissionAttempted) report.reviewKind = 'receipt';
+          report.reason = 'Job timed out or runner closed before submit';
+          break;
+        }
         if (!await reserveStateAction(this.page!.mainFrame(), submit, 'submit')) { report.reason = 'Submit already dispatched on this form state'; break; }
         report.submittedFields = [];
         for (const frame of this.page!.frames()) report.submittedFields.push(...await frame.locator(INPUTS).evaluateAll(elements => elements.filter(el => !el.matches('input[type=password],input[type=file]') && el.getClientRects().length).map(el => {
@@ -5746,12 +6237,13 @@ export class AutoApplyRunner {
         await this.checkpoint(options, report);
         // A crash between click and dispatch remains ambiguous unless a live
         // validation bounce proves the browser sent no mutation.
-        report.submissionAttempted = true;
-        report.submission.phase = 'clicked';
-        options.onPhase?.('submit_clicked');
-        report.submission.clickedAt = new Date().toISOString();
-        options.onBeforeSubmit?.();
-        await this.checkpoint(options, report);
+        if (this.aborted || this.isClosing) {
+          this.log('Runner cancelled before submit click record; skipping submit');
+          report.status = report.submissionAttempted ? 'paused_for_review' : 'failed';
+          if (report.submissionAttempted) report.reviewKind = 'receipt';
+          report.reason = 'Job timed out or runner closed before submit click record';
+          break;
+        }
         const capBefore = await attemptAutonomousCaptchaSolve(this.page!);
         if (capBefore.detected && !capBefore.solved) {
           if (report.fieldsFilled >= 3 && !process.env.AUTOAPPLY_DISABLE_HITL_POPUP) {
@@ -5775,10 +6267,26 @@ export class AutoApplyRunner {
             break;
           }
         }
+        this.currentPhase = 'submission';
+        report.lastVerifiedProgress = 'submission:submitting';
+        this.lastVerifiedProgress = report.lastVerifiedProgress;
         watchdog.heartbeat('submit_click');
         watchdog.checkOrThrow();
         await this.enforceLeverCoreFieldsBeforeSubmit(this.page!);
         await this.performHumanPreSubmitTelemetry(this.page!, submit);
+        if (this.aborted || this.isClosing) {
+          this.log('Runner cancelled immediately before submit click; skipping click');
+          break;
+        }
+        watchdog.checkOrThrow();
+        // Persist the click intent before dispatch so recovery can reconcile a crash.
+        report.submissionAttempted = true;
+        report.submission.phase = 'clicked';
+        options.onPhase?.('submit_clicked');
+        report.submission.clickedAt = new Date().toISOString();
+        options.onBeforeSubmit?.();
+        await this.checkpoint(options, report);
+        if (this.aborted || this.isClosing) break;
         const submitClickedTime = Date.now();
         if (options.mode === 'stealth') await this.pacedClick(submit);
         else await submit.click();
@@ -5821,7 +6329,7 @@ export class AutoApplyRunner {
           watchdog.heartbeat('post_submit_poll');
           if (options.mailbox && Date.now() - lastMailPoll >= 2000) {
             lastMailPoll = Date.now();
-            const verification = await completeEmailVerification(this.page!, options.mailbox, { provider: options.requisition?.provider || canonicalRequisition(options.url)?.provider || report.ats, applicationUrl: options.url, recipient: options.profile.personal.email, since: new Date(report.startTime), company: options.company, claim: options.claimMail }, this.interactions(options));
+            const verification = await completeEmailVerification(this.page!, options.mailbox, { provider: options.requisition?.provider || canonicalRequisition(options.url)?.provider || report.ats, applicationUrl: options.url, recipient: options.profile.personal.email, since: new Date(report.verificationRequestedAt || report.startTime), company: options.company, claim: options.claimMail }, this.interactions(options));
             if (verification.status === 'completed') { report.verificationMessageId = verification.messageId; await this.checkpoint(options, report); }
           }
           report.receipt ||= await this.receipt();
@@ -5833,7 +6341,12 @@ export class AutoApplyRunner {
             if (capAfter.detected && capAfter.solved) {
               const retrySubmit = await this.button(SUBMIT, ATS_STRATEGIES[report.ats]?.submit, 'flow_submit_button');
               if (retrySubmit && await retrySubmit.isVisible().catch(() => false)) {
+                if (this.aborted || this.isClosing) {
+                  this.log('Runner cancelled before retry submit; skipping submit');
+                  break;
+                }
                 await this.performHumanPreSubmitTelemetry(this.page!, retrySubmit);
+                this.assertActive();
                 if (options.mode === 'stealth') await this.pacedClick(retrySubmit);
                 else await retrySubmit.click();
                 await this.page!.waitForTimeout(5000);
@@ -5905,6 +6418,10 @@ export class AutoApplyRunner {
                 this.log(`Post-submit surgical healer fixed ${healedCount} invalid/unanswered fields on frame.`);
                 const retrySubmit = await this.button(SUBMIT, ATS_STRATEGIES[report.ats]?.submit, 'flow_submit_button');
                 if (retrySubmit && await retrySubmit.isVisible().catch(() => false)) {
+                  if (this.aborted || this.isClosing) {
+                    this.log('Runner cancelled before surgical retry submit; skipping submit');
+                    break;
+                  }
                   if (options.mode === 'stealth') await this.pacedClick(retrySubmit);
                   else await retrySubmit.click();
                   await this.page!.waitForTimeout(3500);
@@ -5950,9 +6467,11 @@ export class AutoApplyRunner {
             report.reason = 'Submit clicked; validation or client error observed. Verify the outcome before retrying.';
             await this.recordUnknownFieldsFromErrors(options, report);
           } else {
-            const isUnmounted = await this.page?.evaluate(() => {
-              return document.querySelectorAll('input:not([type="hidden"]), select, textarea').length <= 1;
-            }).catch(() => false);
+            const remainingCount = await this.page
+              ?.locator('input:not([type="hidden"]), select, textarea')
+              .count()
+              .catch(() => 0);
+            const isUnmounted = (remainingCount ?? 0) <= 1;
             if (isUnmounted) {
               recordOvernightSubmissionError({
                 candidateId: options.candidateId,
@@ -5977,6 +6496,8 @@ export class AutoApplyRunner {
       }
       report.reason ||= 'Step limit reached; review before continuing';
     } catch (error) {
+      report.phaseOfFailure = this.currentPhase;
+      const progressInfo = (report.lastVerifiedProgress || this.lastVerifiedProgress) ? ` (last progress: ${report.lastVerifiedProgress || this.lastVerifiedProgress})` : '';
       if (error instanceof Error && isOfflineDinoPage(error.message)) {
         report.status = 'paused_for_review';
         report.reviewKind = 'receipt';
@@ -5984,10 +6505,10 @@ export class AutoApplyRunner {
         report.reason = 'Network failure during application; verify the employer receipt before retrying';
         return report;
       }
-      if (this.isClosing || (error instanceof Error && error.message.includes('Target page, context or browser has been closed'))) {
+      if (this.isClosing || this.aborted || (error instanceof Error && error.message.includes('Target page, context or browser has been closed'))) {
         report.status = report.submissionAttempted ? 'paused_for_review' : 'failed';
         if (report.submissionAttempted) report.reviewKind = 'receipt';
-        report.reason = 'Job timed out or runner closed';
+        report.reason = this.aborted || this.isClosing ? `Runner closed or cancelled during ${this.currentPhase} phase${progressInfo}` : `Browser page closed during ${this.currentPhase} phase${progressInfo}`;
         return report;
       }
       report.status = report.submissionAttempted || report.reviewKind === 'network' ? 'paused_for_review' : 'failed';
@@ -5997,7 +6518,21 @@ export class AutoApplyRunner {
       }
       // Browser and network exception messages can include candidate data or tokens.
       const knownReasons = new Set(['Job description unavailable for runtime resume', 'Waiting for application requests to finish; retained tab will resume automatically', 'Application controls did not stabilize; review the current form', 'Session belongs to a different application', 'Loaded application belongs to a different requisition', 'Workday repeated section has unrecognized row identifiers', 'Workday repeated section has no unique Add control', 'Workday Add did not create a new row']);
-      report.reason = error instanceof Error && error.message.startsWith('WATCHDOG_') ? error.message : error instanceof Error && knownReasons.has(error.message) ? error.message : error instanceof Error && error.name === 'TimeoutError' ? 'Browser operation timed out; inspect the saved review' : 'Browser operation failed; inspect the saved review';
+      const isWatchdog = error instanceof Error && error.message.startsWith('WATCHDOG_');
+      const isAttemptTimeout = error instanceof AttemptTimeoutError;
+      const isTimeout = isWatchdog || isAttemptTimeout || (error instanceof Error && (error.name === 'TimeoutError' || /timed\s*out/i.test(error.message)));
+
+      if (isWatchdog) {
+        report.reason = `${(error as Error).message}${progressInfo}`;
+      } else if (isAttemptTimeout) {
+        report.reason = `${(error as AttemptTimeoutError).message} [phase: ${this.currentPhase}]${progressInfo}`;
+      } else if (isTimeout) {
+        report.reason = `Job timed out in ${this.currentPhase} phase after ${Date.now() - attemptStartWallClockMs}ms${progressInfo}`;
+      } else if (error instanceof Error && knownReasons.has(error.message)) {
+        report.reason = error.message;
+      } else {
+        report.reason = `Browser operation failed in ${this.currentPhase} phase; inspect the saved review${progressInfo}`;
+      }
       this.log(report.reason!);
       if (error instanceof Error && error.stack) this.log(error.stack);
     } finally {
@@ -6062,8 +6597,24 @@ export class AutoApplyRunner {
       const atsName = report.ats || identifyApplicationAts(options.url) || 'ats';
       const laneName = options.lane || (atsName === 'greenhouse' ? 'greenhouse' : atsName === 'ashby' ? 'ashby' : atsName === 'workday' ? 'workday' : 'other');
 
+      const isTestOrLocal = options.recordHistory === false ||
+        !options.url ||
+        options.url.includes('127.0.0.1') ||
+        options.url.includes('localhost') ||
+        options.url.includes('fixture.example') ||
+        options.requisition?.tenant === 'fixture' ||
+        options.jobId?.startsWith('workday:fixture');
+
+      if (!isTestOrLocal) {
       try {
+        const unmappedReq = (report.actions || []).filter(a => a.status === 'failed' || a.status === 'needs_review').length + (report.unmappedFields || 0);
+        report.unmappedRequiredFields = report.unmappedRequiredFields ?? unmappedReq;
+        report.validationErrors = report.validationErrors ?? ((report.logs.some(l => /HTTP (?:400|422)|validation error/i.test(l)) || (this as any).lastNetworkValidationErrors?.length) ? ((this as any).lastNetworkValidationErrors?.length || 1) : 0);
+        report.reachesReviewStep = report.reachesReviewStep ?? (report.reason === 'Ready for submission review; use --submit to send' || report.status === 'submitted' || !!report.receipt || !!report.submission);
+        report.isFullyCompleted = (report.fieldsFound > 0) && (report.unmappedRequiredFields === 0) && (report.validationErrors === 0) && (report.reachesReviewStep === true);
+
         appendJobRunHistory({
+          attemptId: report.attemptId || options.attemptId,
           jobId: options.jobId || options.requisition?.key || randomUUID(),
           company: options.company || options.applicationBrief?.company || 'Company',
           title: options.applicationBrief?.title || 'Software Engineer',
@@ -6073,10 +6624,23 @@ export class AutoApplyRunner {
           status: finalStatus,
           reason: report.reason || finalStatus,
           fieldsFilled: report.fieldsFilled || 0,
+          fieldsFound: report.fieldsFound,
+          unmappedRequiredFields: report.unmappedRequiredFields,
+          validationErrors: report.validationErrors,
+          reachesReviewStep: report.reachesReviewStep,
+          isFullyCompleted: report.isFullyCompleted,
           startedAt: report.startTime,
           finishedAt: report.endTime,
           durationMs: report.durationMs || 0,
           receiptVerified: !!report.receipt,
+          phaseOfFailure: report.phaseOfFailure,
+          lastVerifiedProgress: report.lastVerifiedProgress || this.lastVerifiedProgress,
+          setupMs: report.setupMs || 0,
+          navigationMs: report.navigationMs || 0,
+          authMs: report.authMs || 0,
+          formEntryMs: report.formEntryMs || 0,
+          fillMs: report.fillMs || 0,
+          validationMs: report.validationMs || 0,
         });
         try {
           const summaryPath = path.resolve('state/autoapply/portal-review/queue-summary.json');
@@ -6098,6 +6662,7 @@ export class AutoApplyRunner {
           }
         } catch {}
       } catch {}
+      }
 
       if (options.jobId) {
         try {
@@ -6148,23 +6713,14 @@ export class AutoApplyRunner {
       }
       if (this.page && !preserveExistingCheckpoint) await this.checkpoint(options, report);
       if ((options.headless !== false && !options.keepOpen) || /^captcha_deferred/.test(report.reason || '') || report.status === 'skipped' || report.status === 'submitted') {
-        if (this.page) {
+        if (this.ownsContext) {
+          await this.close().catch(() => {});
+        } else if (this.page) {
           await this.page.close({ runBeforeUnload: false }).catch(() => {});
           this.page = null;
         }
-        if (this.ownsContext) {
-          if (this.context) {
-            for (const p of this.context.pages()) {
-              await p.close({ runBeforeUnload: false }).catch(() => {});
-            }
-          }
-          if (this.browser) {
-            await this.browser.close().catch(() => {});
-            this.browser = null;
-          }
-          await this.close().catch(() => {});
-        }
       }
+      this.activeLogTag = '';
     }
     return report;
   }
@@ -6190,6 +6746,15 @@ export async function unlockZeroFieldApplicationPage(
     if (srStarted) {
       await page.waitForTimeout(1500);
       return { unlocked: true, targetFrame: page.mainFrame(), method: 'smartrecruiters_splash_unlocked' };
+    }
+    const splButton = page
+      .locator('spl-button, oc-button, a#st-apply, a.js-oneclick, [data-test*="apply" i]')
+      .filter({ hasText: /interested|apply/i })
+      .first();
+    if (await splButton.isVisible().catch(() => false)) {
+      await splButton.click({ timeout: 3000 }).catch(() => {});
+      await page.waitForTimeout(2000);
+      return { unlocked: true, targetFrame: page.mainFrame(), method: 'smartrecruiters_spl_button_pierced' };
     }
     const splClicked = await page.evaluate(() => {
       const hosts = Array.from(document.querySelectorAll('spl-button, oc-button, a#st-apply, a.js-oneclick, [data-test*="apply" i]'));
@@ -6234,6 +6799,10 @@ export async function unlockZeroFieldApplicationPage(
         return { unlocked: true, targetFrame: page.mainFrame(), method: 'switched_to_ats_child_iframe' };
       }
     }
+  }
+  if (/myworkdayjobs\.com/i.test(url)) {
+    const entry = await ensureWorkdayApplicationStarted(page);
+    if (entry.enteredWizard && entry.entryMethod !== 'already_in_wizard') return { unlocked: true, targetFrame: page.mainFrame(), method: `workday_reentry_${entry.entryMethod}` };
   }
   if (/myworkdayjobs\.com/i.test(url) && resumePdfPath) {
     const wdFileInput = page

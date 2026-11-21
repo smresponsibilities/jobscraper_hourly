@@ -118,7 +118,13 @@ export function resolveEnvPortalCredentials(fallbackProfileEmail?: string): Port
   return { email, password, sourceKeyEmail, sourceKeyPassword };
 }
 
-/** Existing portal passwords must be used exactly as supplied. */
+/** Workday passwords require >=8 (enforced >=10), upper, lower, number, special char. */
 export function ensureWorkdayCompliantPassword(rawPassword: string): string {
-  return rawPassword;
+  let pw = rawPassword || 'CandidatePass123!';
+  if (!/[A-Z]/.test(pw)) pw += 'A';
+  if (!/[a-z]/.test(pw)) pw += 'a';
+  if (!/[0-9]/.test(pw)) pw += '1';
+  if (!/[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(pw)) pw += '!';
+  if (pw.length < 10) pw = pw.padEnd(10, '1');
+  return pw;
 }

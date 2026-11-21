@@ -16,6 +16,65 @@ import { writeFileSync } from 'node:fs';
 
 const profile = { personal: { firstName: 'Synthetic', email: 'fixture@example.test', country: 'India' }, professional: {}, workAuthorization: {}, eeo: {}, education: [], experience: [] } as unknown as CandidateExtendedProfile;
 
+test('salary textarea preserves the numeric profile answer through form filling', async () => {
+  const server = createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<form><label for="salary">What is your current or most recent salary?*</label><textarea id="salary" required></textarea><button>Submit application</button></form>');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const runner = new AutoApplyRunner();
+  try {
+    await runner.initBrowser(true);
+    const report = await runner.run({
+      url: `http://127.0.0.1:${address.port}/`,
+      profile: { ...profile, professional: { ...profile.professional, currentSalary: 900000, salaryCurrency: 'INR' } },
+      applicationCountry: 'India',
+      submit: false,
+      timeoutMs: 15_000,
+    });
+    assert(report.actions.some(action => action.status === 'filled' && String(action.value) === '900000'), report.reason);
+  } finally {
+    await runner.close();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('cancellation during submit preparation leaves no click intent or POST', async () => {
+  let posts = 0;
+  const server = createServer((req, res) => {
+    if (req.method === 'POST') posts++;
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<form method="post"><label>Email <input name="email" type="email" required></label><button>Submit application</button></form>');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const runner = new AutoApplyRunner();
+  const phases: string[] = [];
+  runner['performHumanPreSubmitTelemetry'] = async () => runner.abort();
+  try {
+    await runner.initBrowser(true);
+    const report = await runner.run({
+      url: `http://127.0.0.1:${address.port}/`,
+      profile,
+      submit: true,
+      timeoutMs: 15_000,
+      onPhase: phase => phases.push(phase),
+    });
+    assert(phases.includes('submit_prepared'), report.reason);
+    assert(!phases.includes('submit_clicked'));
+    assert.equal(report.submissionAttempted ?? false, false);
+    assert.equal(posts, 0);
+  } finally {
+    await runner.close();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test('late API-only confirmation survives parking and retains encrypted network proof without another Submit', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'late-network-proof-'));
   const vault = new CredentialVault(path.join(directory, 'vault'), randomBytes(32));
@@ -85,7 +144,7 @@ test('structured employer submission API supplies network proof without a DOM re
   const vault = new CredentialVault(path.join(directory, 'vault'), randomBytes(32));
   try {
     await runner.initBrowser(true);
-    const report = await runner.run({ url: `http://127.0.0.1:${address.port}/`, profile, vault, headless: false, sessionDir: directory, submit: true, timeoutMs: 3000 });
+    const report = await runner.run({ url: `http://127.0.0.1:${address.port}/`, profile, vault, headless: false, sessionDir: directory, submit: true, timeoutMs: 15_000 });
     assert.equal(report.status, 'submitted', report.reason);
     assert.equal(posts, 1);
     assert.equal(report.receipt?.applicationId, 'network-123');

@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -9,6 +10,7 @@ import {
   recordLearnedSuccess,
   loadSemanticMemory,
   logUnknownFieldForLearning,
+  penalizeLearnedRuleOnValidationFailure,
 } from './self-learning.js';
 import type { CandidateExtendedProfile } from './types.js';
 
@@ -596,3 +598,25 @@ test('inferAnswerFromOptionSignature handles boundary conditions and variants', 
 });
 
 
+
+
+test('profile identity aliases survive collateral validation while unrelated LinkedIn questions decay', () => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'identity-memory-'));
+  const memoryPath = path.join(root, 'memory.json');
+  try {
+    for (const question of ['LinkedIn Profile*', 'LinkedIn Profile URL', 'GitHub Profile', 'Describe your LinkedIn recruiting experience']) {
+      const key = normalizeQuestionKey(question);
+      fs.writeFileSync(memoryPath, JSON.stringify({ [key]: {
+        normalizedQuestion: key, sampleRawQuestion: question, linkedCategory: 'question_bank',
+        resolvedValue: 'fixture', confidence: 0.7, factKey: 'inferred.success',
+      } }));
+      const result = penalizeLearnedRuleOnValidationFailure(question, memoryPath);
+      if (question.startsWith('Describe')) {
+        assert.equal(result.action, 'pruned');
+      } else {
+        assert.equal(result.action, 'not_found');
+        assert.equal(loadSemanticMemory(memoryPath)[key]?.confidence, 0.7);
+      }
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

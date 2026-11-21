@@ -68,9 +68,10 @@ export function validateProfile(value: unknown): asserts value is CandidateExten
   if (value.answers !== undefined) {
     if (!Array.isArray(value.answers)) throw new Error('answers must be an array');
     for (const answer of value.answers) {
-      if (!object(answer) || typeof answer.question !== 'string' || !answer.question.trim() || !['string', 'boolean', 'number'].includes(typeof answer.value) || (typeof answer.value === 'number' && !Number.isFinite(answer.value)) || !['GLOBAL_FACT', 'JURISDICTION_SCOPED', 'EMPLOYER_SCOPED'].includes(String(answer.scope))) throw new Error('Invalid scoped answer');
+      if (!object(answer) || typeof answer.question !== 'string' || !answer.question.trim() || !['string', 'boolean', 'number'].includes(typeof answer.value) || (typeof answer.value === 'number' && !Number.isFinite(answer.value)) || !['GLOBAL_FACT', 'JURISDICTION_SCOPED', 'EMPLOYER_SCOPED', 'REQUISITION_OVERRIDE'].includes(String(answer.scope))) throw new Error('Invalid scoped answer');
       if (answer.scope === 'JURISDICTION_SCOPED' && (typeof answer.country !== 'string' || !answer.country.trim())) throw new Error('Jurisdiction answer requires country');
       if (answer.scope === 'EMPLOYER_SCOPED' && !(typeof answer.employerKey === 'string' && answer.employerKey.trim()) && !(typeof answer.requisitionKey === 'string' && answer.requisitionKey.trim())) throw new Error('Employer answer requires employerKey or requisitionKey');
+      if (answer.scope === 'REQUISITION_OVERRIDE' && !(typeof answer.requisitionKey === 'string' && answer.requisitionKey.trim())) throw new Error('Requisition answer requires requisitionKey');
     }
   }
   if (value.workAuthorizationByCountry !== undefined) {

@@ -576,7 +576,7 @@ export async function runHourly100JobsHarvester(): Promise<{
 
   for (const dbPath of currentDbPaths) {
     // 1. Run origin/main sync against this exact DB path
-    const syncRes = syncHourlyFreshJobsFromOriginMain(dbPath);
+    const syncRes = await syncHourlyFreshJobsFromOriginMain(dbPath);
     totalInsertedOrBoosted += syncRes.insertedFresh + syncRes.boostedExisting;
 
     // 2. Upsert live harvested jobs into this DB path

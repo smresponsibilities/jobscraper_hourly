@@ -23,7 +23,7 @@ function protectWindows(value: Buffer, decrypt = false): Buffer {
 interface VaultCredential {
   email: string;
   password: string;
-  recovery?: { requestedAt: string; attempts: number; revision: number; confirmed: boolean };
+  recovery?: { requestedAt: string; attempts: number; revision: number; confirmed: boolean; submitted?: boolean };
 }
 
 export class CredentialVault {
@@ -63,7 +63,7 @@ export class CredentialVault {
     if (!existsSync(this.file(tenant))) return;
     const value = JSON.parse(this.decrypt(tenant, readFileSync(this.file(tenant), 'utf8')));
     if (typeof value.email !== 'string' || typeof value.password !== 'string') throw new Error('Invalid vault entry');
-    if (value.recovery && (!Number.isFinite(Date.parse(value.recovery.requestedAt)) || !Number.isInteger(value.recovery.attempts) || !Number.isInteger(value.recovery.revision) || typeof value.recovery.confirmed !== 'boolean')) throw new Error('Invalid recovery state');
+    if (value.recovery && (!Number.isFinite(Date.parse(value.recovery.requestedAt)) || !Number.isInteger(value.recovery.attempts) || !Number.isInteger(value.recovery.revision) || typeof value.recovery.confirmed !== 'boolean' || (value.recovery.submitted !== undefined && typeof value.recovery.submitted !== 'boolean'))) throw new Error('Invalid recovery state');
     return value;
   }
   private put(tenant: string, credential: VaultCredential, replace = false): boolean {
@@ -93,6 +93,14 @@ export class CredentialVault {
     value.recovery.confirmed = true;
     this.put(`recovery:${tenant}`, value, true);
   }
+  /** Persist before dispatch; an ambiguous reset must not run again after restart. */
+  reserveRecoverySubmit(tenant: string): boolean {
+    const value = this.recovery(tenant);
+    if (!value?.recovery || value.recovery.confirmed || value.recovery.submitted) return false;
+    value.recovery.submitted = true;
+    this.put(`recovery:${tenant}`, value, true);
+    return true;
+  }
   /**
    * Stores a credential recovered from an earlier store (the legacy
    * workday-accounts.json) so it is used instead of a freshly derived password,
@@ -113,7 +121,7 @@ export class CredentialVault {
     const existing = this.get(tenant);
     if (existing) { if (existing.email.toLowerCase() !== email.toLowerCase()) throw new Error('Vault candidate mismatch'); return { credential: existing, created: false }; }
     let password: string;
-    const envCreds = resolveEnvPortalCredentials(email);
+    const envCreds = tenant.startsWith('reset-secret:') ? null : resolveEnvPortalCredentials(email);
     if (envCreds?.password && (envCreds.email.toLowerCase() === email.toLowerCase() || !email)) {
       password = envCreds.password;
     } else {
@@ -121,7 +129,7 @@ export class CredentialVault {
       const excluded = [...email.split('@')[0]!.split(/[._-]/).filter(part => part.length >= 3), ...candidateNames.flatMap(name => name.trim().split(/\s+/)).filter(Boolean)].map(part => part.toLowerCase());
       do {
         const identity = JSON.stringify(['tenant-password-v2', tenant, email.toLowerCase(), counter++]);
-        if (/myworkdayjobs\.com|^workday:/i.test(tenant)) {
+        if (/myworkdayjobs\.com|(?:^|:)workday:/i.test(tenant)) {
           password = deriveWorkdayCompliantPassword(this.key.toString('base64'), identity);
         } else {
           const seed = createHmac('sha256', this.key).update(identity).digest();

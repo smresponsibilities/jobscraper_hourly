@@ -5,14 +5,14 @@ import * as os from 'node:os';
 import type { BrowserContext, Page } from 'patchright';
 
 const BLOCKED_TRACKER_DOMAINS =
-  /(?:google-analytics\.com|googletagmanager\.com|doubleclick\.net|hotjar\.com|fullstory\.com|clarity\.ms|segment\.io|connect\.facebook\.net|bat\.bing\.com|tiktok\.com|muse\.ai|vimeo\.com|youtube\.com\/embed|secure\.indeed\.com|px\.ads\.linkedin\.com|licdn\.com)/i;
+  /(?:google-analytics\.com|googletagmanager\.com|doubleclick\.net|doubleclick|hotjar\.com|fullstory\.com|clarity\.ms|segment\.io|segment|connect\.facebook\.net|bat\.bing\.com|tiktok\.com|muse\.ai|vimeo\.com|youtube\.com\/embed|secure\.indeed\.com|px\.ads\.linkedin\.com|licdn\.com|sentry\.io|sentry|datadoghq\.com|datadoghq-browser-agent|browser-intake-datadoghq\.com|datadog|mouseflow\.com|logrocket\.io|bugsnag\.com|optimizely\.com|newrelic\.com|nr-data\.net)/i;
 
 const PROTECTED_ATS_AND_SECURITY_DOMAINS =
-  /(?:greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|workday\.com|smartrecruiters\.com|hcaptcha\.com|cloudflare\.com|recaptcha\.net|gstatic\.com|arkoselabs\.com)/i;
+  /(?:greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|workday\.com|smartrecruiters\.com|smartr\.me|hcaptcha\.com|cloudflare\.com|recaptcha\.net|gstatic\.com|arkoselabs\.com|arkose)/i;
 
 /**
- * 1. Blocks heavy video streams and 3rd-party marketing trackers
- * while strictly allowing all ATS scripts, styles, and CAPTCHA/security challenges.
+ * 1. Blocks heavy images, fonts, media, and 3rd-party marketing trackers (sentry, datadog, doubleclick)
+ * while strictly allowing all core ATS scripts, styles, and CAPTCHA/security challenges.
  */
 export async function installRamDietRouteFilter(context: BrowserContext): Promise<void> {
   await context.route('**/*', route => {
@@ -25,13 +25,18 @@ export async function installRamDietRouteFilter(context: BrowserContext): Promis
       return route.continue();
     }
 
-    // Preserve fonts used by page rendering and challenge widgets.
-    if (type === 'media' || BLOCKED_TRACKER_DOMAINS.test(url)) {
+    // Block third-party trackers (sentry, datadog, doubleclick, etc.)
+    if (BLOCKED_TRACKER_DOMAINS.test(url)) {
       return route.abort();
     }
 
-    // Block huge decorative videos/animations on corporate wrapper pages
-    if (type === 'image' && /\.(?:mp4|webm|gif|avi|mov)(?:\?|$)/i.test(url)) {
+    // Block media streams and custom web fonts on corporate marketing/wrapper pages
+    if (type === 'media' || type === 'font') {
+      return route.abort();
+    }
+
+    // Block heavy decorative images and animations on wrapper pages
+    if (type === 'image' && (/\.(?:mp4|webm|gif|avi|mov|svg|png|jpg|jpeg|webp)(?:\?|$)/i.test(url) || !PROTECTED_ATS_AND_SECURITY_DOMAINS.test(url))) {
       return route.abort();
     }
 
@@ -107,13 +112,53 @@ export function scrubBrowserProfileCaches(stateRoot = 'state/autoapply'): number
 /**
  * 4. Dynamic Lane Concurrency Based on Available Free System RAM:
  * Prevents Windows swap-thrashing when system memory is tight.
+ * Guardrails:
+ * - Free RAM <0.8 GB: Clamp to 1 lane, invoke GC, reap zombie browser processes.
+ * - Daytime mode: Strictly clamped to 1 lane.
+ * - Overnight sleep mode: Max 2 lanes (1.8–3.5 GB free), max 3 lanes (>3.5 GB free), hard ceiling = 3 lanes.
  */
-export function getRecommendedLaneConcurrency(maxDesiredLanes = 4): number {
-  const freeMemGb = os.freemem() / (1024 * 1024 * 1024);
-  if (freeMemGb < 1.2) return 1;
-  if (freeMemGb < 2.2) return 2;
-  if (freeMemGb < 3.2) return 3;
-  return maxDesiredLanes;
+export function getRecommendedLaneConcurrency(
+  maxDesiredLanes = 3,
+  sleepModeOverride?: boolean,
+  freeMemOverrideGb?: number
+): number {
+  let isSleep = sleepModeOverride;
+  if (typeof isSleep !== 'boolean') {
+    try {
+      const sleepModePath = path.resolve('state/autoapply/sleep-mode.json');
+      if (fs.existsSync(sleepModePath)) {
+        const data = JSON.parse(fs.readFileSync(sleepModePath, 'utf8'));
+        isSleep = data?.enabled === true;
+      }
+    } catch {}
+  }
+
+  const freeMemGb = typeof freeMemOverrideGb === 'number'
+    ? freeMemOverrideGb
+    : os.freemem() / (1024 * 1024 * 1024);
+
+  // Free RAM < 0.8 GB: Clamp to 1 lane, invoke GC
+  if (freeMemGb < 0.8) {
+    if (typeof (global as any).gc === 'function') {
+      try {
+        (global as any).gc();
+      } catch {}
+    }
+    return 1;
+  }
+
+  // Daytime mode: Strictly clamped to 1 lane
+  if (!isSleep) {
+    return 1;
+  }
+
+  // Overnight sleep mode:
+  // < 1.8 GB -> 1 lane
+  // 1.8 - 3.5 GB -> max 2 lanes
+  // > 3.5 GB -> max 3 lanes (hard ceiling = 3)
+  if (freeMemGb < 1.8) return 1;
+  if (freeMemGb <= 3.5) return Math.min(2, maxDesiredLanes);
+  return Math.min(3, maxDesiredLanes);
 }
 
 /**

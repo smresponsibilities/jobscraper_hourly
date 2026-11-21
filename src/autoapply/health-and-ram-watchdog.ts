@@ -2,9 +2,12 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { readJobRunHistory } from './run-history.js';
 import { assessSystemMemoryPressure, isSafeToReapChromeCommandLine } from './memory-guard.js';
+
+const execFileAsync = promisify(execFile);
 
 export interface SystemRamAndHealthSnapshot {
   timestamp: string;
@@ -50,6 +53,7 @@ export function identifyOrphanedChromePids(
 }
 
 let totalZombiesReaped = 0;
+let lastChromeSample = { remainingChromeCount: 0, chromeWorkingSetMb: 0 };
 
 export function hasJobsInFlight(): boolean {
   if (ActiveJobRegistry.size > 0) return true;
@@ -94,45 +98,129 @@ export function selectOwnedChromeForReaping(processes: ChromeProcessSnapshot[], 
     isAutomationChromeCommandLine(proc.commandLine) && proc.ageSeconds > maxAgeSeconds).map(proc => proc.pid);
 }
 
+/**
+ * Asynchronously samples Chrome processes without blocking the Node event loop.
+ */
+export async function sampleChromeProcessesAsync(): Promise<{ remainingChromeCount: number; chromeWorkingSetMb: number }> {
+  if (process.platform !== 'win32') return { remainingChromeCount: 0, chromeWorkingSetMb: 0 };
+  try {
+    const { stdout } = await execFileAsync('tasklist', ['/FI', 'IMAGENAME eq chrome.exe', '/FO', 'CSV', '/NH'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000,
+    });
+    const lines = stdout.trim().split(/\r?\n/).filter(line => line.includes('chrome.exe'));
+    let workingSetMb = 0;
+    for (const line of lines) {
+      const match = line.match(/"([0-9,]+)\s*K"/);
+      if (match?.[1]) {
+        workingSetMb += parseInt(match[1].replace(/,/g, ''), 10) / 1024;
+      }
+    }
+    lastChromeSample = { remainingChromeCount: lines.length, chromeWorkingSetMb: workingSetMb };
+    return lastChromeSample;
+  } catch {
+    return lastChromeSample;
+  }
+}
+
+export function sampleChromeProcessesSync(): { remainingChromeCount: number; chromeWorkingSetMb: number } {
+  if (process.platform !== 'win32') return { remainingChromeCount: 0, chromeWorkingSetMb: 0 };
+  try {
+    const stdout = execFileSync('tasklist', ['/FI', 'IMAGENAME eq chrome.exe', '/FO', 'CSV', '/NH'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 3000,
+    });
+    const lines = stdout.trim().split(/\r?\n/).filter((line: string) => line.includes('chrome.exe'));
+    let workingSetMb = 0;
+    for (const line of lines) {
+      const match = line.match(/"([0-9,]+)\s*K"/);
+      if (match?.[1]) {
+        workingSetMb += parseInt(match[1].replace(/,/g, ''), 10) / 1024;
+      }
+    }
+    lastChromeSample = { remainingChromeCount: lines.length, chromeWorkingSetMb: workingSetMb };
+    return lastChromeSample;
+  } catch {
+    return lastChromeSample;
+  }
+}
+
+/**
+ * Asynchronously queries Windows chrome.exe processes and kills zombies older than maxAgeSeconds.
+ * Uses non-blocking child processes (execFile/spawn) to prevent event-loop latency spikes.
+ */
+export async function reapZombieChromeProcessesAsync(
+  maxAgeSeconds = 180,
+  forceKillAll = false
+): Promise<{ remainingChromeCount: number; chromeWorkingSetMb: number; reapedCount: number }> {
+  const empty = { remainingChromeCount: 0, chromeWorkingSetMb: 0, reapedCount: 0 };
+  if (process.platform !== 'win32') return empty;
+  const jobsInFlight = hasJobsInFlight();
+  if (jobsInFlight) {
+    const sample = await sampleChromeProcessesAsync();
+    return { ...sample, reapedCount: 0 };
+  }
+  try {
+    const script = `$now = Get-Date; @(Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | ForEach-Object { [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; commandLine=[string]$_.CommandLine; ageSeconds=($now - $_.CreationDate).TotalSeconds; workingSetMb=[double]$_.WorkingSetSize / 1MB } }) | ConvertTo-Json -Compress`;
+    const wrapped = `$ProgressPreference = 'SilentlyContinue'; ${script}`;
+    const { stdout: raw } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(wrapped, 'utf16le').toString('base64')], {
+      encoding: 'utf8',
+      timeout: 8000,
+      windowsHide: true,
+    });
+    const data = raw.trim() ? JSON.parse(raw) : [];
+    const processes: ChromeProcessSnapshot[] = Array.isArray(data) ? data : [data];
+    const reaped = new Set<number>();
+    for (const pid of selectOwnedChromeForReaping(processes, process.pid, forceKillAll ? 0 : maxAgeSeconds)) {
+      try {
+        await execFileAsync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, timeout: 6000 });
+        reaped.add(pid);
+      } catch {}
+    }
+    totalZombiesReaped += reaped.size;
+    const remaining = processes.filter(proc => !reaped.has(proc.pid));
+    lastChromeSample = { remainingChromeCount: remaining.length, chromeWorkingSetMb: remaining.reduce((sum, proc) => sum + proc.workingSetMb, 0) };
+    return { ...lastChromeSample, reapedCount: reaped.size };
+  } catch {
+    return { ...lastChromeSample, reapedCount: 0 };
+  }
+}
+
 export function reapZombieChromeProcesses(maxAgeSeconds = 180, forceKillAll = false): {
   remainingChromeCount: number; chromeWorkingSetMb: number; reapedCount: number;
 } {
   const empty = { remainingChromeCount: 0, chromeWorkingSetMb: 0, reapedCount: 0 };
   if (process.platform !== 'win32') return empty;
   const jobsInFlight = hasJobsInFlight();
-  try {
-    const script = `$now = Get-Date; @(Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | ForEach-Object { [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; commandLine=[string]$_.CommandLine; ageSeconds=($now - $_.CreationDate).TotalSeconds; workingSetMb=[double]$_.WorkingSetSize / 1MB } }) | ConvertTo-Json -Compress`;
-    // Suppress PowerShell's progress stream: with stderr redirected to the daemon
-    // log it is serialised as CLIXML blobs that bury the real log lines.
-    const wrapped = `$ProgressPreference = 'SilentlyContinue'; ${script}`;
-    const raw = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(wrapped, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 8000, windowsHide: true });
-    const data = raw.trim() ? JSON.parse(raw) : [];
-    const processes: ChromeProcessSnapshot[] = Array.isArray(data) ? data : [data];
-    const reaped = new Set<number>();
-    for (const pid of jobsInFlight ? [] : selectOwnedChromeForReaping(processes, process.pid, forceKillAll ? 0 : maxAgeSeconds)) {
-      try {
-        execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', timeout: 6000, windowsHide: true });
-        reaped.add(pid);
-      } catch {}
+  if (jobsInFlight) {
+    if (lastChromeSample.remainingChromeCount === 0) {
+      sampleChromeProcessesSync();
     }
-    totalZombiesReaped += reaped.size;
-    const remaining = processes.filter(proc => !reaped.has(proc.pid));
-    return { remainingChromeCount: remaining.length, chromeWorkingSetMb: remaining.reduce((sum, proc) => sum + proc.workingSetMb, 0), reapedCount: reaped.size };
-  } catch { return empty; }
+    return { ...lastChromeSample, reapedCount: 0 };
+  }
+  // Schedule async sweep without blocking the event loop
+  void reapZombieChromeProcessesAsync(maxAgeSeconds, forceKillAll).catch(() => {});
+  if (lastChromeSample.remainingChromeCount === 0) {
+    sampleChromeProcessesSync();
+  }
+  return { ...lastChromeSample, reapedCount: 0 };
 }
 
 /**
- * Kills automation Chrome trees whose owning runner is gone. A hard-killed
- * runner leaves its whole browser tree running: the watchdogs only reap their
- * own descendants, so these orphans accumulate and are what keeps free RAM low
- * enough to hold the drain at a single lane.
+ * Asynchronously kills automation Chrome trees whose owning runner is gone.
  */
-export function reapOrphanedAutomationBrowsers(repoRoot = process.cwd()): number {
+export async function reapOrphanedAutomationBrowsersAsync(repoRoot = process.cwd()): Promise<number> {
   if (process.platform !== 'win32' || hasJobsInFlight()) return 0;
   try {
     const script = `$now = Get-Date; @(Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | ForEach-Object { $parent = $null; try { $parent = Get-Process -Id $_.ParentProcessId -ErrorAction Stop } catch {}; [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; parentName=[string]($parent.ProcessName); commandLine=[string]$_.CommandLine; ageSeconds=($now - $_.CreationDate).TotalSeconds } }) | ConvertTo-Json -Compress`;
     const wrapped = `$ProgressPreference = 'SilentlyContinue'; ${script}`;
-    const raw = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(wrapped, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 8000, windowsHide: true });
+    const { stdout: raw } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(wrapped, 'utf16le').toString('base64')], {
+      encoding: 'utf8',
+      timeout: 8000,
+      windowsHide: true,
+    });
     const data = raw.trim() ? JSON.parse(raw) : [];
     const processes = (Array.isArray(data) ? data : [data]) as Array<{ pid: number; parentName?: string; commandLine?: string; ageSeconds?: number }>;
     const normalize = (value: string) => value.replace(/\\/g, '/').toLowerCase();
@@ -147,13 +235,19 @@ export function reapOrphanedAutomationBrowsers(repoRoot = process.cwd()): number
       if ((proc.parentName || '').toLowerCase() === 'node') continue;
       if ((proc.ageSeconds ?? 0) < 120) continue;
       try {
-        execFileSync('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { stdio: 'ignore', timeout: 6000, windowsHide: true });
+        await execFileAsync('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { windowsHide: true, timeout: 6000 });
         reaped++;
       } catch {}
     }
     if (reaped > 0) console.warn(`[WATCHDOG] Reaped ${reaped} orphaned automation browser process(es) left by killed runners`);
     return reaped;
   } catch { return 0; }
+}
+
+export function reapOrphanedAutomationBrowsers(repoRoot = process.cwd()): number {
+  if (process.platform !== 'win32' || hasJobsInFlight()) return 0;
+  void reapOrphanedAutomationBrowsersAsync(repoRoot).catch(() => {});
+  return 0;
 }
 
 /**
@@ -193,41 +287,70 @@ export function scrubBrowserCachesAndTempDirs(): number {
   return cleaned;
 }
 
+export function isSleepModeEnabled(repoRoot = process.cwd()): boolean {
+  try {
+    const sleepModePath = path.resolve(repoRoot, 'state/autoapply/sleep-mode.json');
+    if (fs.existsSync(sleepModePath)) {
+      const data = JSON.parse(fs.readFileSync(sleepModePath, 'utf8'));
+      return data?.enabled === true;
+    }
+  } catch {}
+  return false;
+}
+
 let lastLoggedRamHealth: SystemRamAndHealthSnapshot['healthStatus'] | null = null;
 
 export function computeRecommendedLanes(
   freeRamGb: number,
-  usedRamPct: number,
-  remainingChromeCount = 0
+  usedRamPct = 0,
+  remainingChromeCount = 0,
+  sleepModeOverride?: boolean
 ): {
   recommendedLaneCount: number;
   healthStatus: SystemRamAndHealthSnapshot['healthStatus'];
 } {
-  let recommendedLaneCount = 4;
+  const isSleep = sleepModeOverride ?? isSleepModeEnabled();
+
+  // Free RAM < 0.8 GB: Clamp to 1 lane, invoke GC
+  if (freeRamGb < 0.8) {
+    if (typeof (global as any).gc === 'function') {
+      try { (global as any).gc(); } catch {}
+    }
+  }
+
+  // Daytime (sleepMode=false) -> strict 1 lane
+  if (!isSleep) {
+    const isCritical = freeRamGb < 0.8 || usedRamPct >= 95;
+    return {
+      recommendedLaneCount: 1,
+      healthStatus: isCritical ? 'CRITICAL_RAM_RECOVERY' : 'NORMAL',
+    };
+  }
+
+  // Overnight sleep mode (sleepMode=true) calibrated for 7.36 GB host:
+  // - FreeRAM < 1.8 GB -> 1 lane
+  // - 1.8 GB – 3.5 GB -> 2 lanes
+  // - > 3.5 GB -> 3 lanes (hard cap = 3; never 4 on 8 GB RAM!)
+  // - Emergency floor: If FreeRAM < 0.8 GB, drop to 1 lane & reap idle browsers immediately.
+  let recommendedLaneCount = 1;
   let healthStatus: SystemRamAndHealthSnapshot['healthStatus'] = 'NORMAL';
 
-  if (freeRamGb < 0.50 || usedRamPct >= 95) {
+  if (freeRamGb < 0.8 || usedRamPct >= 95) {
     recommendedLaneCount = 1;
     healthStatus = 'CRITICAL_RAM_RECOVERY';
-    try {
-      if (typeof (global as any).gc === 'function') {
-        (global as any).gc();
-      }
-    } catch {}
-    // The sampler runs every 45s; logging every sample buried the real events
-    // under 100+ identical lines. Log entry into the state, not each sample.
     if (lastLoggedRamHealth !== 'CRITICAL_RAM_RECOVERY') {
-      console.warn('[WATCHDOG] CRITICAL_RAM_RECOVERY: Free RAM below 500MB, clamped to 1 lane');
+      console.warn('[WATCHDOG] CRITICAL_RAM_RECOVERY: Clamped to 1 lane under critical memory pressure');
     }
-  } else if (freeRamGb < 1.0 || usedRamPct >= 90 || remainingChromeCount > 38) {
-    recommendedLaneCount = 2;
+  } else if (freeRamGb < 1.8 || usedRamPct >= 90 || remainingChromeCount > 30) {
+    recommendedLaneCount = 1;
     healthStatus = 'THROTTLE_DOWN_LOW_RAM';
-  } else if (freeRamGb >= 2.4 && usedRamPct <= 80 && remainingChromeCount < 24) {
-    recommendedLaneCount = 6;
-    healthStatus = 'OPTIMAL_SCALE_UP';
-  } else {
-    recommendedLaneCount = 4;
+  } else if (freeRamGb <= 3.5) {
+    recommendedLaneCount = 2;
     healthStatus = 'NORMAL';
+  } else {
+    // > 3.5 GB -> 3 lanes (hard cap = 3; never 4 on 8 GB RAM!)
+    recommendedLaneCount = 3;
+    healthStatus = 'OPTIMAL_SCALE_UP';
   }
   lastLoggedRamHealth = healthStatus;
 
@@ -235,7 +358,7 @@ export function computeRecommendedLanes(
 }
 
 /**
- * Adaptive RAM Usage Increaser / Decreaser & Health Evaluator
+ * Adaptive RAM Usage Increaser / Decreaser & Health Evaluator (Synchronous / Fast, Non-Blocking)
  */
 export function evaluateSystemHealthAndAdaptiveLanes(runReaper = true): SystemRamAndHealthSnapshot {
   const totalBytes = os.totalmem();
@@ -244,9 +367,16 @@ export function evaluateSystemHealthAndAdaptiveLanes(runReaper = true): SystemRa
   let freeRamGb = Number((freeBytes / 1073741824).toFixed(2));
   let usedRamPct = Number((((totalBytes - freeBytes) / totalBytes) * 100).toFixed(1));
 
+  const critical = freeRamGb < 0.8 || usedRamPct >= 95;
+  if (critical) {
+    if (typeof (global as any).gc === 'function') {
+      try { (global as any).gc(); } catch {}
+    }
+  }
+
   // If RAM is tight (< 2.8 GB free or > 82% used), reap stale chrome processes > 140s old; otherwise > 200s old
   const maxChromeAgeSec = freeRamGb < 2.8 || usedRamPct > 82 ? 140 : 200;
-  const reaperStats = reapZombieChromeProcesses(runReaper ? maxChromeAgeSec : Infinity, false);
+  const reaperStats = reapZombieChromeProcesses(runReaper ? maxChromeAgeSec : Infinity, runReaper && critical);
 
   if (!hasJobsInFlight() && (reaperStats.reapedCount > 0 || freeRamGb < 2.5)) {
     scrubBrowserCachesAndTempDirs();
@@ -255,13 +385,83 @@ export function evaluateSystemHealthAndAdaptiveLanes(runReaper = true): SystemRa
     usedRamPct = Number((((totalBytes - freeBytes) / totalBytes) * 100).toFixed(1));
   }
 
+  const isSleep = isSleepModeEnabled();
   const adaptive = computeRecommendedLanes(
     freeRamGb,
     usedRamPct,
-    reaperStats.remainingChromeCount
+    reaperStats.remainingChromeCount,
+    isSleep
   );
   const pressure = assessSystemMemoryPressure({ freeMemBytes: freeBytes });
-  const recommendedLaneCount = Math.min(adaptive.recommendedLaneCount, pressure.recommendedLaneCount);
+  // Calibrated hard cap: daytime = strict 1 lane; overnight sleep mode = max 3 lanes (never 4 on 8GB host!)
+  const maxCap = isSleep ? 3 : 1;
+  const recommendedLaneCount = Math.min(adaptive.recommendedLaneCount, pressure.recommendedLaneCount, maxCap);
+  const healthStatus = pressure.pressureLevel === 'CRITICAL' ? 'CRITICAL_RAM_RECOVERY' : pressure.pressureLevel === 'ELEVATED' ? 'THROTTLE_DOWN_LOW_RAM' : adaptive.healthStatus;
+
+  const snapshot: SystemRamAndHealthSnapshot = {
+    timestamp: new Date().toISOString(),
+    totalRamGb,
+    freeRamGb,
+    usedRamPct,
+    chromeProcessCount: reaperStats.remainingChromeCount,
+    chromeWorkingSetMb: reaperStats.chromeWorkingSetMb,
+    recommendedLaneCount,
+    zombiesReapedLastSweep: reaperStats.reapedCount,
+    zombiesReapedTotal: totalZombiesReaped,
+    healthStatus,
+  };
+
+  try {
+    const outPath = path.resolve('state/autoapply/ram-health.json');
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, JSON.stringify(snapshot, null, 2));
+  } catch {}
+
+  return snapshot;
+}
+
+/**
+ * Fully Asynchronous Adaptive RAM & Health Evaluator (Non-Blocking Child Process Telemetry)
+ */
+export async function evaluateSystemHealthAndAdaptiveLanesAsync(runReaper = true): Promise<SystemRamAndHealthSnapshot> {
+  const totalBytes = os.totalmem();
+  let freeBytes = os.freemem();
+  const totalRamGb = Number((totalBytes / 1073741824).toFixed(2));
+  let freeRamGb = Number((freeBytes / 1073741824).toFixed(2));
+  let usedRamPct = Number((((totalBytes - freeBytes) / totalBytes) * 100).toFixed(1));
+
+  const critical = freeRamGb < 0.8 || usedRamPct >= 95;
+  if (critical) {
+    if (typeof (global as any).gc === 'function') {
+      try { (global as any).gc(); } catch {}
+    }
+  }
+
+  let reaperStats = { remainingChromeCount: lastChromeSample.remainingChromeCount, chromeWorkingSetMb: lastChromeSample.chromeWorkingSetMb, reapedCount: 0 };
+  if (runReaper) {
+    const maxChromeAgeSec = freeRamGb < 2.8 || usedRamPct > 82 ? 140 : 200;
+    reaperStats = await reapZombieChromeProcessesAsync(critical ? 0 : maxChromeAgeSec, critical);
+  } else {
+    reaperStats = await sampleChromeProcessesAsync().then(s => ({ ...s, reapedCount: 0 }));
+  }
+
+  if (!hasJobsInFlight() && (reaperStats.reapedCount > 0 || freeRamGb < 2.5)) {
+    scrubBrowserCachesAndTempDirs();
+    freeBytes = os.freemem();
+    freeRamGb = Number((freeBytes / 1073741824).toFixed(2));
+    usedRamPct = Number((((totalBytes - freeBytes) / totalBytes) * 100).toFixed(1));
+  }
+
+  const isSleep = isSleepModeEnabled();
+  const adaptive = computeRecommendedLanes(
+    freeRamGb,
+    usedRamPct,
+    reaperStats.remainingChromeCount,
+    isSleep
+  );
+  const pressure = assessSystemMemoryPressure({ freeMemBytes: freeBytes });
+  const maxCap = isSleep ? 3 : 1;
+  const recommendedLaneCount = Math.min(adaptive.recommendedLaneCount, pressure.recommendedLaneCount, maxCap);
   const healthStatus = pressure.pressureLevel === 'CRITICAL' ? 'CRITICAL_RAM_RECOVERY' : pressure.pressureLevel === 'ELEVATED' ? 'THROTTLE_DOWN_LOW_RAM' : adaptive.healthStatus;
 
   const snapshot: SystemRamAndHealthSnapshot = {
@@ -291,15 +491,17 @@ export class ContinuousRamAndHealthWatchdog {
   private latestSnapshot: SystemRamAndHealthSnapshot;
 
   constructor(private readonly intervalMs = 45_000) {
-    this.latestSnapshot = evaluateSystemHealthAndAdaptiveLanes(true);
+    this.latestSnapshot = evaluateSystemHealthAndAdaptiveLanes(false);
   }
 
   public start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => {
+    this.timer = setInterval(async () => {
       try {
-        this.latestSnapshot = evaluateSystemHealthAndAdaptiveLanes(true);
-      } catch {}
+        this.latestSnapshot = await evaluateSystemHealthAndAdaptiveLanesAsync(true);
+      } catch {
+        this.latestSnapshot = evaluateSystemHealthAndAdaptiveLanes(false);
+      }
     }, this.intervalMs);
     this.timer.unref?.();
   }
@@ -312,7 +514,30 @@ export class ContinuousRamAndHealthWatchdog {
   }
 
   public getRecommendedLanes(): number {
-    return this.latestSnapshot.recommendedLaneCount;
+    const isSleep = isSleepModeEnabled();
+    // Daytime (sleepMode=false) -> strict 1 lane
+    if (!isSleep) {
+      return 1;
+    }
+
+    const rawOverride = process.env.AUTOAPPLY_LANES || process.env.LANES;
+    if (rawOverride) {
+      const parsed = parseInt(rawOverride, 10);
+      if (Number.isInteger(parsed) && parsed > 0) return Math.min(parsed, 3, this.latestSnapshot.recommendedLaneCount);
+    }
+    for (const checkDir of ['state/autoapply/portal-review/lanes.json', 'state/autoapply/lanes.json']) {
+      try {
+        const lanesFile = path.resolve(checkDir);
+        if (fs.existsSync(lanesFile)) {
+          const data = JSON.parse(fs.readFileSync(lanesFile, 'utf8'));
+          const fileLanes = Number(data?.lanes || data?.recommendedLaneCount);
+          if (Number.isInteger(fileLanes) && fileLanes > 0) {
+            return Math.min(fileLanes, 3, this.latestSnapshot.recommendedLaneCount);
+          }
+        }
+      } catch {}
+    }
+    return Math.min(this.latestSnapshot.recommendedLaneCount, 3);
   }
 
   public getSnapshot(): SystemRamAndHealthSnapshot {
@@ -326,6 +551,16 @@ export class ContinuousRamAndHealthWatchdog {
     reapZombieChromeProcesses(0, true);
     scrubBrowserCachesAndTempDirs();
     this.latestSnapshot = evaluateSystemHealthAndAdaptiveLanes(false);
+    return this.latestSnapshot;
+  }
+
+  /**
+   * Asynchronously performs inter-chunk full cleanup without blocking the event loop.
+   */
+  public async performInterChunkFullCleanupAsync(): Promise<SystemRamAndHealthSnapshot> {
+    await reapZombieChromeProcessesAsync(0, true);
+    scrubBrowserCachesAndTempDirs();
+    this.latestSnapshot = await evaluateSystemHealthAndAdaptiveLanesAsync(false);
     return this.latestSnapshot;
   }
 }

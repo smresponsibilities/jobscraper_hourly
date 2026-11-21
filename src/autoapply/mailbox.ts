@@ -28,7 +28,7 @@ export const ATS_MAIL_DOMAINS: Record<string, string[]> = {
   greenhouse: ['greenhouse.io', 'greenhouse-mail.io'],
   ashby: ['ashbyhq.com'],
   lever: ['hire.lever.co', 'lever.co'],
-  workday: ['myworkday.com', 'myworkdaysite.com', 'myworkdayjobs.com', 'otp.workday.com'],
+  workday: ['myworkday.com', 'myworkdaysite.com', 'myworkdayjobs.com', 'otp.workday.com', 'workday.com', 'workdaymail.com', 'amazonses.com'],
   icims: ['icims.com'],
 };
 
@@ -157,7 +157,20 @@ export interface VerificationRequest {
 }
 
 export function verificationFromMail(mail: ApplicationMail, request: VerificationRequest): { messageId: string; code?: string; activationUrl?: string } | undefined {
-  const allowed = ATS_MAIL_DOMAINS[request.provider] || [];
+  const allowed = [...(ATS_MAIL_DOMAINS[request.provider] || [])];
+  if (request.company) {
+    const cleanCo = request.company.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (cleanCo.length >= 3) allowed.push(`${cleanCo}.com`);
+  }
+  if (request.applicationUrl) {
+    try {
+      const host = new URL(request.applicationUrl).hostname.toLowerCase();
+      const prefix = host.split('.')[0];
+      if (prefix && prefix.length >= 3 && !['www', 'jobs', 'careers'].includes(prefix)) {
+        allowed.push(`${prefix}.com`);
+      }
+    } catch {}
+  }
   if (!mail.authenticated || !mail.from.some(address => senderMatches(address, allowed)) || !mail.to.some(address => address.toLowerCase() === request.recipient.toLowerCase()) || !Number.isFinite(Date.parse(mail.receivedAt)) || Date.parse(mail.receivedAt) < request.since.getTime()) return undefined;
   const text = `${mail.subject}\n${mail.text}`;
   const reset = /reset[\s\S]{0,40}password|password[\s\S]{0,40}reset/i.test(text);
@@ -167,7 +180,8 @@ export function verificationFromMail(mail: ApplicationMail, request: Verificatio
     const company = request.company.toLowerCase().replace(/[^a-z0-9]/g, '');
     companyMatches = company.length >= 3 && text.toLowerCase().replace(/[^a-z0-9]/g, '').includes(company);
   }
-  const directCode = /\b(?:code(?:\s+is)?|otp)\s*[:=\-]?\s*([A-Z0-9]{6,8})\b/i.exec(text)?.[1];
+  const directCode = /\b(?:verification|security|one[- ]time|confirmation)?\s*(?:code|passcode|otp)(?:\s+is)?\s*[:=\-]?\s*([A-Z0-9]{6,8})\b/i.exec(text)?.[1]
+    || /\b(?:code(?:\s+is)?|otp)\s*[:=\-]?\s*([A-Z0-9]{6,8})\b/i.exec(text)?.[1];
   const greenhouseCode = request.provider === 'greenhouse' ? extractGreenhouse8CharOtpFromEmail(`${text}\n${mail.html || ''}`, new Set()) : null;
   const code = directCode?.length === 8 && request.provider === 'greenhouse'
     ? extractGreenhouse8CharOtpFromEmail(`code: ${directCode}`, new Set()) || greenhouseCode || undefined
@@ -192,10 +206,43 @@ export function verificationFromMail(mail: ApplicationMail, request: Verificatio
 }
 
 export async function findVerification(mailbox: ApplicationMailbox, request: VerificationRequest): Promise<ReturnType<typeof verificationFromMail>> {
-  const senders = ATS_MAIL_DOMAINS[request.provider];
-  if (!senders) return undefined;
+  const baseSenders = ATS_MAIL_DOMAINS[request.provider] || [];
+  const senders = [...baseSenders];
+  if (request.company) {
+    const cleanCo = request.company.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (cleanCo.length >= 3) senders.push(`${cleanCo}.com`);
+  }
+  if (request.applicationUrl) {
+    try {
+      const host = new URL(request.applicationUrl).hostname.toLowerCase();
+      const prefix = host.split('.')[0];
+      if (prefix && prefix.length >= 3 && !['www', 'jobs', 'careers'].includes(prefix)) {
+        senders.push(`${prefix}.com`);
+      }
+    } catch {}
+  }
+  if (!senders.length) return undefined;
   const messages = await mailbox.messagesSince(request.since, senders);
   return messages.sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt)).map(mail => verificationFromMail(mail, request)).find(result => !!result && (!request.claim || request.claim(result.messageId)));
+}
+
+export async function pollVerification(
+  mailbox: ApplicationMailbox,
+  request: VerificationRequest,
+  maxWaitMs = 90_000,
+  intervalMs = 4_000,
+  onActivity?: () => void
+): Promise<{ messageId: string; code?: string; activationUrl?: string } | undefined> {
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    try { onActivity?.(); } catch {}
+    const result = await findVerification(mailbox, request);
+    if (result) return result;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await new Promise(resolve => setTimeout(resolve, Math.min(intervalMs, remaining)));
+  }
+  return undefined;
 }
 
 function loadEnvFallback(): void {

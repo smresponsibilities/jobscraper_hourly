@@ -185,3 +185,49 @@ test('a killed worker leaves no stale file lock and its leased job is recovered 
     finally { queue.close(); }
   } finally { clearTimeout(timer); child.kill(); }
 });
+
+test('AP-MEASURE-01: Terminal outcome deduplication guarantees exactly one write per attempt in WAL SQLite', () => {
+  const statePath = path.join(mkdtempSync(path.join(tmpdir(), 'application-outcome-dedup-')), 'queue.sqlite');
+  const queue = new AutoaplyQueueManager({ statePath, candidateId: 'fixture' });
+  try {
+    const attemptId = 'job_wal_001:1794500000000';
+    const outcome1 = {
+      attemptId,
+      jobId: 'job_wal_001',
+      status: 'applied',
+      reason: 'Application submitted successfully',
+      fieldsFilled: 25,
+      unmappedRequiredFields: 0,
+      validationErrors: 0,
+      reachesReviewStep: true,
+      isFullyCompleted: true,
+      receiptVerified: true,
+      durationMs: 45000,
+    };
+
+    // First outcome write succeeds
+    assert.equal(queue.recordAttemptOutcome(outcome1), true);
+
+    // Duplicate outcome write for the same attempt is deduplicated (returns false / ignored)
+    const outcome2 = {
+      ...outcome1,
+      status: 'failed',
+      reason: 'Duplicate terminal write',
+    };
+    assert.equal(queue.recordAttemptOutcome(outcome2), false);
+
+    // Check WAL SQLite contains exactly 1 row for this attemptId
+    const db = new DatabaseSync(statePath, { readOnly: true });
+    try {
+      const rows = db.prepare('SELECT * FROM attempt_outcomes WHERE attempt_id = ?').all(attemptId) as any[];
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].status, 'applied');
+      assert.equal(rows[0].is_fully_completed, 1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    queue.close();
+  }
+});
+

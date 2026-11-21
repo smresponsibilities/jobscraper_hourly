@@ -81,7 +81,7 @@ export interface FieldClassificationResult {
 export interface ScopedAnswer {
   question: string;
   value: string | boolean | number;
-  scope: 'GLOBAL_FACT' | 'JURISDICTION_SCOPED' | 'EMPLOYER_SCOPED';
+  scope: 'GLOBAL_FACT' | 'JURISDICTION_SCOPED' | 'EMPLOYER_SCOPED' | 'REQUISITION_OVERRIDE';
   country?: string;
   employerKey?: string;
   requisitionKey?: string;
@@ -229,6 +229,14 @@ export interface BotRunReport {
   startTime: string;
   endTime?: string;
   durationMs?: number;
+  setupMs?: number;
+  navigationMs?: number;
+  authMs?: number;
+  formEntryMs?: number;
+  fillMs?: number;
+  validationMs?: number;
+  lastVerifiedProgress?: string;
+  phaseOfFailure?: string;
   fieldsFound: number;
   fieldsFilled: number;
   unmappedFields: number;
@@ -244,6 +252,8 @@ export interface BotRunReport {
   submissionAttempted?: boolean;
   recoveryGuardVersion?: 1;
   credentialAttempts?: Array<'signup' | 'signin'>;
+  verificationRequestedAt?: string;
+  verificationRecipientHash?: string;
   humanInterventionRequired?: boolean;
   submission?: { phase: 'prepared' | 'clicked' | 'dispatched' | 'confirmed'; clickedAt?: string; requests: Array<{ url: string; method: string; dispatchedAt: string; payloadHash: string; status?: number; responseHash?: string; headersHash?: string }> };
   evidenceDir?: string;
@@ -252,6 +262,11 @@ export interface BotRunReport {
   receipt?: { url: string; text: string; verifiedAt: string; existing?: boolean; selector?: string; applicationId?: string; evidenceDir?: string; emailConfirmationId?: string; domEvidenceDir?: string };
   actions: AutofillFieldAction[];
   logs: string[];
+  attemptId?: string;
+  unmappedRequiredFields?: number;
+  validationErrors?: number;
+  reachesReviewStep?: boolean;
+  isFullyCompleted?: boolean;
 }
 
 export type AutoaplyJobBoard =

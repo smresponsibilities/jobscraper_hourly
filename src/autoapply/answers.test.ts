@@ -212,3 +212,85 @@ test('conflicting saved answers and unscoped sensitive legacy entries fail close
   assert.equal(resolveCandidateAnswer('unknown', candidate, { ...context, question: 'Privacy consent' }).reason, 'conflicting_saved_answers');
   assert.equal(resolveCandidateAnswer('unknown', candidate, { ...context, question: 'Receive messages?', aliases: ['smsConsent'] }).value, undefined);
 });
+
+
+test('experience essays in text inputs never use skill-year numbers', () => {
+  const candidate = { ...profile, unlistedSkillYears: 0, applicationPreferences: { noExperienceWith: ['VoIP'] } };
+  for (const question of [
+    'In 100 words, describe your hands-on experience testing VoIP',
+    'Explain your Java experience',
+    'Provide details of your experience using Rust',
+    'In 100 words, describe your years of experience testing VoIP',
+  ]) {
+    const answer = resolveCandidateAnswer('unknown', candidate, { ...context, question, fieldType: 'text' });
+    assert.equal(answer.value, undefined, 'Missing narrative evidence must require review');
+  }
+  const description = 'I implemented Java services with REST APIs for a verified project.';
+  const grounded = { ...candidate, experience: [{ company: 'Example', title: 'Engineer', description }] };
+  assert.equal(resolveCandidateAnswer('unknown', grounded, { ...context, question: 'Explain your Java experience', fieldType: 'text' }).value, description);
+  assert.equal(resolveCandidateAnswer('unknown', candidate, { ...context, question: 'How many years of Java experience?', fieldType: 'number' }).value, 1);
+  assert.equal(resolveCandidateAnswer('unknown', candidate, { ...context, question: 'Do you have experience testing VoIP?', fieldType: 'select', options: ['No experience', '1 year'] }).value, 'No experience');
+});
+
+test('Altera, Intel, Labcorp, and Mico deterministic answer resolution', () => {
+  const candidate = {
+    ...profile,
+    personal: { ...profile.personal, phoneDeviceType: 'Mobile' },
+    education: [{ school: 'Chitkara University', degree: "Bachelor's Degree" }],
+    professional: {
+      ...profile.professional,
+      officeAttendance: { city: 'Bengaluru', maxDaysPerWeek: 5 },
+    },
+    declarations: {
+      relativesAtCompany: false,
+      governmentOfficial: false,
+    },
+    workAuthorization: {
+      ...profile.workAuthorization,
+      formerEmployee: false,
+    },
+  } as any;
+
+  // Altera questions
+  const alteraQ1 = resolveCandidateAnswer('unknown', candidate, { ...context, question: '2. Are you an immediate family member of an Altera employee or contractor?', options: ['Yes', 'No'] });
+  assert.equal(alteraQ1.value, 'No');
+
+  const alteraQ2 = resolveCandidateAnswer('unknown', candidate, { ...context, question: '3. Have you previously been employed by Altera, Intel, or any of their affiliates?', options: ['Yes', 'No'] });
+  assert.equal(alteraQ2.value, 'No');
+
+  const alteraQ3 = resolveCandidateAnswer('unknown', candidate, { ...context, question: '4. Are you currently or have you previously worked with or for any government official or entity?', options: ['Yes', 'No'] });
+  assert.equal(alteraQ3.value, 'No');
+
+  // Mico (Greenhouse) questions
+  const micoOffice = resolveCandidateAnswer('unknown', candidate, { ...context, question: 'Ready to work from our Bangalore office 3 days a week (Yes or No)*', fieldType: 'text' });
+  assert.equal(micoOffice.value, 'Yes');
+
+  const micoTs = resolveCandidateAnswer('skill_experience', candidate, { ...context, question: 'Total years of experience in TypeScript*', fieldType: 'text' });
+  assert.equal(micoTs.value, '4');
+
+  const micoNode = resolveCandidateAnswer('skill_experience', candidate, { ...context, question: 'Total years of experience in Node*', fieldType: 'text' });
+  assert.equal(micoNode.value, '4');
+
+  const micoReact = resolveCandidateAnswer('skill_experience', candidate, { ...context, question: 'Total years of experience in React*', fieldType: 'text' });
+  assert.equal(micoReact.value, '3');
+
+  const micoAws = resolveCandidateAnswer('skill_experience', candidate, { ...context, question: 'Total years of experience in AWS*', fieldType: 'text' });
+  assert.equal(micoAws.value, '3');
+
+  const micoTerraform = resolveCandidateAnswer('skill_experience', candidate, { ...context, question: 'Total years of experience in Terraform *', fieldType: 'text' });
+  assert.equal(micoTerraform.value, '2');
+
+  const micoCicd = resolveCandidateAnswer('skill_experience', candidate, { ...context, question: 'Total years of experience in CI/CD*', fieldType: 'text' });
+  assert.equal(micoCicd.value, '3');
+
+  // Labcorp questions
+  const labcorpPhone = resolveCandidateAnswer('phone_type', candidate, { ...context, question: 'Phone Device Type', options: ['Mobile', 'Home', 'Work'] });
+  assert.equal(labcorpPhone.value, 'Mobile');
+
+  // Intel questions
+  const intelSchool = resolveCandidateAnswer('school', candidate, { ...context, question: 'School or University', options: ['Chitkara University', 'Delhi University', 'Other'] });
+  assert.equal(intelSchool.value, 'Chitkara University');
+
+  const intelDegree = resolveCandidateAnswer('degree', candidate, { ...context, question: 'Degree', options: ["Bachelor's Degree", "Master's Degree", 'Doctorate'] });
+  assert.equal(intelDegree.value, "Bachelor's Degree");
+});

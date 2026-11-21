@@ -74,7 +74,8 @@ export function buildMultipartFormPayload(fields: Record<string, string>, resume
     const escaped = name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${escaped}"\r\n\r\n${value}\r\n`));
   }
-  chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="resume"; filename="Shivam_Mahajan_Resume.pdf"\r\nContent-Type: application/pdf\r\n\r\n`), pdf, Buffer.from(`\r\n--${boundary}--\r\n`));
+  const resumeFilename = path.basename(resumePdfPath).replace(/[^a-zA-Z0-9._-]/g, '_') || 'Resume.pdf';
+  chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="resume"; filename="${resumeFilename}"\r\nContent-Type: application/pdf\r\n\r\n`), pdf, Buffer.from(`\r\n--${boundary}--\r\n`));
   return { body: Buffer.concat(chunks), contentTypeHeader: `multipart/form-data; boundary=${boundary}` };
 }
 

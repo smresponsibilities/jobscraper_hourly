@@ -2,102 +2,65 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const HISTORY_PATH = path.resolve('state/autoapply/portal-review/run-history.jsonl');
-const DB_PATH = path.resolve('state/autoapply/portal-review/queue.sqlite');
-const ATTEMPTED_PATH = path.resolve('state/autoapply/portal-review/attempted-job-ids.json');
-const ATTEMPTS_PATH = path.resolve('state/autoapply/portal-review/job-attempts.json');
+/** Retry only current failed attempts with no submission evidence. */
+export function requeueKilledRuns(
+  stateDir = path.resolve('state/autoapply/portal-review')
+): { requeuedCount: number; jobIds: string[] } {
+  const historyPath = path.join(stateDir, 'run-history.jsonl');
+  const dbPath = path.join(stateDir, 'queue.sqlite');
+  if (!fs.existsSync(historyPath) || !fs.existsSync(dbPath)) return { requeuedCount: 0, jobIds: [] };
 
-export function requeueKilledRuns(): { requeuedCount: number; jobIds: string[] } {
-  if (!fs.existsSync(HISTORY_PATH) || !fs.existsSync(DB_PATH)) {
-    return { requeuedCount: 0, jobIds: [] };
+  const latest = new Map<string, Record<string, any>>();
+  for (const line of fs.readFileSync(historyPath, 'utf8').trim().split('\n').filter(Boolean).slice(-40)) {
+    try {
+      const attempt = JSON.parse(line);
+      if (typeof attempt?.jobId === 'string' && attempt.jobId) latest.set(attempt.jobId, attempt);
+    } catch { /* Malformed history cannot authorize a retry. */ }
   }
 
-  const lines = fs.readFileSync(HISTORY_PATH, 'utf8').trim().split('\n').filter(Boolean);
-  const last40 = lines.slice(-40).map(l => {
-    try { return JSON.parse(l); } catch { return null; }
-  }).filter(Boolean);
-
-  const targetJobIds = new Set<string>();
-  const targetUrls = new Set<string>();
-
-  for (const r of last40) {
-    const reason = String(r.reason || r.error || '');
-    const isKilled = /job timed out or runner closed|timed out|runner closed/i.test(reason);
-    const prov = String(r.provider || r.lane || r.url || '').toLowerCase();
-    const isTargetAts = /greenhouse|smartrecruiters|workday|ashby|lever/i.test(prov);
-
-    if (r.status === 'failed' && isKilled && isTargetAts && r.jobId) {
-      targetJobIds.add(r.jobId);
-      if (r.url) targetUrls.add(r.url);
+  const db = new DatabaseSync(dbPath);
+  const jobIds: string[] = [];
+  try {
+    db.exec('PRAGMA busy_timeout=15000;');
+    // Without the event ledger, absence of submit evidence cannot be established.
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='application_events'").get()) {
+      return { requeuedCount: 0, jobIds };
     }
+    const update = db.prepare(`
+      UPDATE applications
+      SET status='queued', payload=json_set(json_remove(payload, '$.error', '$.reason'),
+        '$.status', 'queued', '$.retryCount', ?), owner=NULL, expires=NULL
+      WHERE candidate_id=? AND id=? AND status='failed' AND payload=?
+        AND NOT EXISTS (
+          SELECT 1 FROM application_events e
+          WHERE e.candidate_id=applications.candidate_id AND e.job_id=applications.id
+            AND e.phase IN ('submit_clicked', 'submit_dispatched', 'submit_confirmed')
+        )
+    `);
+    for (const [id, attempt] of latest) {
+      if (attempt.status !== 'failed' || attempt.receiptVerified || attempt.receipt || attempt.submissionAttempted ||
+          !/timed out|runner closed/i.test(String(attempt.reason || attempt.error || '')) ||
+          !/greenhouse|smartrecruiters|workday|ashby|lever/i.test(String(attempt.provider || attempt.lane || attempt.url || ''))) continue;
+      const rows = db.prepare("SELECT candidate_id,status,payload FROM applications WHERE id=?").all(id) as { candidate_id: string; status: string; payload: string }[];
+      // History has no candidate id: never guess which candidate owns a shared id.
+      if (rows.length !== 1 || rows[0]!.status !== 'failed') continue;
+      const row = rows[0]!;
+      let payload: any;
+      try { payload = JSON.parse(row.payload); } catch { continue; }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) continue;
+      const retries = Number(payload.retryCount ?? payload.retry_count ?? 0);
+      if (!Number.isInteger(retries) || retries < 0 || retries >= 3 || payload.receipt || payload.receiptVerified ||
+          payload.submissionAttempted || ['clicked', 'dispatched', 'confirmed'].includes(payload.submission?.phase) ||
+          payload.reasonCode === 'AMBIGUOUS_DISPATCH' || payload.reviewKind === 'receipt' ||
+          /verify.*receipt|ambiguous.*dispatch|submit.*interrupted/i.test(String(payload.reason || payload.error || ''))) continue;
+      if (update.run(retries + 1, row.candidate_id, id, row.payload).changes > 0) jobIds.push(id);
+    }
+  } finally {
+    db.close();
   }
-
-  const jobIdsList = Array.from(targetJobIds);
-  if (jobIdsList.length === 0) {
-    console.log('[REQUEUE_KILLED] No killed runs found matching criteria in the last 40 runs.');
-    return { requeuedCount: 0, jobIds: [] };
-  }
-
-  // 1. Update queue.sqlite back to 'queued'
-  const db = new DatabaseSync(DB_PATH);
-  let dbRequeued = 0;
-  for (const id of jobIdsList) {
-    try {
-      const row = db.prepare('SELECT payload FROM applications WHERE id = ?').get(id) as { payload?: string } | undefined;
-      let p: any = {};
-      try { p = JSON.parse(row?.payload || '{}'); } catch {}
-      p.status = 'queued';
-      p.retryCount = 0;
-      delete p.error;
-      delete p.reason;
-      const res = db.prepare(`
-        UPDATE applications
-        SET status = 'queued',
-            payload = ?
-        WHERE id = ?
-      `).run(JSON.stringify(p), id);
-      if (res.changes > 0) dbRequeued++;
-    } catch {}
-  }
-  db.close();
-
-  // 2. Remove from attempted-job-ids.json
-  if (fs.existsSync(ATTEMPTED_PATH)) {
-    try {
-      const data = JSON.parse(fs.readFileSync(ATTEMPTED_PATH, 'utf8'));
-      if (Array.isArray(data)) {
-        const filtered = data.filter((item: any) => {
-          const id = typeof item === 'string' ? item : item?.jobId;
-          const url = typeof item === 'object' ? item?.url : '';
-          if (id && targetJobIds.has(id)) return false;
-          if (url && targetUrls.has(url)) return false;
-          return true;
-        });
-        fs.writeFileSync(ATTEMPTED_PATH, JSON.stringify(filtered, null, 2), 'utf8');
-      } else if (typeof data === 'object' && data !== null) {
-        for (const id of jobIdsList) {
-          delete data[id];
-        }
-        fs.writeFileSync(ATTEMPTED_PATH, JSON.stringify(data, null, 2), 'utf8');
-      }
-    } catch {}
-  }
-
-  // 3. Remove from job-attempts.json
-  if (fs.existsSync(ATTEMPTS_PATH)) {
-    try {
-      const attempts = JSON.parse(fs.readFileSync(ATTEMPTS_PATH, 'utf8'));
-      if (typeof attempts === 'object' && attempts !== null) {
-        for (const id of jobIdsList) {
-          delete attempts[id];
-        }
-        fs.writeFileSync(ATTEMPTS_PATH, JSON.stringify(attempts, null, 2), 'utf8');
-      }
-    } catch {}
-  }
-
-  console.log(`[REQUEUE_KILLED] Requeued ${dbRequeued} killed jobs back to status = 'queued' and cleared attempt locks.`);
-  return { requeuedCount: dbRequeued, jobIds: jobIdsList };
+  // Applied-only registry entries and cumulative attempt counters must survive retries.
+  console.log(`[REQUEUE_KILLED] Requeued ${jobIds.length} failed jobs without submission evidence.`);
+  return { requeuedCount: jobIds.length, jobIds };
 }
 
 if (process.argv[1] && process.argv[1].endsWith('requeue-killed-runs.ts')) {

@@ -15,6 +15,20 @@ export function inferTypeaheadSeed(questionText: string, candidateCity = 'Bengal
 }
 
 /**
+ * AP-ENTRY-03: Playwright-native shadow-piercing interactive control selector.
+ * Pierces open Shadow Roots (<spl-input>, <oc-input>, etc.) automatically.
+ */
+export const INTERACTIVE_CONTROL_SELECTOR =
+  'input:not([type="hidden"]), textarea, select, [role="combobox"]';
+
+export async function countInteractiveControlsNative(pageOrFrame: Page | Frame): Promise<number> {
+  return await pageOrFrame
+    .locator(INTERACTIVE_CONTROL_SELECTOR)
+    .count()
+    .catch(() => 0);
+}
+
+/**
  * Ticket GEN-138: Recursive shadow-piercing helper to find elements tagged with data-autoapply-ref
  * across open Shadow Roots (<spl-input>, <spl-select>, <spl-autocomplete>, etc.)
  */
@@ -221,7 +235,7 @@ export async function harvestControlOptions(
   return { options, popupContainer: popup };
 }
 
-function escapeRegExpSafe(str: string): string {
+export function escapeRegExpSafe(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, (m) => '\\' + m);
 }
 
@@ -247,6 +261,38 @@ export function translateCanonicalAnswerToOption(
       ? /^(?:male|man|cisgender\s+man|male\s*\(.*\))$/i
       : null;
     return synonyms ? opts.find((o) => synonyms.test(o.norm))?.raw ?? null : null;
+  }
+
+  // 2b. Demographic / Disability / Veteran decline matching ("prefer not to say" / "decline")
+  if (/prefer not|decline|disclose|not wish/i.test(ans)) {
+    const declineOpt = opts.find((o) => /prefer not|do not wish|decline|not disclose|choose not|don't wish/i.test(o.norm));
+    if (declineOpt) return declineOpt.raw;
+  }
+
+  // 2c. Phone Device Type matching
+  if (/^mobile$/i.test(ans) || /phone\s*(?:device\s*)?type/i.test(q)) {
+    const mobOpt = opts.find((o) => /\b(?:mobile|cell|cellular)\b/i.test(o.norm));
+    if (mobOpt) return mobOpt.raw;
+  }
+
+  // 2d. Referral source matching
+  if (/hear|source|referral/i.test(q)) {
+    if (/linkedin/i.test(ans)) {
+      const li = opts.find((o) => /linkedin/i.test(o.norm));
+      if (li) return li.raw;
+    }
+    const web = opts.find((o) => /company\s*website|career\s*page|website/i.test(o.norm));
+    if (web && /website|company/i.test(ans)) return web.raw;
+    const jb = opts.find((o) => /job\s*board|portal|indeed/i.test(o.norm));
+    if (jb && /job\s*board/i.test(ans)) return jb.raw;
+  }
+
+  // 2e. School / University fallback
+  if (/school|university|college|institution/i.test(q)) {
+    const schoolHit = opts.find((o) => (o.norm.length >= 4 && ans.includes(o.norm)) || (ans.length >= 4 && o.norm.includes(ans)));
+    if (schoolHit) return schoolHit.raw;
+    const otherSchool = opts.find((o) => /^(?:other\b|not listed\b|another university\b|foreign university\b)/i.test(o.norm));
+    if (otherSchool) return otherSchool.raw;
   }
 
   // 3. Experience (1 year / 0 years) bucket matching BEFORE generic 4-char word-boundary match
@@ -529,7 +575,7 @@ export async function selectHarvestedOption(
       }
     }).catch(() => {});
     await opt.dispatchEvent('mousedown').catch(() => {});
-    await opt.click({ force: true }).catch(() => {});
+    await opt.click({ force: true, timeout: 3000 }).catch(() => {});
     await opt.dispatchEvent('mouseup').catch(() => {});
 
     // Ticket GEN-291: Guard Enter key so closed combobox doesn't trigger premature HTML5 <form onSubmit>
@@ -562,9 +608,9 @@ export async function selectHarvestedOption(
     const childOpts = frame.locator('[data-automation-id="promptOption"]').filter({ visible: true });
     const matchingChild = childOpts.filter({ hasText: option });
     if (await matchingChild.count() > 0) {
-      await matchingChild.first().click().catch(() => {});
+      await matchingChild.first().click({ timeout: 2500 }).catch(() => {});
     } else {
-      await childOpts.first().click().catch(() => {});
+      await childOpts.first().click({ timeout: 2500 }).catch(() => {});
     }
   }
 
@@ -1131,7 +1177,10 @@ export async function fillPhoneInputSmart(
   hasSeparateCountryCodeField = false
 ): Promise<string> {
   const page = control.page();
-  if (hasSeparateCountryCodeField || (await page.locator('input[id*="PhoneCode" i], input[name*="PhoneCode" i]').count().catch(() => 0)) > 0) {
+  const hasCountryField =
+    hasSeparateCountryCodeField ||
+    (await page.locator('[data-automation-id*="countryPhoneCode" i], button[data-automation-id*="countryPhoneCode" i], button[data-automation-id="phoneNumber--countryPhoneCode"], input[id*="PhoneCode" i], input[name*="PhoneCode" i]').count().catch(() => 0)) > 0;
+  if (hasCountryField) {
     const tenDigit = String(rawPhone || '').replace(/^\+?91[-\s]*/, '').replace(/\D/g, '').slice(-10);
     await control.fill(tenDigit);
     return tenDigit;

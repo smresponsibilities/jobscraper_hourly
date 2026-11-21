@@ -171,7 +171,7 @@ export function selectDiversifiedMultiLaneChunk(
     const company = getCompany(job.company);
 
     // Ticket GEN-242, GEN-283 & GEN-304: Breadth-first pacing: max 1 job per company/tenant per chunk to eliminate intra-chunk host cooldown collisions
-    const maxAllowed = 5;
+    const maxAllowed = 1;
 
     const currentKeyCount = tenantCounts.get(key) || 0;
     const currentCompCount = company ? (companyCounts.get(company) || 0) : 0;
@@ -1056,6 +1056,14 @@ export async function runOvernightMarathon(config: {
           finishedAt: jobFinishedAt,
           durationMs,
           receiptVerified: report.status === 'submitted' || !!report.receipt,
+          phaseOfFailure: report.phaseOfFailure,
+          lastVerifiedProgress: report.lastVerifiedProgress,
+          setupMs: report.setupMs,
+          navigationMs: report.navigationMs,
+          authMs: report.authMs,
+          formEntryMs: report.formEntryMs,
+          fillMs: report.fillMs,
+          validationMs: report.validationMs,
         });
 
         // Ticket GEN-57: Record attempted job to persistent registry (skip if kept queued for maintenance/network retry)

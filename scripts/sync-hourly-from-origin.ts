@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { isSupportedDirectAtsJobUrl } from '../src/autoapply/priority-scheduler.js';
 import { unwrapDirectAtsApplicationUrl } from '../src/autoapply/url-unwrapper.js';
 import { evaluateCandidateJobFit } from '../src/autoapply/candidate-fit-filter.js';
 import { employerPublishedAt, isEmployerHourlyFresh } from '../src/sources/realtime-ats-delta-fetcher.js';
+
+const runGit = promisify(execFile);
 
 interface RawScrapedJob {
   title?: string;
@@ -26,12 +29,12 @@ function inferAtsProvider(url: string): string {
   return 'other';
 }
 
-function loadCandidateJobArrays(): RawScrapedJob[] {
+async function loadCandidateJobArrays(fetchLatest: boolean): Promise<RawScrapedJob[]> {
   const results: RawScrapedJob[] = [];
   // 1. Fetch latest origin/main non-destructively
-  try {
-    execSync('git fetch origin +refs/heads/main:refs/remotes/origin/main +refs/heads/data:refs/remotes/origin/data --quiet --no-tags', {
-      stdio: 'ignore',
+  if (fetchLatest) try {
+    await runGit('git', ['fetch', 'origin', '+refs/heads/main:refs/remotes/origin/main', '+refs/heads/data:refs/remotes/origin/data', '--quiet', '--no-tags'], {
+      windowsHide: true,
       timeout: 45000,
       env: {
         ...process.env,
@@ -50,10 +53,11 @@ function loadCandidateJobArrays(): RawScrapedJob[] {
   for (const relPath of candidatePaths) {
     // Try git show origin/main:<path> first for freshest hourly GitHub Actions data
     try {
-      const gitRaw = execSync(`git show ${relPath === 'data/jobs.json' ? 'origin/data:jobs.json' : 'origin/main:' + relPath}`, {
+      const { stdout: gitRaw } = await runGit('git', ['show', relPath === 'data/jobs.json' ? 'origin/data:jobs.json' : 'origin/main:' + relPath], {
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 10000,
+        windowsHide: true,
       });
       const parsed = JSON.parse(gitRaw);
       const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.jobs) ? parsed.jobs : [];
@@ -78,35 +82,31 @@ function loadCandidateJobArrays(): RawScrapedJob[] {
   return results;
 }
 
-export function syncHourlyFreshJobsFromOriginMain(dbPath?: string): {
+interface HourlySyncResult {
   inspected: number;
   insertedFresh: number;
   boostedExisting: number;
-} {
-  if (!dbPath) {
-    const defaultPaths = ['state/autoapply/portal-review/queue.sqlite', 'data/queue.sqlite'].filter(p => fs.existsSync(p));
-    let totalInspected = 0;
-    let totalInserted = 0;
-    let totalBoosted = 0;
-    for (const p of defaultPaths) {
-      const res = syncHourlyFreshJobsFromOriginMain(p);
-      totalInspected = Math.max(totalInspected, res.inspected);
-      totalInserted += res.insertedFresh;
-      totalBoosted += res.boostedExisting;
-    }
-    return { inspected: totalInspected, insertedFresh: totalInserted, boostedExisting: totalBoosted };
-  }
+}
 
-  const targetDbPath = dbPath;
-
-  if (!fs.existsSync(targetDbPath)) {
-    return { inspected: 0, insertedFresh: 0, boostedExisting: 0 };
+export async function syncHourlyFreshJobsFromOriginMain(
+  dbPath?: string,
+  { fetchLatest = true }: { fetchLatest?: boolean } = {}
+): Promise<HourlySyncResult> {
+  const targets = (dbPath ? [dbPath] : ['state/autoapply/portal-review/queue.sqlite', 'data/queue.sqlite'])
+    .filter(target => fs.existsSync(target));
+  if (!targets.length) return { inspected: 0, insertedFresh: 0, boostedExisting: 0 };
+  const rawJobs = await loadCandidateJobArrays(fetchLatest);
+  const total = { inspected: rawJobs.length, insertedFresh: 0, boostedExisting: 0 };
+  if (!rawJobs.length) return total;
+  for (const target of targets) {
+    const result = syncJobsIntoDatabase(target, rawJobs);
+    total.insertedFresh += result.insertedFresh;
+    total.boostedExisting += result.boostedExisting;
   }
-  const rawJobs = loadCandidateJobArrays();
-  if (rawJobs.length === 0) {
-    return { inspected: 0, insertedFresh: 0, boostedExisting: 0 };
-  }
+  return total;
+}
 
+function syncJobsIntoDatabase(targetDbPath: string, rawJobs: RawScrapedJob[]): HourlySyncResult {
   const db = new DatabaseSync(targetDbPath);
   db.exec('PRAGMA busy_timeout = 15000; PRAGMA journal_mode = WAL;');
 
@@ -259,5 +259,5 @@ export function syncHourlyFreshJobsFromOriginMain(dbPath?: string): {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === path.resolve(process.argv[1]).toLowerCase()) {
-  console.log('Hourly origin/main sync result:', syncHourlyFreshJobsFromOriginMain());
+  console.log('Hourly origin/main sync result:', await syncHourlyFreshJobsFromOriginMain());
 }

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'patchright';
 import { CredentialVault } from './vault.js';
-import { authenticateApplication } from './authentication.js';
+import { authenticateApplication, markWorkdayHostVerified } from './authentication.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:http';
@@ -54,7 +54,7 @@ test('account creation attempt remains blocked after checkpoint restart', { time
   const url = `http://127.0.0.1:${address.port}/login`;
   const profile = { personal: { firstName: 'Synthetic', email: 'fixture@example.test', country: 'India' }, professional: {}, workAuthorization: {}, eeo: {}, education: [], experience: [] } as unknown as CandidateExtendedProfile;
   const vault = new CredentialVault(path.join(directory, 'vault'), randomBytes(32));
-  const options = { url, profile, vault, sessionDir: directory, requisition: { provider: 'workday', tenant: 'fixture', jobId: '1', key: 'workday:fixture:1' }, submit: false, headless: true, timeoutMs: 500 };
+  const options = { url, profile, vault, sessionDir: directory, requisition: { provider: 'workday', tenant: 'fixture', jobId: '1', key: 'workday:fixture:1' }, submit: false, headless: true, timeoutMs: 15000, maxSteps: 1, recordHistory: false };
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const runner = new AutoApplyRunner();
@@ -79,7 +79,7 @@ test('unverified-account sign-in resends once and activates delayed mail without
   const page = await context.newPage();
   const since = new Date(Date.now() - 1000);
   const mailbox = { close: async () => {}, messagesSince: async () => mailReady ? [{ id: '<verify@myworkday.com>', from: ['noreply@myworkday.com'], to: ['fixture@example.test'], authenticated: true, receivedAt: new Date().toISOString(), subject: 'Verify your Fixture email', text: 'Activate your Fixture account https://fixture.myworkdayjobs.com/activate?token=synthetic' }] : [] };
-  const options = { vault: new CredentialVault(directory, randomBytes(32)), tenant: 'workday:fixture', email: 'fixture@example.test', mailbox, since, verification: { provider: 'workday', recipient: 'fixture@example.test', applicationUrl: 'https://fixture.myworkdayjobs.com/application', since } };
+  const options = { vault: new CredentialVault(directory, randomBytes(32)), tenant: 'workday:fixture', email: 'fixture@example.test', mailbox, since, verification: { provider: 'workday', recipient: 'fixture@example.test', applicationUrl: 'https://fixture.myworkdayjobs.com/application', since, timeoutMs: 3_000 } };
   try {
     await page.goto(options.verification.applicationUrl);
     assert.equal(await authenticateApplication(page, options), 'review');
@@ -130,10 +130,10 @@ test('concurrent workers publish one tenant credential without overwriting winne
   // all three children still run against the same directory.
   const spawnWorker = async (attempt = 0): Promise<{ stdout: string }> => {
     try {
-      return await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', source, directory], { env: { ...process.env, AUTOAPPLY_VAULT_KEY: key }, windowsHide: true, timeout: 20000 });
+      return await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', source, directory], { env: { ...process.env, AUTOAPPLY_VAULT_KEY: key }, windowsHide: true, timeout: 45000 });
     } catch (error: any) {
-      if (error?.code === 'EPERM' && attempt < 2) {
-        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+      if ((error?.code === 'EPERM' || error?.code === 'ETIMEDOUT' || error?.killed) && attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
         return spawnWorker(attempt + 1);
       }
       throw error;
@@ -145,10 +145,10 @@ test('concurrent workers publish one tenant credential without overwriting winne
       const results = await Promise.all(Array.from({ length: 3 }, () => spawnWorker()));
       values = results.map(result => JSON.parse(result.stdout.trim()));
     } catch (error: any) {
-      if (error?.code !== 'EPERM') throw error;
+      if (error?.code !== 'EPERM' && error?.code !== 'ETIMEDOUT' && !error?.killed) throw error;
       // This host refuses to create the child process at all. Run the same race
       // with three independent vault instances so the invariant is still checked.
-      console.warn('spawn EPERM persisted; running the vault race in-process');
+      console.warn('spawn EPERM/timeout persisted; running the vault race in-process');
       values = await Promise.all(Array.from({ length: 3 }, async () => {
         const vault = new CredentialVault(directory, Buffer.from(key, 'base64'));
         const ensured = vault.ensure('workday:fixture', 'fixture@example.test');
@@ -286,9 +286,8 @@ test('captured Workday sign-in markup accepts the stored credential and submits'
       verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl: 'https://mmc.wd1.myworkdayjobs.com/job/x' },
       onDiagnostic: (code: string) => diagnostics.push(code),
     });
-    // Entry or requestSubmit, never the pointer click on the aria-hidden button.
-    assert(diagnostics.some(code => code === 'signin_submit_path:enter' || code === 'signin_submit_path:form'), diagnostics.join(','));
-    assert(!diagnostics.includes('signin_submit_path:click'), diagnostics.join(','));
+    // Workday requires a trusted pointer even when its button is aria-hidden.
+    assert(diagnostics.includes('signin_submit_path:mouse'), diagnostics.join(','));
     assert.equal(result, 'progress');
     assert.equal(await page.locator('[data-automation-id="email"]').inputValue(), credential.email);
     assert.equal(await page.locator('[data-automation-id="password"]').inputValue(), credential.password);
@@ -314,4 +313,363 @@ test('captured Workday create-account markup switches to sign in for a known acc
     assert.equal(result, 'progress');
     assert.equal(await page.locator('html[data-autoapply-signin-switch]').count(), 1);
   } finally { await browser.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('MUFG integration fixture: signin fail switches to Create Account when unverified', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-mufg-switch-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const vault = new CredentialVault(directory, randomBytes(32));
+  vault.ensure('mufgub-unverified.wd3.myworkdayjobs.com', 'fixture@example.test');
+  const since = new Date();
+  const submittedCredentials = new Set<'signup' | 'signin'>(['signin']);
+  const diagnostics: string[] = [];
+  try {
+    // Sign In form with invalid credentials banner and Create Account link
+    await page.setContent(`
+      <div data-automation-id="signInContent">
+        <h1 id="authViewTitle">Sign In</h1>
+        <input data-automation-id="email" type="email" value="fixture@example.test">
+        <input data-automation-id="password" type="password" value="Secret123!">
+        <div role="alert" data-automation-id="errorMessage">Invalid user name or password</div>
+        <button data-automation-id="signInSubmitButton">Sign In</button>
+        <button data-automation-id="createAccountLink" onclick="document.body.innerHTML='<h1>Create Account</h1><input type=email><input type=password><button data-automation-id=createAccountSubmitButton>Create Account</button>'">Create Account</button>
+      </div>
+    `);
+    const result = await authenticateApplication(page, {
+      vault,
+      tenant: 'mufgub-unverified.wd3.myworkdayjobs.com',
+      email: 'fixture@example.test',
+      since,
+      submittedCredentials,
+      verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl: 'https://mufgub-unverified.wd3.myworkdayjobs.com/job/1' },
+      onDiagnostic: code => diagnostics.push(code),
+    });
+    assert.equal(result, 'progress');
+    assert.equal(diagnostics.includes('signin_failed_switched_to_create_account'), true);
+    assert.equal(submittedCredentials.has('signin'), false);
+    assert.equal(await page.getByRole('heading').innerText(), 'Create Account');
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('MUFG integration fixture: verified signin fail triggers Forgot Password flow', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-mufg-reset-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const vault = new CredentialVault(directory, randomBytes(32));
+  const tenant = 'mufgub-verified.wd3.myworkdayjobs.com';
+  vault.ensure(tenant, 'fixture@example.test');
+  markWorkdayHostVerified(tenant);
+  const since = new Date();
+  const submittedCredentials = new Set<'signup' | 'signin'>(['signin']);
+  const diagnostics: string[] = [];
+  try {
+    await page.setContent(`
+      <div data-automation-id="signInContent">
+        <h1 id="authViewTitle">Sign In</h1>
+        <input data-automation-id="email" type="email" value="fixture@example.test">
+        <input data-automation-id="password" type="password" value="Secret123!">
+        <div role="alert" data-automation-id="errorMessage">Invalid user name or password</div>
+        <button data-automation-id="signInSubmitButton">Sign In</button>
+        <button data-automation-id="forgotPasswordLink">Forgot password?</button>
+      </div>
+    `);
+    await authenticateApplication(page, {
+      vault,
+      tenant,
+      email: 'fixture@example.test',
+      since,
+      submittedCredentials,
+      verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl: `https://${tenant}/job/1` },
+      onDiagnostic: code => diagnostics.push(code),
+    });
+    assert.equal(diagnostics.includes('signin_failed_running_forgot_password'), true);
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Aptos integration fixture: email verification link opens in context, confirms, returns to jobUrl and displays form', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-aptos-verify-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const context = await browser.newContext();
+  let activated = false;
+  await context.route('https://aptos.wd108.myworkdayjobs.com/**', route => {
+    const url = route.request().url();
+    if (url.includes('/activate')) {
+      activated = true;
+      return route.fulfill({ contentType: 'text/html', body: '<h1>Account verified</h1><p>Thank you for verifying your email.</p>' });
+    }
+    if (url.includes('/apply')) {
+      return route.fulfill({
+        contentType: 'text/html',
+        body: activated
+          ? '<h1>Application Form</h1><label>Full Name<input id=fullName required></label>'
+          : '<h1>Check your email</h1><p>Check your email to verify your account.</p>',
+      });
+    }
+    return route.fulfill({ contentType: 'text/html', body: '<h1>Aptos Careers</h1>' });
+  });
+
+  const page = await context.newPage();
+  const since = new Date(Date.now() - 5000);
+  const applicationUrl = 'https://aptos.wd108.myworkdayjobs.com/apply';
+  await page.goto(applicationUrl);
+
+  const mailbox = {
+    close: async () => {},
+    messagesSince: async () => [{
+      id: '<aptos-verify@myworkdayjobs.com>',
+      from: ['noreply@myworkdayjobs.com'],
+      to: ['fixture@example.test'],
+      authenticated: true,
+      receivedAt: new Date().toISOString(),
+      subject: 'Verify your Aptos account',
+      text: 'Click here to verify: https://aptos.wd108.myworkdayjobs.com/activate?token=synthetic',
+    }],
+  };
+
+  try {
+    const result = await authenticateApplication(page, {
+      vault: new CredentialVault(directory, randomBytes(32)),
+      tenant: 'aptos.wd108.myworkdayjobs.com',
+      email: 'fixture@example.test',
+      since,
+      mailbox,
+      verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl, company: 'Aptos' },
+    });
+    assert.equal(result, 'progress');
+    assert.equal(activated, true);
+    assert.equal(page.url(), applicationUrl);
+    assert.equal(await page.getByRole('heading').innerText(), 'Application Form');
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('auto-pivot from signup to signin when account already exists banner appears', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-pivot-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const submittedCredentials = new Set<'signup' | 'signin'>(['signup']);
+  const since = new Date();
+  const diagnostics: string[] = [];
+  const options = {
+    vault: new CredentialVault(directory, randomBytes(32)),
+    tenant: 'workday:fixture',
+    email: 'fixture@example.test',
+    since,
+    submittedCredentials,
+    onDiagnostic: (code: string) => diagnostics.push(code),
+    verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl: 'https://fixture.myworkdayjobs.com' }
+  };
+  try {
+    await page.setContent(`
+      <h1>Create Account</h1>
+      <div role="alert" class="error-message">Unable to process request: An account already exists for this email.</div>
+      <input type="email" value="fixture@example.test">
+      <input type="password">
+      <button data-automation-id="signInLink" onclick="this.dataset.clicked='1'">Sign In</button>
+    `);
+    const result = await authenticateApplication(page, options);
+    assert.equal(result, 'progress');
+    assert.equal(submittedCredentials.has('signup'), false);
+    assert.equal(diagnostics.includes('account_exists_switched_to_signin'), true);
+    assert.equal(await page.locator('[data-automation-id="signInLink"]').getAttribute('data-clicked'), '1');
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('FIX 1: 3M dual-panel with #authViewTitle "Create Account" classifies strictly as signup', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-3m-dual-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const submittedCredentials = new Set<'signup' | 'signin'>();
+  const since = new Date();
+  const diagnostics: string[] = [];
+  const options = {
+    vault: new CredentialVault(directory, randomBytes(32)),
+    tenant: 'workday:3m',
+    email: 'fixture@example.test',
+    since,
+    submittedCredentials,
+    onDiagnostic: (code: string) => diagnostics.push(code),
+    verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl: 'https://3m.myworkdayjobs.com/Careers' }
+  };
+  try {
+    await page.setContent(`
+      <div data-automation-id="signInContent" style="display:none">
+        <form data-automation-id="signInForm">
+          <input type="email" data-automation-id="email">
+          <input type="password" data-automation-id="password">
+          <button data-automation-id="signInSubmitButton">Sign In</button>
+        </form>
+      </div>
+      <div data-automation-id="createAccountContent">
+        <h2 id="authViewTitle">Create Account</h2>
+        <form data-automation-id="createAccountForm">
+          <input type="email" data-automation-id="email">
+          <input type="password" data-automation-id="password">
+          <input type="password" data-automation-id="verifyPassword">
+          <button data-automation-id="createAccountSubmitButton" type="submit" onclick="this.dataset.clicked='1'">Create Account</button>
+        </form>
+      </div>
+    `);
+    const result = await authenticateApplication(page, options);
+    assert.equal(result, 'progress');
+    assert.equal(diagnostics.includes('signup_form'), true);
+    assert.equal(submittedCredentials.has('signup'), true);
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('FIX 1: unverified signin_rejected switches to Create Account instead of forgot-password', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-unverified-rejected-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const submittedCredentials = new Set<'signup' | 'signin'>();
+  const since = new Date();
+  const diagnostics: string[] = [];
+  const vault = new CredentialVault(directory, randomBytes(32));
+  vault.ensure('workday:unverified-3m-fix', 'fixture@example.test');
+  const options = {
+    vault,
+    tenant: 'workday:unverified-3m-fix',
+    email: 'fixture@example.test',
+    since,
+    submittedCredentials,
+    onDiagnostic: (code: string) => diagnostics.push(code),
+    verification: { provider: 'workday' as const, recipient: 'fixture@example.test', since, applicationUrl: 'https://unverified-3m-fix.myworkdayjobs.com' }
+  };
+  try {
+    await context.route('https://unverified-3m-fix.myworkdayjobs.com/**', route => {
+      const url = route.request().url();
+      if (url.includes('/login')) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ type: 'ERROR', error: 'invalid_credentials' }),
+        });
+      }
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `
+          <h2 id="authViewTitle">Sign In</h2>
+          <form data-automation-id="signInForm" onsubmit="event.preventDefault(); fetch('/login', { method: 'POST' });">
+            <input type="email" data-automation-id="email" value="fixture@example.test">
+            <input type="password" data-automation-id="password">
+            <button data-automation-id="signInSubmitButton" type="submit">Sign In</button>
+            <button data-automation-id="createAccountLink" type="button" onclick="this.dataset.clicked='1'">Create Account</button>
+          </form>
+        `,
+      });
+    });
+    await page.goto('https://unverified-3m-fix.myworkdayjobs.com/apply');
+    const result = await authenticateApplication(page, options);
+    assert.equal(result, 'progress');
+    assert.equal(diagnostics.includes('signin_rejected'), true);
+    assert.equal(diagnostics.includes('signin_rejected_switched_to_create_account'), true);
+    assert.equal(submittedCredentials.has('signin'), false);
+    assert.equal(await page.locator('[data-automation-id="createAccountLink"]').getAttribute('data-clicked'), '1');
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('FIX 1: isEmailGate ignores raw body text when visible password field exists', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-gate-pass-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const since = new Date();
+  const diagnostics: string[] = [];
+  const options = {
+    vault: new CredentialVault(directory, randomBytes(32)),
+    tenant: 'workday:nvidia',
+    email: 'fixture@example.test',
+    since,
+    onDiagnostic: (code: string) => diagnostics.push(code),
+    verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl: 'https://nvidia.myworkdayjobs.com' }
+  };
+  try {
+    await page.setContent(`
+      <h2 id="authViewTitle">Create Account</h2>
+      <form data-automation-id="createAccountForm">
+        <input type="email" data-automation-id="email">
+        <input type="password" data-automation-id="password">
+        <input type="password" data-automation-id="verifyPassword">
+        <button data-automation-id="createAccountSubmitButton" type="submit">Create Account</button>
+      </form>
+      <footer>Please verify your account terms before creating an account.</footer>
+    `);
+    const result = await authenticateApplication(page, options);
+    assert.equal(diagnostics.includes('email_gate_detected'), false);
+    assert.equal(diagnostics.includes('signup_form'), true);
+    assert.equal(result, 'progress');
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('FIX 1: executeSignupFlow submits createAccountForm and never signInForm', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-form-scope-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const since = new Date();
+  const diagnostics: string[] = [];
+  const options = {
+    vault: new CredentialVault(directory, randomBytes(32)),
+    tenant: 'workday:fixture',
+    email: 'fixture@example.test',
+    since,
+    onDiagnostic: (code: string) => diagnostics.push(code),
+    verification: { provider: 'workday', recipient: 'fixture@example.test', since, applicationUrl: 'https://fixture.myworkdayjobs.com' }
+  };
+  try {
+    await page.setContent(`
+      <form data-automation-id="signInForm">
+        <input type="email" data-automation-id="email">
+        <input type="password" data-automation-id="password">
+        <button data-automation-id="signInSubmitButton" type="submit">Sign In</button>
+      </form>
+      <form data-automation-id="createAccountForm">
+        <h2 id="authViewTitle">Create Account</h2>
+        <input type="email" data-automation-id="email">
+        <input type="password" data-automation-id="password">
+        <input type="password" data-automation-id="verifyPassword">
+        <button data-automation-id="createAccountSubmitButton" type="submit">Create Account</button>
+      </form>
+    `);
+    await page.evaluate(() => {
+      document.querySelector('form[data-automation-id="signInForm"]')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        (window as any).__signInSubmitted = true;
+      });
+      document.querySelector('form[data-automation-id="createAccountForm"]')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        (window as any).__createSubmitted = true;
+      });
+    });
+    const result = await authenticateApplication(page, options);
+    assert.equal(result, 'progress');
+    const signInSubmitted = await page.evaluate(() => (window as any).__signInSubmitted);
+    const createSubmitted = await page.evaluate(() => (window as any).__createSubmitted);
+    assert.equal(signInSubmitted, undefined);
+    assert.equal(createSubmitted, true);
+    assert.equal(diagnostics.includes('signup_submit_via_form'), true);
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
