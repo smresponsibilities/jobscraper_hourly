@@ -681,25 +681,34 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   if (/\bwhat\s*s\s+app\s+number\b|\bwhatsapp\s+number\b/i.test(q) && profile.personal?.phone) {
     return result(profile.personal.phone, 'explicit_profile', ['personal.phone'], 'whatsapp_phone_number');
   }
-  if (/\bshare\s+your\s+compensation\s+expectations\b/i.test(q) && (profile.confirmedFacts as any)?.expectedCtcInr) {
-    return result(String((profile.confirmedFacts as any).expectedCtcInr), 'explicit_profile', ['confirmedFacts.expectedCtcInr'], 'compensation_expectations');
+  // HOOTSUITE_AST_WELO_SAFE_V3
+  if (/\b(?:total\s+|share\s+your\s+)?compensation\s+expectations\b/i.test(q) && ((profile.confirmedFacts as any)?.expectedCtcInr || profile.professional?.expectedSalary)) {
+    const expVal = (profile.confirmedFacts as any)?.expectedCtcInr ?? profile.professional?.expectedSalary;
+    return result(String(expVal), 'explicit_profile', ['professional.expectedSalary'], 'compensation_expectations');
   }
-  if ((/\baffirm\s+that\s+the\s+information\s+provided\s+above\s+is\s+true\b/i.test(q) || /\bagree\s+to\s+allow\b.*\bto\s+store\s+and\s+process\s+my\s+data\b/i.test(q)) && profile.recruitmentPrivacyConsent === true) {
-    const yesOpt = context.options?.find(o => /^yes$/i.test(o.trim()));
+  if ((/\baffirm\s+that\s+the\s+information\s+provided\s+above\s+is\s+true\b/i.test(q) || /\bagree\s+to\s+allow\b.*\bto\s+store\s+and\s+process\s+my\s+data\b/i.test(q) || /\b(?:candidate\s+)?privacy\s+(?:notice|policy)\b.*\b(?:acknowledge|agree|consent|job\s+application|processing\s+of\s+(?:my|your)\s+personal\s+data)\b/i.test(q) || /\b(?:acknowledge|understand\s+and\s+agree|read\s+and\s+acknowledge)\b.*\b(?:privacy\s+(?:notice|policy)|ai\s+interview\s+notice)\b/i.test(q)) && profile.recruitmentPrivacyConsent === true) {
+    const yesOpt = context.options?.find(o => /^(?:yes|i\s+(?:acknowledge|agree|consent))\b/i.test(o.trim()));
     return result(yesOpt || true, 'explicit_profile', ['recruitmentPrivacyConsent'], 'application_truth_and_data_consent');
   }
-  if ((category as string) !== 'former_employee' && (/\bpreviously\s+(?:been\s+)?employed\s+by\b/i.test(q) || /\bcurrently\s+a\s+tekion\s+employee\b/i.test(q) || /\bpreviously\s+held\s+a\s+position\s+at\b/i.test(q) || /\bpreviously\s+worked\s+(?:with|for)\b/i.test(q)) && profile.workAuthorization?.formerEmployee === false) {
+  if ((category as string) !== 'former_employee' && (/\b(?:previously\s+)?been\s+employed\s+by\b/i.test(q) || /\bpreviously\s+employed\s+by\b/i.test(q) || /\bcurrently\s+a\b.*\b(?:employee|freelancer|contractor)\b/i.test(q) || /\bpreviously\s+held\s+a\s+position\s+at\b/i.test(q) || /\bpreviously\s+worked\s+(?:with|for)\b/i.test(q)) && profile.workAuthorization?.formerEmployee === false) {
     if (context.options?.length) {
       const noOpt = context.options.find(o => /^no\b/i.test(o.trim())) || context.options[0];
       return result(noOpt || 'No', 'explicit_profile', ['workAuthorization.formerEmployee'], 'former_employee_no');
     }
     return result(false, 'explicit_profile', ['workAuthorization.formerEmployee'], 'former_employee_no');
   }
+  if (/\b(?:received|anticipate\s+receiving)\s+(?:a\s+)?formal\s+referral\b/i.test(q) && (profile.declarations?.relativesAtCompany === false || profile.workAuthorization?.formerEmployee === false)) {
+    if (context.options?.length) {
+      const noOpt = context.options.find(o => /^no\b/i.test(o.trim()));
+      if (noOpt) return result(noOpt, 'explicit_profile', ['declarations.relativesAtCompany'], 'formal_referral_no');
+    }
+    return result('No', 'explicit_profile', ['declarations.relativesAtCompany'], 'formal_referral_no');
+  }
 
-  // Altera/Workday Relative / Immediate Family Member
+  // Altera/Workday/Greenhouse Relative / Immediate Family Member (also matches company-named questions like AST SpaceMobile)
   if (/\b(?:immediate\s+family\s+member|relatives?|family\s+members?)\b/i.test(q) &&
       !/\b(?:competitor|not|never)\b/i.test(q) &&
-      (/\b(?:employed|employee|contractor|works?)\b/i.test(q) && /\b(?:here|company|affiliates?|firm|us)\b/i.test(q) || /\bimmediate\s+family\s+member\b/i.test(q)) &&
+      ((/\b(?:employed|employee|contractor|work(?:s|ing)?)\b/i.test(q) && /\b(?:here|company|affiliates?|firm|us|working\s+at|employed\s+(?:at|by)|works?\s+(?:at|for))\b/i.test(q)) || /\bimmediate\s+family\s+member\b/i.test(q)) &&
       profile.declarations?.relativesAtCompany === false) {
     if (context.options?.length) {
       const noOpt = context.options.find(o => /^no\b/i.test(o.trim())) || context.options[0];
@@ -950,7 +959,8 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
       }
       return result(val, 'explicit_profile', [authFact('authorizedInCountry'), authFact('requiresSponsorshipNowOrFuture')], 'work_without_sponsorship');
     }
-    const isSponsorshipQuestion = category === 'sponsorship' || /\b(?:require|need|seeking)\s*(?:visa\s*)?sponsor(?:ship)?\b|\bwill\s*(?:you\s*)?(?:in\s*future\s*)?require\s*sponsor\b/i.test(q);
+    // VISA_REQUIREMENT_SPONSOR_V2
+    const isSponsorshipQuestion = category === 'sponsorship' || /\b(?:require|need|seeking)\s*(?:visa\s*)?sponsor(?:ship)?\b|\bwill\s*(?:you\s*)?(?:in\s*future\s*)?require\s*sponsor\b|\b(?:require|need)\s+(?:a\s+)?(?:visa|work\s*permit)\b/i.test(q);
     if (isSponsorshipQuestion) {
       const val = authorization.requiresSponsorshipNowOrFuture;
       if (context.options?.length) {

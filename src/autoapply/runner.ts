@@ -22,7 +22,7 @@ import { type ApplicationMailbox, mailboxFromEnvironment, pollVerification } fro
 import { canonicalRequisition, canonicalEmployerKey, sameRequisition, type RequisitionIdentity } from './identity.js';
 import type { GroundedModel } from './grounded-model.js';
 import { observeSubmission, sha256, classifyPostSubmitClickState } from './submission.js';
-import { collectInvalidControlsFromDom } from './validation-healer.js';
+import { collectInvalidControlsFromDom, healDomValidationErrors as healDomValidationErrors } from './validation-healer.js';
 import { captureEvidence, sanitizedDocument } from './evidence.js';
 import { authenticateApplication, hasEmailAuthenticationGate, markWorkdayHostVerified } from './authentication.js';
 import type { CredentialVault } from './vault.js';
@@ -2466,6 +2466,14 @@ export class AutoApplyRunner {
   private async selfHealValidationErrors(options: AutoApplyOptions, report: BotRunReport): Promise<boolean> {
     if (!this.page || this.page.isClosed()) return false;
     let anyHealed = false;
+    // WIRE_VALIDATION_HEALER_LIVE_V2: run deterministic async Workday phone + listbox healer first
+    try {
+      const domHealed: any = await healDomValidationErrors(this.page, options.profile);
+      if (domHealed?.healedCount > 0) {
+        anyHealed = true;
+        report.logs.push(`dom_validation_healed:${(domHealed.healedFields || []).join(',')}`);
+      }
+    } catch {}
     for (const frame of this.page.frames()) {
       const invalidControls = await frame.locator('input:invalid,select:invalid,textarea:invalid,[aria-invalid="true"],button[aria-haspopup="listbox"][aria-invalid="true"],.error input,.has-error input,.error select,.has-error select,.error textarea,.has-error textarea').all().catch(() => []);
       for (const control of invalidControls) {

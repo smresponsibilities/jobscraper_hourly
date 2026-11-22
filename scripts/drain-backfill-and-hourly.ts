@@ -49,6 +49,7 @@ import { ContinuousRamAndHealthWatchdog, check30MinZeroFillDroughtAndAutoHeal, A
 import { syncInboxLifecycleEvents } from '../src/autoapply/inbox-lifecycle-tracker.js';
 import { selectDiversifiedMultiLaneChunk } from './run-overnight-marathon.js';
 import { backgroundHarvestPromise, countFastAtsEmployerBreadth, requestFastAtsReplenishment } from './harvest-fast-ats-jobs.js';
+import * as nodeChildProcess from 'node:child_process';
 import {
   AttemptDeadline,
   AttemptTimeoutError,
@@ -256,26 +257,41 @@ export function releaseLock(lockPath: string): void {
   releaseWorkerLock(lockPath);
 }
 
-export function resetEligiblePausedJobs(dbPath: string): number {
+export function resetEligiblePausedJobs(dbPath: string, maxRows = 60): number {
+  // SAFE_TRANSIENT_AUTO_REQUEUE_V2: strictly zero-submit-attempt, non-ambiguous transient recovery
   if (!fs.existsSync(dbPath)) return 0;
   const db = new DatabaseSync(dbPath);
   try {
-    // Reviews and unknown submission outcomes require reconciliation, never a company-name reset.
     const result = db.prepare(`
       UPDATE applications
       SET status = 'queued', payload = json_set(payload, '$.status', 'queued',
         '$.retryCount', COALESCE(json_extract(payload, '$.retryCount'), json_extract(payload, '$.retry_count'), 0) + 1)
-      WHERE status = 'failed'
-        AND COALESCE(json_extract(payload, '$.retryCount'), json_extract(payload, '$.retry_count'), 0) < 3
-        AND json_extract(payload, '$.receipt') IS NULL
-        AND COALESCE(json_extract(payload, '$.submissionAttempted'), 0) = 0
-        AND COALESCE(json_extract(payload, '$.submission.phase'), '') NOT IN ('clicked', 'dispatched', 'confirmed')
-        AND COALESCE(json_extract(payload, '$.reasonCode'), '') <> 'AMBIGUOUS_DISPATCH'
-        AND (json_extract(payload, '$.error') LIKE '%browserType.launch%'
-          OR json_extract(payload, '$.error') LIKE '%launchPersistentContext%'
-          OR json_extract(payload, '$.reason') LIKE '%browserType.launch%'
-          OR json_extract(payload, '$.reason') LIKE '%launchPersistentContext%')
-    `).run();
+      WHERE rowid IN (
+        SELECT rowid FROM applications
+        WHERE status IN ('failed', 'paused_for_review')
+          AND COALESCE(json_extract(payload, '$.retryCount'), json_extract(payload, '$.retry_count'), 0) < 2
+          AND json_extract(payload, '$.receipt') IS NULL
+          AND COALESCE(json_extract(payload, '$.receiptVerified'), 0) = 0
+          AND COALESCE(json_extract(payload, '$.submissionAttempted'), 0) = 0
+          AND COALESCE(json_extract(payload, '$.submission.phase'), '') NOT IN ('clicked', 'dispatched', 'confirmed')
+          AND COALESCE(json_extract(payload, '$.reasonCode'), '') <> 'AMBIGUOUS_DISPATCH'
+          AND LOWER(COALESCE(last_error, '') || ' ' || COALESCE(json_extract(payload, '$.reason'), '') || ' ' || COALESCE(json_extract(payload, '$.error'), '')) NOT LIKE '%ambiguous%'
+          AND LOWER(COALESCE(last_error, '') || ' ' || COALESCE(json_extract(payload, '$.reason'), '') || ' ' || COALESCE(json_extract(payload, '$.error'), '')) NOT LIKE '%unconfirmed%'
+          AND LOWER(COALESCE(last_error, '') || ' ' || COALESCE(json_extract(payload, '$.reason'), '') || ' ' || COALESCE(json_extract(payload, '$.error'), '')) NOT LIKE '%submit clicked%'
+          AND LOWER(COALESCE(last_error, '') || ' ' || COALESCE(json_extract(payload, '$.reason'), '') || ' ' || COALESCE(json_extract(payload, '$.error'), '')) NOT LIKE '%receipt%'
+          AND LOWER(COALESCE(last_error, '') || ' ' || COALESCE(json_extract(payload, '$.reason'), '') || ' ' || COALESCE(json_extract(payload, '$.error'), '')) NOT LIKE '%closed%'
+          AND (
+            (status = 'failed' AND (
+              LOWER(COALESCE(last_error, '') || ' ' || COALESCE(json_extract(payload, '$.reason'), '') || ' ' || COALESCE(json_extract(payload, '$.error'), '')) LIKE '%browsertype.launch%'
+              OR LOWER(COALESCE(last_error, '') || ' ' || COALESCE(json_extract(payload, '$.reason'), '') || ' ' || COALESCE(json_extract(payload, '$.error'), '')) LIKE '%launchpersistentcontext%'
+              OR LOWER(COALESCE(last_error, '') || ' ' || COALESCE(json_extract(payload, '$.reason'), '') || ' ' || COALESCE(json_extract(payload, '$.error'), '')) LIKE '%safe to retry%'
+              OR LOWER(COALESCE(last_error, '') || ' ' || COALESCE(json_extract(payload, '$.reason'), '') || ' ' || COALESCE(json_extract(payload, '$.error'), '')) LIKE '%timed out%'
+            ))
+            OR (status = 'paused_for_review' AND LOWER(COALESCE(last_error, '') || ' ' || COALESCE(json_extract(payload, '$.reason'), '')) LIKE '%solver_unreachable%')
+          )
+        LIMIT ?
+      )
+    `).run(maxRows);
     return Number(result.changes);
   } finally { db.close(); }
 }
@@ -377,7 +393,112 @@ async function main(): Promise<void> {
     process.loadEnvFile();
   } catch {}
 
-  const profile = loadProfile(profilePath);
+  // HYDRATED_CANONICAL_PROFILE_V2: ensure candidate.json employment/demographics/workAuth/qaBank aliases are always hydrated
+  const loadedProfile: any = loadProfile(profilePath);
+  const toBool = (v: unknown): boolean | undefined => {
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'string') {
+      if (/^(?:yes|true|y|1)$/i.test(v.trim())) return true;
+      if (/^(?:no|false|n|0)$/i.test(v.trim())) return false;
+    }
+    return undefined;
+  };
+  const toNum = (v: unknown): number | undefined => {
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v;
+    if (typeof v === 'string') {
+      const cleaned = v.replace(/[^0-9.]/g, '');
+      const n = Number(cleaned);
+      if (cleaned && Number.isFinite(n) && n >= 0) return n;
+    }
+    return undefined;
+  };
+  const rawWa = loadedProfile.workAuthorization || {};
+  const rawEmp = loadedProfile.employment || {};
+  const rawDemo = loadedProfile.demographics || {};
+  const rawQa = loadedProfile.qaBank || {};
+  const hydratedAuthIn = toBool(rawWa.authorizedInCountry) ?? toBool(rawWa.authorizedToWorkInIndia) ?? toBool(rawWa.legallyAuthorized);
+  const hydratedSponsorIn = toBool(rawWa.requiresSponsorshipNowOrFuture) ?? toBool(rawWa.requiresSponsorshipInIndia) ?? toBool(rawWa.requiresSponsorship);
+  const hydratedAuthUs = toBool(rawWa.authorizedToWorkInUS);
+  const hydratedSponsorUs = toBool(rawWa.requiresSponsorshipInUS);
+  const hydratedFormerEmp = toBool(rawWa.formerEmployee) ?? toBool(rawEmp.previouslyEmployedAtCompany) ?? toBool(rawQa['Have you previously worked for this company?']);
+  const hydratedNonCompete = toBool(rawWa.hasNonCompete) ?? toBool(rawEmp.hasNonCompete);
+  const hydratedFelony = toBool(rawWa.felonyConviction) ?? toBool(rawQa['Have you ever been convicted of a felony?']);
+  const hydratedRelatives = toBool(loadedProfile.declarations?.relativesAtCompany) ?? toBool(rawQa['Do you have any relatives working at this company?']);
+  const hydratedGovOfficial = toBool(loadedProfile.declarations?.governmentOfficial) ?? toBool(rawQa['Are you a former government official?']);
+  const hydratedBgCheck = toBool(loadedProfile.declarations?.backgroundCheckConsent) ?? toBool(rawEmp.consentToBackgroundCheck) ?? toBool(rawQa['Do you consent to background check?']);
+  const hydratedPrivacy = toBool(loadedProfile.recruitmentPrivacyConsent) ?? true;
+  const hydratedExpInr = toNum(loadedProfile.professional?.expectedSalary) ?? toNum(rawEmp.expectedSalaryINR) ?? toNum(rawEmp.expectedSalary);
+  const hydratedCurInr = toNum(loadedProfile.professional?.currentSalary) ?? toNum(rawEmp.currentSalaryINR) ?? toNum(rawEmp.currentSalary);
+  const hydratedExpUsd = toNum(loadedProfile.confirmedFacts?.expectedAnnualUSD) ?? toNum(rawEmp.expectedSalaryUSD);
+  const hydratedByCountry: Record<string, { authorizedInCountry?: boolean; requiresSponsorshipNowOrFuture?: boolean }> = {
+    ...(loadedProfile.workAuthorizationByCountry || {}),
+  };
+  if (!hydratedByCountry.India && (hydratedAuthIn !== undefined || hydratedSponsorIn !== undefined)) {
+    hydratedByCountry.India = {
+      ...(hydratedAuthIn !== undefined ? { authorizedInCountry: hydratedAuthIn } : {}),
+      ...(hydratedSponsorIn !== undefined ? { requiresSponsorshipNowOrFuture: hydratedSponsorIn } : {}),
+    };
+  }
+  if (!hydratedByCountry['United States'] && (hydratedAuthUs !== undefined || hydratedSponsorUs !== undefined)) {
+    hydratedByCountry['United States'] = {
+      ...(hydratedAuthUs !== undefined ? { authorizedInCountry: hydratedAuthUs } : {}),
+      ...(hydratedSponsorUs !== undefined ? { requiresSponsorshipNowOrFuture: hydratedSponsorUs } : {}),
+    };
+  }
+  const profile: ReturnType<typeof loadProfile> = {
+    ...loadedProfile,
+    adult: toBool(loadedProfile.adult) ?? toBool(rawEmp.over18) ?? toBool(rawQa['Are you 18 years or older?']),
+    recruitmentPrivacyConsent: hydratedPrivacy,
+    personal: loadedProfile.personal || {},
+    professional: {
+      ...(loadedProfile.professional || {}),
+      currentCompany: loadedProfile.professional?.currentCompany || rawEmp.currentCompany || '',
+      currentTitle: loadedProfile.professional?.currentTitle || rawEmp.currentTitle || '',
+      totalYearsExperience: toNum(loadedProfile.professional?.totalYearsExperience) ?? toNum(rawEmp.yearsOfExperience) ?? toNum(loadedProfile.experienceYears) ?? 1,
+      noticePeriodDays: toNum(loadedProfile.professional?.noticePeriodDays) ?? toNum(rawEmp.noticePeriodDays) ?? 0,
+      willingToRelocate: toBool(loadedProfile.professional?.willingToRelocate) ?? toBool(rawEmp.openToRelocation) ?? true,
+      workPreference: loadedProfile.professional?.workPreference || 'hybrid',
+      ...(hydratedExpInr !== undefined ? { expectedSalary: hydratedExpInr } : {}),
+      ...(hydratedCurInr !== undefined ? { currentSalary: hydratedCurInr } : {}),
+      salaryCurrency: loadedProfile.professional?.salaryCurrency || 'INR',
+    },
+    workAuthorization: {
+      ...rawWa,
+      ...(hydratedAuthIn !== undefined ? { authorizedInCountry: hydratedAuthIn } : {}),
+      ...(hydratedSponsorIn !== undefined ? { requiresSponsorshipNowOrFuture: hydratedSponsorIn } : {}),
+      ...(hydratedFormerEmp !== undefined ? { formerEmployee: hydratedFormerEmp } : {}),
+      ...(hydratedNonCompete !== undefined ? { hasNonCompete: hydratedNonCompete } : {}),
+      ...(hydratedFelony !== undefined ? { felonyConviction: hydratedFelony } : {}),
+    },
+    workAuthorizationByCountry: hydratedByCountry,
+    eeo: {
+      ...rawDemo,
+      ...(loadedProfile.eeo || {}),
+      gender: loadedProfile.eeo?.gender || rawDemo.gender || loadedProfile.personal?.gender,
+      raceOrEthnicity: loadedProfile.eeo?.raceOrEthnicity || rawDemo.raceEthnicity,
+      veteranStatus: loadedProfile.eeo?.veteranStatus || rawDemo.veteranStatus,
+      disabilityStatus: loadedProfile.eeo?.disabilityStatus || rawDemo.disabilityStatus,
+      ...((toBool(loadedProfile.eeo?.isHispanicLatino) ?? toBool(rawDemo.hispanicOrLatino)) !== undefined ? { isHispanicLatino: toBool(loadedProfile.eeo?.isHispanicLatino) ?? toBool(rawDemo.hispanicOrLatino) } : {}),
+    },
+    declarations: {
+      ...(loadedProfile.declarations || {}),
+      termsAndAccuracyConsent: toBool(loadedProfile.declarations?.termsAndAccuracyConsent) ?? hydratedPrivacy,
+      ...(hydratedBgCheck !== undefined ? { backgroundCheckConsent: hydratedBgCheck } : {}),
+      ...(hydratedRelatives !== undefined ? { relativesAtCompany: hydratedRelatives } : {}),
+      ...(hydratedGovOfficial !== undefined ? { governmentOfficial: hydratedGovOfficial } : {}),
+    },
+    referralSources: loadedProfile.referralSources || loadedProfile.sourcePreferences || ['LinkedIn', 'Company Website', 'Job Board'],
+    experience: loadedProfile.experience || loadedProfile.workExperience || [],
+    education: loadedProfile.education || [],
+    skills: loadedProfile.skills || [],
+    confirmedFacts: {
+      ...(loadedProfile.confirmedFacts || {}),
+      ...(hydratedExpInr !== undefined ? { expectedCtcInr: hydratedExpInr } : {}),
+      ...(hydratedCurInr !== undefined ? { lastAnnualPayINR: hydratedCurInr } : {}),
+      ...(hydratedExpUsd !== undefined ? { expectedAnnualUSD: hydratedExpUsd } : {}),
+      ...(hydratedRelatives === false ? { relativesAtEmployer: 'No' } : {}),
+    },
+  };
   const candidateId = createHash('sha256').update(profile.personal.email.trim().toLowerCase()).digest('hex').slice(0, 20);
   const dbPath = path.join(stateDir, 'queue.sqlite');
 
@@ -885,11 +1006,19 @@ async function main(): Promise<void> {
       // Ticket GEN-513, GEN-520, GEN-524 & GEN-532: Multi-lane DRR chunk selection capping Workday <= 2 and SR <= 2
       // Fetch 4x the target: per-tenant caps plus preflight skips were draining
       // a 2x candidate pool down below the batch budget.
-      const chunkCandidates = selectDiversifiedMultiLaneChunk(
-        sortedEligible,
-        targetChunkSize * 4,
-        (url) => isHostReadyForRequest(url, 45000, hostHealthPath)
-      );
+      // MEMOIZED_HOST_READY_V2: avoid re-reading host-health.json 3,700+ times per cycle
+      const _origHostReadyFn: (url: string) => boolean = (url) => isHostReadyForRequest(url, 45000, hostHealthPath);
+      const hostReadyMemo = new Map<string, boolean>();
+      const isHostReadyMemoized = (url: string): boolean => {
+        let hostKey = url;
+        try { hostKey = new URL(url).hostname.toLowerCase(); } catch {}
+        const cached = hostReadyMemo.get(hostKey);
+        if (cached !== undefined) return cached;
+        const ready = Boolean(_origHostReadyFn(url));
+        hostReadyMemo.set(hostKey, ready);
+        return ready;
+      };
+      const chunkCandidates = selectDiversifiedMultiLaneChunk(sortedEligible, targetChunkSize * 4, isHostReadyMemoized);
       const verifiedChunkJobs: AutoaplyJobItem[] = [];
       let workdayInChunk = 0;
       let srInChunk = 0;
@@ -1029,7 +1158,7 @@ async function main(): Promise<void> {
               { signal }
             );
           },
-          { clampMs: 15_000 }
+          { clampMs: /myworkdayjobs\.com|myworkdaysite\.com/i.test(job.jobUrl) ? 4_000 : 12_000 } // WORKDAY_PREFLIGHT_4S_CLAMP_V2
         );
       } catch (err: any) {
         if (err instanceof AttemptTimeoutError || deadline.isExpired()) {
@@ -1185,7 +1314,9 @@ async function main(): Promise<void> {
         return;
       }
 
-      const activityWatchdog = new JobActivityWatchdog(remainingBudgetMs, timeoutConfig.maxIdleMs, MAX_ADAPTIVE_ATTEMPT_MS - deadline.elapsedMs());
+      // ADAPTIVE_WATCHDOG_CEILING_V2: actively filling forms earn full 15m runway (idle stall still exits in 90s/120s)
+      const adaptiveCeilingMs = Math.max(remainingBudgetMs, Math.max(12 * 60_000, MAX_ADAPTIVE_ATTEMPT_MS) - deadline.elapsedMs());
+      const activityWatchdog = new JobActivityWatchdog(remainingBudgetMs, timeoutConfig.maxIdleMs, adaptiveCeilingMs);
       const options: AutoApplyOptions = {
         url: job.jobUrl,
         jobId: job.id,
@@ -1210,7 +1341,7 @@ async function main(): Promise<void> {
         mailbox,
         vault,
         requisition: canonicalRequisition(job.jobUrl, job.externalJobId),
-        timeoutMs: remainingBudgetMs,
+        timeoutMs: adaptiveCeilingMs, // ADAPTIVE_RUNNER_TIMEOUT_V2
         activityWatchdog,
       };
 
@@ -1271,7 +1402,7 @@ async function main(): Promise<void> {
       try {
         report = await runWithHardTimeout(
           childRunner.run(options),
-          remainingBudgetMs,
+          adaptiveCeilingMs, // ADAPTIVE_HARD_TIMEOUT_V2
           `Job ${job.company}`,
           () => {
             // Synchronously freeze runner on deadline expiration
@@ -1642,6 +1773,51 @@ async function main(): Promise<void> {
         generateParkIssuesScoreboard(path.join(stateDir, 'queue.sqlite'));
       } catch (e) {
         console.warn('[DRAIN] Park scoreboard refresh failed:', e instanceof Error ? e.message : e);
+      }
+
+      // AUTONOMOUS_HOURLY_HUNT_SCHEDULER_V2: guaranteed local hourly Tier-0 + Hot-India hunt (isolated child frees RAM) + safe self-requeue
+      if (!stopping() && !skipSync && ramWatchdog.getSnapshot().healthStatus !== 'CRITICAL_RAM_RECOVERY' && batchNumber < maxCycles && !hotReload.hasBuildChangedOnDisk().changed) {
+        const hourlyStatePath = path.join(stateDir, 'hourly-hunt-state.json');
+        let lastHourlyAt = 0;
+        try {
+          if (fs.existsSync(hourlyStatePath)) {
+            const parsed = JSON.parse(fs.readFileSync(hourlyStatePath, 'utf8'));
+            if (typeof parsed?.lastHourlyAt === 'number') lastHourlyAt = parsed.lastHourlyAt;
+          }
+        } catch {}
+        if (Date.now() - lastHourlyAt >= 55 * 60 * 1000) {
+          console.log('[HOURLY-HUNT] 60m timer due: running isolated Tier-0 hourly sweep + hot-India fast-ATS harvest + safe self-requeue (60s cap)...');
+          try {
+            fs.writeFileSync(hourlyStatePath, JSON.stringify({ lastHourlyAt: Date.now(), lastRunIso: new Date().toISOString() }, null, 2), 'utf8');
+          } catch {}
+          try {
+            const recovered = resetEligiblePausedJobs(dbPath, 30);
+            if (recovered > 0) console.log(`[HOURLY-HUNT] Safely auto-requeued ${recovered} transient pre-submit job(s).`);
+          } catch {}
+          try {
+            const harvestScript = path.resolve('scripts/harvest-100-hourly-jobs.ts');
+            if (fs.existsSync(harvestScript)) {
+              await new Promise<void>(resolve => {
+                nodeChildProcess.execFile(
+                  process.execPath,
+                  ['--import', 'tsx', harvestScript],
+                  { timeout: 60_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+                  (err, stdout) => {
+                    if (err) console.warn(`[HOURLY-HUNT] Tier-0 child warning: ${err.message}`);
+                    else if (stdout) console.log(`[HOURLY-HUNT] ${stdout.trim().slice(-240)}`);
+                    resolve();
+                  }
+                );
+              });
+            }
+          } catch (huntErr: any) {
+            console.warn(`[HOURLY-HUNT] Tier-0 hourly sweep warning: ${huntErr?.message || huntErr}`);
+          }
+          if (!backgroundHarvestPromise) {
+            const lowMem = ramWatchdog.getSnapshot().freeRamGb < 1.2;
+            requestFastAtsReplenishment(dbPath, lowMem);
+          }
+        }
       }
 
       // Ticket GEN-528: Run background discovery between 20-job batches with 45s hard cap

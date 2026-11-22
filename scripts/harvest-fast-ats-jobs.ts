@@ -32,9 +32,10 @@ const EXCLUDED_COMPANIES_REGEX = /\b(prolific|prolificacademicltd|stripe)\b/i;
 const STRICT_INDIA_LOC_REGEX = /\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|gurgaon|gurugram|noida|chennai|delhi|kolkata|ahmedabad|karnataka|maharashtra|telangana|tamil nadu|haryana|andhra pradesh|visakhapatnam|vizag|kerala|kochi|cochin|trivandrum|thiruvananthapuram|jaipur|rajasthan|indore|madhya pradesh|chandigarh|punjab)\b/i;
 const FOREIGN_LOC_REGEX = /\b(u\.?s\.?a?|remote\s*u\.?s\.?a?|u\.?s\.?a?\s*remote|united states|north america|canada|ontario|toronto|vancouver|uk\b|united kingdom|london|europe|emea|\beu\b|eu only|germany|berlin|france|paris|spain|madrid|poland|\bpl\b|warsaw|italy|milan|brazil|latam|latin america|south america|mexico|colombia|argentina|chile|peru|\bpe\b|lima|\bfr\b|saint ouen|nairobi|kenya|nigeria|south africa|australia|sydney|melbourne|new zealand|japan|tokyo|singapore|philippines|manila|vietnam|indonesia|malaysia|taiwan|korea|washington,?\s*d\.?c|nyc|new york|california|san francisco|sf bay|bay area|silicon valley|seattle|austin|boston|chicago|atlanta|texas|virginia|colorado|florida|ireland|dublin|israel|tel aviv)\b/i;
 
-const POSITIVE_ENGINEERING_REGEX = /\b(software|sde|swe|backend|back-end|frontend|front-end|full[- ]?stack|fullstack|data engineer|data scientist|data analyst|machine learning|ml engineer|ai engineer|ai solutions|solutions engineer|genai|llm|devops|sre|site reliability|platform engineer|cloud engineer|application security|cybersecurity engineer|systems engineer|android developer|ios developer|mobile developer|react developer|node\.?js|python developer|java developer|golang|c\+\+ developer|typescript|web developer|graduate engineer|technology apprentice|software intern|sde intern|engineering intern|associate software|associate data|junior software|junior developer|member of technical staff)\b/i;
+// BROADENED_FAST_ATS_TITLES_V2: match high-yield Ashby/Greenhouse/Lever early-career & SDE-II roles
+const POSITIVE_ENGINEERING_REGEX = /\b(software|sde|swe|backend|back-end|frontend|front-end|full[- ]?stack|fullstack|founding engineer|product engineer|software development engineer|forward deployed|infrastructure engineer|analytics engineer|research engineer|data engineer|data platform|data scientist|data analyst|machine learning|ml engineer|ai engineer|ai solutions|solutions engineer|genai|llm|devops|sre|site reliability|platform engineer|cloud engineer|distributed systems|security engineer|application security|cybersecurity engineer|systems engineer|qa engineer|quality assurance|sdet|test engineer|automation engineer|android developer|ios developer|mobile developer|react developer|node\.?js|python developer|java developer|golang|c\+\+ developer|typescript|web developer|graduate engineer|graduate developer|technology apprentice|software intern|sde intern|engineering intern|associate engineer|associate software|associate data|junior software|junior developer|member of technical staff)\b/i;
 
-const INELIGIBLE_ROLE_REGEX = /\b(senior|sr\.?|staff|principal|lead|manager|director|vp|head of|chief|distinguished|fellow|iii|iv|v\b|level [2-9]|lv\.?\s*[2-9]|sde\s*(?:ii|iii|2|3|4)|software\s+engineer\s*(?:ii|iii|2|3|4)|mts\s*[2-9]|ic\s*[3-9]|2nd engineer|3rd engineer|marine|carnival|cruise|ship|vessel|photographer|supervisor|deck|pool|floor|hospitality|chef|steward|nurse|clinical|medical|pharmacist|fire|life safety|hvac|plumbing|bim|revit|autocad|civil|structural|mechanical|electrical|cfd|egress|public relation|pr intern|hr\b|human resources|talent acquisition|recruiter|recruiting|sales|marketing|marketer|business development|account executive|customer success|customer support|bpo|finance|accountant|tax|audit|legal|counsel|compliance|procurement|supply chain|warehouse|logistics|driver|technician|electrician|mechanic|welder|machinist|inspector|architect|operations specialist|assistant|specialist|officer|advisor|investigator|growth hacker|problem solver)\b/i;
+const INELIGIBLE_ROLE_REGEX = /\b(senior|sr\.?|staff|principal|lead|manager|director|vp|head of|chief|distinguished|fellow|iii|iv|v\b|level [4-9]|lv\.?\s*[4-9]|sde\s*(?:iii|iv|3|4)|software\s+engineer\s*(?:iii|iv|3|4)|mts\s*[3-9]|ic\s*[4-9]|2nd engineer|3rd engineer|marine|carnival|cruise|ship|vessel|photographer|supervisor|deck|pool|floor|hospitality|chef|steward|nurse|clinical|medical|pharmacist|fire|life safety|hvac|plumbing|bim|revit|autocad|civil|structural|mechanical|electrical|cfd|egress|public relation|pr intern|hr\b|human resources|talent acquisition|recruiter|recruiting|sales|marketing|marketer|business development|account executive|customer success|customer support|bpo|finance|accountant|tax|audit|legal|counsel|compliance|procurement|supply chain|warehouse|logistics|driver|technician|electrician|mechanic|welder|machinist|inspector|architect|operations specialist|assistant|specialist|officer|advisor|investigator|growth hacker|problem solver)\b/i;
 
 export function isStrictTechRole(title: string): boolean {
   if (INELIGIBLE_ROLE_REGEX.test(title)) return false;
@@ -260,31 +261,31 @@ export async function harvestFastAtsJobs(
 
   if (eligibleCompaniesRaw.length === 0) return 0;
 
-  // Prioritize companies with recorded India history while interleaving platforms
-  const withIndia = eligibleCompaniesRaw.filter(c => c.lastIndiaAt);
-  const withoutIndia = eligibleCompaniesRaw.filter(c => !c.lastIndiaAt);
-  const eligibleCompanies = [
-    ...interleaveCompaniesByAts(withIndia),
-    ...interleaveCompaniesByAts(withoutIndia),
-  ];
+  // HOT_INDIA_DUAL_CURSOR_V2: always sweep ALL hot India boards first + 60 discovery frontier boards & auto-promote hits
+  const withIndia = interleaveCompaniesByAts(eligibleCompaniesRaw.filter(c => c.lastIndiaAt));
+  const withoutIndia = interleaveCompaniesByAts(eligibleCompaniesRaw.filter(c => !c.lastIndiaAt));
+  const eligibleCompanies = [...withIndia, ...withoutIndia];
 
   const cursorFile = path.resolve('state/autoapply/portal-review/harvest-cursor.json');
   let currentOffset = 0;
+  let discoveryOffset = 0;
   try {
     if (fs.existsSync(cursorFile)) {
       const parsed = JSON.parse(fs.readFileSync(cursorFile, 'utf8'));
       if (typeof parsed?.nextOffset === 'number') currentOffset = parsed.nextOffset;
+      if (typeof parsed?.discoveryOffset === 'number') discoveryOffset = parsed.discoveryOffset;
     }
   } catch {}
 
-  if (!Number.isInteger(currentOffset) || currentOffset < 0 || currentOffset >= eligibleCompanies.length) currentOffset = 0;
-  const BOARDS_TO_SCAN = Math.min(options.maxBoards || (options.lowMemory ? 200 : 350), eligibleCompanies.length);
+  if (!Number.isInteger(discoveryOffset) || discoveryOffset < 0 || discoveryOffset >= Math.max(1, withoutIndia.length)) discoveryOffset = 0;
   const deadline = Date.now() + Math.min(options.timeoutMs || 42_000, 45_000);
+  const maxTotal = options.maxBoards || (options.lowMemory ? 150 : 220);
+  const hotBudget = Math.min(withIndia.length, maxTotal);
+  const discBudget = Math.min(withoutIndia.length, Math.max(40, maxTotal - hotBudget));
   const slicedBoards: CompanyEntry[] = [];
-  for (let i = 0; i < BOARDS_TO_SCAN; i++) {
-    const idx = (currentOffset + i) % eligibleCompanies.length;
-    slicedBoards.push(eligibleCompanies[idx]!);
-  }
+  for (let i = 0; i < hotBudget; i++) slicedBoards.push(withIndia[i]!);
+  for (let i = 0; i < discBudget; i++) slicedBoards.push(withoutIndia[(discoveryOffset + i) % withoutIndia.length]!);
+  let promotedIndiaBoards = 0;
 
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 15000;');
@@ -388,6 +389,11 @@ export async function harvestFastAtsJobs(
             provider: providerKey,
           };
 
+          // AUTO_PROMOTE_INDIA_BOARDS_V2
+          if (!res.company.lastIndiaAt) {
+            res.company.lastIndiaAt = nowIso;
+            promotedIndiaBoards++;
+          }
           try {
             insertStmt.run(candidateId, randId, canonKey, normUrl, JSON.stringify(payloadObj));
             insertedCount++;
@@ -400,10 +406,17 @@ export async function harvestFastAtsJobs(
     db.close();
   }
 
+  if (promotedIndiaBoards > 0 && process.env.NODE_ENV !== 'test') {
+    try {
+      fs.writeFileSync('companies.json', JSON.stringify(allCompanies, null, 2), 'utf8');
+      console.log(`[HARVEST] Auto-promoted ${promotedIndiaBoards} newly active India board(s) in companies.json!`);
+    } catch {}
+  }
+  const nextDiscoveryOffset = withoutIndia.length > 0 ? (discoveryOffset + Math.max(0, companiesPolled - hotBudget)) % withoutIndia.length : 0;
   const nextOffset = (currentOffset + companiesPolled) % eligibleCompanies.length;
   try {
     fs.mkdirSync(path.dirname(cursorFile), { recursive: true });
-    fs.writeFileSync(cursorFile, JSON.stringify({ nextOffset, lastRunAt: new Date().toISOString() }, null, 2), 'utf8');
+    fs.writeFileSync(cursorFile, JSON.stringify({ nextOffset, discoveryOffset: nextDiscoveryOffset, lastRunAt: new Date().toISOString() }, null, 2), 'utf8');
   } catch {}
   try {
     const summaryPath = path.resolve('scripts/sync-summary.mjs');
