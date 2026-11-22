@@ -15,6 +15,9 @@ import { JobActivityWatchdog, MAX_ADAPTIVE_ATTEMPT_MS } from '../src/autoapply/w
 const state = path.resolve('state/autoapply/portal-review');
 const jobId = process.argv[2];
 const checkOnly = process.argv.includes('--check');
+const retryReviewed = process.argv.includes('--retry-reviewed');
+const headed = process.argv.includes('--headed');
+const allowSubmit = process.argv.includes('--submit');
 const redact = (value: string) => value.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]').replace(/https?:\/\/\S+/gi, '[URL]').slice(0, 250);
 
 async function main(): Promise<void> {
@@ -70,13 +73,13 @@ async function main(): Promise<void> {
       url, profile, company: job.company, applicationCountry: 'India', applicationLocation: job.location,
       applicationBrief: job.description ? { title: job.title, company: job.company, text: job.description } : undefined,
       requisition: canonicalRequisition(url, job.externalJobId), vault, mailbox, sessionDir,
-      browserProfileDir: path.join(sessionDir, 'browser-profile'), mode: 'stealth', headless: true,
-      submit: false, resume: fs.existsSync(checkpointFile), retryReviewed: false, recordHistory: false,
+      browserProfileDir: path.join(sessionDir, 'browser-profile'), mode: 'stealth', headless: !headed,
+      submit: allowSubmit, resume: fs.existsSync(checkpointFile), retryReviewed, recordHistory: false,
       activityWatchdog: watchdog, timeoutMs: MAX_ADAPTIVE_ATTEMPT_MS,
     }), MAX_ADAPTIVE_ATTEMPT_MS, 'Failure canary', () => { runner.abort(); void runner.close(); }, () => watchdog.remainingMs());
-    result = { sourceJobId: jobId, submit: false, status: outcome.status, reason: redact(outcome.reason || ''), fieldsFound: outcome.fieldsFound, fieldsFilled: outcome.fieldsFilled, steps: outcome.stepsTraversed, submissionAttempted: outcome.submissionAttempted === true,
+    result = { sourceJobId: jobId, submit: allowSubmit, status: outcome.status, reason: redact(outcome.reason || ''), fieldsFound: outcome.fieldsFound, fieldsFilled: outcome.fieldsFilled, steps: outcome.stepsTraversed, submissionAttempted: outcome.submissionAttempted === true,
       logs: outcome.logs.filter(line => !/password|token|answer|value|phone|email/i.test(line)).slice(-6).map(redact) };
-    if (outcome.submissionAttempted) throw new Error('Unexpected submit evidence during submission-disabled canary');
+    if (!allowSubmit && outcome.submissionAttempted) throw new Error('Unexpected submit evidence during submission-disabled canary');
   } catch (error: any) {
     runner.abort();
     result = { ...result, sourceJobId: jobId, submit: false, status: 'canary_error', reason: redact(error.message || String(error)) };

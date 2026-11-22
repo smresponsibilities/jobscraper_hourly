@@ -1,7 +1,4 @@
 import { employerPublishedAt, isEmployerHourlyFresh } from '../src/sources/realtime-ats-delta-fetcher.js';
-import { list as listSmartRecruiters } from '../src/fetchers/smartrecruiters.js';
-import { list as listRecruitee } from '../src/fetchers/recruitee.js';
-import { list as listBreezy } from '../src/fetchers/breezy.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,26 +12,29 @@ export let backgroundHarvestPromise: Promise<void> | null = null;
 export function requestFastAtsReplenishment(dbPath: string, lowMemory = false): Promise<void> {
   if (backgroundHarvestPromise) return backgroundHarvestPromise;
   backgroundHarvestPromise = Promise.resolve()
-    .then(() => harvestFastAtsJobs(dbPath, lowMemory ? 12 : 120, { lowMemory }))
+    .then(() => harvestFastAtsJobs(dbPath, lowMemory ? 40 : 120, { lowMemory, timeoutMs: 42_000 }))
     .then(() => {})
     .catch((err: any) => console.warn(`[ASYNC-HARVEST] Background harvest warning: ${err?.message || err}`))
     .finally(() => { backgroundHarvestPromise = null; });
   return backgroundHarvestPromise;
 }
 
-interface CompanyEntry {
+export interface CompanyEntry {
   name: string;
   ats: string;
   token?: string;
   slug?: string;
+  lastIndiaAt?: string;
 }
 
-const STRICT_INDIA_LOC_REGEX = /\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|gurgaon|gurugram|noida|chennai|delhi|kolkata|ahmedabad|karnataka|maharashtra|telangana|tamil nadu|haryana)\b/i;
+const EXCLUDED_COMPANIES_REGEX = /\b(prolific|prolificacademicltd|stripe)\b/i;
+
+const STRICT_INDIA_LOC_REGEX = /\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|gurgaon|gurugram|noida|chennai|delhi|kolkata|ahmedabad|karnataka|maharashtra|telangana|tamil nadu|haryana|andhra pradesh|visakhapatnam|vizag|kerala|kochi|cochin|trivandrum|thiruvananthapuram|jaipur|rajasthan|indore|madhya pradesh|chandigarh|punjab)\b/i;
 const FOREIGN_LOC_REGEX = /\b(u\.?s\.?a?|remote\s*u\.?s\.?a?|u\.?s\.?a?\s*remote|united states|north america|canada|ontario|toronto|vancouver|uk\b|united kingdom|london|europe|emea|\beu\b|eu only|germany|berlin|france|paris|spain|madrid|poland|\bpl\b|warsaw|italy|milan|brazil|latam|latin america|south america|mexico|colombia|argentina|chile|peru|\bpe\b|lima|\bfr\b|saint ouen|nairobi|kenya|nigeria|south africa|australia|sydney|melbourne|new zealand|japan|tokyo|singapore|philippines|manila|vietnam|indonesia|malaysia|taiwan|korea|washington,?\s*d\.?c|nyc|new york|california|san francisco|sf bay|bay area|silicon valley|seattle|austin|boston|chicago|atlanta|texas|virginia|colorado|florida|ireland|dublin|israel|tel aviv)\b/i;
 
 const POSITIVE_ENGINEERING_REGEX = /\b(software|sde|swe|backend|back-end|frontend|front-end|full[- ]?stack|fullstack|data engineer|data scientist|data analyst|machine learning|ml engineer|ai engineer|ai solutions|solutions engineer|genai|llm|devops|sre|site reliability|platform engineer|cloud engineer|application security|cybersecurity engineer|systems engineer|android developer|ios developer|mobile developer|react developer|node\.?js|python developer|java developer|golang|c\+\+ developer|typescript|web developer|graduate engineer|technology apprentice|software intern|sde intern|engineering intern|associate software|associate data|junior software|junior developer|member of technical staff)\b/i;
 
-const INELIGIBLE_ROLE_REGEX = /\b(senior|sr\.?|staff|principal|lead|manager|director|vp|head of|chief|distinguished|fellow|iii|iv|v\b|level [3-9]|lv\.?\s*[3-9]|2nd engineer|3rd engineer|marine|carnival|cruise|ship|vessel|photographer|supervisor|deck|pool|floor|hospitality|chef|steward|nurse|clinical|medical|pharmacist|fire|life safety|hvac|plumbing|bim|revit|autocad|civil|structural|mechanical|electrical|cfd|egress|public relation|pr intern|hr\b|human resources|talent acquisition|recruiter|recruiting|sales|marketing|marketer|business development|account executive|customer success|customer support|bpo|finance|accountant|tax|audit|legal|counsel|compliance|procurement|supply chain|warehouse|logistics|driver|technician|electrician|mechanic|welder|machinist|inspector|architect|operations specialist|assistant|specialist|officer|advisor|investigator|growth hacker|problem solver)\b/i;
+const INELIGIBLE_ROLE_REGEX = /\b(senior|sr\.?|staff|principal|lead|manager|director|vp|head of|chief|distinguished|fellow|iii|iv|v\b|level [2-9]|lv\.?\s*[2-9]|sde\s*(?:ii|iii|2|3|4)|software\s+engineer\s*(?:ii|iii|2|3|4)|mts\s*[2-9]|ic\s*[3-9]|2nd engineer|3rd engineer|marine|carnival|cruise|ship|vessel|photographer|supervisor|deck|pool|floor|hospitality|chef|steward|nurse|clinical|medical|pharmacist|fire|life safety|hvac|plumbing|bim|revit|autocad|civil|structural|mechanical|electrical|cfd|egress|public relation|pr intern|hr\b|human resources|talent acquisition|recruiter|recruiting|sales|marketing|marketer|business development|account executive|customer success|customer support|bpo|finance|accountant|tax|audit|legal|counsel|compliance|procurement|supply chain|warehouse|logistics|driver|technician|electrician|mechanic|welder|machinist|inspector|architect|operations specialist|assistant|specialist|officer|advisor|investigator|growth hacker|problem solver)\b/i;
 
 export function isStrictTechRole(title: string): boolean {
   if (INELIGIBLE_ROLE_REGEX.test(title)) return false;
@@ -57,8 +57,10 @@ export function countFastAtsEmployerBreadth(jobs: Iterable<{ jobUrl?: string; no
   const companies = new Set<string>();
   for (const job of jobs) {
     if (!isStrictTechRole(job.title || '') || !isStrictIndiaLocation(job.location || '', job.title || '')) continue;
-    const identity = canonicalRequisition(job.jobUrl || job.normalized_url || '');
-    if (!identity || !['greenhouse', 'ashby', 'lever', 'workable', 'recruitee', 'breezy'].includes(identity.provider)) continue;
+    const url = job.jobUrl || job.normalized_url || '';
+    if (EXCLUDED_COMPANIES_REGEX.test(url) || EXCLUDED_COMPANIES_REGEX.test(job.company || '')) continue;
+    const identity = canonicalRequisition(url);
+    if (!identity || !['greenhouse', 'ashby', 'lever', 'smartrecruiters', 'workable', 'recruitee', 'breezy'].includes(identity.provider)) continue;
     const tenant = `${identity.provider}:${identity.tenant}`;
     tenants.add(tenant);
     companies.add(job.company?.trim().toLowerCase() || tenant);
@@ -66,12 +68,10 @@ export function countFastAtsEmployerBreadth(jobs: Iterable<{ jobUrl?: string; no
   return Math.min(tenants.size, companies.size);
 }
 
-async function fetchWithTimeout(url: string, timeoutMs = 4500): Promise<any | null> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+async function fetchWithTimeout(url: string, timeoutMs = 4000): Promise<any | null> {
   try {
     const res = await fetch(url, {
-      signal: ctrl.signal,
+      signal: AbortSignal.timeout(timeoutMs),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         Accept: 'application/json',
@@ -81,13 +81,11 @@ async function fetchWithTimeout(url: string, timeoutMs = 4500): Promise<any | nu
     return await res.json();
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
-export async function fetchGreenhouseJobs(slug: string, companyName: string, timeoutMs = 4500): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
-  const data = await fetchWithTimeout(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`, timeoutMs);
+export async function fetchGreenhouseJobs(slug: string, companyName: string, timeoutMs = 4000): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}/jobs`, timeoutMs);
   if (!data?.jobs || !Array.isArray(data.jobs)) return [];
   const results = [];
   for (const j of data.jobs) {
@@ -104,8 +102,8 @@ export async function fetchGreenhouseJobs(slug: string, companyName: string, tim
   return results;
 }
 
-export async function fetchAshbyJobs(slug: string, companyName: string, timeoutMs = 4500): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
-  const data = await fetchWithTimeout(`https://api.ashbyhq.com/posting-api/job-board/${slug}`, timeoutMs);
+export async function fetchAshbyJobs(slug: string, companyName: string, timeoutMs = 4000): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(slug)}`, timeoutMs);
   if (!data?.jobs || !Array.isArray(data.jobs)) return [];
   const results = [];
   for (const j of data.jobs) {
@@ -126,8 +124,8 @@ export async function fetchAshbyJobs(slug: string, companyName: string, timeoutM
   return results;
 }
 
-export async function fetchLeverJobs(slug: string, companyName: string, timeoutMs = 4500): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
-  const data = await fetchWithTimeout(`https://api.lever.co/v0/postings/${slug}?mode=json`, timeoutMs);
+export async function fetchLeverJobs(slug: string, companyName: string, timeoutMs = 4000): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://api.lever.co/v0/postings/${encodeURIComponent(slug)}?mode=json`, timeoutMs);
   if (!data || !Array.isArray(data)) return [];
   const results = [];
   for (const j of data) {
@@ -145,8 +143,26 @@ export async function fetchLeverJobs(slug: string, companyName: string, timeoutM
   return results;
 }
 
-export async function fetchWorkableJobs(slug: string, companyName: string, timeoutMs = 4500): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
-  const data = await fetchWithTimeout(`https://apply.workable.com/api/v3/accounts/${slug}/jobs`, timeoutMs);
+export async function fetchSmartRecruitersJobs(slug: string, companyName: string, timeoutMs = 4000): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(slug)}/postings?limit=100`, timeoutMs);
+  if (!data?.content || !Array.isArray(data.content)) return [];
+  const results = [];
+  for (const p of data.content) {
+    if (p.name && p.id) {
+      const loc = p.location?.fullLocation || [p.location?.city, p.location?.region, p.location?.country].filter(Boolean).join(', ') + (p.location?.remote ? ' (Remote)' : '');
+      results.push({
+        title: String(p.name).trim(),
+        url: `https://jobs.smartrecruiters.com/${slug}/${p.id}`,
+        location: loc.trim(),
+        publishedAt: p.releasedDate,
+      });
+    }
+  }
+  return results;
+}
+
+export async function fetchWorkableJobs(slug: string, companyName: string, timeoutMs = 4000): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://apply.workable.com/api/v3/accounts/${encodeURIComponent(slug)}/jobs`, timeoutMs);
   if (!data?.results || !Array.isArray(data.results)) return [];
   const results = [];
   for (const j of data.results) {
@@ -166,20 +182,91 @@ export async function fetchWorkableJobs(slug: string, companyName: string, timeo
   return results;
 }
 
+export async function fetchRecruiteeJobs(slug: string, companyName: string, timeoutMs = 4000): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://${encodeURIComponent(slug)}.recruitee.com/api/offers/`, timeoutMs);
+  if (!data?.offers || !Array.isArray(data.offers)) return [];
+  const results = [];
+  for (const o of data.offers) {
+    if (o.title && o.id) {
+      const loc = o.location || [o.city, o.country].filter(Boolean).join(', ') + (o.remote ? ' (Remote)' : '');
+      results.push({
+        title: String(o.title).trim(),
+        url: o.careers_url || `https://${slug}.recruitee.com/o/${o.slug || o.id}`,
+        location: loc.trim(),
+        publishedAt: o.published_at || o.created_at,
+      });
+    }
+  }
+  return results;
+}
+
+export async function fetchBreezyJobs(slug: string, companyName: string, timeoutMs = 4000): Promise<Array<{ title: string; url: string; location: string; publishedAt?: string }>> {
+  const data = await fetchWithTimeout(`https://${encodeURIComponent(slug)}.breezy.hr/json`, timeoutMs);
+  if (!Array.isArray(data)) return [];
+  const results = [];
+  for (const p of data) {
+    if (p.name && (p.id || p.friendly_id)) {
+      const loc = p.location?.name || [p.location?.city, p.location?.country?.name].filter(Boolean).join(', ') + (p.location?.is_remote ? ' (Remote)' : '');
+      results.push({
+        title: String(p.name).trim(),
+        url: p.url || `https://${slug}.breezy.hr/p/${p.friendly_id || p.id}`,
+        location: loc.trim(),
+        publishedAt: p.published_date,
+      });
+    }
+  }
+  return results;
+}
+
+/** Interleave an array of company entries evenly across ATS platforms to maximize variety per batch */
+function interleaveCompaniesByAts(companies: CompanyEntry[]): CompanyEntry[] {
+  const byAts: Record<string, CompanyEntry[]> = {};
+  for (const c of companies) {
+    const ats = c.ats.toLowerCase();
+    byAts[ats] ||= [];
+    byAts[ats]!.push(c);
+  }
+  const keys = Object.keys(byAts);
+  const maxLen = Math.max(...keys.map(k => byAts[k]!.length), 0);
+  const result: CompanyEntry[] = [];
+  for (let i = 0; i < maxLen; i++) {
+    for (const k of keys) {
+      const entry = byAts[k]![i];
+      if (entry) result.push(entry);
+    }
+  }
+  return result;
+}
+
 export async function harvestFastAtsJobs(
   dbPath = 'state/autoapply/portal-review/queue.sqlite',
   targetFreshCount = 120,
-  options: { lowMemory?: boolean } = {}
+  options: { lowMemory?: boolean; maxBoards?: number; batchSize?: number; timeoutMs?: number } = {}
 ): Promise<number> {
   console.log(`[HARVEST] Starting Strict Fast-ATS Harvest target >= ${targetFreshCount} fresh jobs...`);
   const raw = fs.readFileSync('companies.json', 'utf8');
   const allCompanies: CompanyEntry[] = JSON.parse(raw);
 
-  const eligibleCompanies = allCompanies.filter((c) =>
-    ['greenhouse', 'ashby', 'lever', 'workable', 'recruitee', 'breezy'].includes(c.ats.toLowerCase()) &&
-    (!options.lowMemory || ['greenhouse', 'ashby', 'lever', 'workable'].includes(c.ats.toLowerCase())) &&
-    (c.token || (c as any).slug)
-  );
+  const eligibleCompaniesRaw = allCompanies.filter((c) => {
+    const ats = (c.ats || '').toLowerCase();
+    const token = (c.token || (c as any).slug || '').trim();
+    if (!token) return false;
+    if (!['greenhouse', 'ashby', 'lever', 'smartrecruiters', 'workable', 'recruitee', 'breezy'].includes(ats)) return false;
+    if (options.lowMemory && !['greenhouse', 'ashby', 'lever', 'smartrecruiters', 'workable'].includes(ats)) return false;
+    const name = (c.name || '').trim();
+    if (EXCLUDED_COMPANIES_REGEX.test(name) || EXCLUDED_COMPANIES_REGEX.test(token)) return false;
+    return true;
+  });
+
+  if (eligibleCompaniesRaw.length === 0) return 0;
+
+  // Prioritize companies with recorded India history while interleaving platforms
+  const withIndia = eligibleCompaniesRaw.filter(c => c.lastIndiaAt);
+  const withoutIndia = eligibleCompaniesRaw.filter(c => !c.lastIndiaAt);
+  const eligibleCompanies = [
+    ...interleaveCompaniesByAts(withIndia),
+    ...interleaveCompaniesByAts(withoutIndia),
+  ];
 
   const cursorFile = path.resolve('state/autoapply/portal-review/harvest-cursor.json');
   let currentOffset = 0;
@@ -190,10 +277,9 @@ export async function harvestFastAtsJobs(
     }
   } catch {}
 
-  if (eligibleCompanies.length === 0) return 0;
   if (!Number.isInteger(currentOffset) || currentOffset < 0 || currentOffset >= eligibleCompanies.length) currentOffset = 0;
-  const BOARDS_TO_SCAN = Math.min(options.lowMemory ? 12 : 800, eligibleCompanies.length);
-  const deadline = Date.now() + (options.lowMemory ? 45_000 : 120_000);
+  const BOARDS_TO_SCAN = Math.min(options.maxBoards || (options.lowMemory ? 200 : 350), eligibleCompanies.length);
+  const deadline = Date.now() + Math.min(options.timeoutMs || 42_000, 45_000);
   const slicedBoards: CompanyEntry[] = [];
   for (let i = 0; i < BOARDS_TO_SCAN; i++) {
     const idx = (currentOffset + i) % eligibleCompanies.length;
@@ -217,92 +303,103 @@ export async function harvestFastAtsJobs(
 
   let insertedCount = 0;
   let companiesPolled = 0;
-  const BATCH_SIZE = options.lowMemory ? 1 : 4;
+  const BATCH_SIZE = Math.min(35, Math.max(20, options.batchSize || 25));
 
-  for (let i = 0; i < slicedBoards.length && insertedCount < targetFreshCount && Date.now() < deadline; i += BATCH_SIZE) {
-    const batch = slicedBoards.slice(i, i + BATCH_SIZE);
-    companiesPolled += batch.length;
+  try {
+    for (let i = 0; i < slicedBoards.length && insertedCount < targetFreshCount && Date.now() < deadline; i += BATCH_SIZE) {
+      const batch = slicedBoards.slice(i, i + BATCH_SIZE);
+      companiesPolled += batch.length;
 
-    const batchResults = await Promise.all(
-      batch.map(async (company) => {
-        const slug = (company.token || (company as any).slug || '').trim();
-        const ats = company.ats.toLowerCase();
-        try {
-          const adapter = ats === 'recruitee' ? listRecruitee : ats === 'breezy' ? listBreezy : undefined;
-          if (adapter) {
-            const jobs = await adapter({ ...company, token: slug } as any);
-            return { company, jobs: jobs.map(job => ({ title: job.title, url: job.url, location: job.location || '', publishedAt: employerPublishedAt(job as unknown as Record<string, unknown>) })) };
+      const remainingTimeMs = Math.max(1000, deadline - Date.now());
+      const perBoardTimeout = Math.min(4000, remainingTimeMs);
+
+      const batchResults = await Promise.all(
+        batch.map(async (company) => {
+          const slug = (company.token || (company as any).slug || '').trim();
+          const ats = company.ats.toLowerCase();
+          try {
+            if (ats === 'greenhouse') return { company, jobs: await fetchGreenhouseJobs(slug, company.name, perBoardTimeout) };
+            if (ats === 'ashby') return { company, jobs: await fetchAshbyJobs(slug, company.name, perBoardTimeout) };
+            if (ats === 'lever') return { company, jobs: await fetchLeverJobs(slug, company.name, perBoardTimeout) };
+            if (ats === 'smartrecruiters') return { company, jobs: await fetchSmartRecruitersJobs(slug, company.name, perBoardTimeout) };
+            if (ats === 'workable') return { company, jobs: await fetchWorkableJobs(slug, company.name, perBoardTimeout) };
+            if (ats === 'recruitee') return { company, jobs: await fetchRecruiteeJobs(slug, company.name, perBoardTimeout) };
+            if (ats === 'breezy') return { company, jobs: await fetchBreezyJobs(slug, company.name, perBoardTimeout) };
+          } catch {
+            return { company, jobs: [] };
           }
-          const timeoutMs = Math.max(1, Math.min(4500, deadline - Date.now()));
-          if (ats === 'greenhouse') return { company, jobs: await fetchGreenhouseJobs(slug, company.name, timeoutMs) };
-          if (ats === 'ashby') return { company, jobs: await fetchAshbyJobs(slug, company.name, timeoutMs) };
-          if (ats === 'lever') return { company, jobs: await fetchLeverJobs(slug, company.name, timeoutMs) };
-          if (ats === 'workable') return { company, jobs: await fetchWorkableJobs(slug, company.name, timeoutMs) };
-        } catch {
           return { company, jobs: [] };
+        })
+      );
+
+      for (const res of batchResults) {
+        if (!res.jobs || res.jobs.length === 0) continue;
+
+        for (const job of res.jobs) {
+          if (insertedCount >= targetFreshCount) break;
+
+          // Exclude prolific and stripe
+          if (EXCLUDED_COMPANIES_REGEX.test(job.url) || EXCLUDED_COMPANIES_REGEX.test(res.company.name) || EXCLUDED_COMPANIES_REGEX.test(job.title)) continue;
+
+          // 1. Strict Role Filter
+          if (!isStrictTechRole(job.title)) continue;
+
+          // 2. Strict Location Filter
+          if (!isStrictIndiaLocation(job.location, job.title)) continue;
+
+          // 3. Normalization & Canonical Key
+          const canon = canonicalRequisition(job.url);
+          const canonKey = canon?.key || `${res.company.ats}:${res.company.name}:${job.title}`;
+          const normUrl = job.url;
+
+          // 4. Duplicate Check in SQLite
+          try {
+            const existing: any = checkStmt.get(canonKey, normUrl);
+            if (existing) continue;
+          } catch {
+            continue;
+          }
+
+          // 5. Generate fresh Job ID & Payload
+          const randId = `autoaply_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const nowIso = new Date().toISOString();
+          const providerKey = canon?.provider || res.company.ats.toLowerCase();
+          const payloadObj = {
+            canonicalKey: canonKey,
+            id: randId,
+            externalJobId: canon?.jobId || randId,
+            title: job.title,
+            company: res.company.name,
+            jobUrl: job.url,
+            jobBoard: 'direct_ats',
+            location: job.location || 'India (Remote / Hybrid)',
+            publishedAt: job.publishedAt,
+            postedAt: job.publishedAt,
+            discoveredAt: nowIso,
+            status: 'queued',
+            error: null,
+            retryCount: 0,
+            retry_count: 0,
+            reasonCode: null,
+            is_hourly_fresh: true,
+            isHourlyFresh: true,
+            priorityBonus: 20000,
+            priorityScore: 20000,
+            provider: providerKey,
+          };
+
+          try {
+            insertStmt.run(candidateId, randId, canonKey, normUrl, JSON.stringify(payloadObj));
+            insertedCount++;
+            console.log(`[HARVEST +${insertedCount}] Ingested: ${res.company.name} (${providerKey}) - "${job.title}" [${job.location}]`);
+          } catch {}
         }
-        return { company, jobs: [] };
-      })
-    );
-
-    for (const res of batchResults) {
-      if (!res.jobs || res.jobs.length === 0) continue;
-
-      for (const job of res.jobs) {
-        if (insertedCount >= targetFreshCount) break;
-
-        // 1. Strict Role Filter
-        if (!isStrictTechRole(job.title)) continue;
-
-        // 2. Strict Location Filter
-        if (!isStrictIndiaLocation(job.location, job.title)) continue;
-
-        // 3. Normalization & Canonical Key
-        const canon = canonicalRequisition(job.url);
-        const canonKey = canon?.key || `${res.company.ats}:${res.company.name}:${job.title}`;
-        const normUrl = job.url;
-
-        // 4. Duplicate Check in SQLite
-        const existing: any = checkStmt.get(canonKey, normUrl);
-        if (existing) continue;
-
-        // 5. Generate fresh Job ID & Payload
-        const randId = `autoaply_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        const nowIso = new Date().toISOString();
-        const payloadObj = {
-          canonicalKey: canonKey,
-          id: randId,
-          externalJobId: canon?.jobId || randId,
-          title: job.title,
-          company: res.company.name,
-          jobUrl: job.url,
-          jobBoard: 'direct_ats',
-          location: job.location || 'India (Remote / Hybrid)',
-          publishedAt: job.publishedAt,
-          postedAt: job.publishedAt,
-          discoveredAt: nowIso,
-          status: 'queued',
-          error: null,
-          retryCount: 0,
-          retry_count: 0,
-          reasonCode: null,
-          is_hourly_fresh: true,
-          isHourlyFresh: true,
-          priorityBonus: 20000,
-          priorityScore: 20000,
-          provider: res.company.ats,
-        };
-
-        try {
-          insertStmt.run(candidateId, randId, canonKey, normUrl, JSON.stringify(payloadObj));
-          insertedCount++;
-          console.log(`[HARVEST +${insertedCount}] Ingested: ${res.company.name} (${res.company.ats}) - "${job.title}" [${job.location}]`);
-        } catch {}
       }
     }
+  } finally {
+    db.close();
   }
 
-  db.close();
   const nextOffset = (currentOffset + companiesPolled) % eligibleCompanies.length;
   try {
     fs.mkdirSync(path.dirname(cursorFile), { recursive: true });

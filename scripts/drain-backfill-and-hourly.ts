@@ -697,7 +697,12 @@ async function main(): Promise<void> {
 
       // GEN-55: Sync all 7 GitHub Actions workflows safely from origin/main
       try {
-        const pillarSync = await syncGitHubActionsPillars(dbPath);
+        const pillarSync = await Promise.race([
+          syncGitHubActionsPillars(dbPath),
+          new Promise<{ fetched: boolean; officesSynced: boolean; companiesSynced: boolean; newJobsIngested: number }>(resolve =>
+            setTimeout(() => resolve({ fetched: false, officesSynced: false, companiesSynced: false, newJobsIngested: 0 }), 10000)
+          )
+        ]);
         if (pillarSync.fetched) {
           console.log(`[DRAIN] GitHub Actions sync: offices=${pillarSync.officesSynced}, companies=${pillarSync.companiesSynced}, newJobs=${pillarSync.newJobsIngested}`);
         }

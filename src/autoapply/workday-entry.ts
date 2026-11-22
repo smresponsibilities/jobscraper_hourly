@@ -1,6 +1,10 @@
 // src/autoapply/workday-entry.ts
 import type { Page } from 'patchright';
 
+export interface WorkdayEntryOptions {
+  onActivity?: (stage: string) => void;
+}
+
 export interface WorkdayEntryResult {
   enteredWizard: boolean;
   jobClosed: boolean;
@@ -10,14 +14,36 @@ export interface WorkdayEntryResult {
     | 'apply_manually_btn'
     | 'autofill_resume_btn'
     | 'direct_url_fallback'
-    | 'closed';
+    | 'closed'
+    | 'rate_limited';
+  rateLimited?: boolean;
 }
 
-export async function ensureWorkdayApplicationStarted(page: Page): Promise<WorkdayEntryResult> {
+export async function ensureWorkdayApplicationStarted(
+  page: Page,
+  options?: WorkdayEntryOptions
+): Promise<WorkdayEntryResult> {
+  options?.onActivity?.('init');
   const currentUrl = page.url();
   if (!currentUrl.toLowerCase().includes('myworkdayjobs.com')) {
     return { enteredWizard: true, jobClosed: false, entryMethod: 'already_in_wizard' };
   }
+
+  const checkRateLimitedOrMaintenance = async (): Promise<boolean> => {
+    const url = page.url().toLowerCase();
+    if (url.includes('maintenance-page') || url.includes('/maintenance')) {
+      return true;
+    }
+    return await page
+      .evaluate(() => {
+        const title = (document.title || '').toLowerCase();
+        const txt = (document.body?.innerText || '').toLowerCase();
+        return /too many requests|429\s+too\s+many\s+requests|rate\s+limit(?:ed)?|undergoing scheduled maintenance|service is temporarily unavailable/i.test(
+          title + ' ' + txt
+        );
+      })
+      .catch(() => false);
+  };
 
   const checkJobClosed = async (): Promise<boolean> => {
     return await page
@@ -30,6 +56,12 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
       .catch(() => false);
   };
 
+  if (await checkRateLimitedOrMaintenance()) {
+    options?.onActivity?.('rate_limited');
+    return { enteredWizard: false, jobClosed: false, entryMethod: 'rate_limited', rateLimited: true };
+  }
+
+  options?.onActivity?.('check_session_modal');
   // Ticket GEN-99: Dismiss "Are You Still With Us?" session timeout modal if present
   const isSessionModal = await page.evaluate(() => {
     const txt = (document.body?.innerText || '').toLowerCase();
@@ -42,6 +74,7 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
     await sessionBtn.click({ timeout: 2000 }).catch(() => {});
   }
 
+  options?.onActivity?.('wait_controls');
   // 1. Wait for Workday SPA client to mount controls, posting header, or closed banner (Ticket GEN-67)
   await page.locator?.(
       '[data-automation-id="adventureButton"], [data-automation-id="applyButton"], [data-automation-id="jobPostingHeader"], [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="legalNoticeAcceptButton"], [data-automation-id="applyAdventurePage"], [data-automation-id="autofillWithResume"], [data-automation-id="applyManually"], button:has-text("Apply"), button:has-text("Accept Cookies")'
@@ -50,6 +83,12 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
     .waitFor({ state: 'visible', timeout: 8000 })
     .catch(() => {});
 
+  if (await checkRateLimitedOrMaintenance()) {
+    options?.onActivity?.('rate_limited');
+    return { enteredWizard: false, jobClosed: false, entryMethod: 'rate_limited', rateLimited: true };
+  }
+
+  options?.onActivity?.('check_closed');
   if (await checkJobClosed()) {
     return { enteredWizard: false, jobClosed: true, entryMethod: 'closed' };
   }
@@ -80,10 +119,12 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
     return count > 0;
   };
 
+  options?.onActivity?.('check_wizard_or_auth');
   if (await hasWizardOrAuth()) {
     return { enteredWizard: true, jobClosed: false, entryMethod: 'already_in_wizard' };
   }
 
+  options?.onActivity?.('dismiss_cookie');
   // 3. Dismiss any Workday cookie / legal notice banner first
   const cookieAccept = page
     .locator(
@@ -95,6 +136,7 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
     await page.waitForTimeout(1200);
   }
 
+  options?.onActivity?.('click_apply');
   // 4. Click "Apply" button on Job Overview page
   const applyBtn = page
     .locator(
@@ -114,11 +156,16 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
       .catch(() => {});
   } else {
     // If no Apply button is visible on a Workday overview page, check again if closed
+    if (await checkRateLimitedOrMaintenance()) {
+      options?.onActivity?.('rate_limited');
+      return { enteredWizard: false, jobClosed: false, entryMethod: 'rate_limited', rateLimited: true };
+    }
     if (await checkJobClosed()) {
       return { enteredWizard: false, jobClosed: true, entryMethod: 'closed' };
     }
   }
 
+  options?.onActivity?.('click_start_choice');
   // 5. Handle "Start Your Application" Modal (Use My Last Application -> Apply Manually -> Autofill with Resume)
   const modalOptions: Array<{ selector: string; method: WorkdayEntryResult['entryMethod'] }> = [
     {
@@ -166,6 +213,7 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
   // dead shell on tenants that require the chooser click (observed on lnw.wd5:
   // no inputs, no auth content, for over 25s), so the fallback URL comes last.
   if (!(await hasWizardOrAuth())) {
+    options?.onActivity?.('reenter_posting');
     const cleanBase = currentUrl.split('?')[0]!.replace(/\/apply(?:\/.*)?$/i, '').replace(/\/+$/, '');
     const dismissCookie = async () => {
       const accept = page.locator('button[data-automation-id="legalNoticeAcceptButton"], button:has-text("Accept Cookies")').first();
@@ -175,27 +223,40 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
       }
     };
     if (/\/job\//i.test(cleanBase)) {
-      await page.goto(cleanBase, { waitUntil: 'domcontentloaded', timeout: 20_000 }).catch(() => {});
-      await page.waitForTimeout(3000);
+      await page.goto(cleanBase, { waitUntil: 'domcontentloaded', timeout: 12_000 }).catch(() => {});
+      if (await checkRateLimitedOrMaintenance()) {
+        options?.onActivity?.('rate_limited');
+        return { enteredWizard: false, jobClosed: false, entryMethod: 'rate_limited', rateLimited: true };
+      }
+      if (await checkJobClosed()) {
+        options?.onActivity?.('closed');
+        return { enteredWizard: false, jobClosed: true, entryMethod: 'closed' };
+      }
+      await page.waitForTimeout(1_500);
       await dismissCookie();
       const retryApply = page.locator('[data-automation-id="adventureButton"], [data-automation-id="applyButton"], button:has-text("Apply")').first();
-      await retryApply.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {});
+      await retryApply.waitFor({ state: 'visible', timeout: 8_000 }).catch(() => {});
       if (await retryApply.isVisible().catch(() => false)) {
         await retryApply.click({ timeout: 4000 }).catch(() => {});
         await page
           .locator('[data-automation-id="applyAdventurePage"], [data-automation-id="applyManually"], [data-automation-id="autofillWithResume"], [data-automation-id="useMyLastApplication"], [data-automation-id="signInContent"]')
           .first()
-          .waitFor({ state: 'visible', timeout: 20_000 })
+          .waitFor({ state: 'visible', timeout: 8_000 })
           .catch(() => {});
         const retried = await clickStartChoice();
         if (retried) return { enteredWizard: true, jobClosed: false, entryMethod: retried };
         if (await hasWizardOrAuth()) return { enteredWizard: true, jobClosed: false, entryMethod: 'already_in_wizard' };
       }
 
+      options?.onActivity?.('direct_manual_url');
       const directManualUrl = `${cleanBase}/apply/applyManually`;
-      await page.goto(directManualUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
-      await page.waitForTimeout(3000);
+      await page.goto(directManualUrl, { waitUntil: 'domcontentloaded', timeout: 10_000 }).catch(() => {});
+      await page.waitForTimeout(1_500);
       await dismissCookie();
+      if (await checkRateLimitedOrMaintenance()) {
+        options?.onActivity?.('rate_limited');
+        return { enteredWizard: false, jobClosed: false, entryMethod: 'rate_limited', rateLimited: true };
+      }
       if (await checkJobClosed()) {
         return { enteredWizard: false, jobClosed: true, entryMethod: 'closed' };
       }
@@ -207,10 +268,16 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
     }
   }
 
+  if (await checkRateLimitedOrMaintenance()) {
+    options?.onActivity?.('rate_limited');
+    return { enteredWizard: false, jobClosed: false, entryMethod: 'rate_limited', rateLimited: true };
+  }
+
   if (await checkJobClosed()) {
     return { enteredWizard: false, jobClosed: true, entryMethod: 'closed' };
   }
 
+  options?.onActivity?.('utility_sign_in');
   // GEN-109: If Workday landed on /applyManually or /apply without opening the Sign In modal,
   // click [data-automation-id="utilityButtonSignIn"] so the auth fields mount immediately.
   const utilitySignInVisible = await page
@@ -241,11 +308,20 @@ export async function ensureWorkdayApplicationStarted(page: Page): Promise<Workd
       .catch(() => {});
   }
 
+  options?.onActivity?.('settle_wait');
   // Tenants paint the sign-in form well after the apply route settles: observed
   // 19s on lnw.wd5. Concluding early reported the account screen as "no submit
   // control found", so give the step a bounded chance to arrive.
-  const settleDeadline = Date.now() + 20_000;
+  const settleDeadline = Date.now() + 12_000;
   while (Date.now() < settleDeadline) {
+    if (await checkRateLimitedOrMaintenance()) {
+      options?.onActivity?.('rate_limited');
+      return { enteredWizard: false, jobClosed: false, entryMethod: 'rate_limited', rateLimited: true };
+    }
+    if (await checkJobClosed()) {
+      options?.onActivity?.('closed');
+      return { enteredWizard: false, jobClosed: true, entryMethod: 'closed' };
+    }
     if (await hasWizardOrAuth()) {
       return { enteredWizard: true, jobClosed: false, entryMethod: 'already_in_wizard' };
     }

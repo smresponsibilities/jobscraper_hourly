@@ -80,3 +80,57 @@ test('FIX 2: Workday CXS preflight defers 503 maintenance response in 200ms', as
   assert.equal(result.reason, 'service_temporarily_unavailable');
   assert.equal(result.httpStatus, 503);
 });
+
+test('Workday CXS preflight caps default timeout to 2500ms (never wastes 5000ms)', async () => {
+  const start = Date.now();
+  let abortedAt = 0;
+  const fetcher = async (_url: string, init?: { signal?: AbortSignal }) => {
+    return new Promise<never>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        abortedAt = Date.now();
+        reject(new Error('aborted'));
+      });
+    });
+  };
+  const result = await fastApiPreflightCheck(
+    'https://example.myworkdayjobs.com/en-US/Careers/job/San-Jose-CA/Role_123',
+    { fetcher }
+  );
+  assert.equal(result.status, 'eligible');
+  assert.equal(result.reason, 'api_fetch_failed');
+  const elapsed = abortedAt - start;
+  assert.ok(elapsed >= 2400 && elapsed < 4500, `Expected ~2500ms timeout for Workday CXS, took ${elapsed}ms`);
+});
+
+test('Workday CXS preflight does NOT skip or defer on HTTP 429 (falls through to Patchright)', async () => {
+  const fetcher = async () => ({
+    ok: false,
+    status: 429,
+    statusText: 'Too Many Requests',
+    text: async () => '<html><body>429 Too Many Requests</body></html>',
+  });
+  const result = await fastApiPreflightCheck(
+    'https://example.myworkdayjobs.com/en-US/Careers/job/San-Jose-CA/Role_123',
+    { fetcher }
+  );
+  assert.equal(result.status, 'eligible');
+  assert.equal(result.reason, 'api_http_429');
+  assert.equal(result.httpStatus, 429);
+});
+
+test('Workday CXS preflight skips closed jobs on HTTP 403 / 404 / 410', async () => {
+  for (const status of [403, 404, 410]) {
+    const fetcher = async () => ({
+      ok: false,
+      status,
+      text: async () => 'Not Found',
+    });
+    const result = await fastApiPreflightCheck(
+      'https://example.myworkdayjobs.com/en-US/Careers/job/San-Jose-CA/Role_123',
+      { fetcher }
+    );
+    assert.equal(result.status, 'skipped');
+    assert.equal(result.reason, 'job_closed');
+    assert.equal(result.httpStatus, status);
+  }
+});

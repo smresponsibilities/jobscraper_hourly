@@ -667,7 +667,172 @@ test('FIX 1: executeSignupFlow submits createAccountForm and never signInForm', 
     const createSubmitted = await page.evaluate(() => (window as any).__createSubmitted);
     assert.equal(signInSubmitted, undefined);
     assert.equal(createSubmitted, true);
-    assert.equal(diagnostics.includes('signup_submit_via_form'), true);
+    assert.equal(diagnostics.includes('signup_submit_via_pointer') || diagnostics.includes('signup_submit_via_form'), true);
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('forged click_filter miss falls back to Enter and form submission', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-click-filter-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const since = new Date();
+  const diagnostics: string[] = [];
+  const options = {
+    vault: new CredentialVault(directory, randomBytes(32)),
+    tenant: 'workday:fixture',
+    email: 'fixture@example.test',
+    since,
+    onDiagnostic: (code: string) => diagnostics.push(code),
+    verification: { provider: 'workday' as const, recipient: 'fixture@example.test', since, applicationUrl: 'https://fixture.myworkdayjobs.com' }
+  };
+  options.vault.ensure('workday:fixture', 'fixture@example.test');
+  try {
+    await page.setContent(`
+      <h2 id="authViewTitle">Sign In</h2>
+      <form data-automation-id="signInForm">
+        <input type="email" data-automation-id="email">
+        <input type="password" data-automation-id="password">
+        <div style="position: relative; width: 120px; height: 40px;">
+          <button data-automation-id="signInSubmitButton" type="button" style="width: 120px; height: 40px;">Sign In</button>
+          <div data-automation-id="click_filter" style="position: absolute; top: 0; left: 0; width: 120px; height: 40px; z-index: 10;"></div>
+        </div>
+      </form>
+    `);
+    await page.evaluate(() => {
+      const password = document.querySelector('input[data-automation-id="password"]');
+      password?.addEventListener('keydown', (e: any) => {
+        if (e.key === 'Enter') {
+          document.documentElement.setAttribute('data-enter-triggered', 'true');
+          const form = document.querySelector('form');
+          form?.dispatchEvent(new Event('submit'));
+        }
+      });
+    });
+    const result = await authenticateApplication(page, options);
+    assert.equal(result, 'progress');
+    assert.equal(await page.locator('html').getAttribute('data-enter-triggered'), 'true');
+    assert.equal(diagnostics.includes('signin_submit_path:enter'), true);
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Duck Creek signup uses trusted click first and pivots on already exists banner', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-duckcreek-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const since = new Date();
+  const diagnostics: string[] = [];
+  const submittedCredentials = new Set<'signup' | 'signin'>();
+  const options = {
+    vault: new CredentialVault(directory, randomBytes(32)),
+    tenant: 'workday:duckcreek',
+    email: 'fixture@example.test',
+    since,
+    submittedCredentials,
+    onDiagnostic: (code: string) => diagnostics.push(code),
+    verification: { provider: 'workday' as const, recipient: 'fixture@example.test', since, applicationUrl: 'https://duckcreek.myworkdayjobs.com' }
+  };
+  try {
+    await page.setContent(`
+      <h2 id="authViewTitle">Create Account</h2>
+      <form data-automation-id="createAccountForm">
+        <input type="email" data-automation-id="email">
+        <input type="password" data-automation-id="password">
+        <input type="password" data-automation-id="verifyPassword">
+        <button data-automation-id="createAccountSubmitButton" type="button" style="width: 150px; height: 40px;">Create Account</button>
+        <button data-automation-id="signInLink" type="button" onclick="this.dataset.clicked='1'">Sign In</button>
+      </form>
+    `);
+    await page.evaluate(() => {
+      const btn = document.querySelector('[data-automation-id="createAccountSubmitButton"]');
+      btn?.addEventListener('click', () => {
+        const err = document.createElement('div');
+        err.setAttribute('data-automation-id', 'errorMessage');
+        err.textContent = 'An account already exists for this email address.';
+        document.body.appendChild(err);
+      });
+    });
+
+    const result = await authenticateApplication(page, options);
+    assert.equal(result, 'progress');
+    assert.equal(diagnostics.includes('signup_submit_via_pointer'), true);
+    assert.equal(diagnostics.includes('signup_already_exists_switched_to_signin'), true);
+    assert.equal(submittedCredentials.has('signup'), false);
+    assert.equal(await page.locator('[data-automation-id="signInLink"]').getAttribute('data-clicked'), '1');
+
+    // Pass 2 inline error check when signup already attempted
+    diagnostics.length = 0;
+    submittedCredentials.add('signup');
+    await page.setContent(`
+      <h2 id="authViewTitle">Create Account</h2>
+      <form data-automation-id="createAccountForm">
+        <div data-automation-id="errorMessage" role="alert">email address is already in use</div>
+        <input type="email" data-automation-id="email">
+        <input type="password" data-automation-id="password">
+        <input type="password" data-automation-id="verifyPassword">
+        <button data-automation-id="createAccountSubmitButton" type="button">Create Account</button>
+        <button data-automation-id="signInLink" type="button" onclick="this.dataset.clicked='2'">Sign In</button>
+      </form>
+    `);
+    const pass2Result = await authenticateApplication(page, options);
+    assert.equal(pass2Result, 'progress');
+    assert.equal(diagnostics.includes('signup_inline_error:email address is already in use'), true);
+    assert.equal(diagnostics.includes('signup_already_exists_switched_to_signin'), true);
+    assert.equal(submittedCredentials.has('signup'), false);
+    assert.equal(await page.locator('[data-automation-id="signInLink"]').getAttribute('data-clicked'), '2');
+  } finally {
+    await browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('kyndryl and ABB sign-in flow ignores stale recovery and completes sign in', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'auth-stale-recovery-'));
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage();
+  const since = new Date();
+  const diagnostics: string[] = [];
+  const vault = new CredentialVault(directory, randomBytes(32));
+  vault.ensure('workday:kyndryl', 'fixture@example.test');
+  (vault as any).put('recovery:workday:kyndryl', {
+    email: 'fixture@example.test',
+    password: 'Password123!',
+    recovery: {
+      requestedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+      attempts: 1,
+      revision: 1,
+      confirmed: false,
+    }
+  }, true);
+
+  const options = {
+    vault,
+    tenant: 'workday:kyndryl',
+    email: 'fixture@example.test',
+    since,
+    onDiagnostic: (code: string) => diagnostics.push(code),
+    verification: { provider: 'workday' as const, recipient: 'fixture@example.test', since, applicationUrl: 'https://kyndryl.myworkdayjobs.com' }
+  };
+
+  try {
+    await page.setContent(`
+      <h2 id="authViewTitle">Sign In</h2>
+      <form data-automation-id="signInForm" onsubmit="event.preventDefault(); document.documentElement.setAttribute('data-signed-in', 'true');">
+        <input type="email" data-automation-id="email">
+        <input type="password" data-automation-id="password">
+        <button data-automation-id="signInSubmitButton" type="submit">Sign In</button>
+      </form>
+    `);
+    const result = await authenticateApplication(page, options);
+    assert.equal(result, 'progress');
+    assert.equal(diagnostics.includes('signin_form'), true);
+    assert.equal(diagnostics.includes('signin_submitted'), true);
+    assert.equal(await page.locator('html').getAttribute('data-signed-in'), 'true');
   } finally {
     await browser.close();
     rmSync(directory, { recursive: true, force: true });

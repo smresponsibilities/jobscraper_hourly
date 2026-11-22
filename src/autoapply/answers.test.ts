@@ -294,3 +294,120 @@ test('Altera, Intel, Labcorp, and Mico deterministic answer resolution', () => {
   const intelDegree = resolveCandidateAnswer('degree', candidate, { ...context, question: 'Degree', options: ["Bachelor's Degree", "Master's Degree", 'Doctorate'] });
   assert.equal(intelDegree.value, "Bachelor's Degree");
 });
+
+test('Rockwell Automation qualification bug: qualification confirmation vs degree classification and resolution', () => {
+  const candidate = {
+    ...profile,
+    education: [{ degree: 'Bachelor of Engineering', school: 'Chitkara University' }],
+  } as CandidateExtendedProfile;
+
+  // 1. "Do you meet the basic/essential/minimum qualifications" must NOT classify as degree
+  const basicQ = 'Do you meet the basic qualifications required for this role?';
+  const essentialQ = 'Do you meet the essential qualifications required for this role?';
+  const minimumQ = 'Do you meet the minimum qualifications required for this role?';
+
+  assert.equal(classifyAtsField({ label: basicQ }).category, 'qualification_confirmation');
+  assert.notEqual(classifyAtsField({ label: basicQ }).category, 'degree');
+  assert.equal(classifyAtsField({ label: essentialQ }).category, 'qualification_confirmation');
+  assert.notEqual(classifyAtsField({ label: essentialQ }).category, 'degree');
+  assert.equal(classifyAtsField({ label: minimumQ }).category, 'qualification_confirmation');
+  assert.notEqual(classifyAtsField({ label: minimumQ }).category, 'degree');
+
+  // 2. Deterministic resolution to 'Yes' matching 'Yes' option when present
+  const resolvedBasic = resolveCandidateAnswer('qualification_confirmation', candidate, {
+    ...context,
+    question: basicQ,
+    options: ['Yes', 'No'],
+  });
+  assert.equal(resolvedBasic.value, 'Yes');
+
+  const resolvedEssential = resolveCandidateAnswer('qualification_confirmation', candidate, {
+    ...context,
+    question: essentialQ,
+    options: ['Yes', 'No'],
+  });
+  assert.equal(resolvedEssential.value, 'Yes');
+
+  const resolvedMin = resolveCandidateAnswer('unknown', candidate, {
+    ...context,
+    question: minimumQ,
+    options: ['Yes', 'No'],
+  });
+  assert.equal(resolvedMin.value, 'Yes');
+
+  // 3. Degree questions correctly match educational/academic/highest qualification
+  assert.equal(classifyAtsField({ label: 'What is your highest qualification?' }).category, 'degree');
+  assert.equal(classifyAtsField({ label: 'Highest educational qualification' }).category, 'degree');
+  assert.equal(classifyAtsField({ label: 'Academic qualification' }).category, 'degree');
+
+  const degreeAnswer = resolveCandidateAnswer('degree', candidate, {
+    ...context,
+    question: 'What is your highest qualification?',
+    options: ['Bachelor of Engineering', 'Master of Science', 'Doctorate'],
+  });
+  assert.equal(degreeAnswer.value, 'Bachelor of Engineering');
+});
+
+test('Phone Device Type classification and deterministic Mobile resolution', () => {
+  // Classification must be phone_device_type and never fall into unknown
+  assert.equal(classifyAtsField({ id: 'phoneNumber--phoneType' }).category, 'phone_device_type');
+  assert.equal(classifyAtsField({ label: 'Phone Device Type*' }).category, 'phone_device_type');
+  assert.equal(classifyAtsField({ name: 'phoneNumber--phoneType' }).category, 'phone_device_type');
+  assert.equal(classifyAtsField({ label: 'phone type' }).category, 'phone_device_type');
+
+  // Answers resolver deterministically returns 'Mobile'
+  const resolvedWithOpts = resolveCandidateAnswer('phone_device_type', profile, {
+    ...context,
+    question: 'Phone Device Type*',
+    options: ['Work', 'Mobile', 'Home'],
+  });
+  assert.equal(resolvedWithOpts.value, 'Mobile');
+
+  const resolvedWithoutOpts = resolveCandidateAnswer('phone_device_type', profile, {
+    ...context,
+    question: 'Phone Device Type',
+  });
+  assert.equal(resolvedWithoutOpts.value, 'Mobile');
+});
+
+test('Step-6 / Rockwell triage: application notification / SMS consent, salary, and travel', () => {
+  // 1. Application notification updates / SMS consent grounded to recruitmentPrivacyConsent
+  const consentCandidate = { ...profile, recruitmentPrivacyConsent: true } as CandidateExtendedProfile;
+  const notifyQ = 'Receive notification updates regarding the application journey via SMS. Message and data rates may apply.';
+  const resolvedConsent = resolveCandidateAnswer('unknown', consentCandidate, {
+    ...context,
+    question: notifyQ,
+    options: ['Opt-in to SMS updates', 'Opt-out'],
+  });
+  assert.equal(resolvedConsent.value, 'Opt-in to SMS updates');
+
+  const emailConsent = resolveCandidateAnswer('unknown', consentCandidate, {
+    ...context,
+    question: 'Receive notification updates regarding the application journey. Message and data rates may apply.',
+    options: ['Email', 'SMS', 'None'],
+  });
+  assert.equal(emailConsent.value, 'Email');
+
+  // 2. Willing to travel grounded to applicationPreferences
+  const travelCandidate = {
+    ...profile,
+    applicationPreferences: { businessTravel: true },
+  } as unknown as CandidateExtendedProfile;
+  const travelAnswer = resolveCandidateAnswer('unknown', travelCandidate, {
+    ...context,
+    question: 'Are you willing to travel for this position?',
+    options: ['Yes', 'No'],
+  });
+  assert.equal(travelAnswer.value, 'Yes');
+
+  // 3. Hourly rate expectation grounded to confirmedFacts.expectedHourlyUSD
+  const hourlyCandidate = {
+    ...profile,
+    confirmedFacts: { expectedHourlyUSD: 45 },
+  } as unknown as CandidateExtendedProfile;
+  const hourlyAnswer = resolveCandidateAnswer('unknown', hourlyCandidate, {
+    ...context,
+    question: 'What is your hourly rate expectation in USD?',
+  });
+  assert.equal(hourlyAnswer.value, 45);
+});

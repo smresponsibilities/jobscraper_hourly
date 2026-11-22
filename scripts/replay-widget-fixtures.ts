@@ -608,8 +608,8 @@ export function runWidgetReplayHarness(candidateProfilePath?: string): boolean {
       personal: {
         firstName: 'Shivam',
         lastName: 'Mahajan',
-        email: 'shivammahajan.mail@gmail.com',
-        phone: '7018626032',
+        email: process.env.AUTOAPPLY_EMAIL || 'applicant@example.com',
+        phone: process.env.AUTOAPPLY_PHONE || '9876543210',
         phoneCountryCode: '+91',
         phoneDeviceType: 'Mobile',
         city: 'Bengaluru',

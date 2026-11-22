@@ -2467,7 +2467,7 @@ export class AutoApplyRunner {
     if (!this.page || this.page.isClosed()) return false;
     let anyHealed = false;
     for (const frame of this.page.frames()) {
-      const invalidControls = await frame.locator('input:invalid,select:invalid,textarea:invalid,[aria-invalid="true"],.error input,.has-error input,.error select,.has-error select,.error textarea,.has-error textarea').all().catch(() => []);
+      const invalidControls = await frame.locator('input:invalid,select:invalid,textarea:invalid,[aria-invalid="true"],button[aria-haspopup="listbox"][aria-invalid="true"],.error input,.has-error input,.error select,.has-error select,.error textarea,.has-error textarea').all().catch(() => []);
       for (const control of invalidControls) {
         if (!await control.isVisible().catch(() => false)) continue;
         const errDetails = await control.evaluate((el: Element) => {
@@ -2505,8 +2505,24 @@ export class AutoApplyRunner {
           }
 
           let opts: string[] | null = null;
+          const isButtonListbox = el.tagName === 'BUTTON' && (el.getAttribute('aria-haspopup') === 'listbox' || el.getAttribute('role') === 'combobox');
           if (el.tagName === 'SELECT') {
             opts = Array.from((el as HTMLSelectElement).options).map(o => o.text.trim()).filter(Boolean);
+          } else if (isButtonListbox) {
+            const optAttr = el.getAttribute('data-autoapply-options');
+            if (optAttr) {
+              try {
+                const parsed = JSON.parse(optAttr);
+                if (Array.isArray(parsed) && parsed.length > 0) opts = parsed;
+              } catch {}
+            }
+            if (!opts) {
+              const listboxId = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
+              const lb = listboxId ? document.getElementById(listboxId) : null;
+              if (lb) {
+                opts = Array.from(lb.querySelectorAll('[role="option"], li')).map(o => o.textContent?.trim() || '').filter(Boolean);
+              }
+            }
           } else if (input.type === 'radio') {
             const name = input.name;
             const siblings = name
@@ -2524,12 +2540,14 @@ export class AutoApplyRunner {
           return {
             validationMessage: (errEl?.textContent || valMsg).trim(),
             questionText: prompt.replace(/\s+/g, ' ').trim(),
-            widgetKind: el.tagName === 'SELECT' ? 'SELECT' : (input.type || 'TEXT').toUpperCase(),
+            widgetKind: (el.tagName === 'SELECT' || isButtonListbox) ? 'SELECT' : (input.type || 'TEXT').toUpperCase(),
             options: opts,
             isRequired: input.required || el.getAttribute('aria-required') === 'true',
             tagName: el.tagName.toLowerCase(),
             type: input.type || '',
             name: input.name || '',
+            isButtonListbox,
+            id: el.id || '',
           };
         }).catch(() => null);
 
@@ -2544,13 +2562,42 @@ export class AutoApplyRunner {
           requisitionKey: options.requisition?.key,
         };
         if (hasScopedAnswerMismatch(options.profile, answerCtx, [normQ])) continue;
-        const healed = resolveBySemanticSelfLearning(
+        let healed = resolveBySemanticSelfLearning(
           errDetails.questionText,
           errDetails.widgetKind,
           errDetails.options,
           errDetails.validationMessage,
           options.profile
         );
+
+        if (!healed && (errDetails.isButtonListbox || errDetails.tagName === 'button')) {
+          const fallbackVal = resolveUniversalPermissiveFallback({
+            questionText: errDetails.questionText,
+            widgetKind: 'SINGLE_SELECT',
+            options: errDetails.options,
+            placeholder: '',
+            inputType: 'button',
+            profileEmail: options.profile.personal.email,
+          });
+          if (fallbackVal) {
+            healed = { category: 'fallback', value: fallbackVal, confidence: 0.8 };
+          }
+        }
+
+        if (errDetails.isButtonListbox || errDetails.tagName === 'button') {
+          try {
+            const targetVal = healed ? healed.value : undefined;
+            const healedOption = await this.selectWorkdayOption(frame, control, targetVal, errDetails.questionText, errDetails.id);
+            if (healedOption) {
+              anyHealed = true;
+              if (healed) {
+                this.learnedFields.push({ questionText: errDetails.questionText, category: healed.category, value: healed.value });
+                recordLearnedSuccess(errDetails.questionText, healed.category, healed.value);
+              }
+            }
+          } catch {}
+          continue;
+        }
 
         if (healed) {
           try {
@@ -2612,6 +2659,103 @@ export class AutoApplyRunner {
       }
     }
     return anyHealed;
+  }
+
+  private async selectWorkdayOption(
+    frame: Frame,
+    button: Locator,
+    targetValue?: string,
+    questionText?: string,
+    fieldId?: string
+  ): Promise<boolean> {
+    try {
+      const isPhoneType = /^(?:phoneNumber--phoneType)$/i.test(fieldId || '') || /\b(?:phone\s*device\s*type|device\s*type|phoneType|phoneDeviceType)\b/i.test(questionText || '');
+      const PHONE_ALLOWLIST = /\b(?:mobile|cell|home|work|landline|telephone|personal|other)\b/i;
+      const PLACEHOLDER_RE = /^(?:select one|select\.\.\.|choose\.\.\.|-- select --)$/i;
+
+      // 1. Dismiss any stale listbox first
+      const staleListbox = frame.locator('[role="listbox"]').filter({ visible: true });
+      if (await staleListbox.count().catch(() => 0) > 0) {
+        await frame.page().keyboard.press('Escape').catch(() => {});
+        await frame.page().waitForTimeout(100);
+      }
+
+      // 2. Open this button's dropdown
+      await button.scrollIntoViewIfNeeded().catch(() => {});
+      await button.click({ timeout: 5000 }).catch(() => {});
+      await frame.page().waitForTimeout(200);
+
+      // 3. Locate the visible listbox and its options
+      const popupId = await button.getAttribute('aria-controls') || await button.getAttribute('aria-owns');
+      const activeListbox = popupId
+        ? frame.locator(`[id=${JSON.stringify(popupId)}]`).filter({ visible: true }).first()
+        : frame.locator('[role="listbox"]').filter({ visible: true }).last();
+
+      const optionsLocator = activeListbox.locator('[role="option"], [data-automation-id="promptOption"], li').filter({ visible: true });
+      const count = await optionsLocator.count().catch(() => 0);
+      if (count === 0) {
+        await frame.page().keyboard.press('Escape').catch(() => {});
+        return false;
+      }
+
+      const optData = await optionsLocator.evaluateAll(els => els.map((el, i) => ({ i, text: (el.textContent || '').trim() }))).catch(() => []);
+      let validOpts = optData.filter(o => !PLACEHOLDER_RE.test(o.text));
+      if (isPhoneType) {
+        validOpts = validOpts.filter(o => PHONE_ALLOWLIST.test(o.text));
+      }
+      if (validOpts.length === 0) {
+        await frame.page().keyboard.press('Escape').catch(() => {});
+        return false;
+      }
+
+      let chosen = targetValue
+        ? validOpts.find(o => o.text.toLowerCase() === targetValue.toLowerCase()) ||
+          validOpts.find(o => o.text.toLowerCase().includes(targetValue.toLowerCase())) ||
+          validOpts.find(o => targetValue.toLowerCase().includes(o.text.toLowerCase()))
+        : null;
+
+      if (!chosen && isPhoneType) {
+        chosen = validOpts.find(o => /mobile|cell/i.test(o.text)) || validOpts[0];
+      }
+
+      const isReferralQuestion = /\b(?:how did you hear|hear about us|referral|source|referred by)\b/i.test(questionText || '');
+      if (!chosen && isReferralQuestion) {
+        chosen = validOpts.find(o => /\b(?:linkedin|job\s*board|career|website|company)\b/i.test(o.text)) || validOpts[0];
+      }
+
+      if (!chosen) {
+        await frame.page().keyboard.press('Escape').catch(() => {});
+        return false;
+      }
+
+      const optToClick = optionsLocator.nth(chosen.i);
+      await optToClick.scrollIntoViewIfNeeded().catch(() => {});
+      await optToClick.click({ force: true, timeout: 5000 }).catch(() => {});
+      await frame.page().waitForTimeout(200);
+
+      const committedText = (await button.innerText().catch(() => '')).trim();
+      if (PLACEHOLDER_RE.test(committedText)) return false;
+      if (isPhoneType && !PHONE_ALLOWLIST.test(committedText)) return false;
+
+      await button.evaluate(el => {
+        el.setAttribute('aria-invalid', 'false');
+        (el as any).setCustomValidity?.('');
+      }).catch(() => {});
+
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async healValidationErrors(
+    frame: Frame,
+    button: Locator,
+    targetValue?: string,
+    questionText?: string,
+    fieldId?: string
+  ): Promise<boolean> {
+    return this.selectWorkdayOption(frame, button, targetValue, questionText, fieldId);
   }
 
   private getActiveFormFrame(): Frame {
@@ -2881,8 +3025,9 @@ export class AutoApplyRunner {
           if (await heading.isVisible()) challenge = true;
         }
         for (const heading of await frame.getByRole('heading', { name: /^(?:check (?:your )?email|verify (?:your )?email|email verification|activate (?:your )?account|forgot (?:your )?password|reset (?:your )?password|set (?:a )?new password|(?:your )?password (?:has been |was )?(?:successfully )?(?:reset|changed|updated)[.!\s]*)$/i }).all()) if (await heading.isVisible()) login = true;
-        const inActiveWizard = await frame.locator('[data-automation-id="pageFooterNextButton"], [data-automation-id="pageFooterSubmitButton"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="bottom-navigation-submit-button"]').count() > 0;
-        if (!inActiveWizard && ((URL.canParse(frame.url()) && /\/(?:login|sign-?in|register|apply\/email|forgot.?password|reset.?password)(?:\/|$)/i.test(new URL(frame.url()).pathname)) || await frame.locator('#enterEmailSubmitButton,[data-automation-id="signInSubmitButton"],[data-automation-id="createAccountLink"],[data-automation-id="createAccountSubmitButton"],[data-automation-id="SignInWithEmailButton"],[data-automation-id="signInLink"]').count())) login = true;
+        const inActiveWizard = await frame.locator('[data-automation-id="pageFooterNextButton"], [data-automation-id="pageFooterSubmitButton"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="bottom-navigation-submit-button"]').filter({ visible: true }).count() > 0;
+        const hasVisibleAuthControls = await frame.locator('#enterEmailSubmitButton,[data-automation-id="signInSubmitButton"],[data-automation-id="createAccountSubmitButton"],[data-automation-id="SignInWithEmailButton"],[data-automation-id="signInContent"],[data-automation-id="createAccountContent"],button:has-text("Sign in with email"),button:has-text("Sign In with Email")').filter({ visible: true }).count() > 0;
+        if (hasVisibleAuthControls || (!inActiveWizard && URL.canParse(frame.url()) && /\/(?:login|sign-?in|register|apply\/email|forgot.?password|reset.?password)(?:\/|$)/i.test(new URL(frame.url()).pathname))) login = true;
         for (const control of await frame.locator('input[type="password"]:not([data-automation-id="beecatcher"]), iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="captcha-delivery.com"], iframe[src*="challenges.cloudflare.com"], iframe[title*="CAPTCHA" i], [data-sitekey], [data-turnstile-sitekey], .cf-turnstile, .h-captcha, .g-recaptcha').all()) {
           if (!await control.isVisible().catch(() => false)) continue;
           const isTransitioningOrHidden = await control.evaluate((el: HTMLElement) => {
@@ -3574,6 +3719,9 @@ export class AutoApplyRunner {
         );
         const blockUngroundedWorkdayGuess = isStrictFactOnlyWorkdayField && (!/\b(?:phone.*type|device\s*type)\b/i.test(fullFieldIdentity) || !hasExplicitPhoneDeviceTypeFact);
         if (blockUngroundedWorkdayGuess) value = undefined;
+        const isPhoneTypeField = /^(?:phoneNumber--phoneType)$/i.test(info.id || '') || /\b(?:phone\s*device\s*type|device\s*type|phoneType|phoneDeviceType)\b/i.test(fullFieldIdentity);
+        const PHONE_TYPE_ALLOWLIST = /\b(?:mobile|cell|home|work|landline|telephone|personal|other)\b/i;
+        const PLACEHOLDER_OPTION_RE = /^(?:select one|select\.\.\.|choose\.\.\.|-- select --)$/i;
         if (info.type === 'checkbox' && (isAuthorizedConsentCheckbox(answerContext.question, info.optionLabel) || /privacy\s*(?:statement|policy|notice)|terms|consent|acknowledge|agree/i.test(`${answerContext.question} ${info.optionLabel}`))) value = true;
         if ((value === undefined || value === '') && /privacy\s*(?:statement|policy|notice)|terms\s*(?:and|&)\s*conditions|consent|acknowledge|agreement/i.test(descriptor)) {
           value = true;
@@ -3972,16 +4120,21 @@ export class AutoApplyRunner {
           else if (info.tag === 'select') {
             const selectedFast = await selectHarvestedOption(frame, input, String(value), action.question).catch(() => false);
             if (selectedFast) {
-              action.status = 'filled';
-              action.value = String(value);
-              this.recordFieldFillProgress(report, action.question || classification.category || key);
-              continue;
+              const committedFast = String(value);
+              if (!PLACEHOLDER_OPTION_RE.test(committedFast.trim())) {
+                action.status = 'filled';
+                action.value = committedFast;
+                this.recordFieldFillProgress(report, action.question || classification.category || key);
+                continue;
+              }
             }
-            const choices = await input.locator('option').evaluateAll(options => options.filter(o => !(o as HTMLOptionElement).disabled).map(o => ({ value: (o as HTMLOptionElement).value, label: o.textContent || '' })));
+            const choices = await input.locator('option').evaluateAll(options => options.filter(o => !(o as HTMLOptionElement).disabled && !PLACEHOLDER_OPTION_RE.test((o.textContent || '').trim())).map(o => ({ value: (o as HTMLOptionElement).value, label: o.textContent || '' })));
             let best = matchChoices(choices);
+            if (best && PLACEHOLDER_OPTION_RE.test(best.label.trim())) best = null;
             if (!best && choices.length > 0) {
               const grounded = selectGroundedOptionFromDropdown(action.question, choices, candidate);
               best = grounded ? choices.find(choice => choice.value === grounded.value && choice.label === grounded.label) || null : null;
+              if (best && PLACEHOLDER_OPTION_RE.test(best.label.trim())) best = null;
               // Grounded-only: do not blindly select choices[0] when unbacked
             }
             if (!best) {
@@ -4005,6 +4158,17 @@ export class AutoApplyRunner {
             if (options.mode === 'stealth' && !isSinglePageAts) await this.approach(input);
             await input.selectOption(best.value);
             if (await input.inputValue() !== best.value) throw new Error('Select did not retain the selected value');
+            const committedSelect = (await input.inputValue().catch(() => '')).trim();
+            if (PLACEHOLDER_OPTION_RE.test(committedSelect) || (best && PLACEHOLDER_OPTION_RE.test(best.label.trim()))) {
+              if (info.required) {
+                report.unmappedFields++;
+                action.status = 'failed';
+                action.error = 'Placeholder option remained selected';
+              } else {
+                action.status = 'needs_review';
+              }
+              continue;
+            }
           } else if (info.combobox) {
             if (typeof blockUngroundedWorkdayGuess !== 'undefined' && blockUngroundedWorkdayGuess && (value === undefined || value === '')) {
               if (info.required) {
@@ -4045,29 +4209,54 @@ export class AutoApplyRunner {
             if (value !== undefined && value !== '') {
               const selectedComboFast = await selectHarvestedOption(frame, input, String(value), action.question).catch(() => false);
               if (selectedComboFast) {
-                action.status = 'filled';
-                action.value = String(value);
-                this.recordFieldFillProgress(report, action.question || classification.category || key);
-                continue;
+                const fastVal = String(value);
+                if (!PLACEHOLDER_OPTION_RE.test(fastVal.trim()) && (!isPhoneTypeField || PHONE_TYPE_ALLOWLIST.test(fastVal))) {
+                  action.status = 'filled';
+                  action.value = fastVal;
+                  this.recordFieldFillProgress(report, action.question || classification.category || key);
+                  continue;
+                }
               }
             }
             const selected = await input.evaluate(comboboxSelection);
-            if (options.resume && selected.values.length && dynamic.reason !== 'qa_bank_match') { action.status = 'skipped'; continue; }
+            if (options.resume && selected.values.length && !selected.values.some(v => PLACEHOLDER_OPTION_RE.test(v.trim())) && dynamic.reason !== 'qa_bank_match') { action.status = 'skipped'; continue; }
             if (selected.multiple && selected.values.some(label => !matchBestOption(value!, [{ value: label, label }]))) { action.status = 'failed'; action.error = 'Existing multi-select answers require explicit review'; continue; }
-            if (matchBestOption(value, selected.values.map(label => ({ value: label, label })))) { action.status = 'skipped'; continue; }
-            if (info.tag === 'button' && (await input.innerText()).trim().toLowerCase() === String(value).trim().toLowerCase()) { action.status = 'skipped'; continue; }
+            if (matchBestOption(value, selected.values.map(label => ({ value: label, label }))) && !selected.values.some(v => PLACEHOLDER_OPTION_RE.test(v.trim()))) { action.status = 'skipped'; continue; }
+            if (info.tag === 'button' && (await input.innerText()).trim().toLowerCase() === String(value).trim().toLowerCase() && !PLACEHOLDER_OPTION_RE.test(String(value).trim())) { action.status = 'skipped'; continue; }
             const editable = info.tag === 'input' && (!!await input.getAttribute('aria-autocomplete') || await input.getAttribute('data-uxi-widget-type') === 'selectinput');
             const workdayInput = await input.getAttribute('data-uxi-widget-type') === 'selectinput';
-            const alreadyOpenListbox = info.tag === 'button' && (await frame.getByRole('option').filter({ visible: true }).count().catch(() => 0)) > 0;
-            if (!alreadyOpenListbox && !(options.mode === 'stealth' && editable)) { if (options.mode === 'stealth' && !isSinglePageAts) await this.pacedClick(input); else await input.click({ timeout: 5000 }).catch(() => {}); }
+            const isButtonDropdown = info.tag === 'button' || (await input.getAttribute('aria-haspopup')) === 'listbox';
+            if (isButtonDropdown) {
+              const staleListbox = frame.locator('[role="listbox"]').filter({ visible: true });
+              if (await staleListbox.count().catch(() => 0) > 0) {
+                await this.page!.keyboard.press('Escape').catch(() => {});
+                await this.page!.waitForTimeout(100);
+              }
+            }
+            if (!(options.mode === 'stealth' && editable)) {
+              if (options.mode === 'stealth' && !isSinglePageAts) await this.pacedClick(input);
+              else await input.click({ timeout: 5000 }).catch(() => {});
+              if (isButtonDropdown) await this.page!.waitForTimeout(100);
+            }
             if (editable) {
               const text = typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
               if (options.mode === 'stealth') await this.humanType(input, text, false); else await input.fill(text, { timeout: 5000 }).catch(() => {});
             }
             const popupId = await input.getAttribute('aria-controls') || await input.getAttribute('aria-owns');
             const workdayPrompt = frame.locator('[data-automation-id="activeListContainer"]').filter({ visible: true }).last();
+            const activeListbox = popupId
+              ? frame.locator(`[id=${JSON.stringify(popupId)}]`).filter({ visible: true }).first()
+              : frame.locator('[role="listbox"]').filter({ visible: true }).last();
             if (workdayInput) await input.press('Enter', { timeout: 3000 }).catch(() => {});
-            const choices = (workdayInput ? workdayPrompt.locator('[data-automation-id="promptOption"],[role="option"]') : popupId ? frame.locator(`[id=${JSON.stringify(popupId)}]`).getByRole('option') : frame.getByRole('option')).and(frame.locator(':not([data-automation-id="selectedItem"])')).filter({ visible: true });
+            const choices = (
+              workdayInput
+                ? workdayPrompt.locator('[data-automation-id="promptOption"],[role="option"]')
+                : popupId
+                ? frame.locator(`[id=${JSON.stringify(popupId)}]`).getByRole('option')
+                : isButtonDropdown
+                ? activeListbox.locator('[role="option"], [data-automation-id="promptOption"], li')
+                : frame.getByRole('option')
+            ).and(frame.locator(':not([data-automation-id="selectedItem"])')).filter({ visible: true });
             let best: ReturnType<typeof matchBestOption> = null;
             let selectedBySearch = false;
             let degreeLevelFallback = false;
@@ -4075,20 +4264,35 @@ export class AutoApplyRunner {
             do {
               if (workdayInput) {
                 if (value !== undefined && value !== '') {
-              const selectedComboFast = await selectHarvestedOption(frame, input, String(value), action.question).catch(() => false);
-              if (selectedComboFast) {
-                action.status = 'filled';
-                action.value = String(value);
-                this.recordFieldFillProgress(report, action.question || classification.category || key);
-                continue;
+                  const selectedComboFast = await selectHarvestedOption(frame, input, String(value), action.question).catch(() => false);
+                  if (selectedComboFast) {
+                    const fastVal = String(value);
+                    if (!PLACEHOLDER_OPTION_RE.test(fastVal.trim()) && (!isPhoneTypeField || PHONE_TYPE_ALLOWLIST.test(fastVal))) {
+                      action.status = 'filled';
+                      action.value = fastVal;
+                      this.recordFieldFillProgress(report, action.question || classification.category || key);
+                      continue;
+                    }
+                  }
+                }
+                const selected = await input.evaluate(comboboxSelection);
+                if (matchBestOption(value, selected.values.map(label => ({ value: label, label })))) {
+                  const selVal = selected.values[0] || '';
+                  if (!PLACEHOLDER_OPTION_RE.test(selVal.trim()) && (!isPhoneTypeField || PHONE_TYPE_ALLOWLIST.test(selVal))) {
+                    selectedBySearch = true;
+                    break;
+                  }
+                }
               }
-            }
-            const selected = await input.evaluate(comboboxSelection);
-                if (matchBestOption(value, selected.values.map(label => ({ value: label, label })))) { selectedBySearch = true; break; }
+              const rawData = await choices.evaluateAll(items => items.map((o, i) => ({ value: `option-${i}`, label: o.textContent || '' })));
+              let data = rawData.filter(o => !PLACEHOLDER_OPTION_RE.test(o.label.trim()));
+              if (isPhoneTypeField) {
+                data = data.filter(o => PHONE_TYPE_ALLOWLIST.test(o.label));
               }
-              const data = await choices.evaluateAll(items => items.map((o, i) => ({ value: `option-${i}`, label: o.textContent || '' })));
               best = matchChoices(data, workdayInput && dynamic.reason === 'source_preferences');
-              if (value === undefined && /^(?:phoneNumber--phoneType)$/i.test(info.id || '')) best = null;
+              if (value === undefined && isPhoneTypeField) best = null;
+              if (best && isPhoneTypeField && !PHONE_TYPE_ALLOWLIST.test(best.label)) best = null;
+              if (best && PLACEHOLDER_OPTION_RE.test(best.label.trim())) best = null;
               if (!best && classification.category === 'country') best = matchBestOption(value, data.map(o => ({ ...o, label: o.label.replace(/\s+\+\d+\s*$/, '') })));
               if (!best && classification.category === 'city') best = matchBestOption([candidate.personal.city, candidate.personal.state, candidate.personal.country].filter(Boolean).join(', '), data);
               if (best) break;
@@ -4128,12 +4332,17 @@ export class AutoApplyRunner {
             }
             if (!best && !selectedBySearch) {
               const liveChoices = await choices.evaluateAll(items => items.map((o, i) => ({ value: `option-${i}`, label: (o.textContent || '').trim() }))).catch(() => []);
-              const candidateChoices = liveChoices.length > 0 ? liveChoices : (effectiveHarvested?.options || []).map((label, i) => ({ value: `option-${i}`, label }));
-              if (candidateChoices.length > 0) {
+              let candidateChoices = (liveChoices.length > 0 ? liveChoices : (effectiveHarvested?.options || []).map((label, i) => ({ value: `option-${i}`, label }))).filter(o => !PLACEHOLDER_OPTION_RE.test(o.label.trim()));
+              if (isPhoneTypeField) {
+                candidateChoices = candidateChoices.filter(o => PHONE_TYPE_ALLOWLIST.test(o.label));
+              }
+              if (candidateChoices.length > 0 && (!isPhoneTypeField || value !== undefined)) {
                 const grounded = selectGroundedOptionFromDropdown(action.question, candidateChoices, candidate);
                 best = grounded ? candidateChoices.find(choice => choice.value === grounded.value && choice.label === grounded.label) || null : null;
                 // Grounded-only: do not blindly select candidateChoices[0] when unbacked
               }
+              if (best && isPhoneTypeField && !PHONE_TYPE_ALLOWLIST.test(best.label)) best = null;
+              if (best && PLACEHOLDER_OPTION_RE.test(best.label.trim())) best = null;
             }
             if (!best && !selectedBySearch) {
               await input.press('Escape').catch(() => {});
@@ -4198,6 +4407,31 @@ export class AutoApplyRunner {
                   await input.press('Escape').catch(() => {});
                 }
               }
+            }
+            const committedVal = (
+              info.tag === 'button'
+                ? (await input.innerText().catch(() => '')).trim()
+                : (await input.evaluate(comboboxSelection).catch(() => ({ values: [] }))).values[0]?.trim() || (best?.label ?? String(value)).trim()
+            );
+            if (PLACEHOLDER_OPTION_RE.test(committedVal)) {
+              if (info.required) {
+                report.unmappedFields++;
+                action.status = 'failed';
+                action.error = 'Placeholder option remained selected';
+              } else {
+                action.status = 'needs_review';
+              }
+              continue;
+            }
+            if (isPhoneTypeField && !PHONE_TYPE_ALLOWLIST.test(committedVal)) {
+              if (info.required) {
+                report.unmappedFields++;
+                action.status = 'failed';
+                action.error = 'Phone type option did not match allowlist';
+              } else {
+                action.status = 'needs_review';
+              }
+              continue;
             }
           } else if (info.type === 'radio') {
             if (yesNo) {
@@ -4439,6 +4673,8 @@ export class AutoApplyRunner {
             if (
               existingVal &&
               !isCurrentlyInvalid &&
+              !PLACEHOLDER_OPTION_RE.test(existingVal.trim()) &&
+              (!isPhoneTypeField || PHONE_TYPE_ALLOWLIST.test(existingVal.trim())) &&
               (retainedText(existingVal, stringVal, info.type) || existingVal.trim() === String(stringVal).trim())
             ) {
               action.status = 'filled';
@@ -4480,6 +4716,27 @@ export class AutoApplyRunner {
                 throw new Error('Typed field did not retain the intended value');
               }
             }
+          }
+          const finalCommitted = String(value ?? '').trim();
+          if (PLACEHOLDER_OPTION_RE.test(finalCommitted)) {
+            if (info.required) {
+              report.unmappedFields++;
+              action.status = 'failed';
+              action.error = 'Placeholder option remained selected';
+            } else {
+              action.status = 'needs_review';
+            }
+            continue;
+          }
+          if (isPhoneTypeField && !PHONE_TYPE_ALLOWLIST.test(finalCommitted)) {
+            if (info.required) {
+              report.unmappedFields++;
+              action.status = 'failed';
+              action.error = 'Phone type option did not match allowlist';
+            } else {
+              action.status = 'needs_review';
+            }
+            continue;
           }
           action.status = 'filled';
           action.value = info.type === 'password' ? '' : String(value);
@@ -5043,7 +5300,9 @@ export class AutoApplyRunner {
           .first()
           .waitFor({ state: 'visible', timeout: 20_000 })
           .catch(() => {});
-        const workdayEntry = await ensureWorkdayApplicationStarted(this.page!);
+        const workdayEntry = await ensureWorkdayApplicationStarted(this.page!, {
+          onActivity: stage => this.activeWatchdog?.recordActivity(stage),
+        });
         this.log(`Workday entry: ${workdayEntry.entryMethod} (wizard=${workdayEntry.enteredWizard})`);
         if (workdayEntry.jobClosed) {
           report.status = 'skipped';
@@ -6060,7 +6319,11 @@ export class AutoApplyRunner {
         const recoverEmptyApplication = async (): Promise<boolean> => {
           if (report.logs.includes('zero_field_unlock_attempted')) return false;
           report.logs.push('zero_field_unlock_attempted');
-          const recovered = await unlockZeroFieldApplicationPage(this.page!, options.profile.documents?.resume).catch(() => ({ unlocked: false, method: 'error' }));
+          const recovered = await unlockZeroFieldApplicationPage(
+            this.page!,
+            options.profile.documents?.resume,
+            { onActivity: stage => this.activeWatchdog?.recordActivity(stage) }
+          ).catch(() => ({ unlocked: false, method: 'error' }));
           if (!recovered.unlocked) return false;
           this.log(`[UPGRADE-A] Unlocked 0-field page via ${recovered.method}; re-distilling step`);
           return true;
@@ -6738,7 +7001,8 @@ export class AutoApplyRunner {
 
 export async function unlockZeroFieldApplicationPage(
   page: Page,
-  resumePdfPath?: string
+  resumePdfPath?: string,
+  options?: { onActivity?: (stage: string) => void }
 ): Promise<{ unlocked: boolean; targetFrame: Frame; method: string }> {
   const url = page.url();
   if (/smartrecruiters\.com/i.test(url)) {
@@ -6801,7 +7065,9 @@ export async function unlockZeroFieldApplicationPage(
     }
   }
   if (/myworkdayjobs\.com/i.test(url)) {
-    const entry = await ensureWorkdayApplicationStarted(page);
+    const entry = await ensureWorkdayApplicationStarted(page, {
+      onActivity: options?.onActivity,
+    });
     if (entry.enteredWizard && entry.entryMethod !== 'already_in_wizard') return { unlocked: true, targetFrame: page.mainFrame(), method: `workday_reentry_${entry.entryMethod}` };
   }
   if (/myworkdayjobs\.com/i.test(url) && resumePdfPath) {

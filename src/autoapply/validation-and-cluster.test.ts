@@ -6,7 +6,10 @@ import * as path from 'node:path';
 import {
   coerceFieldValueByErrorMessage,
   collectInvalidControlsFromDom,
+  selectListboxOptionAsync,
+  healDomValidationErrors,
 } from './validation-healer.js';
+import { chromium } from 'patchright';
 import {
   parseWidgetFromHtml,
   replayWidgetDomSnapshot,
@@ -235,5 +238,152 @@ test('AP-ANSWERS-04: post-click validation healing verifies native error banners
   const profile = loadProfile(path.resolve('state/autoapply/portal-review/candidate.json'));
   const postClick = testPostClickValidationHealing(profile);
   assert.equal(postClick.allPassed, true, `Post-click healing failed: ${JSON.stringify(postClick.results)}`);
+});
+
+test('validation-healer: selectListboxOptionAsync handles [role="option"] mounting 150ms asynchronously after click', async () => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true }).catch(() => chromium.launch({ headless: true }));
+  const page = await browser.newPage();
+  try {
+    const html = `
+      <!DOCTYPE html>
+      <html>
+        <body>
+          <div data-automation-id="formField-phoneNumber--phoneType">
+            <button id="phoneTypeBtn" type="button" aria-haspopup="listbox" aria-invalid="true">Select One</button>
+            <div id="dropdownContainer"></div>
+          </div>
+          <script>
+            const btn = document.getElementById('phoneTypeBtn');
+            const container = document.getElementById('dropdownContainer');
+            btn.addEventListener('click', () => {
+              // Simulate 150ms asynchronous mount of options (Workday / React SPA dynamic render)
+              setTimeout(() => {
+                container.innerHTML = \`
+                  <ul role="listbox">
+                    <li role="option" data-automation-id="promptOption" id="opt-work">Work</li>
+                    <li role="option" data-automation-id="promptOption" id="opt-mobile">Mobile</li>
+                    <li role="option" data-automation-id="promptOption" id="opt-home">Home</li>
+                  </ul>
+                \`;
+                document.getElementById('opt-mobile').addEventListener('click', () => {
+                  btn.textContent = 'Mobile';
+                  btn.removeAttribute('aria-invalid');
+                  container.innerHTML = '';
+                });
+              }, 150);
+            });
+          </script>
+        </body>
+      </html>
+    `;
+    await page.setContent(html);
+    const trigger = page.locator('#phoneTypeBtn');
+    assert.equal(await trigger.getAttribute('aria-invalid'), 'true');
+    assert.equal((await trigger.textContent())?.trim(), 'Select One');
+
+    const result = await selectListboxOptionAsync(page, '#phoneTypeBtn', /mobile/i);
+    assert.equal(result, true, 'selectListboxOptionAsync must successfully select Mobile after async 150ms mount');
+    assert.equal((await trigger.textContent())?.trim(), 'Mobile');
+    assert.notEqual(await trigger.getAttribute('aria-invalid'), 'true');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('validation-healer: selectListboxOptionAsync presses Escape if an unrelated listbox is open', async () => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true }).catch(() => chromium.launch({ headless: true }));
+  const page = await browser.newPage();
+  try {
+    const html = `
+      <!DOCTYPE html>
+      <html>
+        <body>
+          <div id="unrelatedBox" role="listbox">Unrelated Open Listbox</div>
+          <div data-automation-id="formField-degree">
+            <button id="degreeBtn" type="button" aria-haspopup="listbox" aria-invalid="true">Select One</button>
+            <div id="degreeOptions"></div>
+          </div>
+          <script>
+            window.addEventListener('keydown', (e) => {
+              if (e.key === 'Escape') {
+                document.getElementById('unrelatedBox').style.display = 'none';
+              }
+            });
+            const btn = document.getElementById('degreeBtn');
+            const opts = document.getElementById('degreeOptions');
+            btn.addEventListener('click', () => {
+              setTimeout(() => {
+                opts.innerHTML = '<div role="option" data-automation-id="promptOption">Bachelor of Engineering</div>';
+                opts.querySelector('[role="option"]').addEventListener('click', () => {
+                  btn.textContent = 'Bachelor of Engineering';
+                  btn.removeAttribute('aria-invalid');
+                });
+              }, 50);
+            });
+          </script>
+        </body>
+      </html>
+    `;
+    await page.setContent(html);
+    const result = await selectListboxOptionAsync(page, '#degreeBtn', /bachelor/i);
+    assert.equal(result, true);
+    assert.equal((await page.locator('#degreeBtn').textContent())?.trim(), 'Bachelor of Engineering');
+    assert.equal(await page.locator('#unrelatedBox').isVisible(), false, 'Unrelated listbox must have been closed by Escape');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('validation-healer: heals invalid phoneNumber--phoneNumber and commits India (+91) country code (NTT DATA Step 4 bug)', async () => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true }).catch(() => chromium.launch({ headless: true }));
+  const page = await browser.newPage();
+  try {
+    const html = `
+      <!DOCTYPE html>
+      <html>
+        <body>
+          <div data-automation-id="formField-phoneNumber--countryPhoneCode">
+            <button type="button" aria-haspopup="listbox" data-automation-id="phoneNumber--countryPhoneCode" aria-invalid="true">Select One</button>
+            <div id="ccOpts"></div>
+          </div>
+          <div data-automation-id="formField-phoneNumber--phoneNumber">
+            <label>Phone Number*</label>
+            <input id="phoneNumber--phoneNumber" data-automation-id="phoneNumber--phoneNumber" value="+91 98765 43210" aria-invalid="true" />
+            <div data-automation-id="errorMessage">Enter a valid 10-digit phone number</div>
+          </div>
+          <script>
+            const ccBtn = document.querySelector('button[data-automation-id="phoneNumber--countryPhoneCode"]');
+            const ccOpts = document.getElementById('ccOpts');
+            ccBtn.addEventListener('click', () => {
+              setTimeout(() => {
+                ccOpts.innerHTML = '<div role="option" data-automation-id="promptOption">India (+91)</div>';
+                ccOpts.querySelector('[role="option"]').addEventListener('click', () => {
+                  ccBtn.textContent = 'India (+91)';
+                  ccBtn.removeAttribute('aria-invalid');
+                });
+              }, 50);
+            });
+            const phoneInput = document.getElementById('phoneNumber--phoneNumber');
+            phoneInput.addEventListener('input', () => {
+              if (/^\\d{10}$/.test(phoneInput.value)) {
+                phoneInput.removeAttribute('aria-invalid');
+              }
+            });
+          </script>
+        </body>
+      </html>
+    `;
+    await page.setContent(html);
+
+    const healed = await healDomValidationErrors(page, { personal: { phone: '+919876543210' } });
+    assert(healed.healedFields.includes('phone_number'), `Expected healed phone_number, got: ${healed.healedFields}`);
+    const phoneInput = page.locator('#phoneNumber--phoneNumber');
+    assert.equal(await phoneInput.inputValue(), '9876543210');
+    assert.notEqual(await phoneInput.getAttribute('aria-invalid'), 'true');
+    const ccBtn = page.locator('button[data-automation-id="phoneNumber--countryPhoneCode"]');
+    assert.match((await ccBtn.textContent()) || '', /\\+91|india/i);
+  } finally {
+    await browser.close();
+  }
 });
 

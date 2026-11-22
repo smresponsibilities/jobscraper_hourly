@@ -355,7 +355,8 @@ export async function fastApiPreflightCheck(
 
   try {
     const fetchFn = options.fetcher || fetch;
-    const timeout = AbortSignal.timeout(options.timeoutMs ?? 5000);
+    const timeoutMs = options.timeoutMs ?? (provider === 'workday' ? 2_500 : 5_000);
+    const timeout = AbortSignal.timeout(timeoutMs);
     const response = await fetchFn(endpoint, {
       signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
       headers: { Accept: 'application/json' },

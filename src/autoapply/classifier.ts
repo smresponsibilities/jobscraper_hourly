@@ -122,6 +122,17 @@ export const CLASSIFICATION_RULES: FieldRuleDef[] = [
     negativePatterns: [/country[_\-\s]?code/i, /phone[_\-\s]?(?:device|type)/i, /extension/i],
   },
   {
+    category: 'phone_device_type' as ExtendedFieldCategory,
+    strongPatterns: [
+      /phoneNumber--phoneType/i,
+      /\bphone\s*(?:device\s*)?type\b/i,
+      /\btelephone\s*(?:device\s*)?type\b/i,
+    ],
+    mediumPatterns: [
+      /\bdevice\s*type\b/i,
+    ],
+  },
+  {
     category: 'address_line_2',
     strongPatterns: [
       /\baddress[_\-\s]?(?:line)?[_\-\s]?2\b/i,
@@ -281,7 +292,21 @@ export const CLASSIFICATION_RULES: FieldRuleDef[] = [
       /\bdegree[_\-\s]?type\b/i,
     ],
     mediumPatterns: [
-      /qualification/i,
+      /(?:highest|educational|academic)\s+qualification/i,
+    ],
+    negativePatterns: [
+      /(?:do\s+you\s+meet|basic|minimum|essential)\s+qualifications?/i,
+      /\bmeet\s+(?:the\s+)?(?:basic|essential|minimum|required)\s+qualifications?\b/i,
+    ],
+  },
+  {
+    category: 'qualification_confirmation' as ExtendedFieldCategory,
+    strongPatterns: [
+      /\bdo\s+you\s+meet\b.*?\b(?:basic|essential|minimum|required)?\s*qualifications?\b/i,
+      /\bmeet\s+(?:the\s+)?(?:basic|essential|minimum|required)\s+qualifications?\b/i,
+    ],
+    mediumPatterns: [
+      /\b(?:basic|essential|minimum)\s+qualifications?\b/i,
     ],
   },
   {
@@ -706,13 +731,20 @@ export function classifyAtsField(descriptor: {
     descriptor.widgetKind === 'BOOLEAN_TOGGLE' ||
     descriptor.type === 'checkbox' ||
     isYesNoRadio;
-  const booleanCategories = new Set<ExtendedFieldCategory>(['relocate', 'work_authorization', 'sponsorship', 'former_employee', 'non_compete', 'security_clearance', 'felony_conviction', 'hispanic_latino']);
+  const booleanCategories = new Set<ExtendedFieldCategory>(['relocate', 'work_authorization', 'sponsorship', 'former_employee', 'non_compete', 'security_clearance', 'felony_conviction', 'hispanic_latino', 'qualification_confirmation' as ExtendedFieldCategory]);
   const category = autocomplete && !booleanWidget ? standard[autocomplete] : undefined;
   if (autocomplete === 'one-time-code') return { category: 'unknown', confidence: 0, matchedKeyword: autocomplete, source: 'autocomplete' };
   const context = [descriptor.name, descriptor.id, descriptor.label, (descriptor as any).questionTitle, descriptor.ariaLabel, descriptor.placeholder].filter(Boolean).join(' ');
   // Whole-question semantics take precedence over incidental nouns in labels.
   if (/\b(?:relatives?|family\s+members?)\b/i.test(context)) return { category: 'unknown', confidence: 0, source: 'label' };
   if (/\blegally\s+(?:able|authori[sz]ed|eligible)\s+to\s+work\b/i.test(context)) return { category: 'work_authorization', confidence: 0.98, source: 'label' };
+  if (/\b(?:do\s+you\s+meet|meet\s+(?:the\s+)?)\b.*?\b(?:basic|essential|minimum|required)?\s*qualifications?\b/i.test(context) ||
+      /\bdo\s+you\s+meet\s+(?:the\s+)?(?:basic|essential|minimum|required)\s+qualifications?\b/i.test(context)) {
+    return { category: 'qualification_confirmation' as ExtendedFieldCategory, confidence: 0.98, source: 'label' };
+  }
+  if (/\bphonenumber--phonetype\b/i.test(context) || /\bphone\s*(?:device\s*)?type\b/i.test(context)) {
+    return { category: 'phone_device_type' as ExtendedFieldCategory, confidence: 0.98, source: 'label' };
+  }
   if (/\b(?:consent|privacy\s+notice|recruitment\s+notice|data\s+privacy)\b/i.test(context)) return { category: 'unknown', confidence: 0, source: 'label' };
   if (/\bphone\s+country\b|\b(?:phone|dial(?:ing)?)\s+(?:country\s+)?code\b/i.test(context)) return { category: 'phone_country_code', confidence: 0.98, source: 'label' };
   if (/\b(?:knowledge|experience|familiar(?:ity)?)\s+(?:of|with)\b/i.test(context) && /\bgithub\b/i.test(context)) return { category: 'unknown', confidence: 0, source: 'label' };
@@ -794,6 +826,8 @@ export function resolveExtendedProfileValue(
     case 'email': return p.email;
     case 'phone': return p.phone;
     case 'phone_country_code': return p.phoneCountryCode;
+    case 'phone_device_type' as any: return p.phoneDeviceType || 'Mobile';
+    case 'qualification_confirmation' as any: return 'Yes';
     case 'address': return p.address;
     case 'address_line_2': return p.addressLine2;
     case 'city': return p.city;

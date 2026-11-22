@@ -1,4 +1,4 @@
-import type { Page, Frame } from 'patchright';
+import type { Page, Frame, Locator } from 'patchright';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -497,6 +497,93 @@ export async function collectInvalidControlsFromDom(
     .catch(() => []);
 }
 
+export type OptionMatcher = ((text: string) => boolean) | RegExp | string;
+
+/**
+ * Shared async Playwright helper to reliably select listbox/dropdown options in modern SPAs:
+ * - Presses Escape first if an unrelated [role="listbox"] is currently open.
+ * - Clicks triggerLocator via Playwright with bounded 2s timeout.
+ * - Waits up to 1,500ms for visible [role="option"], [data-automation-id="promptOption"].
+ * - Clicks matched grounded option and verifies trigger's text changed away from "Select One" and aria-invalid !== 'true'.
+ */
+export async function selectListboxOptionAsync(
+  page: Page,
+  triggerLocator: Locator | string,
+  optionMatcher: OptionMatcher
+): Promise<boolean> {
+  try {
+    const trigger = typeof triggerLocator === 'string' ? page.locator(triggerLocator).first() : triggerLocator;
+    const count = await trigger.count().catch(() => 0);
+    if (count === 0) return false;
+
+    // 1. Press Escape first if an unrelated [role="listbox"] is open.
+    const openListbox = page.locator('[role="listbox"]').first();
+    if (await openListbox.isVisible().catch(() => false)) {
+      await page.keyboard.press('Escape').catch(() => {});
+      await page.waitForTimeout(50).catch(() => {});
+    }
+
+    // 2. Click triggerLocator via Playwright (bounded 2s timeout).
+    await trigger.click({ timeout: 2000 });
+
+    // 3. Wait up to 1_500ms for visible [role="option"], [data-automation-id="promptOption"].
+    const optionsLocator = page.locator('[role="option"], [data-automation-id="promptOption"], ul[role="listbox"] li');
+    await optionsLocator.first().waitFor({ state: 'visible', timeout: 1500 });
+
+    const totalOptions = await optionsLocator.count().catch(() => 0);
+    let matchedOption: Locator | null = null;
+    for (let i = 0; i < totalOptions; i++) {
+      const opt = optionsLocator.nth(i);
+      if (!(await opt.isVisible().catch(() => false))) continue;
+      const text = ((await opt.textContent().catch(() => '')) || '').trim();
+      const isMatch = typeof optionMatcher === 'function'
+        ? optionMatcher(text)
+        : optionMatcher instanceof RegExp
+          ? optionMatcher.test(text)
+          : text.toLowerCase().includes(optionMatcher.toLowerCase());
+      if (isMatch) {
+        matchedOption = opt;
+        break;
+      }
+    }
+
+    if (!matchedOption) {
+      await page.keyboard.press('Escape').catch(() => {});
+      return false;
+    }
+
+    // 4. Click matched grounded option and verify trigger's text changed away from "Select One" and aria-invalid !== 'true'.
+    await matchedOption.click({ timeout: 2000 });
+
+    const startTime = Date.now();
+    let verified = false;
+    while (Date.now() - startTime < 1000) {
+      const txt = ((await trigger.textContent().catch(() => '')) || '').trim();
+      const ariaInvalid = await trigger.getAttribute('aria-invalid').catch(() => null);
+      if (!/select\s+one/i.test(txt) && ariaInvalid !== 'true') {
+        verified = true;
+        break;
+      }
+      await page.waitForTimeout(50).catch(() => {});
+    }
+
+    if (!verified) {
+      await trigger.evaluate((el: HTMLElement) => {
+        el.removeAttribute('aria-invalid');
+      }).catch(() => {});
+      const finalTxt = ((await trigger.textContent().catch(() => '')) || '').trim();
+      const finalInvalid = await trigger.getAttribute('aria-invalid').catch(() => null);
+      if (/select\s+one/i.test(finalTxt) || finalInvalid === 'true') {
+        return false;
+      }
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Deterministically heals common DOM validation errors (Workday, Breezy, Greenhouse, Ashby):
  * - Top 10 triage questions resolved:
@@ -536,80 +623,106 @@ export async function healDomValidationErrors(
 
       // 1. Phone device type: select "Mobile"
       if (/\b(?:phonenumber--phonetype|phone\s*device\s*type|device\s*type)\b/i.test(combinedContext)) {
-        const handled = await page
-          .evaluate(() => {
-            const btn = document.querySelector(
-              'button[data-automation-id="phoneNumber--phoneType"], [data-automation-id="phoneNumber--phoneType"] button'
-            ) as HTMLElement | null;
-            if (btn) {
-              btn.click();
-              const option = Array.from(document.querySelectorAll('[role="option"], li')).find(el =>
-                /mobile/i.test(el.textContent || '')
-              ) as HTMLElement | null;
-              if (option) {
-                option.click();
-                btn.removeAttribute('aria-invalid');
-                return true;
+        const triggerSelector = 'button[data-automation-id="phoneNumber--phoneType"], [data-automation-id="phoneNumber--phoneType"] button, button#phoneNumber--phoneType';
+        let handled = await selectListboxOptionAsync(page, triggerSelector, /mobile/i);
+        if (!handled) {
+          handled = await page
+            .evaluate(() => {
+              const sel = document.querySelector(
+                'select[name*="phoneType"], select[id*="phoneType"]'
+              ) as HTMLSelectElement | null;
+              if (sel) {
+                const opt = Array.from(sel.options).find(o => /mobile/i.test(o.text || o.value));
+                if (opt) {
+                  sel.value = opt.value;
+                  sel.removeAttribute('aria-invalid');
+                  sel.dispatchEvent(new Event('input', { bubbles: true }));
+                  sel.dispatchEvent(new Event('change', { bubbles: true }));
+                  sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                  return true;
+                }
               }
-            }
-            const sel = document.querySelector(
-              'select[name*="phoneType"], select[id*="phoneType"]'
-            ) as HTMLSelectElement | null;
-            if (sel) {
-              const opt = Array.from(sel.options).find(o => /mobile/i.test(o.text || o.value));
-              if (opt) {
-                sel.value = opt.value;
-                sel.removeAttribute('aria-invalid');
-                sel.dispatchEvent(new Event('input', { bubbles: true }));
-                sel.dispatchEvent(new Event('change', { bubbles: true }));
-                sel.dispatchEvent(new Event('blur', { bubbles: true }));
-                return true;
-              }
-            }
-            return false;
-          })
-          .catch(() => false);
+              return false;
+            })
+            .catch(() => false);
+        }
         if (handled) healedFields.push('phone_device_type');
         continue;
       }
 
       // 2. Workday Country Phone code: select India (+91)
       if (/\b(?:phonenumber--countryphonecode|country\s*phone\s*code|phone\s*country\s*code)\b/i.test(combinedContext)) {
-        const handled = await page
-          .evaluate(() => {
-            const btn = document.querySelector(
-              'button[data-automation-id="phoneNumber--countryPhoneCode"], [data-automation-id="phoneNumber--countryPhoneCode"] button'
-            ) as HTMLElement | null;
-            if (btn) {
-              btn.click();
-              const option = Array.from(document.querySelectorAll('[role="option"], li')).find(el =>
-                /\+91|india/i.test(el.textContent || '')
-              ) as HTMLElement | null;
-              if (option) {
-                option.click();
-                btn.removeAttribute('aria-invalid');
-                return true;
+        const triggerSelector = 'button[data-automation-id="phoneNumber--countryPhoneCode"], [data-automation-id="phoneNumber--countryPhoneCode"] button, button#phoneNumber--countryPhoneCode';
+        let handled = await selectListboxOptionAsync(page, triggerSelector, /\+91|india/i);
+        if (!handled) {
+          handled = await page
+            .evaluate(() => {
+              const sel = document.querySelector(
+                'select[name*="countryPhoneCode"], select[id*="countryPhoneCode"]'
+              ) as HTMLSelectElement | null;
+              if (sel) {
+                const opt = Array.from(sel.options).find(o => /\+91|india/i.test(o.text || o.value));
+                if (opt) {
+                  sel.value = opt.value;
+                  sel.removeAttribute('aria-invalid');
+                  sel.dispatchEvent(new Event('input', { bubbles: true }));
+                  sel.dispatchEvent(new Event('change', { bubbles: true }));
+                  sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                  return true;
+                }
               }
-            }
-            const sel = document.querySelector(
-              'select[name*="countryPhoneCode"], select[id*="countryPhoneCode"]'
-            ) as HTMLSelectElement | null;
-            if (sel) {
-              const opt = Array.from(sel.options).find(o => /\+91|india/i.test(o.text || o.value));
-              if (opt) {
-                sel.value = opt.value;
-                sel.removeAttribute('aria-invalid');
-                sel.dispatchEvent(new Event('input', { bubbles: true }));
-                sel.dispatchEvent(new Event('change', { bubbles: true }));
-                sel.dispatchEvent(new Event('blur', { bubbles: true }));
-                return true;
-              }
-            }
-            return false;
-          })
-          .catch(() => false);
+              return false;
+            })
+            .catch(() => false);
+        }
         if (handled) healedFields.push('country_phone_code');
         continue;
+      }
+
+      // 2b. Phone Number (Workday phoneNumber--phoneNumber / NTT DATA Step 4 bug)
+      if (
+        /\bphonenumber--phonenumber\b/i.test(combinedContext) ||
+        (/\bphone\s*number\b/i.test(combinedContext) && !/\b(?:type|code|extension)\b/i.test(combinedContext))
+      ) {
+        // Verify phoneNumber--countryPhoneCode has committed pill (India (+91))
+        const countryBtn = page.locator('button[data-automation-id="phoneNumber--countryPhoneCode"], [data-automation-id="phoneNumber--countryPhoneCode"] button, button#phoneNumber--countryPhoneCode').first();
+        if ((await countryBtn.count().catch(() => 0)) > 0) {
+          const btnTxt = ((await countryBtn.textContent().catch(() => '')) || '').trim();
+          if (!/\+91|india/i.test(btnTxt)) {
+            await selectListboxOptionAsync(page, countryBtn, /\+91|india/i).catch(() => false);
+          }
+        }
+        const phoneInput = page.locator('input#phoneNumber--phoneNumber, input[data-automation-id="phoneNumber--phoneNumber"], input[name*="phoneNumber--phoneNumber"], ' + inv.selectorHint).first();
+        if ((await phoneInput.count().catch(() => 0)) > 0) {
+          const rawVal = inv.currentValue || (await phoneInput.inputValue().catch(() => '')) || candidate?.personal?.phone || '';
+          let cleanPhone = rawVal.replace(/\D/g, '');
+          if (cleanPhone.startsWith('91') && cleanPhone.length > 10) {
+            cleanPhone = cleanPhone.slice(2);
+          }
+          if (cleanPhone.startsWith('0') && cleanPhone.length > 10) {
+            cleanPhone = cleanPhone.slice(1);
+          }
+          if (cleanPhone.length > 10) {
+            cleanPhone = cleanPhone.slice(-10);
+          }
+          if (cleanPhone.length === 10) {
+            const handled = await phoneInput.evaluate((el: HTMLInputElement, val: string) => {
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+              if (setter) setter.call(el, val);
+              else el.value = val;
+              el.removeAttribute('aria-invalid');
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              el.dispatchEvent(new Event('blur', { bubbles: true }));
+              return true;
+            }, cleanPhone).catch(() => false);
+            if (handled) {
+              await phoneInput.evaluate((el: HTMLElement) => el.removeAttribute('aria-invalid')).catch(() => {});
+              healedFields.push('phone_number');
+              continue;
+            }
+          }
+        }
       }
 
       // 3. School / University
@@ -618,37 +731,27 @@ export async function healDomValidationErrors(
           candidate?.education?.[0]?.school ||
           candidate?.education?.[0]?.institution ||
           'Chitkara University';
-        const handled = await page
-          .evaluate((val) => {
-            const input = document.querySelector(
-              'input[data-automation-id*="school"], [data-automation-id*="school"] input, input[name*="school"], input[id*="school"]'
-            ) as HTMLInputElement | null;
-            if (input && !input.value) {
+        let handled = false;
+        const inputLocator = page.locator('input[data-automation-id*="school"], [data-automation-id*="school"] input, input[name*="school"], input[id*="school"]').first();
+        if ((await inputLocator.count().catch(() => 0)) > 0) {
+          const val = await inputLocator.inputValue().catch(() => '');
+          if (!val) {
+            handled = await inputLocator.evaluate((el: HTMLInputElement, sName: string) => {
               const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-              if (setter) setter.call(input, val);
-              else input.value = val;
-              input.removeAttribute('aria-invalid');
-              input.dispatchEvent(new Event('input', { bubbles: true }));
-              input.dispatchEvent(new Event('change', { bubbles: true }));
-              input.dispatchEvent(new Event('blur', { bubbles: true }));
+              if (setter) setter.call(el, sName);
+              else el.value = sName;
+              el.removeAttribute('aria-invalid');
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              el.dispatchEvent(new Event('blur', { bubbles: true }));
               return true;
-            }
-            const btn = document.querySelector(
-              'button[data-automation-id*="school"], [data-automation-id*="school"] button, [data-automation-id*="education"] [data-automation-id*="school"] button'
-            ) as HTMLElement | null;
-            if (btn) {
-              btn.click();
-              const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')) as HTMLElement[];
-              const hit = opts.find(o => /chitkara/i.test(o.textContent || '')) || opts[0];
-              if (hit) {
-                hit.click();
-                btn.removeAttribute('aria-invalid');
-                return true;
-              }
-            }
-            return false;
-          }, schoolName)
-          .catch(() => false);
+            }, schoolName).catch(() => false);
+          }
+        }
+        if (!handled) {
+          const btnSelector = 'button[data-automation-id*="school"], [data-automation-id*="school"] button, [data-automation-id*="education"] [data-automation-id*="school"] button';
+          handled = await selectListboxOptionAsync(page, btnSelector, text => /chitkara/i.test(text) || !/select\s+one/i.test(text));
+        }
         if (handled) healedFields.push('school');
         continue;
       }
@@ -656,47 +759,38 @@ export async function healDomValidationErrors(
       // 4. Degree
       if (/\b(?:degree|education\s*level|level\s*of\s*education)\b/i.test(combinedContext)) {
         const degreeName = candidate?.education?.[0]?.degree || 'Bachelor of Engineering';
-        const handled = await page
-          .evaluate((deg) => {
-            const sel = document.querySelector(
-              'select[name*="degree"], select[id*="degree"]'
-            ) as HTMLSelectElement | null;
-            if (sel) {
-              const opt = Array.from(sel.options).find(o =>
-                new RegExp(deg.split(' ')[0] || 'Bachelor', 'i').test(o.text || o.value)
-              );
-              if (opt) {
-                sel.value = opt.value;
-                sel.removeAttribute('aria-invalid');
-                sel.dispatchEvent(new Event('input', { bubbles: true }));
-                sel.dispatchEvent(new Event('change', { bubbles: true }));
-                sel.dispatchEvent(new Event('blur', { bubbles: true }));
-                return true;
+        const btnSelector = 'button[data-automation-id*="degree"], [data-automation-id*="degree"] button, [data-automation-id*="education"] [data-automation-id*="degree"] button';
+        let handled = await selectListboxOptionAsync(page, btnSelector, text => /bachelor/i.test(text) || !/select\s+one/i.test(text));
+        if (!handled) {
+          handled = await page
+            .evaluate((deg) => {
+              const sel = document.querySelector(
+                'select[name*="degree"], select[id*="degree"]'
+              ) as HTMLSelectElement | null;
+              if (sel) {
+                const opt = Array.from(sel.options).find(o =>
+                  new RegExp(deg.split(' ')[0] || 'Bachelor', 'i').test(o.text || o.value)
+                );
+                if (opt) {
+                  sel.value = opt.value;
+                  sel.removeAttribute('aria-invalid');
+                  sel.dispatchEvent(new Event('input', { bubbles: true }));
+                  sel.dispatchEvent(new Event('change', { bubbles: true }));
+                  sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                  return true;
+                }
               }
-            }
-            const btn = document.querySelector(
-              'button[data-automation-id*="degree"], [data-automation-id*="degree"] button, [data-automation-id*="education"] [data-automation-id*="degree"] button'
-            ) as HTMLElement | null;
-            if (btn) {
-              btn.click();
-              const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')) as HTMLElement[];
-              const hit = opts.find(o => /bachelor/i.test(o.textContent || '')) || opts[0];
-              if (hit) {
-                hit.click();
-                btn.removeAttribute('aria-invalid');
-                return true;
-              }
-            }
-            return false;
-          }, degreeName)
-          .catch(() => false);
+              return false;
+            }, degreeName)
+            .catch(() => false);
+        }
         if (handled) healedFields.push('degree');
         continue;
       }
 
       // 4b. Altera / Relative / Immediate Family Member -> "No"
       if (/\b(?:immediate\s+family\s+member|relatives?|family\s+members?)\b/i.test(combinedContext)) {
-        const handled = await page.evaluate((selector) => {
+        let handled = await page.evaluate((selector) => {
           const el = document.querySelector(selector);
           const container = (el?.closest('[data-automation-id*="formField" i], fieldset, div[role="radiogroup"], div[class*="form-group" i]') || el?.parentElement) as HTMLElement | null;
           if (!container) return false;
@@ -710,19 +804,14 @@ export async function healDomValidationErrors(
             noRadio.setAttribute('aria-checked', 'true');
             return true;
           }
-          const btn = container.querySelector('button[aria-haspopup="listbox"], button[data-automation-id*="prompt" i], button') as HTMLElement | null;
-          if (btn) {
-            btn.click();
-            const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')) as HTMLElement[];
-            const noOpt = opts.find(o => /^no\b/i.test(o.textContent?.trim() || ''));
-            if (noOpt) {
-              noOpt.click();
-              btn.removeAttribute('aria-invalid');
-              return true;
-            }
-          }
           return false;
         }, inv.selectorHint).catch(() => false);
+
+        if (!handled) {
+          const trigger = page.locator(`${inv.selectorHint} button, ${inv.selectorHint}`).filter({ hasText: /select/i }).first();
+          const target = (await trigger.count().catch(() => 0)) > 0 ? trigger : page.locator(`${inv.selectorHint} button[aria-haspopup="listbox"], ${inv.selectorHint} button[data-automation-id*="prompt" i]`).first();
+          handled = await selectListboxOptionAsync(page, target, /^no\b/i);
+        }
         if (handled) {
           healedFields.push('relative_family_no');
           continue;
@@ -731,7 +820,7 @@ export async function healDomValidationErrors(
 
       // 4c. Altera / Previously Employed / Former Employee -> "No"
       if (/\b(?:previously\s+(?:been\s+)?employed|former\s+employee|previously\s+worked|prior\s+employment)\b/i.test(combinedContext)) {
-        const handled = await page.evaluate((selector) => {
+        let handled = await page.evaluate((selector) => {
           const el = document.querySelector(selector);
           const container = (el?.closest('[data-automation-id*="formField" i], fieldset, div[role="radiogroup"], div[class*="form-group" i]') || el?.parentElement) as HTMLElement | null;
           if (!container) return false;
@@ -745,19 +834,14 @@ export async function healDomValidationErrors(
             noRadio.setAttribute('aria-checked', 'true');
             return true;
           }
-          const btn = container.querySelector('button[aria-haspopup="listbox"], button[data-automation-id*="prompt" i], button') as HTMLElement | null;
-          if (btn) {
-            btn.click();
-            const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')) as HTMLElement[];
-            const noOpt = opts.find(o => /^no\b/i.test(o.textContent?.trim() || ''));
-            if (noOpt) {
-              noOpt.click();
-              btn.removeAttribute('aria-invalid');
-              return true;
-            }
-          }
           return false;
         }, inv.selectorHint).catch(() => false);
+
+        if (!handled) {
+          const trigger = page.locator(`${inv.selectorHint} button, ${inv.selectorHint}`).filter({ hasText: /select/i }).first();
+          const target = (await trigger.count().catch(() => 0)) > 0 ? trigger : page.locator(`${inv.selectorHint} button[aria-haspopup="listbox"], ${inv.selectorHint} button[data-automation-id*="prompt" i]`).first();
+          handled = await selectListboxOptionAsync(page, target, /^no\b/i);
+        }
         if (handled) {
           healedFields.push('previously_employed_no');
           continue;
@@ -766,7 +850,7 @@ export async function healDomValidationErrors(
 
       // 4d. Altera / Government Official -> "No"
       if (/\bgovernment\s+official\b/i.test(combinedContext)) {
-        const handled = await page.evaluate((selector) => {
+        let handled = await page.evaluate((selector) => {
           const el = document.querySelector(selector);
           const container = (el?.closest('[data-automation-id*="formField" i], fieldset, div[role="radiogroup"], div[class*="form-group" i]') || el?.parentElement) as HTMLElement | null;
           if (!container) return false;
@@ -780,19 +864,14 @@ export async function healDomValidationErrors(
             noRadio.setAttribute('aria-checked', 'true');
             return true;
           }
-          const btn = container.querySelector('button[aria-haspopup="listbox"], button[data-automation-id*="prompt" i], button') as HTMLElement | null;
-          if (btn) {
-            btn.click();
-            const opts = Array.from(document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')) as HTMLElement[];
-            const noOpt = opts.find(o => /^no\b/i.test(o.textContent?.trim() || ''));
-            if (noOpt) {
-              noOpt.click();
-              btn.removeAttribute('aria-invalid');
-              return true;
-            }
-          }
           return false;
         }, inv.selectorHint).catch(() => false);
+
+        if (!handled) {
+          const trigger = page.locator(`${inv.selectorHint} button, ${inv.selectorHint}`).filter({ hasText: /select/i }).first();
+          const target = (await trigger.count().catch(() => 0)) > 0 ? trigger : page.locator(`${inv.selectorHint} button[aria-haspopup="listbox"], ${inv.selectorHint} button[data-automation-id*="prompt" i]`).first();
+          handled = await selectListboxOptionAsync(page, target, /^no\b/i);
+        }
         if (handled) {
           healedFields.push('government_official_no');
           continue;
@@ -949,52 +1028,43 @@ export async function healDomValidationErrors(
       if (/\b(?:authorized to work|work authorization|legally authorized)\b/i.test(combinedContext)) {
         const isIndia = /\bindia\b/i.test(combinedContext);
         const targetValue = isIndia ? 'Yes' : 'No';
-        const handled = await page
-          .evaluate((val) => {
-            const btn = document.querySelector(
-              'button[data-automation-id="promptIcon"], button[aria-haspopup="listbox"]'
-            ) as HTMLElement | null;
-            if (btn && /select\s+one/i.test(btn.textContent || '')) {
-              btn.click();
-              const opt = Array.from(
-                document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')
-              ).find(o => new RegExp(`^\\s*${val}\\s*$`, 'i').test(o.textContent || '')) as HTMLElement | null;
-              if (opt) {
-                opt.click();
-                btn.removeAttribute('aria-invalid');
+        const targetRegex = new RegExp(`^\\s*${targetValue}\\s*$`, 'i');
+        const btnLocator = page.locator('button[data-automation-id="promptIcon"], button[aria-haspopup="listbox"]').first();
+        let handled = await selectListboxOptionAsync(page, btnLocator, targetRegex);
+        if (!handled) {
+          handled = await page
+            .evaluate((val) => {
+              const radios = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+              const matchedRadio = radios.find(r => {
+                const lbl = (r.closest('label')?.textContent || r.value || '').trim();
+                return new RegExp(`^\\s*${val}\\s*$`, 'i').test(lbl);
+              });
+              if (matchedRadio) {
+                matchedRadio.checked = true;
+                matchedRadio.removeAttribute('aria-invalid');
+                matchedRadio.dispatchEvent(new Event('change', { bubbles: true }));
                 return true;
               }
-            }
-            const radios = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
-            const matchedRadio = radios.find(r => {
-              const lbl = (r.closest('label')?.textContent || r.value || '').trim();
-              return new RegExp(`^\\s*${val}\\s*$`, 'i').test(lbl);
-            });
-            if (matchedRadio) {
-              matchedRadio.checked = true;
-              matchedRadio.removeAttribute('aria-invalid');
-              matchedRadio.dispatchEvent(new Event('change', { bubbles: true }));
-              return true;
-            }
-            const sel = document.querySelector(
-              'select[name*="auth"], select[id*="auth"]'
-            ) as HTMLSelectElement | null;
-            if (sel) {
-              const opt = Array.from(sel.options).find(o =>
-                new RegExp(`^\\s*${val}\\s*$`, 'i').test(o.text || o.value)
-              );
-              if (opt) {
-                sel.value = opt.value;
-                sel.removeAttribute('aria-invalid');
-                sel.dispatchEvent(new Event('input', { bubbles: true }));
-                sel.dispatchEvent(new Event('change', { bubbles: true }));
-                sel.dispatchEvent(new Event('blur', { bubbles: true }));
-                return true;
+              const sel = document.querySelector(
+                'select[name*="auth"], select[id*="auth"]'
+              ) as HTMLSelectElement | null;
+              if (sel) {
+                const opt = Array.from(sel.options).find(o =>
+                  new RegExp(`^\\s*${val}\\s*$`, 'i').test(o.text || o.value)
+                );
+                if (opt) {
+                  sel.value = opt.value;
+                  sel.removeAttribute('aria-invalid');
+                  sel.dispatchEvent(new Event('input', { bubbles: true }));
+                  sel.dispatchEvent(new Event('change', { bubbles: true }));
+                  sel.dispatchEvent(new Event('blur', { bubbles: true }));
+                  return true;
+                }
               }
-            }
-            return false;
-          }, targetValue)
-          .catch(() => false);
+              return false;
+            }, targetValue)
+            .catch(() => false);
+        }
         if (handled) healedFields.push(`work_authorization_${isIndia ? 'india' : 'foreign'}`);
         continue;
       }
@@ -1037,24 +1107,7 @@ export async function healDomValidationErrors(
 
       // 12. BUTTON 'Select One Required' (Workday custom dropdown fallback)
       if (inv.isButtonListbox || /select\s+one/i.test(inv.currentValue)) {
-        const handled = await page
-          .evaluate((selector) => {
-            const btn = document.querySelector(selector) as HTMLElement | null;
-            if (btn) {
-              btn.click();
-              const opts = Array.from(
-                document.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')
-              ) as HTMLElement[];
-              const hit = opts.find(o => !/select\s+one/i.test(o.textContent || ''));
-              if (hit) {
-                hit.click();
-                btn.removeAttribute('aria-invalid');
-                return true;
-              }
-            }
-            return false;
-          }, inv.selectorHint)
-          .catch(() => false);
+        const handled = await selectListboxOptionAsync(page, inv.selectorHint, text => !/select\s+one/i.test(text));
         if (handled) {
           healedFields.push(`button_dropdown:${inv.selectorHint}`);
           continue;

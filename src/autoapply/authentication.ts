@@ -79,15 +79,34 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     await page.waitForTimeout(500);
   }
 
-  // On Workday auth screens, click SignInWithEmailButton or external applicant option if present before locating email/password
+  // On Workday auth screens, click utilityButtonSignIn if present to open signin dialog (only if modal not already open)
+  const hasModalOrAuth = await page.locator('button[data-automation-id="SignInWithEmailButton"], [data-automation-id="signInContent"], [data-automation-id="signInSubmitButton"], input[type="password"]:not([data-automation-id="beecatcher"])').filter({ visible: true }).count().catch(() => 0) > 0;
+  if (!hasModalOrAuth) {
+    const utilitySignIn = page.locator('button[data-automation-id="utilityButtonSignIn"]').filter({ visible: true }).first();
+    if (await utilitySignIn.isVisible().catch(() => false)) {
+      await utilitySignIn.click().catch(() => {});
+      await page.waitForTimeout(1000);
+    }
+  }
+
+  // On Workday auth screens, click SignInWithEmailButton if present before locating email/password
   const signInWithEmail = page
     .locator(
-      'button[data-automation-id="SignInWithEmailButton"], button:has-text("Sign in with email"), button:has-text("Sign In with Email"), button:has-text("Candidate Sign In"), button:has-text("External Candidate"), a:has-text("Sign in with email"), a:has-text("Sign In with Email"), [data-automation-id*="SignInWithEmail" i], [data-automation-id*="externalCandidate" i]'
+      'button[data-automation-id="SignInWithEmailButton"], [data-automation-id="SignInWithEmailButton"], button:has-text("Sign in with email"), button:has-text("Sign In with Email"), a:has-text("Sign in with email"), a:has-text("Sign In with Email")'
     )
+    .filter({ hasNotText: /google|apple|linkedin/i })
     .filter({ visible: true })
     .first();
   if (await signInWithEmail.isVisible().catch(() => false)) {
-    await signInWithEmail.click().catch(() => {});
+    options.onDiagnostic?.('signin_with_email_clicked');
+    await signInWithEmail.scrollIntoViewIfNeeded().catch(() => {});
+    await signInWithEmail.click({ force: true }).catch(async () => {
+      await signInWithEmail.dispatchEvent('click').catch(() => {});
+      await signInWithEmail.focus().catch(() => {});
+      await page.keyboard.press('Enter').catch(() => {});
+    });
+    // Wait for the sign-in form (email or password) to mount
+    await page.locator('input[type="password"]:not([data-automation-id="beecatcher"]), [data-automation-id="formField-email"] input, [data-automation-id="email"] input, input[type="email"]').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(1000);
   }
 
@@ -97,7 +116,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   // "Login needs browser review" while the form was still mounting.
   const ready = page
     .locator(
-      'input[type=password]:not([data-automation-id="beecatcher"]),input[type=email]:not([data-automation-id="beecatcher"]),input[autocomplete=username]:not([data-automation-id="beecatcher"]),input[autocomplete=one-time-code]:not([data-automation-id="beecatcher"]),button[data-automation-id="SignInWithEmailButton"]',
+      'input[type=password]:not([data-automation-id="beecatcher"]),input[type=email]:not([data-automation-id="beecatcher"]),input[autocomplete=username]:not([data-automation-id="beecatcher"]),input[autocomplete=one-time-code]:not([data-automation-id="beecatcher"])',
     )
     .or(page.locator('[data-automation-id="signInContent"], [data-automation-id="signInSubmitButton"], [data-automation-id="createAccountLink"], [data-automation-id="formField-email"] input, [data-automation-id="formField-password"] input, [data-automation-id="createAccountContent"]'))
     .or(page.getByRole('heading', { name: /check (?:your )?email|verify (?:your )?email|email verification|activate (?:your )?account|forgot (?:your )?password|reset (?:your )?password|password.*(?:reset|changed|updated)|^sign in$|^create (?:an? )?account$/i }))
@@ -115,11 +134,6 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     return 'review';
   }
 
-  if (await signInWithEmail.isVisible().catch(() => false)) {
-    await signInWithEmail.click().catch(() => {});
-    await page.waitForTimeout(1000);
-  }
-
   const click = async (control: Locator) => {
     if (!await reserveStateAction(page.mainFrame(), control, 'authentication')) throw new Error('Authentication action already dispatched on this form state');
     if (options.interaction) await options.interaction.click(control); else await control.click();
@@ -135,7 +149,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   // already has one. With a credential in hand, switch to the Sign In view
   // before any view is classified, otherwise registration is attempted against
   // an existing account and no session is established.
-  if (saved && !await page.locator('html[data-autoapply-signin-switch]').count()) {
+  if (saved && !options.submittedCredentials?.has('signup') && !await page.locator('html[data-autoapply-signin-switch]').count()) {
     const signInLink = page.locator('[data-automation-id="signInLink"]').first();
     if (await signInLink.isVisible().catch(() => false)) {
       await page.locator('html').evaluate(element => element.setAttribute('data-autoapply-signin-switch', 'true'));
@@ -254,7 +268,10 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   const isEmailGate = hasStrictGate || (passwordCount === 0 && /check (?:your )?email|verify (?:your )?account|activation link/i.test(await page.locator('body').innerText().catch(() => '')));
   if (isEmailGate) {
     options.onDiagnostic?.('email_gate_detected');
-    if (!options.mailbox) return 'review';
+    if (!options.mailbox) {
+      options.onDiagnostic?.('email_gate_needs_mailbox');
+      return 'review';
+    }
     const mail = await pollVerification(options.mailbox, { ...options.verification, since: options.since }, 90_000, 3_000, () => options.onDiagnostic?.('auth_otp_poll'));
     if (mail?.activationUrl) {
       return activate(mail.activationUrl, mail.messageId);
@@ -267,6 +284,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
         await click(resend);
       }
     }
+    options.onDiagnostic?.('email_gate_activation_pending');
     return 'review';
   }
   const headings = (await page.getByRole('heading').allTextContents()).join(' ');
@@ -283,27 +301,48 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   if (resetForm && await passwords.count() >= 2 && recovery?.recovery && !recovery.recovery.confirmed) {
     for (const password of await passwords.all()) await type(password, recovery.password);
     await applyPrivacyConsent();
-    if (await page.locator('input[type=checkbox]:required:not(:checked)').filter({ visible: true }).count()) return 'review';
+    if (await page.locator('input[type=checkbox]:required:not(:checked)').filter({ visible: true }).count()) {
+      options.onDiagnostic?.('recovery_consent_unresolved');
+      return 'review';
+    }
     const submit = page.getByRole('button', { name: /^(?:reset|change|save|set(?: new)?) password$/i }).filter({ visible: true });
-    if (await submit.count() !== 1 || !await submit.isEnabled()) return 'review';
-    if (!options.vault?.reserveRecoverySubmit(options.tenant)) return 'review';
+    if (await submit.count() !== 1 || !await submit.isEnabled()) {
+      options.onDiagnostic?.('recovery_submit_control_unavailable');
+      return 'review';
+    }
+    if (!options.vault?.reserveRecoverySubmit(options.tenant)) {
+      options.onDiagnostic?.('recovery_submit_already_reserved');
+      return 'review';
+    }
     await click(submit);
     return 'progress';
   }
   if (!await passwords.count()) {
-    if (!options.mailbox) return 'review';
+    if (!options.mailbox) {
+      options.onDiagnostic?.('passwordless_flow_needs_mailbox');
+      return 'review';
+    }
     const sendReset = page.getByRole('button', { name: /^(?:reset password|send (?:password )?reset (?:link|email)|request (?:password )?reset)$/i }).filter({ visible: true });
     if (/forgot (?:your )?password|reset (?:your )?password/i.test(headings) && await sendReset.count() === 1) {
       const email = page.locator('input[type=email]:not([data-automation-id="beecatcher"]),input[autocomplete=username]:not([data-automation-id="beecatcher"])').filter({ visible: true });
-      if (await email.count() !== 1 || !await sendReset.isEnabled()) return 'review';
-      if (!options.vault?.requestRecovery || !options.vault.requestRecovery(options.tenant, options.email, options.candidateNames)) return 'review';
+      if (await email.count() !== 1 || !await sendReset.isEnabled()) {
+        options.onDiagnostic?.('reset_email_control_unavailable');
+        return 'review';
+      }
+      if (!options.vault?.requestRecovery || !options.vault.requestRecovery(options.tenant, options.email, options.candidateNames)) {
+        options.onDiagnostic?.('recovery_request_rejected');
+        return 'review';
+      }
       await type(email, options.email);
       await click(sendReset);
       return 'progress';
     }
     if (recovery?.recovery && !recovery.recovery.confirmed && /check (?:your )?email|reset link|email.*password/i.test(await page.locator('body').innerText())) {
       const mail = await findVerification(options.mailbox, { ...options.verification, since: new Date(recovery.recovery.requestedAt), purpose: 'password_reset' });
-      if (!mail?.activationUrl) return 'review';
+      if (!mail?.activationUrl) {
+        options.onDiagnostic?.('password_reset_mail_not_received');
+        return 'review';
+      }
       await page.goto(mail.activationUrl, { waitUntil: 'domcontentloaded' });
       return 'progress';
     }
@@ -319,9 +358,13 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
         return activate(mail.activationUrl, mail.messageId);
       }
     }
+    options.onDiagnostic?.('no_passwords_unhandled_flow');
     return 'review';
   }
-  if (!credential?.email || !credential.password) return 'review';
+  if (!credential?.email || !credential.password) {
+    options.onDiagnostic?.('missing_credential_material');
+    return 'review';
+  }
   if (credential.email && options.email && credential.email.toLowerCase() !== options.email.toLowerCase()
     && !isDeliverableAlias(credential.email, options.email)) {
     options.onDiagnostic?.('credential_email_mismatch');
@@ -344,7 +387,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     }
   }
   const errors = (await page.locator('[role=alert],.error,.error-message,[data-automation-id=errorMessage]').allTextContents()).join(' ');
-  if (/account already exists|email.*already (?:registered|in use)/i.test(errors)) {
+  if (!options.submittedCredentials?.has('signup') && /account already exists|email.*already (?:registered|in use)/i.test(errors)) {
     options.submittedCredentials?.delete('signup');
     const signIn = page
       .locator('[data-automation-id="signInLink"]')
@@ -356,16 +399,26 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
       options.submittedCredentials?.delete('signin');
       await click(signIn.first());
       options.onDiagnostic?.('account_exists_switched_to_signin');
+      options.onDiagnostic?.('signup_already_exists_switched_to_signin');
       return 'progress';
     }
-    if (!options.mailbox) return 'review';
+    if (!options.mailbox) {
+      options.onDiagnostic?.('account_exists_needs_mailbox');
+      return 'review';
+    }
     const forgot = page
       .locator('[data-automation-id="forgotPasswordLink"]')
       .or(page.getByRole('link', { name: /^forgot (?:your )?password\??$|^reset password$/i }))
       .or(page.getByRole('button', { name: /^forgot (?:your )?password\??$|^reset password$/i }))
       .filter({ visible: true });
-    if (await forgot.count() !== 1) return 'review';
-    if (recovery?.recovery && recovery.recovery.attempts >= 2 && Date.now() - Date.parse(recovery.recovery.requestedAt) < 30 * 60 * 1000) return 'review';
+    if (await forgot.count() !== 1) {
+      options.onDiagnostic?.('forgot_password_link_unavailable');
+      return 'review';
+    }
+    if (recovery?.recovery && recovery.recovery.attempts >= 2 && Date.now() - Date.parse(recovery.recovery.requestedAt) < 30 * 60 * 1000) {
+      options.onDiagnostic?.('recovery_rate_limited');
+      return 'review';
+    }
     await click(forgot);
     return 'progress';
   }
@@ -374,7 +427,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     const emailToUse = cred.email;
     const compliantPw = ensureWorkdayCompliantPassword(cred.password);
 
-    const fillAndSubmitSignup = async (targetEmail: string): Promise<boolean> => {
+    const fillAndSubmitSignup = async (targetEmail: string): Promise<'progress' | boolean> => {
       const emailInput = page.locator(
         '[data-automation-id="formField-email"] input, [data-automation-id="email"] input, input[data-automation-id="email"]:not([data-automation-id="beecatcher"]), input[type="email"]:not([data-automation-id="beecatcher"]), input[autocomplete="username"]:not([data-automation-id="beecatcher"]), input[aria-label*="Email" i]:not([data-automation-id="beecatcher"]), input[id="input-4"]:not([type="password"]), input[id^="input-"]:not([type="password"])'
       ).filter({ visible: true });
@@ -412,41 +465,89 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
       // reason to abandon a filled registration form.
       options.submittedCredentials?.add('signup');
       if (options.beforeCredentialSubmit) await options.beforeCredentialSubmit('signup');
-      // The create-account button is aria-hidden and sits under Workday's own
-      // overlay on several tenants, so the form submit is tried before the
-      // pointer click there too.
-      const dispatched = await page
-        .evaluate(() => {
-          const btn = document.querySelector<HTMLButtonElement | HTMLElement>('[data-automation-id="createAccountSubmitButton"]');
-          const form = btn?.closest('form');
-          if (!form || typeof form.requestSubmit !== 'function') return false;
-          try {
-            if (btn && (btn instanceof HTMLButtonElement || btn instanceof HTMLInputElement)) {
-              form.requestSubmit(btn);
-            } else {
-              form.requestSubmit();
+
+      // Try trusted pointer click FIRST before untrusted form.requestSubmit(btn)
+      let clicked = false;
+      const rawTarget = page.locator(
+        '[data-automation-id="createAccountSubmitButton"], [data-automation-id="click_filter"][aria-label*="create account" i]'
+      ).filter({ visible: true });
+      const targetBtn = (await rawTarget.count()) > 0 ? rawTarget.first() : submit;
+      const box = await targetBtn.boundingBox().catch(() => null);
+      if (box) {
+        try {
+          await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+          clicked = true;
+          options.onDiagnostic?.('signup_submit_via_pointer');
+        } catch {}
+      }
+      if (!clicked) {
+        const dispatched = await page
+          .evaluate(() => {
+            const btn = document.querySelector<HTMLButtonElement | HTMLElement>('[data-automation-id="createAccountSubmitButton"]');
+            const form = btn?.closest('form');
+            if (!form || typeof form.requestSubmit !== 'function') return false;
+            try {
+              if (btn && (btn instanceof HTMLButtonElement || btn instanceof HTMLInputElement)) {
+                form.requestSubmit(btn);
+              } else {
+                form.requestSubmit();
+              }
+              return true;
+            } catch {
+              return false;
             }
-            return true;
-          } catch {
-            return false;
-          }
-        })
-        .catch(() => false);
-      if (!dispatched) {
-        try { await click(submit); } catch { options.onDiagnostic?.('signup_submit_unclickable'); return false; }
-      } else {
-        options.onDiagnostic?.('signup_submit_via_form');
+          })
+          .catch(() => false);
+        if (dispatched) {
+          clicked = true;
+          options.onDiagnostic?.('signup_submit_via_form');
+        }
+      }
+      if (!clicked) {
+        try {
+          await click(submit);
+          clicked = true;
+        } catch {
+          options.onDiagnostic?.('signup_submit_unclickable');
+          return false;
+        }
       }
       await page.evaluate(() => {
         document.documentElement.setAttribute('data-autoapply-auth-dispatched', 'true');
       }).catch(() => {});
       options.onDiagnostic?.('signup_submitted');
-      await page.waitForTimeout(3000);
+      await page.waitForTimeout(2000);
+
+      // Inspect page for "account already exists|email address is already in use|already have an account"
+      const errorLoc = page.locator('[data-automation-id="errorMessage"], [role="alert"]').filter({ visible: true });
+      const rawErrors = await errorLoc.allTextContents().catch(() => [] as string[]);
+      const joinedError = rawErrors.map(s => s.trim()).filter(Boolean).join(' ');
+      const bodyText = await page.locator('body').innerText().catch(() => '');
+      const checkText = `${joinedError} ${bodyText}`;
+      if (/account already exists|email address is already in use|already have an account/i.test(checkText)) {
+        const signInLink = page
+          .locator('[data-automation-id="signInLink"], [data-automation-id="signInLinkButton"]')
+          .or(page.getByRole('link', { name: /^sign in$/i }))
+          .or(page.getByRole('button', { name: /^sign in$/i }))
+          .or(page.locator('button:has-text("Sign In"), a:has-text("Sign In")'))
+          .filter({ visible: true });
+        if (await signInLink.count() >= 1) {
+          options.submittedCredentials?.delete('signup');
+          options.onDiagnostic?.('account_exists_switched_to_signin');
+          options.onDiagnostic?.('signup_already_exists_switched_to_signin');
+          await click(signInLink.first());
+          return 'progress';
+        }
+      }
       return true;
     };
 
-    const submitted = await fillAndSubmitSignup(emailToUse);
-    if (!submitted) return 'review';
+    const fillResult = await fillAndSubmitSignup(emailToUse);
+    if (fillResult === 'progress') return 'progress';
+    if (!fillResult) {
+      options.onDiagnostic?.('signup_submission_failed');
+      return 'review';
+    }
 
     // Call completeInPageEmailVerificationIfPrompted if Workday asks to verify email
     try {
@@ -522,7 +623,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   // We already hold this account, so a registration screen means the tenant
   // wants us to sign in instead. Registering again only produces
   // "account already exists" and a recovery round trip.
-  if (looksLikeSignup && saved && !await page.locator('html[data-autoapply-signin-switch]').count()) {
+  if (looksLikeSignup && saved && !options.submittedCredentials?.has('signup') && !await page.locator('html[data-autoapply-signin-switch]').count()) {
     // Workday renders this switch as an icon-less button with no text at all, so
     // a role/name lookup misses it; the automation id is the only stable handle.
     const signInSwitch = page
@@ -540,6 +641,30 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
 
   if (signup) {
     if (options.submittedCredentials?.has('signup')) {
+      const errorLoc = page.locator('[data-automation-id="errorMessage"], [role="alert"]').filter({ visible: true });
+      const rawErrors = await errorLoc.allTextContents().catch(() => [] as string[]);
+      for (const err of rawErrors) {
+        const sanitized = err.trim().replace(/\s+/g, ' ').slice(0, 300);
+        if (sanitized) options.onDiagnostic?.(`signup_inline_error:${sanitized}`);
+      }
+      const joinedError = rawErrors.map(s => s.trim()).filter(Boolean).join(' ');
+      const bodyText = await page.locator('body').innerText().catch(() => '');
+      const checkText = `${joinedError} ${bodyText}`;
+      if (/account already exists|email address is already in use|already have an account/i.test(checkText)) {
+        const signInLink = page
+          .locator('[data-automation-id="signInLink"], [data-automation-id="signInLinkButton"]')
+          .or(page.getByRole('link', { name: /^sign in$/i }))
+          .or(page.getByRole('button', { name: /^sign in$/i }))
+          .or(page.locator('button:has-text("Sign In"), a:has-text("Sign In")'))
+          .filter({ visible: true });
+        if (await signInLink.count() >= 1) {
+          options.submittedCredentials?.delete('signup');
+          options.onDiagnostic?.('account_exists_switched_to_signin');
+          options.onDiagnostic?.('signup_already_exists_switched_to_signin');
+          await click(signInLink.first());
+          return 'progress';
+        }
+      }
       options.onDiagnostic?.('credential_submit_already_attempted');
       return 'review';
     }
@@ -561,13 +686,17 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   }
 
   if (!signup) {
-    if (recovery?.recovery && !recovery.recovery.confirmed) {
+    const isRecoveryRecent = !!recovery?.recovery && !recovery.recovery.confirmed &&
+      Number.isFinite(Date.parse(recovery.recovery.requestedAt)) &&
+      (Date.now() - Date.parse(recovery.recovery.requestedAt) <= 60 * 60_000);
+    if (isRecoveryRecent) {
       if (await runWorkdayForgotPasswordFlow(page, {
         ...options, email: credential.email, newPassword: credential.password,
       }).catch(() => false)) {
         options.submittedCredentials?.delete('signin');
         return 'progress';
       }
+      options.onDiagnostic?.('forgot_password_flow_failed');
       return 'review';
     }
 
@@ -612,6 +741,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
             options.submittedCredentials?.delete('signin');
             return 'progress';
           }
+          options.onDiagnostic?.('forgot_password_flow_failed');
           return 'review';
         }
       }
@@ -697,11 +827,6 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
             clicked = true;
           } catch {}
         }
-        if (clicked) {
-          await page.evaluate(() => {
-            document.documentElement.setAttribute('data-autoapply-auth-dispatched', 'true');
-          }).catch(() => {});
-        }
         return clicked;
       };
 
@@ -765,6 +890,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
             return 'progress';
           }
         }
+        options.onDiagnostic?.('signin_rejected_unresolved');
         return 'review';
       }
       if (submitPath === 'none') {
@@ -793,9 +919,11 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
       options.onDiagnostic?.('signin_submit_unconfirmed');
       return 'progress';
 
+    options.onDiagnostic?.('signin_flow_unresolved');
     return 'review';
   }
 
+  options.onDiagnostic?.('auth_flow_unresolved');
   return 'review';
 }
 
