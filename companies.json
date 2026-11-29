@@ -127772,5 +127772,278 @@
     "source": "discovered",
     "token": "careers-consilio-consilio.icims.com",
     "lastIndiaAt": "2026-11-28T22:01:46.829Z"
+  },
+  {
+    "name": "A Hiring Group",
+    "ats": "breezy",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "a-hiringgroup"
+  },
+  {
+    "name": "Airzonecontrol",
+    "ats": "workday",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "airzonecontrol",
+    "host": "wd103",
+    "site": "External_Career_Site"
+  },
+  {
+    "name": "Ambu A/S",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "jobs.ambu.com"
+  },
+  {
+    "name": "Ati Robotics",
+    "ats": "keka",
+    "token": "atirobotics",
+    "industry": "tech",
+    "source": "discovered"
+  },
+  {
+    "name": "Bestzyme",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "bestzyme"
+  },
+  {
+    "name": "Careers at SABIC",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "jobs.sabic.com"
+  },
+  {
+    "name": "Charles Schwab Corporation",
+    "ats": "icims",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "career-ind-schwab.icims.com"
+  },
+  {
+    "name": "ConvergeOne",
+    "ats": "icims",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers-c1.icims.com"
+  },
+  {
+    "name": "ConvergeOne",
+    "ats": "icims",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers-convergeone.icims.com"
+  },
+  {
+    "name": "Cypress Global Services, Inc",
+    "ats": "smartrecruiters",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "CypressGlobalServicesInc"
+  },
+  {
+    "name": "Doxim",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "doxim"
+  },
+  {
+    "name": "Dropzone AI",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "dropzoneai"
+  },
+  {
+    "name": "Element Critical",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "elementcritical"
+  },
+  {
+    "name": "EWOR GmbH",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "eworgmbh"
+  },
+  {
+    "name": "EWOR GmbH",
+    "ats": "recruitee",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "eworgmbh"
+  },
+  {
+    "name": "EZTexting",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "eztexting"
+  },
+  {
+    "name": "Fulfil.IO Inc.",
+    "ats": "recruitee",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "fulfilio"
+  },
+  {
+    "name": "Jobs In. Fitness",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "jobsinfitness"
+  },
+  {
+    "name": "Kuoni Tumlare",
+    "ats": "recruitee",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "kuonitumlare"
+  },
+  {
+    "name": "Marcus Evans",
+    "ats": "recruitee",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "marcusevanscareers"
+  },
+  {
+    "name": "MasterBorn",
+    "ats": "lever",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "masterborn-2"
+  },
+  {
+    "name": "Monument Software, Inc.",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "monumentsoftwareinc"
+  },
+  {
+    "name": "Newell Brands",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "jobs.newellbrands.com"
+  },
+  {
+    "name": "Nutreco",
+    "ats": "workday",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "nutreco",
+    "host": "wd3",
+    "site": "nutreco_external"
+  },
+  {
+    "name": "Ollion",
+    "ats": "smartrecruiters",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "Ollion"
+  },
+  {
+    "name": "PERCEPTIO S.A.S",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "perceptio"
+  },
+  {
+    "name": "Primark",
+    "ats": "smartrecruiters",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "Primark"
+  },
+  {
+    "name": "RM Staffing B.V.",
+    "ats": "recruitee",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "rebootmonkey"
+  },
+  {
+    "name": "Spectris",
+    "ats": "workday",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "spectris",
+    "host": "wd3",
+    "site": "Servomex_Careers"
+  },
+  {
+    "name": "Spectris",
+    "ats": "workday",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "spectris",
+    "host": "wd3",
+    "site": "Malvern_Panalytical_Careers"
+  },
+  {
+    "name": "Takeda",
+    "ats": "workday",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "takeda",
+    "host": "wd502",
+    "site": "external"
+  },
+  {
+    "name": "tkcholdingsjob",
+    "ats": "icims",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers-tkcholdingsjob.icims.com"
+  },
+  {
+    "name": "Toku Ltd",
+    "ats": "recruitee",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "toku"
+  },
+  {
+    "name": "UNDP",
+    "ats": "oracle",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "estm",
+    "host": "fa.em2",
+    "siteNumber": "CX_1"
+  },
+  {
+    "name": "Unobravo International",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "unobravointernational"
+  },
+  {
+    "name": "Wagepoint",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "wagepoint"
+  },
+  {
+    "name": "Wwecorp (IMG)",
+    "ats": "workday",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "wwecorp",
+    "host": "wd5",
+    "site": "IMG"
   }
 ]
