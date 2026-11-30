@@ -568,6 +568,12 @@ export async function runHourly100JobsHarvester(): Promise<{
     fitJobs.push({ ...j, url: unwrapped, ats: inferAts(unwrapped) });
   }
 
+  if (process.env.HARVEST_EXPORT_PATH) {
+    const dest = process.env.HARVEST_EXPORT_PATH;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, JSON.stringify(fitJobs));
+    return { databasesUpdated: [], rawHarvested: liveJobs.length, targetFitMatched: fitJobs.length, insertedOrBoosted: 0 };
+  }
   let totalInsertedOrBoosted = 0;
   const currentDbPaths = [
     'state/autoapply/portal-review/queue.sqlite',

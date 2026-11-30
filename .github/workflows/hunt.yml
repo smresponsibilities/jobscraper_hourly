@@ -32,18 +32,23 @@ permissions:
   issues: write
 
 concurrency:
-  group: hunt
+  group: jobscraper-hourly
   cancel-in-progress: false
 
 jobs:
   hunt:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+          cache: npm
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -109,7 +114,7 @@ jobs:
           key: host-stats-${{ github.run_id }}
           restore-keys: host-stats-
 
-      - run: npm install --no-audit --no-fund
+      - run: npm ci
 
       # catalog.ts merges this run's matches against whatever is at local
       # data/jobs.json to decide `firstSeen`/`closedAt`/`reopened` — but this
@@ -172,49 +177,32 @@ jobs:
           max_attempts: 3
           command: npx playwright install --with-deps chromium
 
+      - name: Restore private durable state
+        env:
+          HUNT_STATE_REPO: ${{ vars.HUNT_STATE_REPO }}
+          GH_TOKEN: ${{ secrets.HUNT_STATE_TOKEN }}
+          HUNT_STATE_BOOTSTRAP: ${{ vars.HUNT_STATE_BOOTSTRAP }}
+        run: bash scripts/hunt-state.sh restore
+
       - id: hunt
         run: npm run hunt
         env:
           TEST_EMAIL: ${{ inputs.test_email && '1' || '0' }}
 
-      - name: Harvest 150+ Tier-0 Hourly Jobs
-        continue-on-error: true
-        run: npx tsx scripts/harvest-100-hourly-jobs.ts || true
+      - name: Verify hunt completion
+        run: node scripts/verify-hunt-receipt.mjs
 
-      - name: Save seen state
-        uses: actions/cache/save@v4
-        if: always()
-        with:
-          path: state/seen.json
-          key: seen-${{ github.run_id }}
+      - name: Prepare durable alert outbox
+        id: outbox
+        if: "!inputs.test_email"
+        run: npx tsx scripts/hunt-state.ts prepare
 
-      - name: Save board state
-        uses: actions/cache/save@v4
-        if: always()
-        with:
-          path: state/board-state.json
-          key: board-state-${{ github.run_id }}
-
-      - name: Save multi-location cache
-        uses: actions/cache/save@v4
-        if: always()
-        with:
-          path: state/multiloc.json
-          key: multiloc-${{ github.run_id }}
-
-      - name: Save outage state
-        uses: actions/cache/save@v4
-        if: always()
-        with:
-          path: state/outage.json
-          key: outage-${{ github.run_id }}
-
-      - name: Save host stats history
-        uses: actions/cache/save@v4
-        if: always()
-        with:
-          path: state/host-stats.json
-          key: host-stats-${{ github.run_id }}
+      - name: Persist pending alerts before SMTP
+        if: "!inputs.test_email"
+        env:
+          HUNT_STATE_REPO: ${{ vars.HUNT_STATE_REPO }}
+          GH_TOKEN: ${{ secrets.HUNT_STATE_TOKEN }}
+        run: bash scripts/hunt-state.sh checkpoint
 
       # Silent self-healing (outage.ts withholds eviction) was the whole fix for
       # boards vanishing under a platform-wide block, but nothing told anyone it
@@ -295,7 +283,7 @@ jobs:
           fi
 
       - name: Email new roles
-        if: steps.hunt.outputs.new_count != '0'
+        if: (!inputs.test_email && steps.outbox.outputs.count != '0') || (inputs.test_email && steps.hunt.outputs.new_count != '0')
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
@@ -305,8 +293,19 @@ jobs:
           password: ${{ secrets.GMAIL_APP_PASSWORD }}
           from: Job Alerts <${{ secrets.GMAIL_USER }}>
           to: ${{ secrets.ALERT_TO }}
-          subject: '[jobs] ${{ steps.hunt.outputs.subject }}'
+          subject: '[jobs] ${{ inputs.test_email && steps.hunt.outputs.subject || steps.outbox.outputs.subject }}'
           html_body: file://out/email.html
+
+      - name: Acknowledge accepted email
+        if: "!inputs.test_email && steps.outbox.outputs.count != '0'"
+        run: npx tsx scripts/hunt-state.ts ack
+
+      - name: Persist sent acknowledgement
+        if: "!inputs.test_email && steps.outbox.outputs.count != '0'"
+        env:
+          HUNT_STATE_REPO: ${{ vars.HUNT_STATE_REPO }}
+          GH_TOKEN: ${{ secrets.HUNT_STATE_TOKEN }}
+        run: bash scripts/hunt-state.sh checkpoint
 
       # The runner checked out `main` at queue time, so any push landing during
       # the run leaves it behind and the commit below is rejected. That is not
@@ -408,3 +407,18 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Harvest Tier-0 jobs into private staging queue
+        if: "!inputs.test_email"
+        env:
+          HARVEST_EXPORT_PATH: out/harvest-jobs.json
+        run: |
+          npm run harvest
+          npx tsx scripts/hunt-state.ts harvest
+
+      - name: Persist harvested queue
+        if: "!inputs.test_email"
+        env:
+          HUNT_STATE_REPO: ${{ vars.HUNT_STATE_REPO }}
+          GH_TOKEN: ${{ secrets.HUNT_STATE_TOKEN }}
+        run: bash scripts/hunt-state.sh checkpoint
