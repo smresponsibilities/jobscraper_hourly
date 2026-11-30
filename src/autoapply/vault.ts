@@ -15,7 +15,7 @@ function publishExclusive(file: string, data: string | Buffer): boolean {
 function protectWindows(value: Buffer, decrypt = false): Buffer {
   const operation = decrypt ? 'Unprotect' : 'Protect';
   const script = `Add-Type -AssemblyName System.Security; $data=[Convert]::FromBase64String([Console]::In.ReadToEnd()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${operation}($data,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))`;
-  return Buffer.from(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { input: value.toString('base64'), windowsHide: true, encoding: 'utf8', timeout: 15000 }).trim(), 'base64');
+  return Buffer.from(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { input: value.toString('base64'), windowsHide: true, encoding: 'utf8', timeout: 45000 }).trim(), 'base64');
 }
 
 /** Tenant-bound authenticated encryption. Windows stores master key with user DPAPI. */

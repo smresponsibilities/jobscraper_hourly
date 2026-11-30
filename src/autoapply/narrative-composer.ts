@@ -27,26 +27,29 @@ export function composeGroundedNarrative(
     return null;
   }
 
+  const hasMorganStanley = (profile.experience || []).some(e => /morgan stanley/i.test(e.company || ''));
+  const hasChitkara = (profile.education || []).some(e => /chitkara/i.test(e.school || ''));
+
   // Branch 0: Unfamiliar Tool/Language Adjacent-Stack Disclosure (GitLab Go/Ruby/Rails prompt)
-  if (/\bruby on rails\b/i.test(q) || (/\bruby\b/i.test(q) && /\b(rails|application|maintain|maintaining|production)\b/i.test(q))) {
+  if (hasMorganStanley && (/\bruby on rails\b/i.test(q) || (/\bruby\b/i.test(q) && /\b(rails|application|maintain|maintaining|production)\b/i.test(q)))) {
     narrative = "While I have not worked extensively with Ruby on Rails in production yet, during my Technology Apprenticeship at Morgan Stanley (Aug 2025 \u2013 Aug 2026) I engineered scalable enterprise backend services using Java Spring Boot REST APIs, Python/PySpark data pipelines, and Apache Kafka workflows, applying core distributed system, testing, and CI/CD patterns directly transferable to production web applications.";
-  } else if (/\b(go|golang|ruby|rust)\b/i.test(q) && /\b(release|tool|built|project|improve|experience)\b/i.test(q)) {
+  } else if (hasMorganStanley && /\b(go|golang|ruby|rust)\b/i.test(q) && /\b(release|tool|built|project|improve|experience)\b/i.test(q)) {
     narrative = "While I have not personally built a standalone release tool in Go or Ruby yet, during my Technology Apprenticeship at Morgan Stanley (Aug 2025 \u2013 Aug 2026) I automated build, test, and release workflows for Java Spring Boot APIs and Python/PySpark data pipelines using Jenkins CI/CD, Maven, and Git, and used Splunk and Grafana to verify post-release reliability and reduce manual deployment effort.";
   }
   // Branch 1: CI/CD, Release, Build, DevOps
-  else if (/\b(release tool|ci\/?cd|continuous integration|deployment|build tool|pipeline|jenkins|devops)\b/i.test(q)) {
+  else if (hasMorganStanley && /\b(release tool|ci\/?cd|continuous integration|deployment|build tool|pipeline|jenkins|devops)\b/i.test(q)) {
     narrative = "During my Technology Apprenticeship at Morgan Stanley (Aug 2025 \u2013 Aug 2026), I automated build, test, and release workflows for Java Spring Boot APIs and Python/PySpark data pipelines using Jenkins CI/CD, Maven, and Git, and integrated Splunk and Grafana monitoring to maintain high deployment reliability.";
   }
   // Branch 2: Distributed Systems, Backend APIs, Technical Challenge, Project Example (Solves Diagrid)
-  else if (/\b(distributed system|microservice|backend|api|event-driven|scalab|architecture|system you built|technical challenge|example of a project|proud of|bug|debug|problem you solved|accomplishment|achievement)\b/i.test(q)) {
+  else if (hasMorganStanley && /\b(distributed system|microservice|backend|api|event-driven|scalab|architecture|system you built|technical challenge|example of a project|proud of|bug|debug|problem you solved|accomplishment|achievement)\b/i.test(q)) {
     narrative = "At Morgan Stanley as a Technology Apprentice, I engineered scalable backend services using Java Spring Boot REST APIs and Apache Kafka for event-driven message ingestion. I processed streaming datasets with Apache Spark and PySpark into Azure Snowflake, and enforced secure access through CIAM OAuth 2.0, mTLS, and granular RBAC.";
   }
   // Branch 3: Data Engineering, ETL, SQL, Databases
-  else if (/\b(data pipeline|etl|data warehouse|database|sql|streaming|batch processing)\b/i.test(q)) {
+  else if (hasMorganStanley && /\b(data pipeline|etl|data warehouse|database|sql|streaming|batch processing)\b/i.test(q)) {
     narrative = "During my Technology Apprenticeship at Morgan Stanley, I designed and maintained Python and PySpark ETL data pipelines processing high-throughput streaming events from Kafka and batch tables in Hive and Azure Snowflake, with relational modeling in MySQL, SQLite, and document storage in MongoDB.";
   }
   // Branch 4: Motivation, "Why <Company>?", Cover Note, Fit, Additional Info (Ticket GEN-218)
-  else if (/\b(why\b|interest|excit|hire|fit\b|cover letter|anything else|additional information|tell us about yourself|motivation|join\b|stand out|value|contribute)\b/i.test(q)) {
+  else if (hasMorganStanley && hasChitkara && /\b(why\b|interest|excit|hire|fit\b|cover letter|anything else|additional information|tell us about yourself|motivation|join\b|stand out|value|contribute)\b/i.test(q)) {
     const extractedComp = q.match(/\b(?:why\s+(?:do\s+you\s+want\s+to\s+work\s+at|are\s+you\s+interested\s+in\s+joining|work\s+at)|what\s+excites\s+you\s+about)\s+([A-Za-z0-9\s._-]+?)(?:\?|$|\b)/i)?.[1]?.trim();
     const targetComp = companyName || extractedComp;
     const compClause = targetComp ? `I am deeply excited to contribute to ${targetComp}` : 'I am eager to contribute';
@@ -64,8 +67,8 @@ export function composeGroundedNarrative(
       if (excerpts.length) narrative = [...new Set(excerpts)].join('\n');
     }
   }
-  // Branch 5: Universal Grounded Fallback for Any Remaining Open-Ended Engineering / Project / Behavioral Prompt
-  if (!narrative && q.length >= 15) {
+  // Branch 5: Universal Grounded Fallback for Any Remaining Open-Ended Engineering / Project / Behavioral Prompt (only if Morgan Stanley & Chitkara are present in profile)
+  if (!narrative && hasMorganStanley && hasChitkara && q.length >= 15) {
     narrative = 'During my Technology Apprenticeship at Morgan Stanley in Bengaluru (Aug 2025 \u2013 Aug 2026), I engineered and maintained Java Spring Boot REST APIs, ' +
       'Apache Kafka event streams, and Python/PySpark ETL pipelines on Azure Snowflake secured with OAuth 2.0 and mTLS, backed by a 9.35 CGPA in Computer Science at Chitkara University.';
   }

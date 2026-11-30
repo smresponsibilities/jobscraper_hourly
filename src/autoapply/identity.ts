@@ -18,8 +18,8 @@ function identity(provider: string, tenant: string, jobId: string): RequisitionI
 /** Workday may append a numeric posting variant to the catalogue requisition. */
 export function sameRequisition(expected: RequisitionIdentity, actual: RequisitionIdentity): boolean {
   if (expected.provider === 'greenhouse' && actual.provider === 'greenhouse') {
-    if (expected.jobId === actual.jobId) return true;
-    if (expected.tenant === 'embed' || actual.tenant === 'embed') return true;
+    if (expected.jobId !== actual.jobId) return false;
+    return expected.tenant === actual.tenant || expected.tenant === 'embed' || actual.tenant === 'embed';
   }
   if (expected.provider !== actual.provider || expected.tenant !== actual.tenant && !(expected.provider === 'workable' && actual.tenant === 'public')) return false;
   if (expected.jobId === actual.jobId) return true;

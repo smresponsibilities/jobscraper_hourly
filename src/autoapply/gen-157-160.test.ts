@@ -1,3 +1,4 @@
+import { fixtureProfessional, fixtureAuthorization, fixtureEeo, fixtureUrl } from './ci-test-fixtures.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,16 +16,19 @@ const mockProfile: CandidateExtendedProfile = {
     country: 'India',
   },
   professional: {
+    ...fixtureProfessional,
     expectedSalary: 1200000,
     noticePeriodDays: 0,
     totalYearsExperience: 1,
   },
+  workAuthorization: fixtureAuthorization,
+  eeo: fixtureEeo,
   education: [
     {
-      institution: 'Chitkara University',
+      school: 'Chitkara University',
       degree: 'Bachelor of Engineering',
       fieldOfStudy: 'Computer Science and Engineering',
-      graduationYear: 2026,
+      graduationYear: '2026',
       gpa: '9.35',
     },
   ],

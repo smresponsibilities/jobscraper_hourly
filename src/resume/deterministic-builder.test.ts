@@ -36,17 +36,17 @@ test('detectJobArchetype and classifyRoleArchetype accurately map job requisitio
 
 test('getArchetypeOrderedBullets prioritizes matching tech stack in top bullet', () => {
   const dataBullets = getArchetypeOrderedBullets('DATA');
-  assert.ok(dataBullets[0].includes('PySpark ETL'));
+  assert.ok(dataBullets[0]!.includes('PySpark ETL'));
 
   const backendBullets = getArchetypeOrderedBullets('BACKEND');
-  assert.ok(backendBullets[0].includes('Java Spring Boot'));
+  assert.ok(backendBullets[0]!.includes('Java Spring Boot'));
 
   const devopsBullets = getArchetypeOrderedBullets('DEVOPS');
-  assert.ok(devopsBullets[0].includes('Jenkins CI/CD'));
+  assert.ok(devopsBullets[0]!.includes('Jenkins CI/CD'));
 
   const fullstackBullets = getArchetypeOrderedBullets('FULLSTACK');
-  assert.ok(fullstackBullets[0].includes('Developed full-stack web interfaces'));
-  assert.ok(fullstackBullets[0].includes('React, TypeScript'));
+  assert.ok(fullstackBullets[0]!.includes('Developed full-stack web interfaces'));
+  assert.ok(fullstackBullets[0]!.includes('React, TypeScript'));
 });
 
 test('getArchetypeCategorizedSkills provides verified skills and excludes unverified tailwind', () => {

@@ -223,11 +223,12 @@ export function translateCanonicalAnswerToOption(
     opts.find((o) => ans.length >= 2 && (o.norm.includes(ans) || ans.includes(o.norm)));
   if (direct) return direct.raw;
 
-  // 2. Experience (1 year) bucket matching: "0-2 years", "1-3 years", "0 - 1 year", "Entry Level", "< 2 years"
-  if (ans === '1' || ans === '1 year' || /experience|years|yoe/i.test(q)) {
+  // 2. Experience bucket matching only when answer is numeric 0/1 or explicitly '1 year'
+  if (ans === '1' || ans === '1 year' || ((ans === '0' || ans === 'no') && /experience|years|yoe/i.test(q))) {
     if (ans === '0' || ans === 'no') {
       const zeroOpt = opts.find((o) => /\b(?:0|none|no\s+experience|<\s*1|less\s+than\s+1|beginner|n\/a)\b/i.test(o.norm));
       if (zeroOpt) return zeroOpt.raw;
+      return null;
     }
     const oneYrOpt = opts.find((o) =>
       /\b(?:0\s*[-–to]+\s*[123]|1\s*[-–to]+\s*[2345]|less\s+than\s+[23]|<\s*[23]|entry|junior|fresher|1\s*\+?\s*year)\b/i.test(o.norm)
@@ -351,14 +352,6 @@ export async function selectHarvestedOption(
         let match =
           opts.find((o) => norm(o.text) === want || norm(o.value) === want) ||
           opts.find((o) => norm(o.text).includes(want) || want.includes(norm(o.text)));
-        if (!match && opts.length > 0) {
-          match =
-            opts.find((o) =>
-              /\b(?:yes|india|bengaluru|bangalore|karnataka|remote|hybrid|bachelor|b\.?tech|b\.?e\b|full[\s-]*time|linkedin|job\s*board|company\s*website|online|other|none|no\b|0\s*[-–to]|1\s*[-–to]|i\s+do\s+not\s+wish|prefer\s+not)\b/i.test(
-                o.text
-              )
-            ) || opts[0];
-        }
         if (!match) return false;
         sel.value = match.value;
         sel.selectedIndex = match.index;
@@ -467,35 +460,6 @@ export async function selectHarvestedOption(
     }
   }
 
-  // Step 317.1: Safe option fallback if still 0 matches (Skyvern / ApplyPilot pattern)
-  if (matchCount === 0) {
-    const safeRegex = /\b(?:yes|india|bengaluru|bangalore|remote|bachelor|full[\s-]*time|linkedin|job\s*board|website|other|none|no\b|prefer\s+not)\b/i;
-    const isBadPlaceholder = (txt: string) => /^(?:loading|searching|no\s+options|no\s+results|select|choose|--|type\s+to)/i.test(txt.trim());
-
-    const allVisible = matchOptions.filter({ visible: true });
-    const count = await allVisible.count().catch(() => 0);
-    for (let i = 0; i < count; i++) {
-      const candidate = allVisible.nth(i);
-      const txt = (await candidate.innerText().catch(() => '')).trim();
-      if (txt && !isBadPlaceholder(txt) && safeRegex.test(txt)) {
-        choice = candidate;
-        matchCount = 1;
-        break;
-      }
-    }
-    if (matchCount === 0 && count > 0) {
-      for (let i = 0; i < count; i++) {
-        const candidate = allVisible.nth(i);
-        const txt = (await candidate.innerText().catch(() => '')).trim();
-        if (txt && !isBadPlaceholder(txt)) {
-          choice = candidate;
-          matchCount = 1;
-          break;
-        }
-      }
-    }
-  }
-
   if (matchCount > 0) {
     const opt = choice.first();
     await opt.scrollIntoViewIfNeeded().catch(() => {});
@@ -557,7 +521,10 @@ export async function selectHarvestedOption(
     await frame.page().keyboard.press('Escape').catch(() => {});
   }
 
-  return (await control.evaluate(comboboxSelection)).values.includes(option) || (await control.innerText()).trim() === option || await verifyChoiceReadBack(control, control);
+  const selectedVals = (await control.evaluate(comboboxSelection).catch(() => ({ values: [] }))).values.map(v => v.trim().toLowerCase());
+  const btnText = (await control.innerText().catch(() => '')).trim().toLowerCase();
+  const wants = [targetOption.trim().toLowerCase(), option.trim().toLowerCase()];
+  return selectedVals.some(v => wants.includes(v)) || wants.includes(btnText);
 }
 
 export async function selectCustomComboboxWithKeyboardFallback(
@@ -791,6 +758,9 @@ export async function stealthClick(locator: Locator, timeout = 4000): Promise<vo
 }
 
 export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, city = 'Bengaluru'): Promise<boolean> {
+  if (await control.evaluate(el => el.tagName.toLowerCase() === 'button').catch(() => false)) {
+    return false;
+  }
   const isCountrySearch = /^india$/i.test(city.trim());
   const seeds = isCountrySearch
     ? ['India']
@@ -825,7 +795,9 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
           if ((/^india\b|\bindia\s*\+91|\+91\b/.test(txt)) && !/british indian ocean/i.test(txt)) {
             await item.dispatchEvent('mousedown').catch(() => {});
             await item.click({ force: true, timeout: 1500 }).catch(() => {});
-            await item.dispatchEvent('mouseup').catch(() => {});
+            if (await item.isVisible().catch(() => false)) {
+              await item.dispatchEvent('mouseup', undefined, { timeout: 250 }).catch(() => {});
+            }
             if ((await optionLocator.count().catch(() => 0)) > 0) {
               await frame.page().keyboard.press('Enter').catch(() => {});
             }
@@ -841,7 +813,9 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
         if (!/british indian ocean/i.test(txt) && /bengaluru|bangalore|india|karnataka/.test(txt)) {
           await item.dispatchEvent('mousedown').catch(() => {});
           await item.click({ force: true, timeout: 1500 }).catch(() => {});
-          await item.dispatchEvent('mouseup').catch(() => {});
+          if (await item.isVisible().catch(() => false)) {
+            await item.dispatchEvent('mouseup', undefined, { timeout: 250 }).catch(() => {});
+          }
           if ((await optionLocator.count().catch(() => 0)) > 0) {
             await frame.page().keyboard.press('Enter').catch(() => {});
           }
@@ -852,7 +826,9 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
       const firstItem = optionLocator.first();
       await firstItem.dispatchEvent('mousedown').catch(() => {});
       await firstItem.click({ force: true, timeout: 1500 }).catch(() => {});
-      await firstItem.dispatchEvent('mouseup').catch(() => {});
+      if (await firstItem.isVisible().catch(() => false)) {
+        await firstItem.dispatchEvent('mouseup', undefined, { timeout: 250 }).catch(() => {});
+      }
       if ((await optionLocator.count().catch(() => 0)) > 0) {
         await frame.page().keyboard.press('Enter').catch(() => {});
       }
@@ -861,12 +837,7 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
     }
   }
 
-  // Fallback keyboard selection if portal menu is in a detached layer
-  await control.press('ArrowDown').catch(() => {});
-  await frame.waitForTimeout(100);
-  await control.press('Enter').catch(() => {});
-  await frame.page().keyboard.press('Escape').catch(() => {});
-  return true;
+  return false;
 }
 
 export async function selectAshbyYesNoOrCheckboxGroup(

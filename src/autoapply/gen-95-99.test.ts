@@ -1,3 +1,4 @@
+import { fixtureProfessional, fixtureAuthorization, fixtureEeo, fixtureUrl } from './ci-test-fixtures.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { selectDiversifiedMultiLaneChunk } from '../../scripts/run-overnight-marathon.js';
@@ -19,22 +20,25 @@ const mockProfile: CandidateExtendedProfile = {
     country: 'India',
   },
   professional: {
+    ...fixtureProfessional,
     totalYearsExperience: 1,
     noticePeriodDays: 0,
     expectedSalary: 1200000,
     currentSalary: 900000,
   },
   workAuthorization: {
+    ...fixtureAuthorization,
     authorizedInCountry: true,
     requiresSponsorshipNowOrFuture: false,
     formerEmployee: false,
   },
+  eeo: fixtureEeo,
   education: [
     {
       school: 'Chitkara University',
       degree: 'B.Tech',
-      field: 'Computer Science and Engineering',
-      graduationYear: 2026,
+      fieldOfStudy: 'Computer Science and Engineering',
+      graduationYear: '2026',
       gpa: '9.35',
     },
   ],
@@ -64,10 +68,13 @@ test('GEN-97: selectDiversifiedMultiLaneChunk picks 40 distinct hosts across all
   for (let i = 0; i < 5; i++) {
     dummyJobs.push({
       id: `stripe_${i}`,
+      externalJobId: `stripe_${i}`,
+      jobBoard: 'direct_ats',
       company: 'Stripe',
       jobUrl: `https://boards.greenhouse.io/stripe/jobs/${1000 + i}`,
       title: `Software Engineer ${i}`,
       status: 'queued',
+      postedAt: '2026-10-01T00:00:00Z',
     });
   }
 
@@ -75,6 +82,8 @@ test('GEN-97: selectDiversifiedMultiLaneChunk picks 40 distinct hosts across all
   for (let i = 0; i < 10; i++) {
     dummyJobs.push({
       id: `hourly_${i}`,
+      externalJobId: `hourly_${i}`,
+      jobBoard: 'direct_ats',
       company: `FreshCompany_${i}`,
       jobUrl: `https://boards.greenhouse.io/fresh_${i}/jobs/100`,
       title: 'Backend Engineer',
@@ -87,6 +96,8 @@ test('GEN-97: selectDiversifiedMultiLaneChunk picks 40 distinct hosts across all
   for (let i = 0; i < 50; i++) {
     dummyJobs.push({
       id: `citi_${i}`,
+      externalJobId: `citi_${i}`,
+      jobBoard: 'direct_ats',
       company: 'Citi',
       jobUrl: `https://citi.wd5.myworkdayjobs.com/en-US/2/job/pune/job_${i}`,
       title: `Officer ${i}`,
@@ -99,6 +110,8 @@ test('GEN-97: selectDiversifiedMultiLaneChunk picks 40 distinct hosts across all
   for (let i = 0; i < 40; i++) {
     dummyJobs.push({
       id: `cisco_${i}`,
+      externalJobId: `cisco_${i}`,
+      jobBoard: 'direct_ats',
       company: 'Cisco',
       jobUrl: `https://cisco.wd5.myworkdayjobs.com/en-US/Cisco_Careers/job/bangalore/job_${i}`,
       title: `Software Engineer ${i}`,
@@ -113,6 +126,8 @@ test('GEN-97: selectDiversifiedMultiLaneChunk picks 40 distinct hosts across all
     const comp = workdayCompanies[i]!;
     dummyJobs.push({
       id: `wd_${comp}`,
+      externalJobId: `wd_${comp}`,
+      jobBoard: 'direct_ats',
       company: comp,
       jobUrl: `https://${comp.toLowerCase()}.wd3.myworkdayjobs.com/en-US/careers/job/${comp}_1`,
       title: 'Engineer',
@@ -125,6 +140,8 @@ test('GEN-97: selectDiversifiedMultiLaneChunk picks 40 distinct hosts across all
   for (let i = 0; i < 20; i++) {
     dummyJobs.push({
       id: `gh_${i}`,
+      externalJobId: `gh_${i}`,
+      jobBoard: 'direct_ats',
       company: `GHCompany_${i}`,
       jobUrl: `https://boards.greenhouse.io/gh_${i}/jobs/200`,
       title: 'Full Stack Engineer',
@@ -137,6 +154,8 @@ test('GEN-97: selectDiversifiedMultiLaneChunk picks 40 distinct hosts across all
   for (let i = 0; i < 20; i++) {
     dummyJobs.push({
       id: `ashby_${i}`,
+      externalJobId: `ashby_${i}`,
+      jobBoard: 'direct_ats',
       company: `AshbyCompany_${i}`,
       jobUrl: `https://jobs.ashbyhq.com/ashby_${i}/app`,
       title: 'Product Engineer',
@@ -149,6 +168,8 @@ test('GEN-97: selectDiversifiedMultiLaneChunk picks 40 distinct hosts across all
   for (let i = 0; i < 20; i++) {
     dummyJobs.push({
       id: `other_${i}`,
+      externalJobId: `other_${i}`,
+      jobBoard: 'direct_ats',
       company: `OtherCompany_${i}`,
       jobUrl: `https://jobs.smartrecruiters.com/other_${i}/app`,
       title: 'DevOps Engineer',
@@ -211,7 +232,7 @@ test('GEN-96: All 10 Section-4 questions resolve deterministically', () => {
   const yoeAnswer = resolveCandidateAnswer(
     'total_experience',
     mockProfile,
-    { question: 'How many years of full time experience do you have?*' }
+    { url: fixtureUrl, question: 'How many years of full time experience do you have?*' }
   );
   assert.equal(yoeAnswer.value, '1', 'Candidate answer must be 1');
 
@@ -246,9 +267,10 @@ test('GEN-96: All 10 Section-4 questions resolve deterministically', () => {
   assert.ok(rorNarrative.includes('Kafka'), 'Narrative must reference Kafka');
 
   const rorAnswer = resolveCandidateAnswer(
-    'skill_experience',
+    'unknown',
     mockProfile,
     {
+      url: fixtureUrl,
       question: 'Give example of your experience building and maintaining production Ruby on Rails applications',
       fieldType: 'textarea',
     }
@@ -276,6 +298,7 @@ test('GEN-96: All 10 Section-4 questions resolve deterministically', () => {
     'notice_period',
     mockProfile,
     {
+      url: fixtureUrl,
       question: 'How soon can you start with us?*',
       options: noticeOptions,
     }
@@ -321,7 +344,7 @@ test('GEN-96: All 10 Section-4 questions resolve deterministically', () => {
   const phoneAnswer = resolveCandidateAnswer(
     'phone',
     mockProfile,
-    { question: 'Phone' }
+    { url: fixtureUrl, question: 'Phone' }
   );
   assert.equal(phoneAnswer.value, mockProfile.personal.phone);
 

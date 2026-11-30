@@ -50,9 +50,10 @@ export async function attemptAutonomousCaptchaSolve(page: Page): Promise<Captcha
   }
 
   const captchaFrames = page.frames().filter(f =>
-    /hcaptcha\.com|challenges\.cloudflare\.com|recaptcha\/api2\/anchor/i.test(f.url())
+    /hcaptcha\.com|challenges\.cloudflare\.com|captcha-delivery\.com|recaptcha\/(?:api2|enterprise)\/(?:anchor|bframe)/i.test(f.url())
+    && !(/\/recaptcha\/(?:enterprise|api2)\/anchor/i.test(f.url()) && /[?&]size=invisible\b/i.test(f.url()))
   );
-  const hasCaptchaContainer = captchaFrames.length > 0 || (await page.locator('.h-captcha, .cf-turnstile, .g-recaptcha, iframe[src*="hcaptcha"], iframe[src*="turnstile"]').count().catch(() => 0)) > 0;
+  const hasCaptchaContainer = captchaFrames.length > 0 || (await page.locator('.h-captcha, .cf-turnstile, .g-recaptcha, iframe[src*="hcaptcha"], iframe[src*="turnstile"], iframe[src*="captcha-delivery.com"], iframe[src*="recaptcha"]:not([src*="size=invisible"]), iframe[title*="CAPTCHA" i]:not([src*="size=invisible"])').filter({ visible: true }).count().catch(() => 0)) > 0;
 
   if (!hasCaptchaContainer) {
     return { detected: false, solved: true, method: 'none' };

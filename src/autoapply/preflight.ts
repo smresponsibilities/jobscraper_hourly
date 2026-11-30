@@ -43,7 +43,7 @@ export function isAtsRootUrl(rawUrl: string): boolean {
       return parts.length <= 1;
     }
     if (host.endsWith('.myworkdayjobs.com')) {
-      return !parsed.pathname.includes('/job/');
+      return !(parsed.pathname.includes('/job/') || parsed.pathname.includes('/details/') || parsed.pathname.includes('/application'));
     }
     return false;
   } catch {
@@ -101,7 +101,7 @@ export function isSupportedDirectAtsJobUrl(rawUrl: string): boolean {
 
   // 5. Workday
   if (host.endsWith('.myworkdayjobs.com')) {
-    return path.includes('/job/') || path.includes('/details/');
+    return path.includes('/job/') || path.includes('/details/') || path.includes('/application');
   }
 
   // 6. SmartRecruiters
@@ -145,15 +145,16 @@ export async function preflightJob(job: IntakeJob, profile: CandidateExtendedPro
   if (isAtsRootUrl(url)) {
     return { status: 'skipped', reason: 'board_root_not_requisition', checkedAt };
   }
-  if (!isSupportedDirectAtsJobUrl(url)) {
-    return { status: 'skipped', reason: 'unsupported_non_direct_ats_url', checkedAt };
-  }
   const identity = canonicalRequisition(url, job.id || job.externalJobId);
   const result = (status: PreflightResult['status'], reason: string, description?: string): PreflightResult => ({ status, reason, identity, description, checkedAt });
   const urlIdentity = canonicalRequisition(url);
   if (identity && urlIdentity && !sameRequisition(identity, urlIdentity)) return result('skipped', 'requisition_identity_mismatch');
   if (job.closedAt) return result('skipped', 'closed_in_catalogue');
   if (options.latestPollAt && (!job.lastSeen || !Number.isFinite(Date.parse(job.lastSeen)) || Date.parse(job.lastSeen) < Date.parse(options.latestPollAt))) return result('skipped', 'stale_catalogue_entry');
+  const directSupportedAts = new Set(['greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters', 'workable', 'recruitee', 'breezy', 'teamtailor']);
+  if (!isSupportedDirectAtsJobUrl(url) && !(identity && directSupportedAts.has(identity.provider) && !isUnsupportedProprietaryPortal(url))) {
+    return { status: 'skipped', reason: 'unsupported_non_direct_ats_url', checkedAt };
+  }
   if (job.title && !/\b(?:software|sde|swe|developer|data|machine learning|ml|backend|back[- ]end|full[- ]stack|frontend|front[- ]end|web|mobile|android|ios|systems|infrastructure|qa|quality assurance|sdet|test|platform|devops|cloud|security|ai|engineer(?:ing)?|graduate engineer(?:ing)?)\b/i.test(job.title)) return result('skipped', 'ineligible_role');
   if (job.title && /\b(?:senior|sr\.?|staff|principal|lead|manager|director|head|vp|vice president|architect)\b/i.test(job.title)) return result('skipped', 'ineligible_senior_role');
   if (job.company && isServiceCompany(job.company)) return result('skipped', 'ineligible_service_company');

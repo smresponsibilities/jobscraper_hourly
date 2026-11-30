@@ -82,4 +82,3 @@ state/autoapply/portal-review/applications/
 state/outreach/
 data/*.sqlite*
 scratch/
-scripts/test-temp.mjs

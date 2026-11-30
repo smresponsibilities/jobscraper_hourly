@@ -112,10 +112,10 @@ describe('GEN-101: SmartRecruiters OneClick entry gate', () => {
 
 describe('GEN-102: Network drop & offline dino recovery', () => {
   it('isOfflineDinoOrNetworkError recognizes DNS, Wi-Fi, and Dino error patterns', () => {
-    assert.strictEqual(isOfflineDinoOrNetworkError(new Error('net::ERR_INTERNET_DISCONNECTED')), true);
-    assert.strictEqual(isOfflineDinoOrNetworkError(new Error('net::ERR_NAME_NOT_RESOLVED')), true);
-    assert.strictEqual(isOfflineDinoOrNetworkError(new Error('page crashed with net::ERR_CONNECTION_RESET')), true);
-    assert.strictEqual(isOfflineDinoOrNetworkError(new Error('random application form validation error')), false);
+    assert.strictEqual(isOfflineDinoOrNetworkError('net::ERR_INTERNET_DISCONNECTED'), true);
+    assert.strictEqual(isOfflineDinoOrNetworkError('net::ERR_NAME_NOT_RESOLVED'), true);
+    assert.strictEqual(isOfflineDinoOrNetworkError('page crashed with net::ERR_CONNECTION_RESET'), true);
+    assert.strictEqual(isOfflineDinoOrNetworkError('random application form validation error'), false);
   });
 });
 
