@@ -39,7 +39,8 @@ function snapshot(db: DatabaseSync) {
       put.run(name, json);
     }
   });
-  db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  const checkpoint = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as {busy:number};
+  if (checkpoint.busy !== 0) throw new Error('SQLite checkpoint busy');
 }
 function hydrate(db: DatabaseSync) {
   const get = db.prepare('SELECT json FROM snapshots WHERE path=?');
@@ -56,6 +57,15 @@ function main() {
   fs.mkdirSync('state', { recursive: true });
   const db = new DatabaseSync('state/jobscraper.db');
   try {
+    if (process.argv[2] === 'verify') {
+      const rows = db.prepare('PRAGMA integrity_check').all() as {integrity_check:string}[];
+      if (rows.length !== 1 || rows[0]?.integrity_check !== 'ok') throw new Error('SQLite integrity check failed');
+      for (const table of ['snapshots','alert_outbox','harvest_queue']) {
+        if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)) throw new Error('Missing state table '+table);
+      }
+      console.log('SQLite integrity_check: ok');
+      return;
+    }
     initState(db);
     switch (process.argv[2]) {
       case 'hydrate': hydrate(db); break;
@@ -68,6 +78,7 @@ function main() {
         const fresh = jobs.filter(j=>isFreshEnough(j.postedAt));
         const stale = jobs.filter(j=>!isFreshEnough(j.postedAt));
         if (jobs.length) fs.writeFileSync('out/email.html', renderEmail(fresh,stale));
+        console.log('Outbox pending digest count: '+jobs.length);
         if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'count='+jobs.length+'\nsubject='+subject(fresh,stale).replace(/[\r\n]/g,' ')+'\n');
         break;
       }

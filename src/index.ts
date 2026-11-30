@@ -543,7 +543,9 @@ async function main(): Promise<void> {
     console.log(`${staleForEmail.length} matches are 21+ days old — shown as backlog, not urgent`);
   }
 
-  const wroteEmail = deduped.length > 0 && !dryRun && (!coldStart || testEmail);
+  const bootstrap = process.env.HUNT_BOOTSTRAP_RUN === '1';
+  const smoke = process.env.DRY_RUN_EMAIL === '1';
+  const wroteEmail = deduped.length > 0 && !dryRun && (smoke || (!bootstrap && (!coldStart || testEmail)));
 
   /**
    * Ramping employers come from the catalogue as it stood BEFORE this run's
@@ -595,6 +597,7 @@ async function main(): Promise<void> {
     rawPostings: totalSeen, screened, matches: deduped.length,
     freshMatches: freshForEmail.length, emailCount: wroteEmail ? deduped.length : 0,
     sampledPeakHeapMB: Math.ceil(peakHeap / 1048576), sampledPeakRssMB: Math.ceil(peakRss / 1048576),
+    peakRssMB: Math.ceil(process.resourceUsage().maxRSS / 1024),
     durationSec: Math.round((Date.now() - startedAt) / 1000), completedAt: new Date().toISOString(),
     perAts: JSON.stringify(Object.fromEntries([...new Set(results.map(r=>r.company.ats))].map(ats=>{const rows=results.filter(r=>r.company.ats===ats);return [ats,{success:rows.filter(r=>!r.error).length,blocked:rows.filter(r=>blockedForBackoff(r.blockKind,r.error)).length,errors:rows.filter(r=>!!r.error).length}];}))),
   };

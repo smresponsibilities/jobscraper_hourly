@@ -22,6 +22,10 @@ on:
     - cron: '0 * * * *'
   workflow_dispatch:
     inputs:
+      dry_run_email:
+        description: 'Live smoke: no SMTP, no public writes, isolated private state ref'
+        type: boolean
+        default: false
       test_email:
         description: 'Send a test email containing everything that currently matches'
         type: boolean
@@ -32,17 +36,25 @@ permissions:
   issues: write
 
 concurrency:
-  group: jobscraper-hourly
+  group: jobscraper-hourly-${{ inputs.dry_run_email && 'smoke' || 'production' }}
   cancel-in-progress: false
 
 jobs:
   hunt:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.dry_run_email && !inputs.test_email)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       NODE_OPTIONS: --max-old-space-size=4096
+      DRY_RUN_EMAIL: ${{ inputs.dry_run_email && '1' || '0' }}
     steps:
+      - name: Validate dispatch mode
+        env:
+          TEST_EMAIL_INPUT: ${{ inputs.test_email && '1' || '0' }}
+        run: |
+          if [[ "$DRY_RUN_EMAIL" == 1 && "$TEST_EMAIL_INPUT" == 1 ]]; then
+            echo 'Cannot combine smoke and test email modes'; exit 1
+          fi
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -56,7 +68,6 @@ jobs:
           python-version: '3.11'
           
       - name: Install Scrapling
-        continue-on-error: true
         run: |
           pip install "scrapling[fetchers]==0.4.15" playwright
           playwright install --with-deps chromium
@@ -137,14 +148,9 @@ jobs:
       # depend on this file being current, only the bookkeeping does.
       - name: Restore live catalogue from the data branch
         run: |
-          if curl -fsSL --retry 2 -o data/jobs.json "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/data/jobs.json"; then
-            node -e "console.log('restored live catalogue: ' + JSON.parse(require('fs').readFileSync('data/jobs.json','utf8')).length + ' entries')"
-          else
-            # Still must not fail the hunt — but it must not be invisible either.
-            # A silent failure here means merging against a stale committed
-            # snapshot, which resets firstSeen for almost every entry.
-            echo "::warning::could not restore the live catalogue; merging against the committed snapshot and firstSeen will be wrong this run"
-          fi
+          curl -fsSL --retry 2 --max-time 45 -o data/jobs.json.tmp "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/data/jobs.json"
+          node -e "const j=JSON.parse(require('fs').readFileSync('data/jobs.json.tmp','utf8')); if(!Array.isArray(j)||!j.length)throw Error('Invalid live catalogue'); console.log('restored live catalogue: '+j.length)"
+          mv data/jobs.json.tmp data/jobs.json
 
       # Only Google and Meta need a real browser; everything else is a JSON call.
       # The download is ~115 MB, so it's cached — otherwise it would dominate the
@@ -170,7 +176,6 @@ jobs:
       # so this reads as a one-off network stall rather than a real fault:
       # worth retrying instead of giving up on the first attempt.
       - name: Install Chromium
-        continue-on-error: true
         uses: nick-fields/retry@v4
         with:
           timeout_minutes: 5
@@ -221,7 +226,7 @@ jobs:
       # to take the real pipeline down with it again.
       - name: Report suspected ATS outage
         continue-on-error: true
-        if: "!inputs.test_email && (steps.hunt.outputs.outage_started != '' || steps.hunt.outputs.outage_recovered != '')"
+        if: "!inputs.dry_run_email && !inputs.test_email && (steps.hunt.outputs.outage_started != '' || steps.hunt.outputs.outage_recovered != '')"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STARTED: ${{ steps.hunt.outputs.outage_started }}
@@ -258,7 +263,7 @@ jobs:
       # succeeded.
       - name: Report suspected board volume drop
         continue-on-error: true
-        if: "!inputs.test_email && (steps.hunt.outputs.volume_dropped != '' || steps.hunt.outputs.volume_recovered != '')"
+        if: "!inputs.dry_run_email && !inputs.test_email && (steps.hunt.outputs.volume_dropped != '' || steps.hunt.outputs.volume_recovered != '')"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DROPPED: ${{ steps.hunt.outputs.volume_dropped }}
@@ -284,7 +289,7 @@ jobs:
           fi
 
       - name: Email new roles
-        if: (!inputs.test_email && steps.outbox.outputs.count != '0') || (inputs.test_email && steps.hunt.outputs.new_count != '0')
+        if: "!inputs.dry_run_email && github.ref == 'refs/heads/main' && ((!inputs.test_email && steps.outbox.outputs.count != '0') || (inputs.test_email && steps.hunt.outputs.new_count != '0'))"
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
@@ -298,36 +303,43 @@ jobs:
           html_body: file://out/email.html
 
       - name: Acknowledge accepted email
-        if: "!inputs.test_email && steps.outbox.outputs.count != '0'"
+        if: "!inputs.dry_run_email && !inputs.test_email && steps.outbox.outputs.count != '0'"
         run: npx tsx scripts/hunt-state.ts ack
 
       - name: Persist sent acknowledgement
-        if: "!inputs.test_email && steps.outbox.outputs.count != '0'"
+        if: "!inputs.dry_run_email && !inputs.test_email && steps.outbox.outputs.count != '0'"
         env:
           HUNT_STATE_REPO: ${{ vars.HUNT_STATE_REPO }}
           GH_TOKEN: ${{ secrets.HUNT_STATE_TOKEN }}
         run: bash scripts/hunt-state.sh checkpoint
+
+      - name: Smoke outbox verification (no SMTP)
+        if: inputs.dry_run_email
+        run: |
+          npx tsx scripts/hunt-state.ts verify
+          echo "Smoke mode: no email sent or acknowledged, production ref unchanged"
 
       # The runner checked out `main` at queue time, so any push landing during
       # the run leaves it behind and the commit below is rejected. That is not
       # hypothetical: it failed twice, and because a failed step skips the rest
       # of the job it also took the catalog publish with it.
       - name: Commit and push board list with atomic retry
-        if: '!inputs.test_email'
-        continue-on-error: true
+        if: "!inputs.dry_run_email && !inputs.test_email && github.ref == 'refs/heads/main'"
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add companies.json
           if ! git diff --cached --quiet; then
-            git commit -m "companies: board list update [skip ci]" || true
+            git commit -m "companies: board list update [skip ci]"
+            pushed=0
             for attempt in 1 2 3 4 5; do
               git fetch origin main && \
               (git rebase -X theirs --autostash origin/main || (git rebase --abort || true; git pull --no-rebase -X theirs origin main)) && \
-              git push origin HEAD:main && break
+              git push origin HEAD:main && { pushed=1; break; }
               echo "Push attempt $attempt failed, retrying in 5s..."
               sleep 5
             done
+            [[ "$pushed" == 1 ]] || { echo 'Board list push failed'; exit 1; }
           fi
 
       # The commit message carries [skip ci] for the same reason every commit
@@ -349,7 +361,7 @@ jobs:
       # ~9.5 MB. It lives in the Actions cache, and if that is ever evicted the
       # run seeds itself from this catalogue and stays silent for one cycle.
       - name: Publish catalog to data branch
-        if: '!inputs.test_email'
+        if: "!inputs.dry_run_email && !inputs.test_email && github.ref == 'refs/heads/main'"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -383,7 +395,7 @@ jobs:
             case "$verdict" in
               skip*)
                 echo "::warning::catalogue collapsed ($verdict) — not publishing. The live catalogue is left alone; investigate before the next run."
-                exit 0
+                exit 1
                 ;;
             esac
           fi
