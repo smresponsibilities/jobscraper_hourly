@@ -1,3 +1,4 @@
+import { fixtureProfessional, fixtureAuthorization, fixtureEeo, fixtureUrl } from './ci-test-fixtures.js';
 // src/autoapply/gen-67-71.test.ts
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,16 +41,18 @@ describe('Tickets GEN-67 through GEN-71 Implementation Suite', () => {
       {
         school: 'Chitkara University',
         degree: 'Bachelor of Engineering',
-        field: 'Computer Science',
+        fieldOfStudy: 'Computer Science',
         graduationYear: '2026',
         gpa: '9.35',
       },
     ],
     professional: {
+      ...fixtureProfessional,
       totalYearsExperience: 1,
       expectedSalary: 1200000,
       noticePeriodDays: 0,
     },
+    experience: [], workAuthorization: fixtureAuthorization, eeo: fixtureEeo,
   };
 
   describe('GEN-71: Hourly Fresh Job Priority Preemption (+10,000 pts)', () => {
