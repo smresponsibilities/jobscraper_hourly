@@ -3951,11 +3951,6 @@ export class AutoApplyRunner {
       let target = options.url;
       const checkpoint = options.sessionDir && path.join(options.sessionDir, 'checkpoint.json');
       if (checkpoint && existsSync(checkpoint)) {
-        if (options.retryReviewed) {
-          try { unlinkSync(checkpoint); } catch {}
-        }
-      }
-      if (checkpoint && existsSync(checkpoint)) {
         let saved: any = null;
         try { saved = JSON.parse(readFileSync(checkpoint, 'utf8')); } catch {}
         const matchesJob = saved && ((options.jobId && saved.jobId === options.jobId) || saved.applicationUrl === options.url);
@@ -3967,7 +3962,7 @@ export class AutoApplyRunner {
           report.reason = 'Session contains an unresolved submission for another application';
           return report;
         }
-        if ((!options.resume && !previousAttempt) || (saved && !matchesJob)) {
+        if (((!options.resume || options.retryReviewed) && !previousAttempt) || (saved && !matchesJob)) {
           try { unlinkSync(checkpoint); } catch {}
           saved = null;
         } else if (saved && saved.applicationUrl !== options.url && !previousAttempt) {
@@ -3998,7 +3993,7 @@ export class AutoApplyRunner {
         }
         report.reconcileAfter = saved.report?.reconcileAfter;
         if (!options.retryReviewed && saved.report?.humanInterventionRequired !== false) report.humanInterventionRequired = true;
-        if (!options.retryReviewed && (saved.report?.submissionAttempted || ['clicked', 'dispatched', 'confirmed'].includes(saved.report?.submission?.phase))) {
+        if (saved.report?.submissionAttempted || ['clicked', 'dispatched', 'confirmed'].includes(saved.report?.submission?.phase)) {
           report.submissionAttempted = true;
           report.submission = saved.report.submission;
           report.actions = saved.report.actions || [];
@@ -4229,9 +4224,11 @@ export class AutoApplyRunner {
         report.status = 'skipped'; report.reason = 'ineligible_jd_experience'; return report;
       }
       if (!this.context) throw new Error('Runtime resume requires active browser context');
+      const appDataJd = (await this.page!.evaluate(() => (window as any).__appData?.posting?.descriptionPlainText).catch(() => '')) || '';
+      const hasRealJd = Boolean(descriptions.join('\n').trim() || options.applicationBrief?.text || appDataJd.trim());
       const liveJd = descriptions.join('\n').trim() ||
         options.applicationBrief?.text ||
-        (await this.page!.evaluate(() => (window as any).__appData?.posting?.descriptionPlainText).catch(() => '')) ||
+        appDataJd ||
         titleCandidate ||
         options.company ||
         'Software Engineer';
@@ -4247,7 +4244,7 @@ export class AutoApplyRunner {
         const hasResumeUpload = await Promise.all(
           this.page!.frames().map(frame => frame.locator(RESUME_INPUTS).count().catch(() => 0))
         ).then(counts => counts.some(count => count > 0));
-        if (!freeMemLow && liveJd.trim() && (hasResumeUpload || existsSync(fallbackResumePdf))) {
+        if ((!freeMemLow || !existsSync(fallbackResumePdf)) && hasRealJd && (hasResumeUpload || existsSync(fallbackResumePdf))) {
           try {
             const runtimeResume = await compileRuntimeTailoredResumeForJob({
               jobId: options.jobId || options.url,
