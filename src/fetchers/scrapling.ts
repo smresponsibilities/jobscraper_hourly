@@ -118,17 +118,19 @@ export async function scraplingFetch(
       return settle(new ScraplingError(`Process spawn failed: ${err.message}`, 'process'));
     }
 
-    const MAX_STDOUT = 50 * 1024 * 1024;
+    const MAX_STDOUT = 20 * 1024 * 1024;
     const MAX_STDERR = 5 * 1024 * 1024;
     
     let stdout = Buffer.alloc(0);
     let stderr = Buffer.alloc(0);
     
     py.stdout.on('data', (data: Buffer) => {
-      stdout = Buffer.concat([stdout, data]);
-      if (stdout.length > MAX_STDOUT) {
-        settle(new ScraplingError('Worker stdout exceeded 50MB bound', 'process'));
+      if (settled) return;
+      if (stdout.length + data.length > MAX_STDOUT) {
+        settle(new ScraplingError('Worker stdout exceeded 20MB bound', 'process'));
+        return;
       }
+      stdout = Buffer.concat([stdout, data]);
     });
     
     py.stderr.on('data', (data: Buffer) => {
@@ -196,6 +198,7 @@ export async function scraplingJson<T>(
     throw new ScraplingError('Empty body', 'validation');
   }
   
+  if (Buffer.byteLength(res.body) > 15 * 1024 * 1024) throw new ScraplingError('JSON response exceeds 15MB bound', 'process');
   try {
     return JSON.parse(res.body) as T;
   } catch (err) {

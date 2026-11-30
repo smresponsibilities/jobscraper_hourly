@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { BlockError, classifyFailure, classifyOkBody, headOf } from './block.js';
 import { scraplingFetch, scraplingJson } from './scrapling.js';
+import { Semaphore } from './concurrency.js';
 import { route, FallbackError } from './routing.js';
 
 const run = promisify(execFile);
@@ -65,6 +66,31 @@ export async function curlJson<T>(
   return JSON.parse(stdout) as T;
 }
 
+// Bound decompressed response bytes before allocating a JSON string.
+export async function readBoundedResponse(res: Response, maxBytes = 15 * 1024 * 1024): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel();
+        throw new Error('Response exceeds byte limit: ' + maxBytes);
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join('');
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 const RETRY_STATUS = new Set([429, 503]);
 const MAX_ATTEMPTS = 3;
 
@@ -111,7 +137,7 @@ export async function getJson<T>(url: string, init?: RequestInit & { adapter?: s
           continue;
         }
 
-        const text = await res.text();
+        const text = await readBoundedResponse(res);
 
         if (res.ok) {
           try {
@@ -183,6 +209,7 @@ export async function mapLimitByKey<T, R>(
   limitFor: (key: string) => number,
   fn: (item: T) => Promise<R>,
   maxBuckets?: number,
+  maxInFlight?: number,
 ): Promise<R[]> {
   const buckets = new Map<string, { item: T; index: number }[]>();
   items.forEach((item, index) => {
@@ -194,9 +221,10 @@ export async function mapLimitByKey<T, R>(
 
   const results: R[] = new Array(items.length);
   const groups = [...buckets.entries()];
+  const global = maxInFlight === undefined ? undefined : new Semaphore(maxInFlight);
   await mapLimit(groups, maxBuckets ?? groups.length, ([key, entries]) =>
     mapLimit(entries, limitFor(key), async ({ item, index }) => {
-      results[index] = await fn(item);
+      results[index] = await (global ? global.run(() => fn(item)) : fn(item));
     }),
   );
   return results;
