@@ -1,3 +1,4 @@
+import { boundedFetch } from './util.js';
 import type { Company, RawJob } from '../types.js';
 import { UA } from './util.js';
 import { scraplingFetch } from './scrapling.js';
@@ -39,7 +40,7 @@ export async function list(company: Company): Promise<RawJob[]> {
     return res.body ?? '';
   };
   const secondary = async () => {
-    const res = await fetch(url, { headers: { 'user-agent': UA, accept: 'text/html' }, signal: AbortSignal.timeout(30_000) });
+    const res = await boundedFetch(url, { headers: { 'user-agent': UA, accept: 'text/html' }, signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
     return res.text();
   };

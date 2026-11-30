@@ -55,3 +55,6 @@ export class Semaphore {
 
 export const globalPythonSemaphore = new Semaphore(10);
 export const globalBrowserSemaphore = new Semaphore(5);
+
+/** Shared transport permits, distinct from board scheduling and browser/worker limits. */
+export const globalHttpSemaphore = new Semaphore(64);

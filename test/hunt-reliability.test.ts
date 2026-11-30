@@ -7,7 +7,7 @@ import path from 'node:path';
 import { AtsCircuit, backoffMs } from '../src/hunt-health.js';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mapLimitByKey, readBoundedResponse } from '../src/fetchers/util.js';
+import { mapLimitByKey, readBoundedResponse, boundedFetch } from '../src/fetchers/util.js';
 import { initState, enqueue, pending, acknowledge } from '../scripts/hunt-state.js';
 import { selectBoards } from '../src/select-boards.js';
 import type { Company, Job } from '../src/types.js';
@@ -86,4 +86,21 @@ test('circuit pauses only blocked lane; backoff bounded; pin and cooldown honore
   const boards=['a','b','c'].map(token=>({name:token,ats:'greenhouse',token,industry:'tech'} as Company));
   const selected=selectBoards(boards,{'greenhouse:a:':{backoffUntil:new Date(now+1000).toISOString()}},2,now,new Set(['greenhouse:a:','greenhouse:b:']));
   assert.equal(selected.pinned,1); assert.equal(selected.polling[0]?.token,'b'); assert.ok(!selected.polling.some(c=>c.token==='a'));
+});
+
+test('transport semaphore holds until body drain across nested adapter fan-out', {timeout:30000}, async()=>{
+  let active=0,peak=0;
+  const server=createServer((_req,res)=>{
+    active++; peak=Math.max(peak,active);
+    res.writeHead(200,{'content-type':'application/json'});res.write('[');
+    setTimeout(()=>{active--;res.end('1]');},20);
+  });
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  const address=server.address();assert.ok(address&&typeof address!=='string');
+  try {
+    const url='http://127.0.0.1:'+address.port;
+    const rows=await Promise.all(Array.from({length:200},()=>boundedFetch(url).then(r=>r.json())));
+    assert.equal(rows.length,200);assert.ok(peak<=64,'peak '+peak);
+    console.log('Transport test max simultaneous HTTP bodies:',peak);
+  } finally {server.closeAllConnections();server.close();}
 });

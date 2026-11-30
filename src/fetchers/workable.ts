@@ -1,3 +1,4 @@
+import { boundedFetch } from './util.js';
 import type { Company, RawJob } from '../types.js';
 import { getJson, toPlainText, UA } from './util.js';
 import { route } from './routing.js';
@@ -56,7 +57,7 @@ export async function list(company: Company): Promise<RawJob[]> {
 
 /** The widget API has no per-job JSON endpoint — description lives only on the rendered job page. */
 export async function enrich(company: Company, job: RawJob): Promise<string | undefined> {
-  const res = await fetch(`https://apply.workable.com/${company.token}/j/${job.externalId}`, {
+  const res = await boundedFetch(`https://apply.workable.com/${company.token}/j/${job.externalId}`, {
     headers: { 'user-agent': UA, accept: 'text/html' },
     signal: AbortSignal.timeout(30_000),
   });

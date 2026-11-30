@@ -1,7 +1,7 @@
 import { spawn } from 'child_process';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { globalPythonSemaphore } from './concurrency.js';
+import { globalPythonSemaphore, globalHttpSemaphore } from './concurrency.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -74,7 +74,7 @@ export async function scraplingFetch(
 
   const timeoutMs = (options.timeout || 30) * 1000;
 
-  return globalPythonSemaphore.run(() => new Promise((resolvePromise, reject) => {
+  return globalPythonSemaphore.run(() => globalHttpSemaphore.run(() => new Promise<ScraplingResponse>((resolvePromise, reject) => {
     let timer: NodeJS.Timeout | undefined;
     let py: any;
     
@@ -169,6 +169,9 @@ export async function scraplingFetch(
         return settle(new ScraplingError('Unsupported protocol version in response', 'protocol'));
       }
       
+      if (typeof parsed.body === 'string' && Buffer.byteLength(parsed.body) > 15 * 1024 * 1024) {
+        return settle(new ScraplingError('Decoded body exceeds 15MB bound', 'process'));
+      }
       settle(undefined, parsed as ScraplingResponse);
     });
 
@@ -182,7 +185,7 @@ export async function scraplingFetch(
     } catch (err: any) {
       settle(new ScraplingError(`Failed to write to worker stdin: ${err.message}`, 'process'));
     }
-  }), options.signal);
+  }), options.signal), options.signal);
 }
 
 export async function scraplingJson<T>(
