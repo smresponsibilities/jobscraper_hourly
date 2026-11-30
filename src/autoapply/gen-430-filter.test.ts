@@ -59,7 +59,7 @@ test('GEN-430: evaluateCandidateJobFit rejects non-tech role before scoring', ()
 
   assert.strictEqual(result.eligible, false);
   assert.strictEqual(result.score, -9999);
-  assert.match(result.reasons[0], /Disqualified non-tech role/);
+  assert.match(result.reasons[0]!, /Disqualified non-tech role/);
 });
 
 test('GEN-430: evaluateCandidateJobFit rejects sales/recruiting/operations roles even with software keywords', () => {

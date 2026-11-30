@@ -229,6 +229,12 @@ export const ATS_STRATEGIES: Record<string, { domains: string[]; form: string; m
     marker: /teamtailor|tt-candidate/i,
     submit: 'button[type="submit"], input[type="submit"], button.apply-button',
   },
+  taleo: {
+    domains: ['taleo.net'],
+    form: '.tal-form,#taleo',
+    marker: /\btal-form\b|taleo\.net/i,
+    next: 'input[type="button"][value="Save and Continue" i],input[type="submit"][value*="Continue" i]',
+  },
 };
 
 export function identifyApplicationAts(url: string, htmlSnippet = ''): string {

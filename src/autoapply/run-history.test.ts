@@ -45,5 +45,5 @@ test('GEN-46: appendJobRunHistory and readJobRunHistory record and read job tele
   assert.ok(typeof telemetry.outreachLeads === 'number');
   assert.ok(Array.isArray(telemetry.activeLanes));
   assert.ok(telemetry.activeLanes.includes('greenhouse'));
-  assert.ok(telemetry.recentRuns.some(r => r.jobId === testEntry.jobId));
+  assert.ok(telemetry.recentRuns.some((r: JobRunHistoryEntry) => r.jobId === testEntry.jobId));
 });

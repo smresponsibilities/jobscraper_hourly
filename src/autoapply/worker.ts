@@ -90,12 +90,12 @@ export async function runApplicationWorker(config: {
   };
   const sessionFor = (job: AutoaplyJobItem) => path.join(root, 'applications', createHash('sha256').update(job.canonicalKey || job.jobUrl).digest('hex').slice(0, 20));
   try { pruneReviewSnapshots(root, queue.list(), sessionFor); } catch { console.error('Review retention cleanup failed'); }
-  const optionsFor = (job: AutoaplyJobItem, description?: string): AutoApplyOptions => ({ url: job.jobUrl, profile: readProfile(), mode: 'stealth', headless: !!config.headless, keepOpen: !config.headless, submit: config.reviewSteps ? false : !!config.submit, maxSteps: config.reviewSteps ? 1 : undefined, advanceReviewedStep: !!config.reviewSteps, sessionDir: sessionFor(job), browserProfileDir: browserProfileFor(job), company: job.company, applicationCountry: 'India', applicationLocation: job.location, applicationBrief: description?.trim() ? { title: job.title, company: job.company, text: description } : undefined, mailbox, vault, reserveSubmission: () => queue.reserveTenantSubmission(day(), dailyLimit, tenantHash(tenantFor(job)), Date.now(), 5), onPhase: (phase, step) => queue.recordEvent(job.id, phase, step), claimMail: id => claimVerification(job, id), resume: true, preserveReviewedValues: false, reuseCompanyApplication: queue.list().some(previous => previous.id !== job.id && previous.status === 'applied' && !!previous.receipt && tenantFor(previous) === tenantFor(job)), requisition: canonicalRequisition(job.jobUrl, job.externalJobId) });
+  const optionsFor = (job: AutoaplyJobItem, description?: string): AutoApplyOptions => ({ url: job.jobUrl, profile: readProfile(), mode: 'stealth', headless: !!config.headless, keepOpen: !config.headless || !!config.reviewSteps, submit: config.reviewSteps ? false : !!config.submit, maxSteps: config.reviewSteps ? 1 : undefined, advanceReviewedStep: !!config.reviewSteps, sessionDir: sessionFor(job), browserProfileDir: browserProfileFor(job), company: job.company, applicationCountry: 'India', applicationLocation: job.location, applicationBrief: description?.trim() ? { title: job.title, company: job.company, text: description } : undefined, mailbox, vault, reserveSubmission: () => queue.reserveTenantSubmission(day(), dailyLimit, tenantHash(tenantFor(job)), Date.now(), 5), onPhase: (phase, step) => queue.recordEvent(job.id, phase, step), claimMail: id => claimVerification(job, id), resume: true, preserveReviewedValues: false, reuseCompanyApplication: queue.list().some(previous => previous.id !== job.id && previous.status === 'applied' && !!previous.receipt && tenantFor(previous) === tenantFor(job)), requisition: canonicalRequisition(job.jobUrl, job.externalJobId) });
   const park = async (job: AutoaplyJobItem, runner: AutoApplyRunner, options: AutoApplyOptions, report: BotRunReport) => {
     await runner.parkReview(options, report);
     if (report.reviewKind === 'challenge' || report.logs?.includes('workday_reconcile:challenge')) queue.coolTenant(tenantHash(tenantFor(job)), Date.now() + 60 * 60 * 1000);
     queue.pauseForReview(job.id, report.reason);
-    if (config.headless) {
+    if (config.headless && !config.reviewSteps) {
       await runner.close().catch(() => {});
       parked.set(job.id, { job, runner: undefined, options, report, profileVersion: statSync(config.profileFile).mtimeMs, requested: false });
     } else {
@@ -345,7 +345,7 @@ export async function runApplicationWorker(config: {
       for (const [tenant, browser] of browsers) {
         if (!pendingTenants.has(tenant) && ![...parked.values()].some(entry => entry.runner && tenantFor(entry.job) === tenant)) { await browser.close(); browsers.delete(tenant); }
       }
-      if (config.submit && result.processed && ['applied', 'paused_for_review'].includes(result.status || '')) await delay(15000 + Math.floor(Math.random() * 30001), undefined, { signal: config.signal }).catch(() => {});
+      if (config.submit && !config.reviewSteps && result.processed && ['applied', 'paused_for_review'].includes(result.status || '')) await delay(15000 + Math.floor(Math.random() * 30001), undefined, { signal: config.signal }).catch(() => {});
       if (config.once && polled && !intakeTask && !result.processed && ![...parked.values()].some(entry => automaticReview(entry) && !outsideScopeBlockedTenants.has(tenantFor(entry.job))) && !queue.getPendingQueue().some(job => authorized(job) && !blockedTenants.has(tenantFor(job)) && (!acceptance || supported(job)))) break;
       if (!result.processed) await delay(500, undefined, { signal: config.signal }).catch(() => {});
     }

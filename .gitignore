@@ -82,7 +82,5 @@ state/autoapply/portal-review/applications/
 state/outreach/
 data/*.sqlite*
 scratch/
-scripts/test-temp.mjs
-
 # Private hunt state; never commit to the public crawler repository.
 state/jobscraper.db*

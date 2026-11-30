@@ -139,7 +139,8 @@ test('GEN-464: composeDay5FollowUpWithNewProof and buildDay5FollowUpDraft inject
         fromDomain: 'datadog.com',
         company: 'Datadog',
         stage: 'APPLICATION_REJECTED',
-        receivedAt: new Date().toISOString(),
+        date: new Date().toISOString(),
+        fromAddress: 'notifications@datadog.com', subject: 'Fixture lifecycle event', snippet: '',
       },
     ]
   );
@@ -151,7 +152,8 @@ test('GEN-464: composeDay5FollowUpWithNewProof and buildDay5FollowUpDraft inject
         messageId: 'bnc-1',
         fromDomain: 'datadog.com',
         stage: 'HARD_BOUNCE_550',
-        receivedAt: new Date().toISOString(),
+        date: new Date().toISOString(),
+        fromAddress: 'notifications@datadog.com', subject: 'Fixture lifecycle event', snippet: '',
       },
     ]
   );

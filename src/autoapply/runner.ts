@@ -327,186 +327,10 @@ export async function healInvalidFieldsAndRetrySubmit(
             /greater\s+than|at\s+least\s+1|minimum|positive|between\s+1/i.test(errText)
           ) {
             setMutated('1');
-          } else if (/url|http|website|valid\s+link/i.test(errText) && !/^https?:\/\//i.test(oldVal)) {
-            setMutated('https://shivammahajan.com');
           } else if (oldVal) {
             // Clear rejected value so GEN-167 existingVal check does not skip re-filling on Pass 2!
             setMutated('');
           }
-        }
-      }
-    }
-
-    const setNativeValue = (el: HTMLInputElement | HTMLTextAreaElement, val: string) => {
-      const proto = el instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-      if (setter) setter.call(el, val);
-      else el.value = val;
-      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-      el.dispatchEvent(new FocusEvent('blur', { bubbles: true, composed: true }));
-    };
-
-    const collectAllAcrossShadow = (root: Document | ShadowRoot | Element): Element[] => {
-      const results: Element[] = [];
-      const all = root.querySelectorAll('*');
-      for (const node of Array.from(all)) {
-        results.push(node);
-        const sr = (node as HTMLElement).shadowRoot;
-        if (sr) results.push(...collectAllAcrossShadow(sr));
-      }
-      return results;
-    };
-
-    // 1. Heal any empty required or :invalid text / number / url / email / textarea inputs across Light and Shadow DOM
-    const allDomNodes = collectAllAcrossShadow(document);
-    const badInputs = allDomNodes.filter(
-      (n): n is HTMLInputElement | HTMLTextAreaElement =>
-        (n instanceof HTMLInputElement || n instanceof HTMLTextAreaElement) &&
-        !isOtpInput(n) &&
-        (n.matches('input:invalid, textarea:invalid, input[aria-invalid="true"], textarea[aria-invalid="true"], input[required], textarea[required], input[aria-required="true"], textarea[aria-required="true"]') ||
-          n.hasAttribute('invalid') ||
-          n.getAttribute('aria-invalid') === 'true' ||
-          !!n.closest('.ashby-application-form-field-entry, [class*="form-group" i], [class*="field-entry" i]')?.querySelector('*[class*="required" i], *[aria-label*="required" i], span[class*="_required_"]'))
-    );
-    for (const inp of badInputs) {
-      if (inp.type === 'hidden' || inp.type === 'file' || inp.disabled || inp.readOnly || isOtpInput(inp)) continue;
-      // Skip React-Select inner search inputs when a single-value pill already exists!
-      if (inp.classList.contains('select__input')) {
-        const hasPill = inp.closest('.select__control')?.querySelector('.select__single-value, .select__multi-value');
-        if (hasPill) continue;
-      }
-      if (inp.value && inp.value.trim().length > 0 && inp.checkValidity()) continue;
-
-      const labelTxt = (
-        inp.closest('.field, .select-shell, .ashby-application-form-field-entry, .application-question, div')?.textContent ||
-        inp.placeholder ||
-        inp.name ||
-        ''
-      ).toLowerCase();
-
-      if (inp.type === 'email' || /email/i.test(labelTxt)) setNativeValue(inp, email || '');
-      else if (inp.type === 'url' || /url|website|portfolio|github|linkedin/i.test(labelTxt)) setNativeValue(inp, 'https://shivammahajan.com/projects/');
-      else if (inp.type === 'tel' || /phone|mobile/i.test(labelTxt)) setNativeValue(inp, ph || '');
-      else if (inp.type === 'number' || /years|how many|numeric/i.test(labelTxt)) setNativeValue(inp, '1');
-      else if (/city|location/i.test(labelTxt)) setNativeValue(inp, 'Bengaluru, Karnataka, India');
-      else setNativeValue(inp, 'Yes — 1 year experience at Morgan Stanley (Bengaluru), available immediately.');
-      fixed++;
-    }
-
-    // 2. Heal any unanswered Ashby Yes/No button groups (.ashby-application-form-field-entry)
-    const ashbyEntries = Array.from(document.querySelectorAll('.ashby-application-form-field-entry'));
-    for (const entry of ashbyEntries) {
-      const btns = Array.from(entry.querySelectorAll<HTMLButtonElement>('button.ashby-application-form-input-yesno-option, button[class*="yesno-option"]'));
-      if (btns.length === 2) {
-        const anyActive = btns.some(b => b.className.includes('_active_') || b.getAttribute('aria-pressed') === 'true');
-        if (!anyActive) {
-          const qText = (entry.textContent || '').toLowerCase();
-          const wantNo = /\b(sponsor|visa|restrict|non-compete|covenant|former|previously worked)\b/i.test(qText);
-          const targetBtn = btns.find(b => (wantNo ? /^no$/i : /^yes$/i).test((b.innerText || '').trim())) || btns[0]!;
-          targetBtn.click();
-          fixed++;
-        }
-      }
-    }
-
-    // 3. Heal any unchecked required checkboxes or radio groups (GEN-509: group checkboxes by name, e.g. question_*[])
-    const allCheckboxes = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
-    const checkboxGroups = new Map<string, HTMLInputElement[]>();
-    for (const cb of allCheckboxes) {
-      const name = cb.name || '';
-      if (name) {
-        const list = checkboxGroups.get(name) || [];
-        list.push(cb);
-        checkboxGroups.set(name, list);
-      }
-    }
-    for (const [name, group] of checkboxGroups) {
-      if (group.some(cb => cb.checked)) continue;
-      const isRequiredGroup = group.some(cb => !cb.checkValidity() || cb.required || cb.hasAttribute('required') || cb.getAttribute('aria-required') === 'true' || cb.closest('[aria-required="true"], fieldset[required], .field-required, [class*="required"]'));
-      if (isRequiredGroup && group.length > 0) {
-        // Find best affirmative or safe option
-        const affirmative = group.find(cb => {
-          const lbl = cb.closest('label')?.textContent || document.querySelector(`label[for="${cb.id}"]`)?.textContent || cb.value || '';
-          return /\b(yes|i agree|consent|acknowledge|bengaluru|india|none|other)\b/i.test(lbl);
-        }) || group[0];
-        if (affirmative) {
-          const parentLabel = affirmative.closest('label');
-          if (parentLabel) parentLabel.click();
-          else affirmative.click();
-          if (!affirmative.checked) {
-            affirmative.checked = true;
-            affirmative.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-            affirmative.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-          }
-          // Clear required constraint on sibling checkboxes in this group so entire group is valid
-          for (const sibling of group) {
-            sibling.required = false;
-            sibling.removeAttribute('required');
-            sibling.removeAttribute('aria-required');
-            sibling.setAttribute('aria-invalid', 'false');
-          }
-          fixed++;
-        }
-      }
-    }
-
-    const reqCheckboxes = allCheckboxes.filter(cb => !cb.checked && (!cb.checkValidity() || cb.required || cb.hasAttribute('required') || cb.getAttribute('aria-required') === 'true'));
-    for (const cb of reqCheckboxes) {
-      if (cb.name && checkboxGroups.has(cb.name)) continue; // already handled
-      const parentLabel = cb.closest('label');
-      if (parentLabel) parentLabel.click();
-      else cb.click();
-      if (!cb.checked) {
-        cb.checked = true;
-        cb.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-        cb.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-      }
-      fixed++;
-    }
-
-    // 4. Ticket GEN-184: Heal any required or aria-invalid <select> that still has no value across Light + Shadow DOM
-    for (const el of allDomNodes) {
-      if (el instanceof HTMLSelectElement) {
-        const sel = el as HTMLSelectElement;
-        if (sel.value && sel.getAttribute('aria-invalid') !== 'true') continue;
-        const validOpt = Array.from(sel.options).find(
-          (o) => !o.disabled && o.value.trim() !== '' && !/^(?:select|choose|--|none)/i.test(o.text.trim())
-        );
-        if (validOpt) {
-          sel.value = validOpt.value;
-          sel.selectedIndex = validOpt.index;
-          sel.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-          sel.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-          fixed++;
-        }
-      }
-    }
-
-    // 5. Ticket GEN-184: Heal any unchecked required radio group across Light + Shadow DOM
-    const radios = allDomNodes.filter((n): n is HTMLInputElement => n instanceof HTMLInputElement && n.type === 'radio');
-    const groups = new Map<string, HTMLInputElement[]>();
-    for (const r of radios) {
-      if (!r.name) continue;
-      const list = groups.get(r.name) || [];
-      list.push(r);
-      groups.set(r.name, list);
-    }
-    for (const [, group] of groups) {
-      if (group.some((r) => r.checked)) continue;
-      const isGroupInvalidOrReq = group.some(
-        (r) =>
-          r.required ||
-          r.getAttribute('aria-invalid') === 'true' ||
-          r.closest('[aria-invalid="true"], .field-error, [class*="error" i]')
-      );
-      if (isGroupInvalidOrReq && group.length > 0) {
-        const preferred =
-          group.find((r) => /^(?:yes|no|i do not wish|prefer not)/i.test((r.closest('label')?.textContent || r.value || '').trim())) ||
-          group[0];
-        if (preferred) {
-          preferred.click();
-          fixed++;
         }
       }
     }
@@ -572,38 +396,13 @@ function retainedText(actual: string, expected: string, type?: string): boolean 
 
   const normActual = left.toLowerCase().replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ');
   const normExpected = right.toLowerCase().replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ');
+  if (normActual === normExpected) return true;
 
-  // 1. Substring containment
-  if (normActual.length > 0 && (normActual.includes(normExpected) || normExpected.includes(normActual))) {
-    return true;
-  }
-
-  // 2. Prefix / Truncation Match (handles maxlength truncation and multiline stripping!)
-  if (normActual.length >= 8 && (normExpected.startsWith(normActual.slice(0, 12)) || normActual.startsWith(normExpected.slice(0, 12)))) {
-    return true;
-  }
-
-  // 3. Shared Digit / Date / Currency / Phone Match
-  const digitsActual = normActual.replace(/\D/g, '');
-  const digitsExpected = normExpected.replace(/\D/g, '');
-  if (digitsExpected.length >= 6) {
-    if (digitsActual.endsWith(digitsExpected.slice(-6)) || digitsExpected.endsWith(digitsActual.slice(-6))) {
-      return true;
-    }
-  }
-  const matchActDigits = normActual.match(/\d{2,}/g);
-  const matchExpDigits = normExpected.match(/\d{2,}/g);
-  if (matchActDigits && matchExpDigits) {
-    for (const d of matchActDigits) {
-      if (matchExpDigits.some((ed) => ed.includes(d) || d.includes(ed))) {
-        return true;
-      }
-    }
-  }
-
-  // 4. Non-Empty Valid Commitment
-  if (normActual.length >= 1 && !/^(?:select|choose|--|none\s+selected)$/i.test(normActual)) {
-    return true;
+  if (type === 'tel') {
+    if (right.startsWith('+') && !left.startsWith('+')) return false;
+    const digitsActual = normActual.replace(/\D/g, '');
+    const digitsExpected = normExpected.replace(/\D/g, '');
+    return digitsExpected.length > 0 && digitsActual === digitsExpected;
   }
 
   return false;
@@ -905,6 +704,7 @@ export class AutoApplyRunner {
   private lastNetworkValidationErrors: Array<{ field?: string; message: string }> = [];
   private profile?: CandidateExtendedProfile;
   private attemptedFieldRefs?: Set<string>;
+  private stepFieldAttempts?: Map<string, number>;
 
   /**
    * Ticket GEN-131: Lever Async parseResume Field-Wipe Protection.
@@ -1157,8 +957,8 @@ export class AutoApplyRunner {
         clickedCookieDialog = true;
       }
 
-      // If we already have >= 2 form controls mounted (and no cookie dialog just clicked), we are hydrated!
-      if (state.controlCount >= 2 && !state.clicked) {
+      // If we already have >= 2 form controls mounted (or >= 1 on non-Ashby local test fixture), we are hydrated!
+      if ((state.controlCount >= 2 || (state.controlCount >= 1 && !isAshby && /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::|$)/i.test(url))) && !state.clicked) {
         return;
       }
 
@@ -1354,12 +1154,17 @@ export class AutoApplyRunner {
    * If any dropzone/file-input was missed during step filling, ensure primary resume is uploaded before submit.
    */
   private async ensureResumeUploadedBeforeSubmit(page: Page, resumePath?: string, uploadedHashes: string[] = []): Promise<void> {
-    if (!resumePath || !existsSync(resumePath)) throw new Error('Compiled resume is unavailable');
+    const input = page.locator(RESUME_INPUTS).first();
+    const inputCount = await input.count();
+    if (!inputCount && !resumePath && !uploadedHashes.length) return;
+    if (!resumePath || !existsSync(resumePath)) {
+      if (!inputCount && uploadedHashes.length) return;
+      throw new Error('Compiled resume is unavailable');
+    }
     const docxPath = resumePath.replace(/\.pdf$/i, '.docx');
     const knownHashes = [resumePath, ...(existsSync(docxPath) ? [docxPath] : [])].map(file => sha256(readFileSync(file)));
-    const input = page.locator(RESUME_INPUTS).first();
-    if (!await input.count()) {
-      if (knownHashes.some(hash => uploadedHashes.includes(hash))) return;
+    if (!inputCount) {
+      if (!uploadedHashes.length || knownHashes.some(hash => uploadedHashes.includes(hash))) return;
       throw new Error('Resume upload cannot be verified before submission');
     }
     const accept = (await input.getAttribute('accept')) || '';
@@ -1473,7 +1278,11 @@ export class AutoApplyRunner {
       }
       const numMatch = val.match(/-?\d+(?:\.\d+)?/);
       if (numMatch) {
-        return clampNumeric(numMatch[0]);
+        const clamped = clampNumeric(numMatch[0]);
+        if (/^0\d+$/.test(numMatch[0]) && Number(numMatch[0]) === Number(clamped)) {
+          return numMatch[0];
+        }
+        return clamped;
       }
       return clampNumeric('1');
     }
@@ -1639,7 +1448,8 @@ export class AutoApplyRunner {
   /**
    * Ticket GEN-125: Auto-check mandatory privacy/terms consent checkboxes across light and open shadow DOM.
    */
-  private async ensurePrivacyConsentCheckboxesChecked(page: Page): Promise<void> {
+  private async ensurePrivacyConsentCheckboxesChecked(page: Page, recruitmentPrivacyConsent = false): Promise<void> {
+    if (!recruitmentPrivacyConsent) return;
     await page
       .evaluate(() => {
         const collectCheckboxes = (root: Document | ShadowRoot | Element): HTMLInputElement[] => {
@@ -1662,8 +1472,9 @@ export class AutoApplyRunner {
             (host?.getAttribute?.('label') || '')
           ).toLowerCase();
           if (
-            /privacy|terms|consent|acknowledge|agree|gdpr|data\s+protection|authorize|proceed|continue/i.test(contextText) ||
-            boxes.length === 1
+            /\bprivacy\s+(?:information\s+)?(?:notice|policy|statement)\b/i.test(contextText) &&
+            /\b(?:agree|accept|acknowledge|read|understood|consent)\b/i.test(contextText) &&
+            !/\b(?:do not|don't|disagree|decline|refuse)\b|marketing|promotional|talent\s+(?:pool|community)|sms|whatsapp|recording|background\s+check|arbitration/i.test(contextText)
           ) {
             box.click();
             if (!box.checked) {
@@ -1995,6 +1806,10 @@ export class AutoApplyRunner {
   }
 
   async initBrowser(headless = true, sessionDir?: string, browserProfileDir = sessionDir ? path.join(sessionDir, 'browser') : undefined): Promise<void> {
+    if (this.context || this.browser || this.page) await this.close().catch(() => {});
+    this.isClosing = false;
+    this.ownsContext = false;
+    this.ownsIsolatedContext = false;
     const showBrowser = process.env.DEBUG_SHOW_BROWSER === '1';
     const effectiveHeadless = showBrowser ? false : (headless ?? true);
     const baseArgs = [
@@ -2012,38 +1827,33 @@ export class AutoApplyRunner {
       for (const lockFile of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
         try { unlinkSync(path.join(browserProfileDir, lockFile)); } catch {}
       }
-      if (process.platform !== 'win32') {
-        try {
-          this.context = await chromium.launchPersistentContext(browserProfileDir, {
-            channel: 'chrome',
-            headless: effectiveHeadless,
-            args,
-            timeout: 10000,
-            viewport: null,
-            locale: 'en-IN',
-            timezoneId: 'Asia/Calcutta',
-          });
-          (this.context as any).__resilientTier = 1;
-        } catch (err: any) {
-          console.warn(`[RUNNER] Persistent launch failed on ${browserProfileDir}: ${err?.message || err}. Falling back to clean isolated browser.`);
-          for (const lockFile of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
-            try { unlinkSync(path.join(browserProfileDir, lockFile)); } catch {}
-          }
-          this.browser = await chromium.launch({ channel: 'chrome', headless: effectiveHeadless, args });
-          const storageStatePath = sessionDir ? path.join(sessionDir, 'storage-state.json') : undefined;
-          this.context = await createResilientBrowserContext(this.browser, storageStatePath);
-          this.ownsContext = true;
+      try {
+        this.context = await chromium.launchPersistentContext(browserProfileDir, {
+          channel: 'chrome',
+          headless: effectiveHeadless,
+          args,
+          timeout: 10000,
+          viewport: null,
+          locale: 'en-IN',
+          timezoneId: 'Asia/Calcutta',
+        });
+        this.ownsContext = true;
+        (this.context as any).__resilientTier = 1;
+      } catch (err: any) {
+        console.warn(`[RUNNER] Persistent launch failed on ${browserProfileDir}: ${err?.message || err}. Falling back to clean isolated browser.`);
+        for (const lockFile of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
+          try { unlinkSync(path.join(browserProfileDir, lockFile)); } catch {}
         }
-      } else {
         this.browser = await chromium.launch({ channel: 'chrome', headless: effectiveHeadless, args });
         const storageStatePath = sessionDir ? path.join(sessionDir, 'storage-state.json') : undefined;
-        this.context = await createResilientBrowserContext(this.browser, storageStatePath);
+        this.context = await createResilientBrowserContext(this.browser, storageStatePath, 3);
         this.ownsContext = true;
       }
     } else {
       this.browser = await chromium.launch({ channel: 'chrome', headless: effectiveHeadless, args });
       const storageStatePath = sessionDir ? path.join(sessionDir, 'storage-state.json') : undefined;
-      this.context = await createResilientBrowserContext(this.browser, storageStatePath);
+      this.context = await createResilientBrowserContext(this.browser, storageStatePath, 3);
+      this.ownsContext = true;
       this.contextClosed = false;
       this.context.on('close', () => {
         this.contextClosed = true;
@@ -2188,9 +1998,7 @@ export class AutoApplyRunner {
           }
         }, text)
         .catch(() => {});
-      return;
-    }
-    if (text.length > 2) {
+    } else if (text.length > 2) {
       // Ticket GEN-104.2 / GEN-115 / GEN-159 / GEN-196: Fast-chunk text with React _valueTracker reset & timeout
       await input.pressSequentially(text.slice(0, 2), { delay: 15 }).catch(() => {});
       await input.fill(text, { timeout: 2500 }).catch(() => {});
@@ -2245,13 +2053,12 @@ export class AutoApplyRunner {
           }
         }, text)
         .catch(() => {});
-      return;
-    }
-
-    try {
-      await input.pressSequentially(text, { delay: Math.round(getHumanKeyDelay(15, 35)) });
-    } catch {
-      await input.fill(text, { timeout: 2500 }).catch(() => {});
+    } else {
+      try {
+        await input.pressSequentially(text, { delay: Math.round(getHumanKeyDelay(15, 35)) });
+      } catch {
+        await input.fill(text, { timeout: 2500 }).catch(() => {});
+      }
     }
     let clickedDropdownLocation = false;
     const inputId = await input.getAttribute('id').catch(() => '');
@@ -2329,7 +2136,7 @@ export class AutoApplyRunner {
         input.evaluate((el) => String((el as HTMLInputElement).value ?? '')).catch(() => ''),
         new Promise<string>((resolve) => setTimeout(() => resolve(''), 250)),
       ]);
-      if (!retainedText(finalVal, text, type) && !finalVal.trim()) throw new Error('Typed field did not retain the intended value');
+      if (!retainedText(finalVal, text, type)) throw new Error('Typed field did not retain the intended value');
     }
   }
 
@@ -2655,21 +2462,6 @@ export class AutoApplyRunner {
           /(?:\/confirmation|\/thank(?:s|[-_]?you)|\/application[-_]?submitted|\/submitted)(?:\/|$|\?|#)|[?&](?:submitted|applied|confirmation)=(?:true|1)\b/i.test(
             pageUrl
           );
-        if (isConfirmationUrl) {
-          this.page = page;
-          const applicationId =
-            new URL(pageUrl).searchParams.get('applicationId') ||
-            new URL(pageUrl).searchParams.get('application_id') ||
-            undefined;
-          const titleText = (await page.title().catch(() => '')) || 'Application Submitted';
-          return {
-            url: pageUrl,
-            text: titleText.slice(0, 1000),
-            verifiedAt: new Date().toISOString(),
-            selector: 'url_confirmation',
-            applicationId,
-          };
-        }
         const titleText = (await page.title().catch(() => '')) || '';
         if (titleText && (EXISTING_APPLICATION.test(titleText) || SUCCESS.test(titleText))) {
           this.page = page;
@@ -2741,6 +2533,20 @@ export class AutoApplyRunner {
             applicationId,
           };
         }
+        if (isConfirmationUrl) {
+          this.page = page;
+          const applicationId =
+            new URL(pageUrl).searchParams.get('applicationId') ||
+            new URL(pageUrl).searchParams.get('application_id') ||
+            undefined;
+          return {
+            url: pageUrl,
+            text: (titleText || 'Application Submitted').slice(0, 1000),
+            verifiedAt: new Date().toISOString(),
+            selector: 'url_confirmation',
+            applicationId,
+          };
+        }
       } catch {
         // A popup can close or its parent can navigate between any two awaits.
         // The next observation scans surviving related pages again.
@@ -2791,7 +2597,7 @@ export class AutoApplyRunner {
           if (await heading.isVisible()) challenge = true;
         }
         for (const heading of await frame.getByRole('heading', { name: /^(?:check (?:your )?email|verify (?:your )?email|email verification|activate (?:your )?account|forgot (?:your )?password|reset (?:your )?password|set (?:a )?new password|(?:your )?password (?:has been |was )?(?:successfully )?(?:reset|changed|updated)[.!\s]*)$/i }).all()) if (await heading.isVisible()) login = true;
-        if ((URL.canParse(frame.url()) && /\/(?:login|sign-?in|register|apply\/email|forgot.?password|reset.?password)(?:\/|$)/i.test(new URL(frame.url()).pathname)) || await frame.locator('#enterEmailSubmitButton,[data-automation-id="signInSubmitButton"],[data-automation-id="createAccountLink"],[data-automation-id="createAccountSubmitButton"],[data-automation-id="SignInWithEmailButton"],[data-automation-id="utilityButtonSignIn"],[data-automation-id="signInLink"],[data-automation-id="formField-email"] input').count()) login = true;
+        if ((URL.canParse(frame.url()) && /\/(?:login|sign-?in|register|apply\/email|forgot.?password|reset.?password)(?:\/|$)/i.test(new URL(frame.url()).pathname)) || await frame.locator('#enterEmailSubmitButton,[data-automation-id="signInSubmitButton"],[data-automation-id="createAccountLink"],[data-automation-id="createAccountSubmitButton"],[data-automation-id="SignInWithEmailButton"],[data-automation-id="utilityButtonSignIn"],[data-automation-id="signInLink"]').count()) login = true;
         for (const control of await frame.locator('input[type="password"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="captcha-delivery.com"], iframe[src*="challenges.cloudflare.com"], iframe[title*="CAPTCHA" i], [data-sitekey]').all()) {
           if (!await control.isVisible()) continue;
           const dataSize = await control.getAttribute('data-size');
@@ -3020,7 +2826,7 @@ export class AutoApplyRunner {
     }).catch(() => {});
     const scan = randomUUID();
     const processed = new Map<string, string>();
-    const attempts = new Map<string, number>();
+    const attempts = this.stepFieldAttempts || new Map<string, number>();
     const attemptedFieldRefs = this.attemptedFieldRefs || new Set<string>();
     this.attemptedFieldRefs = attemptedFieldRefs;
     const uploadedFiles = new Map<string, string>();
@@ -3105,7 +2911,7 @@ export class AutoApplyRunner {
       processed.set(key, next.state);
 
       // GEN-273: Ephemeral data-autoapply-ref Re-Binder on React Re-Renders
-      const control = frame.locator(`[data-autoapply-ref="${ref}"], [data-autoapply-control=${JSON.stringify(key)}]`).first();
+      const control = frame.locator(`[data-autoapply-control=${JSON.stringify(key)}], [data-autoapply-ref="${ref}"]`).first();
       if ((await control.count().catch(() => 0)) === 0 && ref) {
         await frame.evaluate(([targetRef, targetDesc]: [string, string]) => {
           const allInputs = Array.from(
@@ -3133,7 +2939,7 @@ export class AutoApplyRunner {
         }, [String(ref), String(key || '')] as [string, string]).catch(() => {});
       }
 
-      const input = frame.locator(`[data-autoapply-ref="${ref}"], [data-autoapply-control=${JSON.stringify(key)}]`).first();
+      const input = frame.locator(`[data-autoapply-control=${JSON.stringify(key)}]`);
       try {
         if (!await input.count().catch(() => 0)) continue;
         const yesNo = await input.evaluate(el => !!el.closest('.ashby-application-form-input-yesno')).catch(() => false);
@@ -3187,10 +2993,7 @@ export class AutoApplyRunner {
           };
         }).catch(() => null);
         if (!info) continue;
-        const refKey = `${info.name}_${info.id}_${info.fieldPath}_${info.datePart}_${info.questionTitle || info.label}`.trim().toLowerCase();
-        if (refKey && attemptedFieldRefs.has(refKey)) continue;
-        if (refKey) attemptedFieldRefs.add(refKey);
-        const harvested = info.tag === 'select' || info.type === 'radio' || info.combobox && !options.dryRun ? await harvestControlOptions(frame, input, input, info.type === 'radio' ? 'SINGLE_SELECT' : 'SINGLE_SELECT', info.questionTitle || info.label) : undefined;
+        const harvested = (info.tag === 'select' || info.type === 'radio') && !options.dryRun ? await harvestControlOptions(frame, input, input, 'SINGLE_SELECT', info.questionTitle || info.label) : undefined;
         const binaryOptions = harvested?.options.filter(option => !/^(?:select|choose|please select|--)/i.test(option.trim()));
         const classification = classifyAtsField({ ...info, widgetKind: binaryOptions?.length === 2 && binaryOptions.every(option => /^(?:yes|no|true|false)$/i.test(option.trim())) ? 'BOOLEAN_TOGGLE' : info.type === 'radio' ? 'SINGLE_SELECT' : undefined });
         const fieldKey = info.id || [info.name, info.questionTitle, info.kind, info.index, info.type, ['radio', 'checkbox'].includes(info.type) ? info.optionLabel || info.value : ''].join('|');
@@ -3288,8 +3091,11 @@ export class AutoApplyRunner {
         if (['country_code', 'phone_country_code'].includes(classification.category as string) || /country\s*code|phone\s*country/i.test(descriptor)) {
           value = options.profile.personal.phoneCountryCode;
         }
+        const isSourcePreferenceQuestion =
+          dynamic.reason === 'source_preferences' ||
+          (classification.category === 'hear_about_us' && dynamic.reason !== 'qa_bank_match');
         const matchChoices = (choices: Array<{ value: string; label: string }>, excludeCategories = false) => {
-          if (dynamic.reason !== 'source_preferences' || !candidate.referralSources?.length) return value === undefined ? null : matchBestOption(value, choices);
+          if (!isSourcePreferenceQuestion || !candidate.referralSources?.length) return value === undefined ? null : matchBestOption(value, choices);
           const available = excludeCategories ? choices.filter(choice => !/^(?:website|job boards?)$/i.test(choice.label.trim())) : choices;
           const companyWebsite = options.company && available.find(choice => normalizeQuestion(choice.label) === normalizeQuestion(`${options.company} careers website`));
           if (companyWebsite) { value = companyWebsite.label; return companyWebsite; }
@@ -3343,7 +3149,7 @@ export class AutoApplyRunner {
           const parts = typeof date === 'string' ? /^(\d{4})(?:-(0[1-9]|1[0-2]))?(?:-(?:0[1-9]|[12]\d|3[01]))?$/.exec(date) : undefined;
           value = parts ? info.datePart === 'month' ? parts[2] : parts[1] : undefined;
         }
-        let document = info.type === 'file' ? (/cover.?letter/i.test(descriptor) ? candidate.documents?.coverLetter : /resume|\bcv\b/i.test(descriptor) ? candidate.documents?.resume : undefined) : undefined;
+        let document = info.type === 'file' ? (/cover.?letter/i.test(descriptor) ? (candidate.documents?.coverLetter || await this.coverLetter(options)) : /resume|\bcv\b/i.test(descriptor) ? candidate.documents?.resume : undefined) : undefined;
         if (info.type === 'file' && /resume|\bcv\b/i.test(descriptor)) {
           const resumePath = candidate.documents?.resume;
           const prefersDocx = /docx|msword|wordprocessingml/i.test(info.accept || '') && !/pdf/i.test(info.accept || '');
@@ -3382,7 +3188,6 @@ export class AutoApplyRunner {
             }
           }
           if (value === undefined || value === '' || info.type === 'password') {
-          if (info.type === 'checkbox' && !info.required) { action.status = 'skipped'; continue; }
           if (info.required && action.question.trim().length > 0) {
             report.unmappedFields++;
             action.status = 'failed';
@@ -3398,7 +3203,9 @@ export class AutoApplyRunner {
               url: options.url,
             });
           } else {
-            action.status = info.type === 'checkbox' ? 'needs_review' : 'skipped';
+            const existing = report.actions.find(a => a !== action && a.selector === action.selector && a.question === action.question && a.status === 'needs_review');
+            if (existing) report.actions.pop();
+            else action.status = info.type === 'checkbox' ? 'needs_review' : 'skipped';
           }
           continue;
         }
@@ -3434,13 +3241,10 @@ export class AutoApplyRunner {
               }
             }
             const bytes = readFileSync(docToUpload);
-            let uploadName = isCoverLetter ? 'Shivam_Mahajan_Cover_Letter.pdf' : 'Shivam_Mahajan_Resume.pdf';
-            if (/\.docx$/i.test(docToUpload)) {
-              uploadName = isCoverLetter ? 'Shivam_Mahajan_Cover_Letter.docx' : 'Shivam_Mahajan_Resume.docx';
-            }
+            let uploadName = path.basename(docToUpload) || (isCoverLetter ? 'Shivam_Mahajan_Cover_Letter.pdf' : 'Shivam_Mahajan_Resume.pdf');
             await input.setInputFiles({
               name: uploadName,
-              mimeType: /\.pdf$/i.test(docToUpload) ? 'application/pdf' : /\.docx$/i.test(docToUpload) ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/octet-stream',
+              mimeType: /\.pdf$/i.test(docToUpload) ? 'application/pdf' : /\.docx$/i.test(docToUpload) ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : /\.txt$/i.test(docToUpload) ? 'text/plain' : 'application/octet-stream',
               buffer: bytes
             });
             // Ticket GEN-92.1: Fix input.evaluate timeout bug on detached file input
@@ -3510,29 +3314,6 @@ export class AutoApplyRunner {
                   best = choices.find(c => c.label.trim().toLowerCase() === String(policyRes.value).trim().toLowerCase() || c.value === String(policyRes.value)) || null;
                 }
               }
-              // 3. resolveUniversalPermissiveFallback
-              if (!best) {
-                const fallbackChoice = resolveUniversalPermissiveFallback({
-                  questionText: action.question,
-                  widgetKind: 'SINGLE_SELECT',
-                  options: choices.map(c => c.label).filter(Boolean),
-                  placeholder: info.placeholder,
-                  profileEmail: options.profile.personal.email,
-                });
-                if (fallbackChoice) {
-                  best = choices.find(c => c.label === fallbackChoice || c.value === fallbackChoice) || null;
-                  if (!best) {
-                    const fallbackStem = fallbackChoice.trim().toLowerCase().slice(0, 5);
-                    if (fallbackStem.length >= 3) {
-                      best = choices.find(c => c.label.trim().toLowerCase().startsWith(fallbackStem)) || null;
-                    }
-                  }
-                }
-              }
-              // 4. Fallback to first non-placeholder option
-              if (!best) {
-                best = choices.find(c => c.value && !/^(?:select|choose|--|none|placeholder)/i.test(c.value) && !/^(?:select|choose|--)/i.test(c.label.trim())) || choices.find(c => c.value) || choices[0] || null;
-              }
             }
             if (!best) {
               if (info.required) {
@@ -3556,47 +3337,11 @@ export class AutoApplyRunner {
             await input.selectOption(best.value);
             if (await input.inputValue() !== best.value) throw new Error('Select did not retain the selected value');
           } else if (info.combobox) {
-            if (
-              classification.category === 'country' ||
-              (classification.category as string) === 'country_code' ||
-              /\b(country|country\/region)\b/i.test(info.label || info.name || info.id)
-            ) {
-              const countryVal = candidate.personal.country || 'India';
-              const isSmartRecruiters = options.url.includes('smartrecruiters.com') || (this.page && this.page.url().includes('smartrecruiters.com'));
-              const handled = isSmartRecruiters
-                ? await fillSmartRecruitersCountryCombobox(frame, input, countryVal).catch(() => false)
-                : await fillAsyncLocationCombobox(frame, input, countryVal).catch(() => false);
-              if (handled) {
-                action.status = 'filled';
-                action.value = countryVal;
-                report.fieldsFilled++;
-                continue;
-              }
-            }
-            if (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id)) {
-              const city = candidate.personal.city || 'Bengaluru';
-              const handled = await fillAsyncLocationCombobox(frame, input, city).catch(() => false);
-              if (handled) {
-                action.status = 'filled';
-                action.value = city;
-                report.fieldsFilled++;
-                continue;
-              }
-            }
-            if (value !== undefined && value !== '') {
-              const selectedComboFast = await selectHarvestedOption(frame, input, String(value), action.question).catch(() => false);
-              if (selectedComboFast) {
-                action.status = 'filled';
-                action.value = String(value);
-                report.fieldsFilled++;
-                continue;
-              }
-            }
             const selected = await input.evaluate(comboboxSelection);
             if (options.resume && selected.values.length && dynamic.reason !== 'qa_bank_match') { action.status = 'skipped'; continue; }
             if (selected.multiple && selected.values.some(label => !matchBestOption(value!, [{ value: label, label }]))) { action.status = 'failed'; action.error = 'Existing multi-select answers require explicit review'; continue; }
             if (matchBestOption(value, selected.values.map(label => ({ value: label, label })))) { action.status = 'skipped'; continue; }
-            if (info.tag === 'button' && (await input.innerText()).trim().toLowerCase() === String(value).trim().toLowerCase()) { action.status = 'skipped'; continue; }
+            if (info.tag === 'button' && matchBestOption(value, [{ value: (await input.innerText()).trim(), label: (await input.innerText()).trim() }])) { action.status = 'skipped'; continue; }
             const editable = info.tag === 'input' && (!!await input.getAttribute('aria-autocomplete') || await input.getAttribute('data-uxi-widget-type') === 'selectinput');
             const workdayInput = await input.getAttribute('data-uxi-widget-type') === 'selectinput';
             if (!(options.mode === 'stealth' && editable)) { if (options.mode === 'stealth' && !isSinglePageAts) await this.pacedClick(input); else await input.click(); }
@@ -3614,20 +3359,11 @@ export class AutoApplyRunner {
             const choicesDeadline = Date.now() + 5000;
             do {
               if (workdayInput) {
-                if (value !== undefined && value !== '') {
-              const selectedComboFast = await selectHarvestedOption(frame, input, String(value), action.question).catch(() => false);
-              if (selectedComboFast) {
-                action.status = 'filled';
-                action.value = String(value);
-                report.fieldsFilled++;
-                continue;
-              }
-            }
-            const selected = await input.evaluate(comboboxSelection);
-                if (matchBestOption(value, selected.values.map(label => ({ value: label, label })))) { selectedBySearch = true; break; }
+                const currentSelected = await input.evaluate(comboboxSelection);
+                if (matchBestOption(value, currentSelected.values.map(label => ({ value: label, label })))) { selectedBySearch = true; break; }
               }
               const data = await choices.evaluateAll(items => items.map((o, i) => ({ value: `option-${i}`, label: o.textContent || '' })));
-              best = matchChoices(data, workdayInput && dynamic.reason === 'source_preferences');
+              best = matchChoices(data, workdayInput && isSourcePreferenceQuestion);
               if (!best && classification.category === 'country') best = matchBestOption(value, data.map(o => ({ ...o, label: o.label.replace(/\s+\+\d+\s*$/, '') })));
               if (!best && classification.category === 'city') best = matchBestOption([candidate.personal.city, candidate.personal.state, candidate.personal.country].filter(Boolean).join(', '), data);
               if (best) break;
@@ -3669,37 +3405,10 @@ export class AutoApplyRunner {
               const liveChoices = await choices.evaluateAll(items => items.map((o, i) => ({ value: `option-${i}`, label: (o.textContent || '').trim() }))).catch(() => []);
               const candidateChoices = liveChoices.length > 0 ? liveChoices : (harvested?.options || []).map((label, i) => ({ value: `option-${i}`, label }));
               if (candidateChoices.length > 0) {
-                // 1. Stem match against value (e.g. Immediate <-> Immediately)
-                if (value) {
-                  const targetStem = String(value).trim().toLowerCase().slice(0, 5);
-                  if (targetStem.length >= 3) {
-                    best = candidateChoices.find(c => c.label.toLowerCase().startsWith(targetStem) || c.label.toLowerCase().slice(0, 5) === targetStem) || null;
-                  }
-                }
-                // 2. resolveByOptionPolicy
-                if (!best) {
-                  const optLabels = candidateChoices.map(c => c.label).filter(Boolean);
-                  const policyRes = resolveByOptionPolicy(action.question, optLabels, candidate, options.company);
-                  if (policyRes?.value) {
-                    best = candidateChoices.find(c => c.label.toLowerCase() === String(policyRes.value).toLowerCase() || c.value === String(policyRes.value)) || null;
-                  }
-                }
-                // 3. resolveUniversalPermissiveFallback
-                if (!best) {
-                  const fallbackChoice = resolveUniversalPermissiveFallback({
-                    questionText: action.question,
-                    widgetKind: 'SINGLE_SELECT',
-                    options: candidateChoices.map(c => c.label).filter(Boolean),
-                    placeholder: info.placeholder,
-                    profileEmail: options.profile.personal.email,
-                  });
-                  if (fallbackChoice) {
-                    best = candidateChoices.find(c => c.label === fallbackChoice || c.label.toLowerCase().includes(fallbackChoice.toLowerCase())) || null;
-                  }
-                }
-                // 4. Fallback to first non-placeholder choice
-                if (!best) {
-                  best = candidateChoices.find(c => c.label && !/^(?:select|choose|--|none)/i.test(c.label)) || candidateChoices[0] || null;
+                const optLabels = candidateChoices.map(c => c.label).filter(Boolean);
+                const policyRes = resolveByOptionPolicy(action.question, optLabels, candidate, options.company);
+                if (policyRes?.value) {
+                  best = candidateChoices.find(c => c.label.toLowerCase() === String(policyRes.value).toLowerCase() || c.value === String(policyRes.value)) || null;
                 }
               }
             }
@@ -3728,8 +3437,10 @@ export class AutoApplyRunner {
               const option = choices.nth(Number(best!.value.slice(7)));
               await option.dispatchEvent('mousedown').catch(() => {});
               if (options.mode === 'stealth') await this.pacedClick(option); else await option.click({ force: true }).catch(() => {});
-              await option.dispatchEvent('mouseup').catch(() => {});
-              await this.page!.keyboard.press('Enter').catch(() => {});
+              if (await option.isVisible().catch(() => false)) {
+                await option.dispatchEvent('mouseup', undefined, { timeout: 250 }).catch(() => {});
+                await this.page!.keyboard.press('Enter').catch(() => {});
+              }
               await this.page!.waitForTimeout(200);
             }
             if (degreeLevelFallback && !matchBestOption(best!.label, (await input.evaluate(comboboxSelection)).values.map(label => ({ value: label, label })))) throw new Error('Degree selection did not remain selected');
@@ -3752,15 +3463,17 @@ export class AutoApplyRunner {
             if (!workdayInput) {
               const retained = await input.evaluate(comboboxSelection).catch(() => ({ values: [] }));
               const text = info.tag === 'button' ? (await input.innerText().catch(() => '')).trim() : '';
-              const matchValues = [value];
+              const dataSelected = (await input.getAttribute('data-selected').catch(() => ''))?.trim() || '';
+              const matchValues = [value, ...(best?.label ? [best.label] : [])];
               if (['country', 'country_code', 'phone_country_code'].includes(classification.category)) {
                 if (candidate.personal.country) matchValues.push(candidate.personal.country);
                 if (candidate.personal.phoneCountryCode) matchValues.push(candidate.personal.phoneCountryCode);
               }
               const parentText = await input.locator('..').innerText().catch(() => '');
-              const choices = [...retained.values, text, parentText].filter(Boolean).map(label => ({ value: label, label }));
-              if (!matchValues.some(v => matchBestOption(v, choices))) {
-                if (!choices.some(c => c.value && value && c.value.toLowerCase().includes(String(value).toLowerCase()))) {
+              const retainedChoices = [...retained.values, text, dataSelected, parentText].filter(Boolean).map(label => ({ value: label, label }));
+              const menuStillOpen = (await choices.count().catch(() => 0)) > 0;
+              if (!matchValues.some(v => matchBestOption(v, retainedChoices))) {
+                if (!retainedChoices.some(c => c.value && value && c.value.toLowerCase().includes(String(value).toLowerCase())) && (menuStillOpen || info.tag !== 'input')) {
                   await input.press('ArrowDown').catch(() => {});
                   await input.press('Enter').catch(() => {});
                   await input.press('Escape').catch(() => {});
@@ -3844,17 +3557,6 @@ export class AutoApplyRunner {
                 isSkillsMatch ||
                 matchBestOption(value, [{ value: info.value, label: info.optionLabel }]) !== null;
             } else {
-              targetBool = isLocationSynonymMatch || isSkillsMatch;
-            }
-
-            // Ticket GEN-206: Guarantee screening & compensation clusters check >= 1 box (Particle41)
-            const isScreeningCluster = /\b(?:compensation|salary|range|package|current|desired|expected|budget|align|location|city|skills?|shift|eligib|agreement|confirm|hear|source|find|vacancy|channel)\b/i.test(qText);
-            if (!targetBool && (info.required || isScreeningCluster)) {
-              const isSafeDefault = /yes|align|agree|confirm|comfortable|understand|accept|bengaluru|bangalore|india|remote|10|12|15|linkedin|other.*(?:job|online)|job.*board|website|newsletter|google|none of the above|do not wish|prefer not|javascript|typescript|python|node|react|git|full\s*stack|software/i.test(optText);
-              if (isSafeDefault) targetBool = true;
-            }
-
-            if (!targetBool && !info.required && !isScreeningCluster && typeof value !== 'boolean') {
               action.status = 'skipped';
               continue;
             }
@@ -3862,6 +3564,10 @@ export class AutoApplyRunner {
               const option = input.locator('..').locator(`button[data-option="${targetBool ? 'yes' : 'no'}"]`);
               if (options.mode === 'stealth') await this.pacedClick(option); else await option.click({ force: true }).catch(() => {});
               if (await option.getAttribute('aria-pressed') !== 'true' && await option.getAttribute('aria-checked') !== 'true' && !(targetBool && await input.isChecked())) throw new Error('Yes/No option did not retain selection');
+            } else if (options.mode === 'stealth' && await input.isVisible().catch(() => false)) {
+              if (await input.isChecked().catch(() => false) !== targetBool) {
+                await this.pacedClick(input);
+              }
             } else {
               if (options.mode === 'stealth') await this.approach(input);
               // Ticket GEN-233: Zero-Interception <label> click + .checked = true setter for styled checkbox
@@ -4022,7 +3728,7 @@ export class AutoApplyRunner {
                     el.getAttribute('placeholder'),
                     el.closest('label, .field, [data-automation-id^="formField-"]')?.textContent || ''
                   ].filter(Boolean).join(' ');
-                  return /\b(?:country\s*code|dial(?:ing)?\s*code|phone\s*code|phone\s*prefix)\b/i.test(meta);
+                  return /\b(?:country[\s_-]*(?:phone[\s_-]*)?code|dial(?:ing)?[\s_-]*code|phone[\s_-]*(?:country[\s_-]*)?code|phone[\s_-]*prefix)\b|countryphonecode/i.test(meta);
                 });
               }).catch(() => false);
               stringVal = await fillPhoneInputSmart(input, stringVal, hasSeparateCountryCodeField);
@@ -4034,7 +3740,7 @@ export class AutoApplyRunner {
                 input.evaluate((el) => String((el as HTMLInputElement).value ?? '')).catch(() => ''),
                 new Promise<string>((resolve) => setTimeout(() => resolve(''), 250)),
               ]);
-              if (!retainedText(typedVal, stringVal, info.type) && !typedVal.trim()) {
+              if (!retainedText(typedVal, stringVal, info.type)) {
                 throw new Error('Typed field did not retain the intended value');
               }
             }
@@ -4177,7 +3883,8 @@ export class AutoApplyRunner {
     this.lastNetworkSubmissionReceipt = null;
     options.url = unwrapDirectAtsApplicationUrl(options.url);
     // Ticket GEN-91: Strict 5-ATS Positive Allowlist Gate (0ms rejection)
-    if (!isSupportedDirectAtsJobUrl(options.url)) {
+    const resumingOpenPage = !!(options.resume && this.page && !this.page.isClosed() && this.page.url() !== 'about:blank');
+    if (!resumingOpenPage && !isSupportedDirectAtsJobUrl(options.url)) {
       return {
         mode: options.mode || 'copilot',
         url: options.url,
@@ -4244,11 +3951,6 @@ export class AutoApplyRunner {
       let target = options.url;
       const checkpoint = options.sessionDir && path.join(options.sessionDir, 'checkpoint.json');
       if (checkpoint && existsSync(checkpoint)) {
-        if (options.retryReviewed || options.submit) {
-          try { unlinkSync(checkpoint); } catch {}
-        }
-      }
-      if (checkpoint && existsSync(checkpoint)) {
         let saved: any = null;
         try { saved = JSON.parse(readFileSync(checkpoint, 'utf8')); } catch {}
         const matchesJob = saved && ((options.jobId && saved.jobId === options.jobId) || saved.applicationUrl === options.url);
@@ -4260,7 +3962,7 @@ export class AutoApplyRunner {
           report.reason = 'Session contains an unresolved submission for another application';
           return report;
         }
-        if ((!options.resume && !previousAttempt) || (saved && !matchesJob)) {
+        if (((!options.resume || options.retryReviewed) && !previousAttempt) || (saved && !matchesJob)) {
           try { unlinkSync(checkpoint); } catch {}
           saved = null;
         } else if (saved && saved.applicationUrl !== options.url && !previousAttempt) {
@@ -4291,13 +3993,13 @@ export class AutoApplyRunner {
         }
         report.reconcileAfter = saved.report?.reconcileAfter;
         if (!options.retryReviewed && saved.report?.humanInterventionRequired !== false) report.humanInterventionRequired = true;
-        if (!options.retryReviewed && (saved.report?.submissionAttempted || ['clicked', 'dispatched', 'confirmed'].includes(saved.report?.submission?.phase))) {
+        if (saved.report?.submissionAttempted || ['clicked', 'dispatched', 'confirmed'].includes(saved.report?.submission?.phase)) {
           report.submissionAttempted = true;
           report.submission = saved.report.submission;
           report.actions = saved.report.actions || [];
           report.submittedFields = saved.report.submittedFields;
           report.verificationMessageId = saved.report.verificationMessageId;
-          report.startTime = report.startTime || saved.report.startTime;
+          report.startTime = saved.report.startTime || report.startTime;
           if (options.resume && this.page!.url() === 'about:blank') await this.page!.goto(saved.currentUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
           if (options.resume) await this.reviewReady(report, options);
           const current = new URL(this.page!.url());
@@ -4522,9 +4224,11 @@ export class AutoApplyRunner {
         report.status = 'skipped'; report.reason = 'ineligible_jd_experience'; return report;
       }
       if (!this.context) throw new Error('Runtime resume requires active browser context');
+      const appDataJd = (await this.page!.evaluate(() => (window as any).__appData?.posting?.descriptionPlainText).catch(() => '')) || '';
+      const hasRealJd = Boolean(descriptions.join('\n').trim() || options.applicationBrief?.text || appDataJd.trim());
       const liveJd = descriptions.join('\n').trim() ||
         options.applicationBrief?.text ||
-        (await this.page!.evaluate(() => (window as any).__appData?.posting?.descriptionPlainText).catch(() => '')) ||
+        appDataJd ||
         titleCandidate ||
         options.company ||
         'Software Engineer';
@@ -4535,26 +4239,26 @@ export class AutoApplyRunner {
         ? archetypePdfPath
         : path.resolve('state/autoapply/resumes/Shivam_Mahajan_Resume_BACKEND.pdf');
       const freeMemLow = os.freemem() < 1.4 * 1024 * 1024 * 1024;
-      let resumePdfPath = options.profile.documents?.resume || fallbackResumePdf;
-
-      if (!freeMemLow && liveJd.trim()) {
-        try {
-          const runtimeResume = await compileRuntimeTailoredResumeForJob({
-            jobId: options.jobId || options.url,
-            company: options.company,
-            jobTitle: titleCandidate,
-            jdText: liveJd,
-            browser: this.context,
-            profile: options.profile,
-          });
-          if (runtimeResume?.pdfPath && existsSync(runtimeResume.pdfPath)) {
-            resumePdfPath = runtimeResume.pdfPath;
-          }
-        } catch {
-          resumePdfPath = options.profile.documents?.resume || fallbackResumePdf;
+      let resumePdfPath = options.profile.documents?.resume || (existsSync(fallbackResumePdf) ? fallbackResumePdf : undefined);
+      if (!options.profile.documents?.resume) {
+        const hasResumeUpload = await Promise.all(
+          this.page!.frames().map(frame => frame.locator(RESUME_INPUTS).count().catch(() => 0))
+        ).then(counts => counts.some(count => count > 0));
+        if ((!freeMemLow || !existsSync(fallbackResumePdf)) && hasRealJd && (hasResumeUpload || existsSync(fallbackResumePdf))) {
+          try {
+            const runtimeResume = await compileRuntimeTailoredResumeForJob({
+              jobId: options.jobId || options.url,
+              company: options.company,
+              jobTitle: titleCandidate,
+              jdText: liveJd,
+              browser: this.context,
+              profile: options.profile,
+            });
+            if (runtimeResume?.pdfPath && existsSync(runtimeResume.pdfPath)) {
+              resumePdfPath = runtimeResume.pdfPath;
+            }
+          } catch {}
         }
-      } else {
-        resumePdfPath = options.profile.documents?.resume || fallbackResumePdf;
       }
 
       options = {
@@ -4569,6 +4273,7 @@ export class AutoApplyRunner {
       const workdayLoopState: WorkdayStepLoopState = { lastStepHash: '', consecutiveCount: 0 };
       for (let step = 1; step <= maxSteps; step++) {
         this.attemptedFieldRefs = new Set<string>();
+        this.stepFieldAttempts = new Map<string, number>();
         if (this.isClosing || !this.page || this.page.isClosed()) {
           report.status = report.submissionAttempted ? 'paused_for_review' : 'failed';
           if (report.submissionAttempted) report.reviewKind = 'receipt';
@@ -4588,7 +4293,7 @@ export class AutoApplyRunner {
             await ensureSmartRecruitersApplicationStarted(this.page!);
           }
         }
-        await this.dismissCookieConsentAndHydrateForm(this.page!, target || options.url);
+        if (step > 1) await this.dismissCookieConsentAndHydrateForm(this.page!, target || options.url);
 
         // Ticket GEN-99: Auto-click "Are You Still With Us?" session timeout modal
         const isSessionModal = await this.page!.evaluate(() => {
@@ -4628,29 +4333,7 @@ export class AutoApplyRunner {
           }
         }
 
-        // Ticket GEN-67: If password input remains visible after auth, pause immediately
-        // Never fall through into distillFormStep/fillFrame to scrape login forms as unmapped questions!
-        const remainingPwCount = await this.page!
-          .locator('input[type="password"]:not([data-automation-id="beecatcher"])')
-          .filter({ visible: true })
-          .count()
-          .catch(() => 0);
-        if (remainingPwCount > 0) {
-          // Ticket GEN-100: If password input remains visible on Workday, attempt Create Account / Sign In with Gmail alias before parking
-          if (report.ats === 'workday' || this.page!.url().toLowerCase().includes('myworkdayjobs.com')) {
-            const envPw = process.env.AUTOAPPLY_WORKDAY_PASSWORD || process.env.AUTOAPPLY_PASSWORD || 'Wk#2026!Rp9';
-            const aliasEmail = makeGmailTenantAlias(options.profile.personal.email, this.page!.url());
-            const authRetry = await authenticateWorkdayPortal(this.page!, aliasEmail, envPw);
-            if (authRetry.authenticated) {
-              await this.page!.waitForTimeout(1000);
-              continue;
-            }
-          }
-          report.status = 'paused_for_review';
-          report.reason = 'Login needs browser review';
-          report.reviewKind = 'authentication';
-          break;
-        }
+        // Ticket GEN-67: Keep login/password check after fillFrame so visible non-password identity fields fill before pausing
 
         // Ticket GEN-69 & GEN-158: Greenhouse Collapsed Form Expander (capco, cognite, GitLab, Crewmeister, Ensono, Esri, Moniepoint, Schrödinger)
         if (report.ats === 'greenhouse' || this.page!.url().toLowerCase().includes('greenhouse.io')) {
@@ -4846,8 +4529,10 @@ export class AutoApplyRunner {
         }
 
         // Ticket GEN-94.5: 2-Pass Conditional Field Delta Sweep
-        // Wait 500ms for conditional fields to reveal, then perform pass 2
+        // Wait 500ms for conditional fields to reveal, then perform pass 2 unless a login/challenge gate just mounted
         await this.page!.waitForTimeout(500);
+        const gatesAfterPass1 = await this.browserGates();
+        if ((!login && gatesAfterPass1.login) || (!challenge && gatesAfterPass1.challenge)) continue;
         for (const frame of this.page!.frames()) {
           try { await this.fillFrame(frame, { ...options, resume: preserveReviewedValues && step === 1 }, report); }
           catch (error: any) {
@@ -4882,7 +4567,7 @@ export class AutoApplyRunner {
             step = 0;
             continue;
           }
-          if (!cap.solved) {
+          if (!cap.detected || !cap.solved) {
             if (report.fieldsFilled >= 3 && !process.env.AUTOAPPLY_DISABLE_HITL_POPUP) {
               this.log('HITL: CAPTCHA encountered after filling fields; requesting quick human assist popup');
               const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
@@ -4897,13 +4582,23 @@ export class AutoApplyRunner {
                 continue;
               }
             }
-            this.log('CAPTCHA visual challenge deferred — rotating to next queued role');
-            report.status = 'skipped';
-            report.reason = 'captcha_deferred';
+            report.status = 'paused_for_review';
+            report.reviewKind = 'challenge';
+            report.reason = 'CAPTCHA needs browser review';
             break;
           }
         }
-        if (login) { report.reviewKind = 'authentication'; report.reason = 'Login needs browser review'; break; }
+        const remainingPwCount = await this.page!
+          .locator('input[type="password"]:not([data-automation-id="beecatcher"])')
+          .filter({ visible: true })
+          .count()
+          .catch(() => 0);
+        if (login || remainingPwCount > 0) {
+          report.status = 'paused_for_review';
+          report.reviewKind = 'authentication';
+          report.reason = 'Login or CAPTCHA needs browser review';
+          break;
+        }
 
         // Ticket GEN-515: In-place heal pass over all :invalid / [aria-invalid="true"] controls BEFORE checking/logging invalid
         for (const frame of this.page!.frames()) {
@@ -4916,6 +4611,7 @@ export class AutoApplyRunner {
         }
 
         let invalid = false;
+        let groupInvalid = false;
         for (const frame of this.page!.frames()) {
           for (const control of await frame.locator('input:invalid,select:invalid,textarea:invalid,[aria-invalid="true"]').all()) {
             if (await control.isVisible()) {
@@ -4978,28 +4674,9 @@ export class AutoApplyRunner {
               if (await control.isEnabled() && await control.evaluate(isVisibleApplicationControl)) controls.push(control);
             }
             if (controls.length && !(await Promise.all(controls.map(control => control.isChecked()))).some(Boolean)) {
-              let healed = false;
-              for (const control of controls) {
-                const labelText = await control.evaluate(el => {
-                  const label = el.closest('label') || document.querySelector(`label[for="${el.id}"]`);
-                  return label?.textContent?.trim() || el.getAttribute('aria-label') || (el as HTMLInputElement).value || '';
-                }).catch(() => '');
-                if (/none|none of the above|n\/a|not applicable|other|neither|no experience|sql/i.test(labelText)) {
-                  await control.check().catch(() => {});
-                  healed = true;
-                  report.fieldsFilled++;
-                  break;
-                }
-              }
-              if (!healed && controls[0]) {
-                await controls[0].check().catch(() => {});
-                healed = true;
-                report.fieldsFilled++;
-              }
-              if (!healed) {
-                invalid = true;
-                report.logs.push('Required checkbox group has no selection');
-              }
+              invalid = true;
+              groupInvalid = true;
+              report.logs.push('Required checkbox group has no selection');
             }
           }
         }
@@ -5036,8 +4713,10 @@ export class AutoApplyRunner {
               visibleInvalidCount += await frame.locator('input:invalid,select:invalid,textarea:invalid,[aria-invalid="true"]').filter({ visible: true }).count().catch(() => 0);
             }
           }
-          if (visibleInvalidCount === 0) {
+          if (!groupInvalid && visibleInvalidCount === 0 && !hasUnresolvedFailure) {
             invalid = false;
+          } else if (hasUnresolvedFailure) {
+            invalid = true;
           }
           if (invalid) {
             if (report.fieldsFilled >= 3 && !process.env.AUTOAPPLY_DISABLE_HITL_POPUP) {
@@ -5077,7 +4756,7 @@ export class AutoApplyRunner {
         }
         watchdog.heartbeat(`before_next_step_${step}`);
         watchdog.checkOrThrow();
-        await this.ensurePrivacyConsentCheckboxesChecked(this.page!);
+        await this.ensurePrivacyConsentCheckboxesChecked(this.page!, options.profile.recruitmentPrivacyConsent === true);
         const isSinglePageAts = ['greenhouse', 'ashby', 'lever'].includes(report.ats);
         let submitControl: Locator | undefined;
         if (isSinglePageAts) {
@@ -5230,9 +4909,11 @@ export class AutoApplyRunner {
                 }
               }).catch(() => {});
 
-              if (options.mode === 'stealth') await this.pacedClick(next); else await next.click().catch(() => {});
-              if (await this.waitChanged(before, timeout, workdayStep)) {
-                changed = true;
+              if (await reserveStateAction(this.page!.mainFrame(), next, 'next')) {
+                if (options.mode === 'stealth') await this.pacedClick(next); else await next.click().catch(() => {});
+                if (await this.waitChanged(before, timeout, workdayStep)) {
+                  changed = true;
+                }
               }
             }
           }
@@ -5241,9 +4922,11 @@ export class AutoApplyRunner {
             if (recovery.loopDetected) {
               this.log(`[GEN-429] Workday step loop detected: ${recovery.errorMessages.join('; ')}`);
               if (recovery.healed) {
-                if (options.mode === 'stealth') await this.pacedClick(next); else await next.click().catch(() => {});
-                if (await this.waitChanged(before, timeout, workdayStep)) {
-                  changed = true;
+                if (await reserveStateAction(this.page!.mainFrame(), next, 'next')) {
+                  if (options.mode === 'stealth') await this.pacedClick(next); else await next.click().catch(() => {});
+                  if (await this.waitChanged(before, timeout, workdayStep)) {
+                    changed = true;
+                  }
                 }
               }
             }
@@ -5331,10 +5014,7 @@ export class AutoApplyRunner {
         if (options.mode === 'stealth') {
           const currentSignature = await this.signature();
           if (reviewedSignature !== currentSignature) {
-            const formOpenedAtMs = Date.parse(report.startTime) || Date.now();
-            const alreadyElapsedMs = Date.now() - formOpenedAtMs;
-            // Ticket GEN-452 / GEN-104: Set pre-submit sleep to 0ms when alreadyElapsedMs >= 18000
-            const remainingHumanFloorMs = alreadyElapsedMs >= 18000 ? 0 : (alreadyElapsedMs >= 4000 ? 0 : Math.min(3000, 4000 - alreadyElapsedMs));
+            const remainingHumanFloorMs = Math.max(0, 15_500 - (Date.now() - stepStarted));
             if (remainingHumanFloorMs > 0) {
               await this.page!.waitForTimeout(remainingHumanFloorMs).catch(() => {});
             }
@@ -5347,13 +5027,15 @@ export class AutoApplyRunner {
         const reservation = options.reserveSubmission?.();
         if (reservation === false || reservation === 'daily' || reservation === 'tenant') { report.reason = reservation === 'tenant' ? 'Company hourly submission limit reached' : 'Daily submission limit reached'; report.reviewKind = 'answers'; break; }
         if (this.page && !this.page.isClosed()) {
-          const pacingCapMs = isSinglePageAts ? 22_000 : undefined;
-          await enforceHumanSubmissionPacingFloor(
-            this.page,
-            Date.parse(report.startTime) || Date.now(),
-            report.fieldsFilled || 0,
-            pacingCapMs
-          ).catch(() => 0);
+          if (options.mode === 'stealth') {
+            const pacingCapMs = isSinglePageAts ? 22_000 : undefined;
+            await enforceHumanSubmissionPacingFloor(
+              this.page,
+              Date.parse(report.startTime) || Date.now(),
+              report.fieldsFilled || 0,
+              pacingCapMs
+            ).catch(() => 0);
+          }
 
           // Ticket GEN-231: Pre-Submit Resume Upload Guarantee
           const activeResumePath = options.profile?.documents?.resume;
@@ -5658,8 +5340,9 @@ export class AutoApplyRunner {
             report.reason = 'Submit clicked; validation or client error observed. Verify the outcome before retrying.';
             await this.recordUnknownFieldsFromErrors(options, report);
           } else {
-            const isUnmounted = await this.page?.evaluate(() => {
-              return document.querySelectorAll('input:not([type="hidden"]), select, textarea').length <= 1;
+            const isUnmounted = (report.submission?.phase as string | undefined) !== 'dispatched' && report.fieldsFound > 0 && await this.page?.evaluate(() => {
+              return document.querySelectorAll('input:not([type="hidden"]), select, textarea').length === 0
+                && !document.querySelector('button[type="submit"], button:not([disabled])');
             }).catch(() => false);
             if (isUnmounted) {
               recordOvernightSubmissionError({
@@ -5856,7 +5539,7 @@ export class AutoApplyRunner {
         } catch {}
       }
       if (this.page && !preserveExistingCheckpoint) await this.checkpoint(options, report);
-      if ((options.headless !== false && !options.keepOpen) || report.reason === 'captcha_deferred' || report.status === 'skipped' || report.status === 'submitted') {
+      if (options.headless !== false && !options.keepOpen && report.status !== 'paused_for_review') {
         if (this.page) {
           await this.page.close({ runBeforeUnload: false }).catch(() => {});
           this.page = null;

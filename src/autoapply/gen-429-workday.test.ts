@@ -241,10 +241,12 @@ test('GEN-429: checkWorkdayStepLoopAndRecover detects stuck steps and recovers e
         allInnerTexts: async () => ['My Experience'],
       };
     }
+    if (selector.includes('errorMessage')) {
+      return { count: async () => 0, nth: () => ({ innerText: async () => '' }) };
+    }
     return {
-      count: async () => 0,
-      first: () => ({ isVisible: async () => false }),
-      filter: () => ({ count: async () => 0, first: () => ({ isVisible: async () => false }) }),
+      first: () => ({ isVisible: async () => false, count: async () => 0 }),
+      filter: () => ({ count: async () => 0, first: () => ({ isVisible: async () => false, count: async () => 0 }) }),
     };
   };
 

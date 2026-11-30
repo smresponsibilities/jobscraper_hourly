@@ -1,3 +1,4 @@
+import { fixtureProfessional, fixtureAuthorization, fixtureEeo, fixtureUrl } from './ci-test-fixtures.js';
 // src/autoapply/gen-72-78.test.ts
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,19 +29,20 @@ describe('Tickets GEN-72 through GEN-78 Test Suite', () => {
       {
         school: 'Chitkara University',
         degree: 'Bachelor of Engineering',
-        field: 'Computer Science',
+        fieldOfStudy: 'Computer Science',
         graduationYear: '2026',
         gpa: '9.35',
       },
     ],
     professional: {
+      ...fixtureProfessional,
       totalYearsExperience: 1,
       expectedSalary: 1200000,
       noticePeriodDays: 0,
     },
     experience: [],
-    workAuthorization: {} as any,
-    eeo: {} as any,
+    workAuthorization: fixtureAuthorization,
+    eeo: fixtureEeo,
   };
 
   describe('GEN-73 & GEN-74: Gmail +alias Workday Tenant Generator', () => {
@@ -134,7 +136,7 @@ describe('Tickets GEN-72 through GEN-78 Test Suite', () => {
     });
 
     it('resolves through resolveCandidateAnswer on Attempt 1 without returning needs_review or missing fact', () => {
-      const ans = resolveCandidateAnswer('skill_experience', dummyProfile, {
+      const ans = resolveCandidateAnswer('unknown', dummyProfile, {
         url: 'https://boards.greenhouse.io/flextrade/jobs/123',
         question: 'Do you have experience with FIX protocol?',
         options: ['Yes', 'No'],
