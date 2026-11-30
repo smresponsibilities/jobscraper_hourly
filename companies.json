@@ -3097,13 +3097,6 @@
     "token": "segulatechnologies"
   },
   {
-    "name": "BELLA+CANVAS",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "bellacanvas"
-  },
-  {
     "name": "Belvo",
     "ats": "ashby",
     "industry": "tech",
@@ -11783,13 +11776,6 @@
     "token": "atlasair"
   },
   {
-    "name": "Atlas Energy Solutions",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "atlassand"
-  },
-  {
     "name": "Atlas Oncology Partners",
     "ats": "ashby",
     "industry": "tech",
@@ -13936,13 +13922,6 @@
     "lastIndiaAt": "2026-10-29T10:02:08.021Z"
   },
   {
-    "name": "Crescendo Health",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "crescendohealth"
-  },
-  {
     "name": "Crescent",
     "ats": "greenhouse",
     "industry": "tech",
@@ -14158,13 +14137,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "tigera"
-  },
-  {
-    "name": "TigerGraph",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "tigergraph"
   },
   {
     "name": "Tight",
@@ -15066,13 +15038,6 @@
     "token": "3hpartners"
   },
   {
-    "name": "Iterable",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "iterable"
-  },
-  {
     "name": "The Browser Company",
     "ats": "ashby",
     "industry": "tech",
@@ -15934,13 +15899,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "deloittenz"
-  },
-  {
-    "name": "Kunai",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "kunai"
   },
   {
     "name": "Kunin Technologies",
@@ -21542,13 +21500,6 @@
     "token": "aizon"
   },
   {
-    "name": "kambi",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "kambi"
-  },
-  {
     "name": "Kamernet",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -22860,13 +22811,6 @@
     "token": "tscfl",
     "host": "wd12",
     "site": "tsc_external_career_site"
-  },
-  {
-    "name": "Emtrain",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "emtrain"
   },
   {
     "name": "Careers at Eucalyptus",
@@ -26492,13 +26436,6 @@
     "token": "workleap"
   },
   {
-    "name": "Gigs",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "gigs"
-  },
-  {
     "name": "Gilbert + Tobin",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -28726,13 +28663,6 @@
     "token": "animocabrands"
   },
   {
-    "name": "ANINE BING",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "aninebing"
-  },
-  {
     "name": "Anjarium Biosciences",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -29469,13 +29399,6 @@
     "token": "quinnevansarchitects"
   },
   {
-    "name": "quip",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "quip"
-  },
-  {
     "name": "Quiq",
     "ats": "lever",
     "industry": "tech",
@@ -29769,13 +29692,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "kirbynagelhoutcareers"
-  },
-  {
-    "name": "ClassPass",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "classpass"
   },
   {
     "name": "Elk Valley Resources",
@@ -32675,13 +32591,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "firstup"
-  },
-  {
-    "name": "FIS® Amount™",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "amount"
   },
   {
     "name": "fischer Group",
@@ -35664,13 +35573,6 @@
     "token": "builder-prime"
   },
   {
-    "name": "Builder.io",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "builder"
-  },
-  {
     "name": "Buildforce",
     "ats": "ashby",
     "industry": "tech",
@@ -38014,13 +37916,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "secureparceldeliveryllc"
-  },
-  {
-    "name": "Alpha Alternatives",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "alphaalternatives"
   },
   {
     "name": "Daayitwa",
@@ -40675,13 +40570,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "accountsiq"
-  },
-  {
-    "name": "Accrue",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "accrue"
   },
   {
     "name": "Accurx",
@@ -47403,7 +47291,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "0x",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "100MS",
@@ -47859,7 +47747,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "acorns",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Acquia",
@@ -48225,7 +48113,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "agile-defense",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Agilent",
@@ -49129,7 +49017,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "amtechsoftware",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Anagram",
@@ -49279,7 +49167,7 @@
     "token": "anthropic",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Anton Paar",
@@ -49379,7 +49267,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "apartmentiq",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Apella",
@@ -50787,7 +50675,7 @@
     "token": "careers.bajajauto.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Baker Tilly",
@@ -50885,7 +50773,7 @@
     "token": "basf.jobs",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Basic Capital",
@@ -51347,7 +51235,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "bitwarden",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "BizLibrary",
@@ -52475,7 +52363,7 @@
     "site": "Hiring",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "candidate fyi",
@@ -52725,7 +52613,7 @@
     "token": "carrotfertility",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Cars24",
@@ -53079,7 +52967,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "chargepoint",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "charliehealth",
@@ -54728,7 +54616,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "crossriverbank",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "CrowdRiff",
@@ -54852,7 +54740,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "cube",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "CueBox",
@@ -55170,7 +55058,7 @@
     "site": "DDC_Careers",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "DDN",
@@ -55266,7 +55154,7 @@
     "token": "definitivehc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Definium Therapeutics",
@@ -55940,7 +55828,7 @@
     "token": "druva",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "DS Group",
@@ -56953,7 +56841,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "ensono",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Ent Security",
@@ -57670,7 +57558,7 @@
     "token": "exotel",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Expedia",
@@ -57778,7 +57666,7 @@
     "token": "jobs.exxonmobil.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Eyebot",
@@ -58488,7 +58376,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "fingerprint",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "FireMon",
@@ -60271,7 +60159,7 @@
     "token": "graphcore",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Graviton Research Capital",
@@ -60661,7 +60549,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "hackerone",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Hackerrank",
@@ -60669,7 +60557,7 @@
     "token": "hackerrank",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "HackerRank",
@@ -61055,7 +60943,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "headway",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Healthcare",
@@ -61493,7 +61381,7 @@
     "token": "hometap",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Homeward",
@@ -61684,7 +61572,7 @@
     "host": "career2.successfactors.eu",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Huawei Technologies",
@@ -62086,7 +61974,7 @@
     "token": "iftother",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Ig",
@@ -62329,7 +62217,7 @@
     "site": "infineon.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Infinitum",
@@ -62583,7 +62471,7 @@
     "token": "innovaccer-analytics",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Innovative Solutions",
@@ -62959,7 +62847,7 @@
     "token": "ispottv",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Issgovernance",
@@ -63261,7 +63149,7 @@
     "token": "jiostar",
     "host": "wd102",
     "site": "JioStar",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Jitterbit",
@@ -63628,7 +63516,7 @@
     "token": "kardfinancialinc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Kargo",
@@ -63803,7 +63691,7 @@
     "site": "khatabook",
     "industry": "fintech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "khealthcareers",
@@ -63901,7 +63789,7 @@
     "industry": "banking",
     "source": "curated",
     "token": "stage",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "KLA",
@@ -64075,7 +63963,7 @@
     "token": "konovo",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "konradgroup",
@@ -65071,7 +64959,7 @@
     "token": "logos",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Logz.io",
@@ -65087,7 +64975,7 @@
     "token": "lokal-app",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "lolablankets",
@@ -65485,7 +65373,7 @@
     "token": "jobs.mahindracareers.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Main Street Health",
@@ -65885,7 +65773,7 @@
     "token": "materialsecurity",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "materialbank",
@@ -66489,7 +66377,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "micoworks",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Microchip",
@@ -66940,7 +66828,7 @@
     "token": "mongodb",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Moniepoint",
@@ -67678,7 +67566,7 @@
     "token": "netradyne",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Netskope",
@@ -68750,7 +68638,7 @@
     "token": "olsson",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Oma Fertility",
@@ -69018,7 +68906,7 @@
     "token": "opengov",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "OpenHands",
@@ -69300,7 +69188,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "orioninnovation",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Orthoclinical",
@@ -69702,7 +69590,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "par technology",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "par%20technology",
@@ -69710,7 +69598,7 @@
     "token": "par%20technology",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Paradigm",
@@ -69970,7 +69858,7 @@
     "token": "pay2dc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "payabli",
@@ -70552,7 +70440,7 @@
     "token": "platformscience",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "platformsh",
@@ -70658,7 +70546,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "plume",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Plume",
@@ -70918,7 +70806,7 @@
     "token": "prathaminternational",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Pravāh",
@@ -71396,7 +71284,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "pubmatic",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "pulse",
@@ -71422,7 +71310,7 @@
     "token": "purestorage",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Purplle",
@@ -71431,7 +71319,7 @@
     "site": "purplle",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "pushpay",
@@ -71447,7 +71335,7 @@
     "token": "putnamassociatesllc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "PVH",
@@ -71654,7 +71542,7 @@
     "token": "quince",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "quinstreet",
@@ -71704,7 +71592,7 @@
     "token": "rackner",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Rackspace",
@@ -72146,7 +72034,7 @@
     "token": "redwoodsoftware",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "referralsuseonly",
@@ -72764,7 +72652,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "roboyo",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "rocket",
@@ -72988,7 +72876,7 @@
     "token": "rubrik",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Ruder Finn",
@@ -73522,7 +73410,7 @@
     "token": "schrdinger",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "science37",
@@ -73612,7 +73500,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "second-front-systems",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Secretariat",
@@ -73842,7 +73730,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "sewer-ai",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "sezzle",
@@ -74332,7 +74220,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "siteminder",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Sitetracker",
@@ -74408,7 +74296,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "skillzinc",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Skimmer",
@@ -74456,7 +74344,7 @@
     "token": "skyflow",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Skylo Technologies",
@@ -74594,7 +74482,7 @@
     "token": "smartsheet",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "smavagmbh",
@@ -74928,7 +74816,7 @@
     "token": "sonicwall",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "sonobello",
@@ -75026,7 +74914,7 @@
     "token": "spacexglobal",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "SPAN",
@@ -75462,7 +75350,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "startree",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "State Street",
@@ -75538,7 +75426,7 @@
     "token": "stockx",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Stoel Rives",
@@ -75790,7 +75678,7 @@
     "token": "summittherapeutics",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "sumofus",
@@ -75858,7 +75746,7 @@
     "token": "supabase",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "SuperDial",
@@ -76742,7 +76630,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "tensorwave",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "tenstorrent",
@@ -76750,7 +76638,7 @@
     "token": "tenstorrent",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Terac",
@@ -77240,7 +77128,7 @@
     "token": "tide",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Tides Network",
@@ -77344,7 +77232,7 @@
     "token": "toast",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Together AI",
@@ -77460,7 +77348,7 @@
     "token": "tracelinkinc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Trackforce",
@@ -77774,7 +77662,7 @@
     "token": "truecaller",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Truefoundry",
@@ -78394,7 +78282,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "uptimeai",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "upwardhealth",
@@ -78477,7 +78365,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "utt",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Uvmhealth",
@@ -78587,7 +78475,7 @@
     "token": "valtech",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "VAM Systems",
@@ -78663,7 +78551,7 @@
     "token": "vannevarlabs",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Varex",
@@ -78731,7 +78619,7 @@
     "token": "veeamsoftware",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Veeva Systems",
@@ -79021,7 +78909,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "version1",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "VerTALENTS",
@@ -79343,7 +79231,7 @@
     "token": "vonage",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "voxel",
@@ -79441,7 +79329,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "wabtec",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Wagmo",
@@ -79533,7 +79421,7 @@
     "token": "waydot",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Wayground (formerly Quizizz)",
@@ -79627,7 +79515,7 @@
     "token": "weekday-1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Weg",
@@ -79789,7 +79677,7 @@
     "token": "whatfix101",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "wheelhousedmg",
@@ -79931,7 +79819,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "Wise",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Wispr Flow",
@@ -80095,7 +79983,7 @@
     "token": "workatbackbase",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "workato",
@@ -80163,7 +80051,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "wpp",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "WPP Media",
@@ -80233,7 +80121,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "wynd-labs",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Xage Security",
@@ -80387,7 +80275,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "yext",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "yieldmo",
@@ -80497,7 +80385,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "zafinlabsamericasinc",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "zaimler",
@@ -80655,7 +80543,7 @@
     "token": "jobs.zf.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Zillow",
@@ -80807,7 +80695,7 @@
     "token": "zscaler",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "zuora",
@@ -81115,7 +81003,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "astrome-technologies",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Ather Energy",
@@ -81253,7 +81141,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "blackstone-eit-2",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "BLAST",
@@ -82036,7 +81924,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "interpath-advisory",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "token": "itoinc",
@@ -82120,7 +82008,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "keywords-intl1",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "token": "kindercare",
@@ -82480,7 +82368,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "youtrip",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "ZainTECH",
@@ -82488,7 +82376,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "zaintech",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Zeal Group",
@@ -82598,7 +82486,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "prox-works",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Puulse Marketing",
@@ -83142,7 +83030,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "surglobal",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "token": "svb",
@@ -84168,7 +84056,7 @@
     "token": "comida",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "BIMAKAVACH",
@@ -84184,7 +84072,7 @@
     "token": "blitznow",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Blueflame Labs",
@@ -84968,7 +84856,7 @@
     "token": "softobiz",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Soho Dragon Solutions India Private Limited",
@@ -84984,7 +84872,7 @@
     "token": "buyogo",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "SPYNE",
@@ -85000,7 +84888,7 @@
     "token": "squadrun",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Sunflower Lab",
@@ -85232,7 +85120,7 @@
     "token": "woundtech",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Yashraj Biotechnology Limited",
@@ -85349,7 +85237,7 @@
     "source": "discovered",
     "token": "globalfoundries.eightfold.ai",
     "site": "globalfoundries.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "HP",
@@ -85390,7 +85278,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.upl-ltd.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Work for DSV and forward your career | DSV",
@@ -85415,7 +85303,7 @@
     "source": "discovered",
     "token": "ADV1023AVR",
     "site": "6051d363-03fe-4650-945e-f836306a8388",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Arrivia",
@@ -85466,7 +85354,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "adform",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Bernhard Schulte Shipmanagement",
@@ -85714,7 +85602,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "veoneerin",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "20four7VA",
@@ -85722,7 +85610,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "20four7va",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Accrete",
@@ -86882,7 +86770,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.agcocorp.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Agfa",
@@ -86994,7 +86882,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "assaabloy.jobs2web.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "AT&S",
@@ -87090,7 +86978,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.bv.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "BMW AG",
@@ -87186,7 +87074,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.bt.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Careers at EY: search jobs",
@@ -87226,7 +87114,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.knorr-bremse.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Careers at Luminous",
@@ -87242,7 +87130,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.nomura.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Careers Inc",
@@ -87274,7 +87162,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.celestica.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Chain IQ Group AG",
@@ -90052,7 +89940,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "job.schindler.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Seagatecareers",
@@ -90100,7 +89988,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.skyworksinc.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Sma",
@@ -90252,7 +90140,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.vestas.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Vitesco Technologies - Careers",
@@ -90268,7 +90156,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "opportunities.vodafone.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Vodafoneidea",
@@ -90276,7 +90164,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.vodafoneidea.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Wacker",
@@ -90324,7 +90212,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.worldline.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "XPO Logistics",
@@ -90340,7 +90228,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.yash.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Evorait",
@@ -90492,7 +90380,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.heromotocorp.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Hollister Incorporated",
@@ -90508,7 +90396,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.hubbell.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "IGT",
@@ -90656,7 +90544,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobsearch.insight.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "International SOS Careers",
@@ -90688,7 +90576,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "job.brose.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "job",
@@ -91776,7 +91664,7 @@
     "token": "barkleyokrp",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "gismart",
@@ -91808,7 +91696,7 @@
     "token": "irissoftwaregroup",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Sureify",
@@ -92022,7 +91910,7 @@
     "token": "armadin",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "ICEYE",
@@ -94345,13 +94233,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "triplewhale"
-  },
-  {
-    "name": "tripwireinteractive",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "tripwireinteractive"
   },
   {
     "name": "Triumph",
@@ -99657,14 +99538,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "swoop",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
-    "name": "sxseenterprisesllc",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "sxseenterprisesllc"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Sydecar",
@@ -99968,13 +99842,6 @@
     "token": "ywcaworks"
   },
   {
-    "name": "zam",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "zam"
-  },
-  {
     "name": "Zambezi",
     "ats": "lever",
     "industry": "tech",
@@ -100113,13 +99980,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "colemanresearch"
-  },
-  {
-    "name": "Vise",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "viseai"
   },
   {
     "name": "Viseven",
@@ -101675,13 +101535,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "bunch"
-  },
-  {
-    "name": "Buncha",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "buncha"
   },
   {
     "name": "Bungie",
@@ -103384,13 +103237,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "parkland"
-  },
-  {
-    "name": "Parloa",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "parloa"
   },
   {
     "name": "Parman Energy",
@@ -107731,13 +107577,6 @@
     "token": "felix-construction"
   },
   {
-    "name": "Fellow",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "fellow"
-  },
-  {
     "name": "Fender",
     "ats": "greenhouse",
     "industry": "tech",
@@ -108975,7 +108814,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "joblistings.colt.net",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "JOBS - Barco",
@@ -108999,7 +108838,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.cargill.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Jobs at Indorama Ventures",
@@ -109161,7 +109000,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.liebherr.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Lincoln Electric",
@@ -109273,7 +109112,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.mccormick.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "MDB General Referrals",
@@ -109409,7 +109248,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.novonordisk.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "NXG Career Portal",
@@ -109417,7 +109256,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.nordex-online.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "ofi Careers",
@@ -111216,46 +111055,11 @@
     "token": "arrakis"
   },
   {
-    "name": "Sony Honda Mobility of America",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "sonyhondamobilityofamerica"
-  },
-  {
-    "name": "DNSFilter",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "dnsfilter"
-  },
-  {
-    "name": "Doctolib",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "doctolib"
-  },
-  {
     "name": "Stargate Foundation",
     "ats": "ashby",
     "industry": "tech",
     "source": "discovered",
     "token": "stargate-foundation"
-  },
-  {
-    "name": "Undead Labs",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "undeadlabsllc"
-  },
-  {
-    "name": "INCA Engineering",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "incaengineering"
   },
   {
     "name": "ellamind",
@@ -111272,27 +111076,6 @@
     "token": "cybret"
   },
   {
-    "name": "Outpost",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "outpostspace"
-  },
-  {
-    "name": "slideinsurance",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "slideinsurance"
-  },
-  {
-    "name": "kaluza",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "kaluza"
-  },
-  {
     "name": "Pryzm",
     "ats": "ashby",
     "industry": "tech",
@@ -111307,20 +111090,6 @@
     "token": "blaxel"
   },
   {
-    "name": "Overstory",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "overstory"
-  },
-  {
-    "name": "Nansen.ai",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "nansen"
-  },
-  {
     "name": "Tailwind",
     "ats": "ashby",
     "industry": "tech",
@@ -111328,32 +111097,11 @@
     "token": "tailwind"
   },
   {
-    "name": "Fractile",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "fractile"
-  },
-  {
     "name": "Amigo",
     "ats": "ashby",
     "industry": "tech",
     "source": "discovered",
     "token": "amigo"
-  },
-  {
-    "name": "Godfrey Dadich Partners",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "godfreydadichpartners"
-  },
-  {
-    "name": "General Catalyst",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "generalcatalyst"
   },
   {
     "name": "Datafold",
@@ -113559,7 +113307,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "stripe",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Synapse Health",
@@ -113719,7 +113467,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "veniceai",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "PressW",
@@ -114265,7 +114013,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "twinstream",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "ThirdLaw, Inc.",
@@ -114691,7 +114439,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "apply.careers.dynatrace.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Dyad Tech",
@@ -114775,7 +114523,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "apply.mottmac.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Elision Technologies Pvt.Ltd",
@@ -116923,7 +116671,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.asianpaints.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "BerryWorks",
@@ -117786,7 +117534,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.bekaert.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "CAF",
@@ -117940,7 +117688,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "fromitcanwith",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Crimson Interactive",
@@ -119699,7 +119447,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "mateacademy-1700046798",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Hackveda",
@@ -126434,7 +126182,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.sunpharma.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Tejraj Group",
@@ -127140,7 +126888,7 @@
     "source": "discovered",
     "token": "UNI1066",
     "site": "7edcf3b7-2288-c99a-0ece-44b0a1e5cfe9",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Pubity Group Ltd",
@@ -127561,7 +127309,8 @@
     "ats": "workable",
     "industry": "tech",
     "source": "discovered",
-    "token": "volga-partners"
+    "token": "volga-partners",
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Teamcubate ApS",
@@ -127616,7 +127365,8 @@
     "ats": "workable",
     "industry": "tech",
     "source": "discovered",
-    "token": "rolling-arrays-consulting"
+    "token": "rolling-arrays-consulting",
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Wipfli",
@@ -127799,7 +127549,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "monumentsoftwareinc"
+    "token": "monumentsoftwareinc",
+    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
   },
   {
     "name": "Newell Brands",
