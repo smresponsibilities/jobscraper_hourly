@@ -50,6 +50,7 @@ import {
   type VolumeDropState,
 } from './volume-stats.js';
 import { selectBoards } from './select-boards.js';
+import { AtsCircuit, blockedForBackoff, backoffMs } from './hunt-health.js';
 import { formatHostStats, persistentlySlow, summarizeHostStats, updateHistory, type PollTiming } from './host-stats.js';
 
 const nowIso = new Date().toISOString();
@@ -175,7 +176,8 @@ async function main(): Promise<void> {
     }
   }
 
-  const selection = selectBoards(companies, boardState);
+  const pinned = new Set((process.env.HUNT_PINNED_BOARD_KEYS ?? '').split(',').map(s => s.trim()).filter(Boolean));
+  const selection = selectBoards(companies, boardState, undefined, Date.now(), pinned);
   console.log(
     `polling ${selection.polling.length} of ${companies.length} boards ` +
       `(${selection.hot} hot, ${selection.cold} cold on rotation, ${selection.skipped} waiting)`,
@@ -226,7 +228,8 @@ async function main(): Promise<void> {
   const collect = (company: Company, jobs: RawJob[]) => {
     const tenant = `${company.ats}:${company.token}`;
     let newRelevant = false;
-    nextBoardState[boardKey(company)] = recordSuccess(nowIso);
+    const key = boardKey(company);
+    nextBoardState[key] = { ...recordSuccess(nowIso), lastNewPostingAt: boardState[key]?.lastNewPostingAt ?? company.lastIndiaAt };
     totalSeen += jobs.length;
     tenantPolls.set(tenant, (tenantPolls.get(tenant) ?? 0) + 1);
 
@@ -255,11 +258,22 @@ async function main(): Promise<void> {
       if (locationMatches(job.location) && !testEmail) newRelevant = true;
       fresh.push({ company, job });
     }
-    if (newRelevant) updatedByBoardKey.set(boardKey(company), { ...company, lastIndiaAt: nowIso });
+    if (newRelevant) {
+      nextBoardState[key]!.lastNewPostingAt = nowIso;
+      updatedByBoardKey.set(key, { ...company, lastIndiaAt: nowIso });
+    }
   };
+  const circuit = new AtsCircuit();
+  let lastWorkable = 0;
   currentStage = 'poll';
-  const results = await mapLimitByKey(selection.polling, rateLimitKey, limitForHost, async (c) => {
+  const scheduledResults = await mapLimitByKey(selection.polling, rateLimitKey, limitForHost, async (c) => {
+    if (circuit.isOpen(c.ats)) return { deferred: true as const, company: c };
+    if (c.ats === 'workable') {
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, lastWorkable + 1500 + Math.random() * 500 - Date.now())));
+      lastWorkable = Date.now();
+    }
     const primaryResult = await pollBoard(c, multiLocations);
+    circuit.record(c.ats, blockedForBackoff(primaryResult.blockKind, primaryResult.error));
     if (shadowMode && Math.random() < 0.2) { // sample ~20%
       const secondaryResult = await routingDiagnostics.run({ forceMode: 'legacy-only' }, async () => {
         return pollBoard(c, multiLocations);
@@ -277,8 +291,11 @@ async function main(): Promise<void> {
     sampleMemory();
     const { jobs, ...summary } = primaryResult;
     if (!summary.error) collect(c, jobs);
-    return { ...summary, count: jobs.length };
+    return { ...summary, count: jobs.length, deferred: false as const };
   }, 32, 64);
+  const results = scheduledResults.filter(r => !r.deferred);
+  const deferred = scheduledResults.length - results.length;
+  if (deferred) console.warn('Circuit breaker deferred '+deferred+' boards; open ATS: '+circuit.openLanes().join(','));
   currentStage = 'reconcile';
 
   if (shadowMode && shadowReport.length > 0) {
@@ -309,7 +326,7 @@ async function main(): Promise<void> {
   // not. mapLimitByKey has no reason to drop one, so a shortfall means the
   // polling layer itself misbehaved — say it loudly rather than let the run
   // quietly cover fewer boards than it claims.
-  if (results.length !== selection.polling.length) {
+  if (scheduledResults.length !== selection.polling.length) {
     throw new Error(
       `RECONCILIATION: ${selection.polling.length - results.length} selected boards produced no result ` +
         `(expected ${selection.polling.length}, got ${results.length})`,
@@ -356,7 +373,14 @@ async function main(): Promise<void> {
     // what `polledPrefixes` records.
     if (error) {
       const key = boardKey(company);
-      const failed = recordFailure(boardState[key], nowIso);
+      const prior = boardState[key];
+      const failed = { ...prior, ...recordFailure(prior, nowIso), lastAttemptAt: nowIso };
+      if (blockedForBackoff(blockKind, error)) {
+        failed.rateLimitStreak = (prior?.rateLimitStreak ?? 0) + 1;
+        failed.backoffUntil = new Date(Date.now()+backoffMs(failed.rateLimitStreak)).toISOString();
+        nextBoardState[key] = failed;
+        continue; // rate limits and access walls are not proof that a board is dead
+      }
       const days = (Date.now() - new Date(failed.failingSince!).getTime()) / 86_400_000;
       console.warn(`  ! ${company.name}: ${error}`);
       /**
@@ -560,14 +584,19 @@ async function main(): Promise<void> {
   const receipt = {
     status: 'completed', commit: process.env.GITHUB_SHA ?? 'local',
     runId: process.env.GITHUB_RUN_ID ?? 'local', attempt: process.env.GITHUB_RUN_ATTEMPT ?? 'local',
-    boardsSelected: selection.polling.length, boardsPolled: results.length,
+    boardsSelected: selection.polling.length, boardsPolled: results.length, boardsDeferred: deferred,
+    circuitOpenAts: circuit.openLanes().join(','),
     boardsSucceeded: results.filter(r => !r.error).length,
     boardsFailed: results.filter(r => r.error).length,
-    hotPolled: selection.hot, coldPolled: selection.cold,
+    hotSelected: selection.hot, coldSelected: selection.cold, pinnedSelected: selection.pinned,
+    hotPolled: results.filter(r=>selection.hotKeys.has(boardKey(r.company))).length,
+    coldPolled: results.filter(r=>selection.coldKeys.has(boardKey(r.company))).length,
+    pinnedPolled: results.filter(r=>selection.pinnedKeys.has(boardKey(r.company))).length,
     rawPostings: totalSeen, screened, matches: deduped.length,
     freshMatches: freshForEmail.length, emailCount: wroteEmail ? deduped.length : 0,
     sampledPeakHeapMB: Math.ceil(peakHeap / 1048576), sampledPeakRssMB: Math.ceil(peakRss / 1048576),
     durationSec: Math.round((Date.now() - startedAt) / 1000), completedAt: new Date().toISOString(),
+    perAts: JSON.stringify(Object.fromEntries([...new Set(results.map(r=>r.company.ats))].map(ats=>{const rows=results.filter(r=>r.company.ats===ats);return [ats,{success:rows.filter(r=>!r.error).length,blocked:rows.filter(r=>blockedForBackoff(r.blockKind,r.error)).length,errors:rows.filter(r=>!!r.error).length}];}))),
   };
   if (receipt.boardsPolled === 0 || receipt.boardsSucceeded === 0) throw new Error('No successful board polls');
   await writeFile('out/hunt-receipt.json.tmp', JSON.stringify(receipt, null, 2));
@@ -622,12 +651,10 @@ export class PerDomainRateLimiter {
 
 const isDirectCliExecution =
   process.argv[1] &&
-  (fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) ||
-    process.argv[1].endsWith('index.ts') ||
-    process.argv[1].endsWith('index.js'));
+  fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 
 if (isDirectCliExecution) {
-  const [major, minor] = process.versions.node.split('.').map(Number);
+  const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
   if (major < 22 || (major === 22 && minor < 16)) throw new Error('Hunt requires Node >=22.16');
   process.on('beforeExit', () => {
     if (!huntCompleted) {

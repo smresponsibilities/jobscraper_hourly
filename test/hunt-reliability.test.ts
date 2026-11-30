@@ -1,4 +1,10 @@
 import { test } from 'node:test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { AtsCircuit, backoffMs } from '../src/hunt-health.js';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { mapLimitByKey, readBoundedResponse } from '../src/fetchers/util.js';
@@ -26,14 +32,20 @@ test('response byte cap rejects an oversized decompressed body', async()=>{
   await assert.rejects(readBoundedResponse(new Response('abcd'),3),/byte limit/);
 });
 test('outbox survives SMTP failure until acknowledgement, deduplicates retries',()=>{
-  const db=new DatabaseSync(':memory:'); initState(db);
-  const job={id:'job-1',title:'Engineer'} as Job;
-  enqueue(db,[job]); enqueue(db,[job]);
-  assert.equal(pending(db).length,1);
-  // SMTP failed: no acknowledgement; the next attempt sees the same row.
-  assert.deepEqual(pending(db),[job]);
-  acknowledge(db,[job.id]); enqueue(db,[job]);
-  assert.equal(pending(db).length,0); db.close();
+  const dir=mkdtempSync(path.join(tmpdir(),'hunt-outbox-'));
+  const dbPath=path.join(dir,'state.db');
+  try {
+    let db=new DatabaseSync(dbPath); initState(db);
+    const job={id:'job-1',title:'Engineer'} as Job;
+    enqueue(db,[job]); enqueue(db,[job]);
+    assert.equal(pending(db).length,1);
+    // SMTP failed: process exits before acknowledgement.
+    db.close(); db=new DatabaseSync(dbPath);
+    assert.deepEqual(pending(db),[job]);
+    acknowledge(db,[job.id]); enqueue(db,[job]);
+    db.close(); db=new DatabaseSync(dbPath);
+    assert.equal(pending(db).length,0); db.close();
+  } finally {rmSync(dir,{recursive:true,force:true});}
 });
 test('cold floor, hard cap and expiry',()=>{
   const now=Date.parse('2026-11-30T00:00:00Z');
@@ -41,4 +53,37 @@ test('cold floor, hard cap and expiry',()=>{
   const pick=selectBoards(boards,{},8000,now);
   assert.equal(pick.polling.length,8000); assert.equal(pick.cold,3200);
   assert.equal(selectBoards(boards,{},8000,now+4*86400000).hot,0);
+});
+
+test('local HTTP scale: 10,000 boards, 500,000 postings, bounded decoded bodies', {timeout:120000}, async()=>{
+  const body=JSON.stringify(Array.from({length:50},(_,i)=>({title:'job '+i,html:'<p>'+('x'.repeat(1024))+'</p>'})));
+  const server=createServer((_req,res)=>{res.setHeader('content-type','application/json');res.end(body);});
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  const address=server.address(); assert.ok(address && typeof address!=='string');
+  const url='http://127.0.0.1:'+address.port;
+  let count=0, peak=0;
+  try {
+    const results=await mapLimitByKey(Array.from({length:10000},(_,i)=>i),i=>String(i%100),()=>2,async i=>{
+      const response=await fetch(url+'/'+i);
+      const rows=JSON.parse(await readBoundedResponse(response)) as {title:string}[];
+      count+=rows.length; peak=Math.max(peak,process.memoryUsage().heapUsed);
+      return rows.filter(j=>j.title==='job 0').length;
+    },32,64);
+    assert.equal(count,500000); assert.equal(results.length,10000);
+    assert.ok(peak<300*1024*1024,'sampled peak heap '+peak);
+    console.log('HTTP scale sampled peak heap MiB:',Math.ceil(peak/1048576));
+  } finally {server.closeAllConnections(); server.close();}
+});
+test('circuit pauses only blocked lane; backoff bounded; pin and cooldown honored',()=>{
+  const circuit=new AtsCircuit();
+  for(let i=0;i<19;i++)circuit.record('workable',i<7);
+  assert.equal(circuit.isOpen('workable'),false);
+  circuit.record('workable',false);
+  assert.equal(circuit.isOpen('workable'),true);
+  assert.equal(circuit.isOpen('greenhouse'),false);
+  assert.equal(backoffMs(1),1800000); assert.equal(backoffMs(100),86400000);
+  const now=Date.now();
+  const boards=['a','b','c'].map(token=>({name:token,ats:'greenhouse',token,industry:'tech'} as Company));
+  const selected=selectBoards(boards,{'greenhouse:a:':{backoffUntil:new Date(now+1000).toISOString()}},2,now,new Set(['greenhouse:a:','greenhouse:b:']));
+  assert.equal(selected.pinned,1); assert.equal(selected.polling[0]?.token,'b'); assert.ok(!selected.polling.some(c=>c.token==='a'));
 });

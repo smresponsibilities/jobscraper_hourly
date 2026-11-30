@@ -188,6 +188,7 @@ jobs:
         run: npm run hunt
         env:
           TEST_EMAIL: ${{ inputs.test_email && '1' || '0' }}
+          HUNT_PINNED_BOARD_KEYS: ${{ vars.HUNT_PINNED_BOARD_KEYS }}
 
       - name: Verify hunt completion
         run: node scripts/verify-hunt-receipt.mjs
