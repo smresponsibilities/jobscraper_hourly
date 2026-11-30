@@ -16,7 +16,7 @@ fi
 remote="https://github.com/$HUNT_STATE_REPO.git"
 dir="$RUNNER_TEMP/hunt-private-state"
 db="state/jobscraper.db"
-git_auth() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
+git_auth() { git -c http.https://github.com/.extraheader= -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
 ref="refs/heads/$lane"
 marker_ref="refs/heads/$marker"
 case "$1" in
@@ -24,13 +24,13 @@ case "$1" in
     mkdir -p state "$dir"
     # A failed lookup (authentication, network, HTTP 5xx) is fatal under set -e.
     # An empty successful lookup is the only evidence a ref does not exist.
-    refs=$(git_auth ls-remote "$remote" "$ref" "$marker_ref")
+    refs=$(git_auth -C "$dir" ls-remote "$remote" "$ref" "$marker_ref")
     head=$(printf '%s\n' "$refs" | awk -v ref="$ref" '$2==ref {print $1}')
     initialized=$(printf '%s\n' "$refs" | awk -v ref="$marker_ref" '$2==ref {print $1}')
     printf '%s' "$head" > "$dir/expected-head"
     if [[ -n "$head" ]]; then
       [[ -n "$initialized" ]] || { echo "::error::State ref exists without initialization marker"; exit 1; }
-      git_auth clone --depth 1 --single-branch --branch "$lane" "$remote" "$dir/checkout"
+      git_auth -C "$dir" clone --depth 1 --single-branch --branch "$lane" "$remote" checkout
       [[ "$(git -C "$dir/checkout" rev-parse HEAD)" == "$head" ]] || { echo "::error::State changed during restore"; exit 1; }
       [[ -s "$dir/checkout/jobscraper.db.gz" ]] || { echo "::error::Existing state ref has no snapshot"; exit 1; }
       gzip -t "$dir/checkout/jobscraper.db.gz"
