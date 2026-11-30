@@ -11,6 +11,7 @@ process.env.JOBSCRAPER_TEST_TMP_BASE = base;
 process.env.TMPDIR = root;
 process.env.TMP = root;
 process.env.TEMP = root;
+process.env.AUTOAPPLY_DISABLE_HITL_POPUP = process.env.AUTOAPPLY_DISABLE_HITL_POPUP || '1';
 
 process.on('exit', () => {
   try { rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); }

@@ -219,15 +219,6 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
         await type(p, compliantPw);
       }
 
-      // Ticket GEN-478.2 Step C: Check all visible checkboxes ([data-automation-id="createAccountCheckbox"], input[type="checkbox"])
-      const checkboxes = page.locator('[data-automation-id="createAccountCheckbox"], input[type="checkbox"]').filter({ visible: true });
-      for (const cb of await checkboxes.all()) {
-        try {
-          if (!await cb.isChecked()) {
-            await click(cb);
-          }
-        } catch {}
-      }
       await applyPrivacyConsent();
 
       if (await page.locator('input[type=checkbox]:required:not(:checked)').filter({ visible: true }).count()) {
@@ -479,7 +470,7 @@ export async function authenticateWorkdayPortal(
 
   const pwCount = await getVisiblePasswordInputs().count().catch(() => 0);
   if (pwCount === 0) {
-    return { authenticated: true, actionTaken: 'no_auth_form_present' };
+    return { authenticated: false, actionTaken: 'no_auth_form_present' };
   }
 
   const recordWorkdayAccount = (accountEmail: string, usedPw: string) => {
