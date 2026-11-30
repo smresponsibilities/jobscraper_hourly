@@ -1,3 +1,4 @@
+import { boundedFetch } from './util.js';
 import type { Company, RawJob } from '../types.js';
 import { INDIA } from '../config.js';
 import { toPlainText, UA } from './util.js';
@@ -30,7 +31,7 @@ async function fetchXml(url: string): Promise<string> {
   };
 
   const secondary = async () => {
-    const res = await fetch(url, {
+    const res = await boundedFetch(url, {
       headers: { 'user-agent': UA, accept: 'application/xml, text/xml' },
       signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
     });

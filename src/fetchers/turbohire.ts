@@ -1,3 +1,4 @@
+import { boundedFetch } from './util.js';
 import type { Company, RawJob } from '../types.js';
 import { toPlainText, getJson, UA } from './util.js';
 
@@ -65,7 +66,7 @@ const API = 'https://thapi.azurewebsites.net';
  */
 async function token(company: Company): Promise<string> {
   const origin = `https://${company.site}.turbohire.co`;
-  const res = await fetch(`${API}/api/token/noauth`, {
+  const res = await boundedFetch(`${API}/api/token/noauth`, {
     headers: {
       'user-agent': UA,
       accept: 'application/json, text/plain, */*',
@@ -84,7 +85,7 @@ export async function list(company: Company): Promise<RawJob[]> {
   const bearer = await token(company);
   const origin = `https://${company.site}.turbohire.co`;
 
-  const res = await fetch(
+  const res = await boundedFetch(
     `${API}/api/careerpagev2/filteredjobs?orgId=${company.token}&pageType=2`,
     {
       method: 'POST',

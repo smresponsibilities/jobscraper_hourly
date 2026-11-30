@@ -1,4 +1,4 @@
-import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, writeFile, rm, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { BoardState, Company, Job, RawJob } from './types.js';
@@ -50,6 +50,7 @@ import {
   type VolumeDropState,
 } from './volume-stats.js';
 import { selectBoards } from './select-boards.js';
+import { AtsCircuit, blockedForBackoff, backoffMs } from './hunt-health.js';
 import { formatHostStats, persistentlySlow, summarizeHostStats, updateHistory, type PollTiming } from './host-stats.js';
 
 const nowIso = new Date().toISOString();
@@ -77,9 +78,8 @@ interface BoardResult {
   fallbackReason?: string;
 }
 
-process.on('unhandledRejection', (reason) => {
-  console.warn('[HUNT UNHANDLED REJECTION SAFEGUARD]', reason);
-});
+let currentStage = 'init';
+let huntCompleted = false;
 
 async function pollBoard(company: Company, multiLocations: Record<string, string>): Promise<BoardResult> {
   const started = Date.now();
@@ -140,6 +140,8 @@ async function enrich(company: Company, job: RawJob): Promise<RawJob> {
 }
 
 async function main(): Promise<void> {
+  const startedAt = Date.now();
+  await rm('out/hunt-receipt.json', { force: true });
   const companies = await loadCompanies();
   /**
    * Poll times and failure streaks live here rather than on the Company rows,
@@ -174,7 +176,8 @@ async function main(): Promise<void> {
     }
   }
 
-  const selection = selectBoards(companies, boardState);
+  const pinned = new Set((process.env.HUNT_PINNED_BOARD_KEYS ?? '').split(',').map(s => s.trim()).filter(Boolean));
+  const selection = selectBoards(companies, boardState, undefined, Date.now(), pinned);
   console.log(
     `polling ${selection.polling.length} of ${companies.length} boards ` +
       `(${selection.hot} hot, ${selection.cold} cold on rotation, ${selection.skipped} waiting)`,
@@ -182,84 +185,6 @@ async function main(): Promise<void> {
   const multiLocBefore = Object.keys(multiLocations).length;
   const shadowReport: import('./shadow.js').ShadowReportEntry[] = [];
   const { compareShadowResults } = await import('./shadow.js');
-
-  const results = await mapLimitByKey(selection.polling, rateLimitKey, limitForHost, async (c) => {
-    const primaryResult = await pollBoard(c, multiLocations);
-    if (shadowMode && Math.random() < 0.2) { // sample ~20%
-      const secondaryResult = await routingDiagnostics.run({ forceMode: 'legacy-only' }, async () => {
-        return pollBoard(c, multiLocations);
-      });
-      shadowReport.push(compareShadowResults(
-        c,
-        primaryResult.jobs,
-        primaryResult.error,
-        primaryResult.durationMs,
-        secondaryResult.jobs,
-        secondaryResult.error,
-        secondaryResult.durationMs
-      ));
-    }
-    return primaryResult;
-  });
-
-  if (shadowMode && shadowReport.length > 0) {
-    await mkdir('out', { recursive: true });
-    await writeFile('out/shadow-report.json', JSON.stringify(shadowReport, null, 2), 'utf8');
-    console.log(`wrote shadow comparison report for ${shadowReport.length} sampled boards`);
-  }
-
-  const multiLocResolved = Object.keys(multiLocations).length - multiLocBefore;
-  if (multiLocResolved > 0) {
-    console.log(`resolved ${multiLocResolved} new workday multi-location postings (${multiLocBefore + multiLocResolved} cached total)`);
-  }
-
-  const hostStats = summarizeHostStats(
-    results.map((r): PollTiming => ({ 
-      key: rateLimitKey(r.company), 
-      durationMs: r.durationMs, 
-      error: r.error,
-      primaryEngine: r.primaryEngine,
-      finalEngine: r.finalEngine,
-      fallbackReason: r.fallbackReason,
-      failureClass: r.blockKind
-    })),
-  );
-  console.log(`slowest hosts this run (p95, worst first):\n${formatHostStats(hostStats)}`);
-
-  // Reconciliation: every board selected must have produced a result, error or
-  // not. mapLimitByKey has no reason to drop one, so a shortfall means the
-  // polling layer itself misbehaved — say it loudly rather than let the run
-  // quietly cover fewer boards than it claims.
-  if (results.length !== selection.polling.length) {
-    console.warn(
-      `RECONCILIATION: ${selection.polling.length - results.length} selected boards produced no result ` +
-        `(expected ${selection.polling.length}, got ${results.length})`,
-    );
-  }
-
-  // Silent partial-loss detection (see volume-stats.ts): only successful polls
-  // carry evidence, and only boards polled this run are judged.
-  const volumeSamples = results
-    .filter((r) => !r.error)
-    .map((r) => ({ key: boardKey(r.company), count: r.jobs.length }));
-  const polledVolumeKeys = new Set(volumeSamples.map((s) => s.key));
-  const boardVolumes = updateVolumeHistory(previousBoardVolumes, volumeSamples);
-  const volumeDrops = detectVolumeDrops(boardVolumes, polledVolumeKeys);
-  const volumeDelta = volumeDropChanges(previousVolumeDrops, volumeDrops, polledVolumeKeys);
-  if (volumeDelta.started.length) {
-    console.warn(`suspected silent posting drop: ${volumeDelta.started.join(', ')}`);
-  }
-  if (volumeDelta.recovered.length) {
-    console.log(`earlier suspected posting drops cleared: ${volumeDelta.recovered.join(', ')}`);
-  }
-
-  const hostHistory = updateHistory(previousHostHistory, hostStats);
-  const slowHosts = persistentlySlow(hostHistory);
-  if (slowHosts.length > 0) {
-    console.warn(
-      `consistently among the worst hosts across its last several runs, not just this one: ${slowHosts.join(', ')}`,
-    );
-  }
 
   /**
    * Boards not polled this run must survive untouched. `updatedCompanies` is
@@ -291,12 +216,148 @@ async function main(): Promise<void> {
    * `campus` was polled. Batching every polled board into one call means a
    * tenant is only ever judged on the union of its sites' ids.
    */
-  const polledPrefixes = new Set<string>();
   const presentIds: string[] = [];
   /** Successful polls per `ats:token`, for the closure guard below. */
   const tenantPolls = new Map<string, number>();
   let totalSeen = 0;
   let screened = 0;
+
+  let peakHeap = process.memoryUsage().heapUsed;
+  let peakRss = process.memoryUsage().rss;
+  const sampleMemory = () => { const m = process.memoryUsage(); peakHeap = Math.max(peakHeap, m.heapUsed); peakRss = Math.max(peakRss, m.rss); };
+  const memoryTimer = setInterval(sampleMemory, 250);
+  memoryTimer.unref();
+  const collect = (company: Company, jobs: RawJob[]) => {
+    const tenant = `${company.ats}:${company.token}`;
+    let newRelevant = false;
+    const key = boardKey(company);
+    nextBoardState[key] = { ...recordSuccess(nowIso), lastNewPostingAt: boardState[key]?.lastNewPostingAt ?? company.lastIndiaAt };
+    totalSeen += jobs.length;
+    tenantPolls.set(tenant, (tenantPolls.get(tenant) ?? 0) + 1);
+
+    for (const job of jobs) {
+      const id = `${company.ats}:${company.token}:${job.externalId}`;
+      liveIds.set(id, job.postedAt);
+
+      /**
+       * Screen BEFORE recording, not after. A posting that fails location or
+       * role screening can never alert, so remembering it buys nothing — and
+       * it was ~94% of the corpus, which is the entire reason seen.json
+       * reached 9.7 MB at 1,394 boards. Re-screening those every run instead
+       * costs a couple of regexes and no HTTP, while the file now grows with
+       * *candidates* rather than with total postings. That is what makes a
+       * five-figure board count survivable: the Actions cache holds one copy
+       * per run, so 100 MB of state would evict itself within days.
+       */
+      if (!preScreen(job, company)) continue;
+      screened++;
+      presentIds.push(id);
+      if (seen[id] && !testEmail) continue;
+      // A previously-live id alerting again while stamped `gone` is a reopened
+      // requisition — flagged on the job, not silently treated as brand-new.
+      if (reposts[id]?.gone) repostIds.add(id);
+      seen[id] = nowIso;
+      if (locationMatches(job.location) && !testEmail) newRelevant = true;
+      fresh.push({ company, job });
+    }
+    if (newRelevant) {
+      nextBoardState[key]!.lastNewPostingAt = nowIso;
+      updatedByBoardKey.set(key, { ...company, lastIndiaAt: nowIso });
+    }
+  };
+  const circuit = new AtsCircuit();
+  let lastWorkable = 0;
+  currentStage = 'poll';
+  const scheduledResults = await mapLimitByKey(selection.polling, rateLimitKey, limitForHost, async (c) => {
+    if (circuit.isOpen(c.ats)) return { deferred: true as const, company: c };
+    if (c.ats === 'workable') {
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, lastWorkable + 1500 + Math.random() * 500 - Date.now())));
+      lastWorkable = Date.now();
+    }
+    const primaryResult = await pollBoard(c, multiLocations);
+    circuit.record(c.ats, blockedForBackoff(primaryResult.blockKind, primaryResult.error));
+    if (shadowMode && Math.random() < 0.2) { // sample ~20%
+      const secondaryResult = await routingDiagnostics.run({ forceMode: 'legacy-only' }, async () => {
+        return pollBoard(c, multiLocations);
+      });
+      shadowReport.push(compareShadowResults(
+        c,
+        primaryResult.jobs,
+        primaryResult.error,
+        primaryResult.durationMs,
+        secondaryResult.jobs,
+        secondaryResult.error,
+        secondaryResult.durationMs
+      ));
+    }
+    sampleMemory();
+    const { jobs, ...summary } = primaryResult;
+    if (!summary.error) collect(c, jobs);
+    return { ...summary, count: jobs.length, deferred: false as const };
+  }, 32, 64);
+  const results = scheduledResults.filter(r => !r.deferred);
+  const deferred = scheduledResults.length - results.length;
+  if (deferred) console.warn('Circuit breaker deferred '+deferred+' boards; open ATS: '+circuit.openLanes().join(','));
+  currentStage = 'reconcile';
+
+  if (shadowMode && shadowReport.length > 0) {
+    await mkdir('out', { recursive: true });
+    await writeFile('out/shadow-report.json', JSON.stringify(shadowReport, null, 2), 'utf8');
+    console.log(`wrote shadow comparison report for ${shadowReport.length} sampled boards`);
+  }
+
+  const multiLocResolved = Object.keys(multiLocations).length - multiLocBefore;
+  if (multiLocResolved > 0) {
+    console.log(`resolved ${multiLocResolved} new workday multi-location postings (${multiLocBefore + multiLocResolved} cached total)`);
+  }
+
+  const hostStats = summarizeHostStats(
+    results.map((r): PollTiming => ({ 
+      key: rateLimitKey(r.company), 
+      durationMs: r.durationMs, 
+      error: r.error,
+      primaryEngine: r.primaryEngine,
+      finalEngine: r.finalEngine,
+      fallbackReason: r.fallbackReason,
+      failureClass: r.blockKind
+    })),
+  );
+  console.log(`slowest hosts this run (p95, worst first):\n${formatHostStats(hostStats)}`);
+
+  // Reconciliation: every board selected must have produced a result, error or
+  // not. mapLimitByKey has no reason to drop one, so a shortfall means the
+  // polling layer itself misbehaved — say it loudly rather than let the run
+  // quietly cover fewer boards than it claims.
+  if (scheduledResults.length !== selection.polling.length) {
+    throw new Error(
+      `RECONCILIATION: ${selection.polling.length - results.length} selected boards produced no result ` +
+        `(expected ${selection.polling.length}, got ${results.length})`,
+    );
+  }
+
+  // Silent partial-loss detection (see volume-stats.ts): only successful polls
+  // carry evidence, and only boards polled this run are judged.
+  const volumeSamples = results
+    .filter((r) => !r.error)
+    .map((r) => ({ key: boardKey(r.company), count: r.count }));
+  const polledVolumeKeys = new Set(volumeSamples.map((s) => s.key));
+  const boardVolumes = updateVolumeHistory(previousBoardVolumes, volumeSamples);
+  const volumeDrops = detectVolumeDrops(boardVolumes, polledVolumeKeys);
+  const volumeDelta = volumeDropChanges(previousVolumeDrops, volumeDrops, polledVolumeKeys);
+  if (volumeDelta.started.length) {
+    console.warn(`suspected silent posting drop: ${volumeDelta.started.join(', ')}`);
+  }
+  if (volumeDelta.recovered.length) {
+    console.log(`earlier suspected posting drops cleared: ${volumeDelta.recovered.join(', ')}`);
+  }
+
+  const hostHistory = updateHistory(previousHostHistory, hostStats);
+  const slowHosts = persistentlySlow(hostHistory);
+  if (slowHosts.length > 0) {
+    console.warn(
+      `consistently among the worst hosts across its last several runs, not just this one: ${slowHosts.join(', ')}`,
+    );
+  }
 
   const suspectedOutage = detectOutage(results.map((r) => ({ ats: r.company.ats, error: r.error })));
   if (suspectedOutage.size > 0) {
@@ -308,14 +369,20 @@ async function main(): Promise<void> {
   if (outageDelta.started.length) console.warn(`newly suspected outage: ${outageDelta.started.join(', ')}`);
   if (outageDelta.recovered) console.log('previously suspected outage has cleared');
 
-  for (const { company, jobs, error, blockKind } of results) {
+  for (const { company, error, blockKind } of results) {
     // Only a board polled this run carries evidence about which of its ids are
     // still live; cold rotation means every other board carries none. That is
     // what `polledPrefixes` records.
-    const tenant = `${company.ats}:${company.token}`;
     if (error) {
       const key = boardKey(company);
-      const failed = recordFailure(boardState[key], nowIso);
+      const prior = boardState[key];
+      const failed = { ...prior, ...recordFailure(prior, nowIso), lastAttemptAt: nowIso };
+      if (blockedForBackoff(blockKind, error)) {
+        failed.rateLimitStreak = (prior?.rateLimitStreak ?? 0) + 1;
+        failed.backoffUntil = new Date(Date.now()+backoffMs(failed.rateLimitStreak)).toISOString();
+        nextBoardState[key] = failed;
+        continue; // rate limits and access walls are not proof that a board is dead
+      }
       const days = (Date.now() - new Date(failed.failingSince!).getTime()) / 86_400_000;
       console.warn(`  ! ${company.name}: ${error}`);
       /**
@@ -344,51 +411,9 @@ async function main(): Promise<void> {
       continue;
     }
 
-    /**
-     * `lastIndiaAt` is sticky once set — a board that showed an India role
-     * last month but has none open today stays hot. Expiring it would demote
-     * exactly the companies most worth watching, since a board sits empty in
-     * the gap between one req closing and the next opening.
-     */
-    const hasIndia = jobs.some((job) => locationMatches(job.location));
-    nextBoardState[boardKey(company)] = recordSuccess(nowIso);
-    if (hasIndia || company.lastIndiaAt) {
-      updatedByBoardKey.set(boardKey(company), {
-        ...company,
-        lastIndiaAt: hasIndia ? nowIso : company.lastIndiaAt,
-      });
-    }
-    totalSeen += jobs.length;
-    tenantPolls.set(tenant, (tenantPolls.get(tenant) ?? 0) + 1);
-    polledPrefixes.add(`${tenant}:`);
 
-    for (const job of jobs) {
-      const id = `${company.ats}:${company.token}:${job.externalId}`;
-      liveIds.set(id, job.postedAt);
-
-      /**
-       * Screen BEFORE recording, not after. A posting that fails location or
-       * role screening can never alert, so remembering it buys nothing — and
-       * it was ~94% of the corpus, which is the entire reason seen.json
-       * reached 9.7 MB at 1,394 boards. Re-screening those every run instead
-       * costs a couple of regexes and no HTTP, while the file now grows with
-       * *candidates* rather than with total postings. That is what makes a
-       * five-figure board count survivable: the Actions cache holds one copy
-       * per run, so 100 MB of state would evict itself within days.
-       */
-      if (!preScreen(job, company)) continue;
-      screened++;
-      presentIds.push(id);
-      if (seen[id] && !testEmail) continue;
-      // A previously-live id alerting again while stamped `gone` is a reopened
-      // requisition — flagged on the job, not silently treated as brand-new.
-      if (reposts[id]?.gone) repostIds.add(id);
-      seen[id] = nowIso;
-      fresh.push({ company, job });
-    }
   }
 
-  reposts = updateReposts(reposts, presentIds, polledPrefixes, nowIso);
 
   /**
    * A tenant's postings may be spread across several sites that are separate
@@ -408,6 +433,8 @@ async function main(): Promise<void> {
     if (polls === tenantRows.get(tenant)) polledBoards.add(tenant);
   }
 
+  // Closure/repost evidence is valid only if every site of the tenant succeeded.
+  reposts = updateReposts(reposts, presentIds, new Set([...polledBoards].map(t => `${t}:`)), nowIso);
   const updatedCompanies: Company[] = [];
   for (const c of companies) {
     const key = boardKey(c);
@@ -424,6 +451,7 @@ async function main(): Promise<void> {
       `${candidates.length} of them new`,
   );
 
+  currentStage = 'enrich';
   const enriched = await mapLimit(candidates, CONCURRENCY, async ({ company, job }) => ({
     company,
     job: await enrich(company, job),
@@ -477,6 +505,7 @@ async function main(): Promise<void> {
 
   // A dry run must not persist state, or the next real run would treat every
   // one of these postings as already-seen and stay silent.
+  currentStage = 'persist';
   if (!dryRun && !testEmail) {
     await saveCompanies(updatedCompanies);
     await saveBoardState(nextBoardState);
@@ -516,7 +545,9 @@ async function main(): Promise<void> {
     console.log(`${staleForEmail.length} matches are 21+ days old — shown as backlog, not urgent`);
   }
 
-  const wroteEmail = deduped.length > 0 && !dryRun && !coldStart;
+  const bootstrap = process.env.HUNT_BOOTSTRAP_RUN === '1';
+  const smoke = process.env.DRY_RUN_EMAIL === '1';
+  const wroteEmail = deduped.length > 0 && !dryRun && (smoke || (!bootstrap && (!coldStart || testEmail)));
 
   /**
    * Ramping employers come from the catalogue as it stood BEFORE this run's
@@ -552,6 +583,32 @@ async function main(): Promise<void> {
         `volume_recovered=${volumeDelta.recovered.join(',')}\n`,
     );
   }
+  currentStage = 'receipt';
+  clearInterval(memoryTimer);
+  sampleMemory();
+  const receipt = {
+    status: 'completed', commit: process.env.GITHUB_SHA ?? 'local',
+    runId: process.env.GITHUB_RUN_ID ?? 'local', attempt: process.env.GITHUB_RUN_ATTEMPT ?? 'local',
+    boardsSelected: selection.polling.length, boardsPolled: results.length, boardsDeferred: deferred,
+    circuitOpenAts: circuit.openLanes().join(','),
+    boardsSucceeded: results.filter(r => !r.error).length,
+    boardsFailed: results.filter(r => r.error).length,
+    hotSelected: selection.hot, coldSelected: selection.cold, pinnedSelected: selection.pinned,
+    hotPolled: results.filter(r=>selection.hotKeys.has(boardKey(r.company))).length,
+    coldPolled: results.filter(r=>selection.coldKeys.has(boardKey(r.company))).length,
+    pinnedPolled: results.filter(r=>selection.pinnedKeys.has(boardKey(r.company))).length,
+    rawPostings: totalSeen, screened, matches: deduped.length,
+    freshMatches: freshForEmail.length, emailCount: wroteEmail ? deduped.length : 0,
+    sampledPeakHeapMB: Math.ceil(peakHeap / 1048576), sampledPeakRssMB: Math.ceil(peakRss / 1048576),
+    peakRssMB: Math.ceil(process.resourceUsage().maxRSS / 1024),
+    durationSec: Math.round((Date.now() - startedAt) / 1000), completedAt: new Date().toISOString(),
+    perAts: JSON.stringify(Object.fromEntries([...new Set(results.map(r=>r.company.ats))].map(ats=>{const rows=results.filter(r=>r.company.ats===ats);return [ats,{success:rows.filter(r=>!r.error).length,blocked:rows.filter(r=>blockedForBackoff(r.blockKind,r.error)).length,errors:rows.filter(r=>!!r.error).length}];}))),
+  };
+  if (receipt.boardsPolled === 0 || receipt.boardsSucceeded === 0) throw new Error('No successful board polls');
+  await writeFile('out/hunt-receipt.json.tmp', JSON.stringify(receipt, null, 2));
+  await rename('out/hunt-receipt.json.tmp', 'out/hunt-receipt.json');
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, '### Hunt receipt\n\n' + Object.entries(receipt).map(([key, value]) => '| ' + key + ' | ' + value + ' |').join('\n').replace(/^/, '| Metric | Value |\n|---|---|\n') + '\n');
+  huntCompleted = true;
 }
 
 export class PerDomainRateLimiter {
@@ -600,13 +657,23 @@ export class PerDomainRateLimiter {
 
 const isDirectCliExecution =
   process.argv[1] &&
-  (fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) ||
-    process.argv[1].endsWith('index.ts') ||
-    process.argv[1].endsWith('index.js'));
+  fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 
 if (isDirectCliExecution) {
+  const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
+  if (major < 22 || (major === 22 && minor < 16)) throw new Error('Hunt requires Node >=22.16');
+  process.on('beforeExit', () => {
+    if (!huntCompleted) {
+      console.error('FATAL: event loop drained prematurely at stage=' + currentStage);
+      process.exitCode = 1;
+    }
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('FATAL: unhandled rejection at stage=' + currentStage, reason);
+    process.exit(1);
+  });
   main().catch((error) => {
-    console.error(error);
+    console.error('FATAL at stage=' + currentStage, error);
     process.exit(1);
   });
 }

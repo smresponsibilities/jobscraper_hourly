@@ -131,6 +131,10 @@ export type SeenState = Record<string, string>;
  * and a reset `failingSince` only ever delays an eviction, never causes one.
  */
 export interface BoardStatus {
+  lastAttemptAt?: string;
+  lastNewPostingAt?: string;
+  rateLimitStreak?: number;
+  backoffUntil?: string;
   /** ISO date this board was last polled at all. Drives the cold rotation. */
   lastPolledAt?: string;
   /** ISO date of the first failure in the current streak; cleared on success. */

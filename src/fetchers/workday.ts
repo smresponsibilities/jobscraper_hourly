@@ -1,3 +1,4 @@
+import { boundedFetch } from './util.js';
 import type { Company, RawJob } from '../types.js';
 import { getJson, toPlainText, UA } from './util.js';
 import { route } from './routing.js';
@@ -78,7 +79,7 @@ export function parseRobotsSites(text: string): string[] {
  * cannot turn one tenant into the multiple companies.json rows this needs.
  */
 export async function discoverSites(company: Company): Promise<string[] | 'gone'> {
-  const res = await fetch(`${base(company)}/robots.txt`, { headers: { 'user-agent': UA } });
+  const res = await boundedFetch(`${base(company)}/robots.txt`, { headers: { 'user-agent': UA } });
   if (res.status === 404 || res.status === 422 || res.status === 500) return 'gone';
   if (!res.ok) throw new Error(`workday ${company.token}.${company.host}: robots.txt HTTP ${res.status}`);
   return parseRobotsSites(await res.text());

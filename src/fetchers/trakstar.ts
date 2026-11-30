@@ -1,3 +1,4 @@
+import { boundedFetch } from './util.js';
 import type { Company, RawJob } from '../types.js';
 import { toPlainText, UA } from './util.js';
 import { route } from './routing.js';
@@ -24,7 +25,7 @@ function extractLocation(descRaw: string): string {
  */
 export async function list(company: Company): Promise<RawJob[]> {
   const url = `https://${company.token}.hire.trakstar.com/jobfeeds/${company.token}`;
-  const res = await fetch(url, {
+  const res = await boundedFetch(url, {
     headers: { 'user-agent': UA, accept: 'application/xml, text/xml' },
     signal: AbortSignal.timeout(30_000),
   });

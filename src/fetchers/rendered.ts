@@ -3,7 +3,7 @@ import type { Company, RawJob } from '../types.js';
 import { route } from './routing.js';
 import { scraplingFetch, ScraplingError } from './scrapling.js';
 import { BlockError, classifyFailure, headOf } from './block.js';
-import { globalBrowserSemaphore } from './concurrency.js';
+import { globalBrowserSemaphore, globalHttpSemaphore } from './concurrency.js';
 
 /**
  * Last-resort adapter for careers sites that expose no readable API at all.
@@ -216,7 +216,7 @@ export async function list(company: Company): Promise<RawJob[]> {
     } catch {
       throw new Error('missing browser: playwright not installed');
     }
-    return globalBrowserSemaphore.run(async () => {
+    return globalBrowserSemaphore.run(() => globalHttpSemaphore.run(async () => {
       const browser = await chromium.launch();
       try {
         const page = await browser.newPage({
@@ -247,7 +247,7 @@ export async function list(company: Company): Promise<RawJob[]> {
       } finally {
         await browser.close();
       }
-    });
+    }));
   };
 
   return route({

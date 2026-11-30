@@ -1,3 +1,4 @@
+import { boundedFetch } from './util.js';
 import type { Company, RawJob } from '../types.js';
 import { UA, toPlainText } from './util.js';
 
@@ -91,7 +92,7 @@ async function fetchPage(url: string, cookie?: string): Promise<Page & { cookie:
   };
 
   const secondary = async () => {
-    const res = await fetch(url, {
+    const res = await boundedFetch(url, {
       headers,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

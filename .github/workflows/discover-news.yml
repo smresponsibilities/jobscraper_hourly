@@ -25,7 +25,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -38,7 +38,7 @@ jobs:
           pip install "scrapling[fetchers]==0.4.15" playwright
           playwright install --with-deps chromium
 
-      - run: npm install --no-audit --no-fund
+      - run: npm ci
 
       - id: discover-news
         run: npm run discover-news
