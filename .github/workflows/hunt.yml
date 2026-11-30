@@ -36,7 +36,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: jobscraper-hourly-${{ inputs.dry_run_email && 'smoke' || 'production' }}
+  group: ${{ inputs.dry_run_email && 'hunt-smoke' || 'hunt' }}
   cancel-in-progress: false
 
 jobs:
@@ -225,6 +225,7 @@ jobs:
       # GitHub label. This step is notification-only and must never be able
       # to take the real pipeline down with it again.
       - name: Report suspected ATS outage
+        id: outage_notice
         continue-on-error: true
         if: "!inputs.dry_run_email && !inputs.test_email && (steps.hunt.outputs.outage_started != '' || steps.hunt.outputs.outage_recovered != '')"
         env:
@@ -262,6 +263,7 @@ jobs:
       # the real work is committed, must never fail a run that already
       # succeeded.
       - name: Report suspected board volume drop
+        id: volume_notice
         continue-on-error: true
         if: "!inputs.dry_run_email && !inputs.test_email && (steps.hunt.outputs.volume_dropped != '' || steps.hunt.outputs.volume_recovered != '')"
         env:
@@ -287,6 +289,10 @@ jobs:
               done
             done
           fi
+
+      - name: Surface optional notification failures
+        if: always() && (steps.outage_notice.outcome == 'failure' || steps.volume_notice.outcome == 'failure')
+        run: echo '::warning::Optional GitHub issue reporting failed; inspect notification steps'
 
       - name: Email new roles
         if: "!inputs.dry_run_email && github.ref == 'refs/heads/main' && ((!inputs.test_email && steps.outbox.outputs.count != '0') || (inputs.test_email && steps.hunt.outputs.new_count != '0'))"
@@ -334,7 +340,7 @@ jobs:
             pushed=0
             for attempt in 1 2 3 4 5; do
               git fetch origin main && \
-              (git rebase -X theirs --autostash origin/main || (git rebase --abort || true; git pull --no-rebase -X theirs origin main)) && \
+              (git rebase -X theirs --autostash origin/main || (git rebase --abort && git pull --no-rebase -X theirs origin main)) && \
               git push origin HEAD:main && { pushed=1; break; }
               echo "Push attempt $attempt failed, retrying in 5s..."
               sleep 5

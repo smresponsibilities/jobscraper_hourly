@@ -225,6 +225,8 @@ async function main(): Promise<void> {
   let peakHeap = process.memoryUsage().heapUsed;
   let peakRss = process.memoryUsage().rss;
   const sampleMemory = () => { const m = process.memoryUsage(); peakHeap = Math.max(peakHeap, m.heapUsed); peakRss = Math.max(peakRss, m.rss); };
+  const memoryTimer = setInterval(sampleMemory, 250);
+  memoryTimer.unref();
   const collect = (company: Company, jobs: RawJob[]) => {
     const tenant = `${company.ats}:${company.token}`;
     let newRelevant = false;
@@ -582,6 +584,7 @@ async function main(): Promise<void> {
     );
   }
   currentStage = 'receipt';
+  clearInterval(memoryTimer);
   sampleMemory();
   const receipt = {
     status: 'completed', commit: process.env.GITHUB_SHA ?? 'local',

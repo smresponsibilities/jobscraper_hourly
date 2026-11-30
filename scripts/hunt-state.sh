@@ -39,6 +39,7 @@ case "$1" in
       npx tsx scripts/hunt-state.ts verify
       npx tsx scripts/hunt-state.ts hydrate
     elif [[ -z "$initialized" && "${HUNT_STATE_BOOTSTRAP:-0}" == 1 ]]; then
+      [[ ! -e "$db" ]] || { echo '::error::Refusing bootstrap over an existing local DB'; exit 1; }
       echo "::notice::First initialization of $lane; production alerts suppressed for this cycle"
       npx tsx scripts/hunt-state.ts snapshot
       printf '%s\n' 'HUNT_BOOTSTRAP_RUN=1' >> "$GITHUB_ENV"

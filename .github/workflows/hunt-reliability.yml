@@ -20,3 +20,4 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=512
       - run: bash -n scripts/hunt-state.sh
+      - run: bash test/hunt-state-integration.sh
