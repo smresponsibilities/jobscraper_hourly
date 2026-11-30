@@ -61,7 +61,7 @@ test('durable queue keeps employer timestamp ordering through selection', () => 
     for (const job of [
       { id: 'old', company: 'Example A', jobUrl: 'https://jobs.ashbyhq.com/example-a/123', postedAt: '2025-01-01T00:00:00Z' },
       { id: 'fresh', company: 'Example B', jobUrl: 'https://jobs.lever.co/example-b/456', postedAt: '2026-11-11T11:00:00Z' },
-    ]) queue.enqueue({ ...job, title: 'Software Engineer', location: 'India' });
+    ]) queue.enqueue({ ...job, externalJobId: job.id, title: 'Software Engineer', location: 'India' });
     const sorted = queue.list('queued').map(job => ({ job, score: computeJobPriorityScore({ id: job.id, title: job.title, company: job.company, url: job.jobUrl, location: job.location, payload: { postedAt: job.postedAt } }, now) })).sort((a, b) => b.score - a.score).map(item => item.job);
     assert.deepEqual(selectDiversifiedMultiLaneChunk(sorted, 2).map(job => job.id), ['fresh', 'old']);
   } finally { queue.close(); }
