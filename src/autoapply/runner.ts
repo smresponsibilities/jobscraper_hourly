@@ -3999,7 +3999,7 @@ export class AutoApplyRunner {
           report.actions = saved.report.actions || [];
           report.submittedFields = saved.report.submittedFields;
           report.verificationMessageId = saved.report.verificationMessageId;
-          report.startTime = report.startTime || saved.report.startTime;
+          report.startTime = saved.report.startTime || report.startTime;
           if (options.resume && this.page!.url() === 'about:blank') await this.page!.goto(saved.currentUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
           if (options.resume) await this.reviewReady(report, options);
           const current = new URL(this.page!.url());
