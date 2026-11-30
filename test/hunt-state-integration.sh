@@ -6,7 +6,9 @@ trap 'rm -rf "$tmp"' EXIT
 git init -q --bare "$tmp/remote.git"
 mkdir -p "$tmp/bin" "$tmp/work/state" "$tmp/work/data" "$tmp/runner"
 ln -s "$root/node_modules" "$tmp/work/node_modules"
-ln -s "$root/scripts" "$tmp/work/scripts"
+mkdir -p "$tmp/work/scripts"
+cp "$root/scripts/hunt-state.ts" "$tmp/work/scripts/"
+ln -s "$root/src" "$tmp/work/src"
 cat > "$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1" == api ]]; then
