@@ -7,7 +7,10 @@ import { isTrustedDashboardRequest } from '../src/autoapply/dashboard-access.js'
 import { buildLiveDashboardTelemetrySnapshot } from '../src/autoapply/dashboard-telemetry-snapshot.js';
 import { ingestHumanCorrectionFromExtension, resolveDomFieldsForExtensionBrain } from '../src/autoapply/extension-brain-adapter.js';
 import { loadProfile } from '../src/autoapply/profile.js';
-import { exec, execSync, spawn } from 'node:child_process';
+import * as os from 'node:os';
+import { createHash } from 'node:crypto';
+import { exec, execFile, execSync, spawn } from 'node:child_process';
+import { GroundedModel, configuredModelProviders } from '../src/autoapply/grounded-model.js';
 import { readJobRunHistory, type JobRunHistoryEntry } from '../src/autoapply/run-history.js';
 import { syncGitHubActionsPillars } from './sync-github-actions-pillars.js';
 import { executeFullDatabaseRecovery } from './recover-gen100-103-jobs.js';
@@ -38,6 +41,153 @@ const SQLITE_DB_PATH = path.resolve('state/autoapply/portal-review/queue.sqlite'
 
 let cachedErrorsData: any = null;
 let lastErrorsMs = 0;
+
+function buildAuditWindowPayload(hoursRaw: number) {
+  const hours = Math.min(168, Math.max(0.25, Number(hoursRaw) || 4));
+  const rhPath = path.resolve('state/autoapply/portal-review/run-history.jsonl');
+  const nowMs = Date.now();
+  const curStartMs = nowMs - hours * 3600_000;
+  const prevStartMs = nowMs - 2 * hours * 3600_000;
+  const curRows: any[] = [];
+  const prevRows: any[] = [];
+  if (fs.existsSync(rhPath)) {
+    for (const line of fs.readFileSync(rhPath, 'utf8').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const r = JSON.parse(line);
+        const t = Date.parse(r.finishedAt || r.startedAt || '');
+        if (!Number.isFinite(t)) continue;
+        if (t >= curStartMs && t <= nowMs + 60_000) curRows.push(r);
+        else if (t >= prevStartMs && t < curStartMs) prevRows.push(r);
+      } catch {}
+    }
+  }
+  const applied = curRows.filter(r => r.status === 'applied' || r.status === 'submitted');
+  const priorApplied = prevRows.filter(r => r.status === 'applied' || r.status === 'submitted');
+  const errKey = (r: any) => `[${r.provider || 'unknown'}] ${r.status || '?'} :: ${String(r.reason || r.lastVerifiedProgress || 'unknown').slice(0, 95)}`;
+  const countErrs = (rows: any[]) => {
+    const m = new Map<string, number>();
+    for (const r of rows) {
+      if (r.status === 'applied' || r.status === 'submitted' || r.status === 'skipped') continue;
+      const k = errKey(r);
+      m.set(k, (m.get(k) || 0) + 1);
+    }
+    return m;
+  };
+  const curErrs = countErrs(curRows);
+  const prevErrs = countErrs(prevRows);
+  const newErrors: Array<{ key: string; count: number }> = [];
+  const persistentErrors: Array<{ key: string; count: number; prev: number; delta: number }> = [];
+  const resolvedErrors: Array<{ key: string; prev: number }> = [];
+  for (const [key, count] of curErrs.entries()) {
+    const prev = prevErrs.get(key) || 0;
+    if (prev === 0) newErrors.push({ key, count });
+    else persistentErrors.push({ key, count, prev, delta: count - prev });
+  }
+  for (const [key, prev] of prevErrs.entries()) {
+    if (!curErrs.has(key)) resolvedErrors.push({ key, prev });
+  }
+  newErrors.sort((a, b) => b.count - a.count);
+  persistentErrors.sort((a, b) => b.count - a.count);
+  resolvedErrors.sort((a, b) => b.prev - a.prev);
+  const pct = (arr: number[], q: number) => {
+    if (!arr.length) return 0;
+    const s = [...arr].sort((a, b) => a - b);
+    return s[Math.min(s.length - 1, Math.floor((s.length - 1) * q))]!;
+  };
+  const byAts = new Map<string, any[]>();
+  for (const r of curRows) {
+    const k = r.provider || 'unknown';
+    if (!byAts.has(k)) byAts.set(k, []);
+    byAts.get(k)!.push(r);
+  }
+  const atsHealth = [...byAts.entries()].sort((a, b) => b[1].length - a[1].length).map(([ats, rows]) => {
+    const durs = rows.map(r => (r.durationMs || 0) / 1000).filter(x => x > 0);
+    return { ats, total: rows.length, applied: rows.filter(r => r.status === 'applied' || r.status === 'submitted').length, p50s: Math.round(pct(durs, 0.5)), p95s: Math.round(pct(durs, 0.95)), maxs: Math.round(pct(durs, 1)), timeouts: rows.filter(r => /watchdog|timeout|cancelled/i.test(r.reason || '')).length };
+  });
+  return { hours, currentTotal: curRows.length, currentApplied: applied.length, priorTotal: prevRows.length, priorApplied: priorApplied.length, appliedItems: [...applied].reverse().slice(0, 40), newErrors: newErrors.slice(0, 20), persistentErrors: persistentErrors.slice(0, 25), resolvedErrors: resolvedErrors.slice(0, 20), atsHealth };
+}
+
+function buildFieldGapsPayload() {
+  const gapPath = path.resolve('out/field-gaps.jsonl');
+  const agg = new Map<string, { ats: string; label: string; kind: string; count: number; sampleCompany: string; error: string }>();
+  const recentRuns: any[] = [];
+  if (fs.existsSync(gapPath)) {
+    const lines = fs.readFileSync(gapPath, 'utf8').split(/\r?\n/).filter(Boolean).slice(-250);
+    for (const line of lines) {
+      try {
+        const rec = JSON.parse(line);
+        recentRuns.push({ ts: rec.ts, ats: rec.ats, company: rec.company, url: rec.url, step: rec.step, fieldsFilled: rec.fieldsFilled, fieldsFound: rec.fieldsFound, failedCount: (rec.failedActions || []).length, invalidCount: (rec.domGapFields || []).filter((d: any) => d.invalid).length });
+        for (const f of rec.failedActions || []) {
+          const lbl = String(f.question || '').trim().slice(0, 110);
+          if (!lbl) continue;
+          const k = `${rec.ats}|failed|${lbl}`;
+          const prev = agg.get(k);
+          if (prev) prev.count++;
+          else agg.set(k, { ats: rec.ats || '?', label: lbl, kind: 'missing_answer', count: 1, sampleCompany: rec.company || '', error: f.error || 'Required answer is missing' });
+        }
+        for (const d of rec.domGapFields || []) {
+          if (!d.invalid) continue;
+          const lbl = String(d.label || d.name || '(blank)').trim().slice(0, 110);
+          const k = `${rec.ats}|dom|${d.tag}[${d.type}]|${lbl}`;
+          const prev = agg.get(k);
+          if (prev) prev.count++;
+          else agg.set(k, { ats: rec.ats || '?', label: lbl, kind: `${d.tag}[${d.type}]`, count: 1, sampleCompany: rec.company || '', error: d.validationMessage || 'DOM invalid' });
+        }
+      } catch {}
+    }
+  }
+  return { topGaps: [...agg.values()].sort((a, b) => b.count - a.count).slice(0, 40), recentRuns: recentRuns.reverse().slice(0, 25) };
+}
+
+function buildOpsStatusPayload() {
+  try { (process as any).loadEnvFile?.(); } catch {}
+  const providers = configuredModelProviders().map(p => ({ name: p.name, rpmLimit: p.rpmLimit || 60, rpdLimit: p.rpdLimit || 1000 }));
+  let cacheEntries = 0;
+  const cachePath = path.resolve('state/autoapply/portal-review/grounded-model-cache.json');
+  if (fs.existsSync(cachePath)) {
+    try { cacheEntries = Object.keys(JSON.parse(fs.readFileSync(cachePath, 'utf8')) || {}).length; } catch {}
+  }
+  const resDir = path.resolve('state/autoapply/resumes');
+  const resumes: Array<{ name: string; sizeKb: number; sha256: string; updatedAt: string }> = [];
+  let runtimePdfCount = 0;
+  if (fs.existsSync(resDir)) {
+    for (const f of fs.readdirSync(resDir).filter(x => x.endsWith('.pdf')).sort()) {
+      const fp = path.join(resDir, f);
+      const buf = fs.readFileSync(fp);
+      const st = fs.statSync(fp);
+      resumes.push({ name: f, sizeKb: Math.round(buf.length / 102.4) / 10, sha256: createHash('sha256').update(buf).digest('hex').slice(0, 12), updatedAt: st.mtime.toISOString() });
+    }
+    const rtDir = path.join(resDir, 'runtime');
+    if (fs.existsSync(rtDir)) { try { runtimePdfCount = fs.readdirSync(rtDir).length; } catch {} }
+  }
+  let ghSafeRequeueCount = 0;
+  const statusCounts: Record<string, number> = {};
+  if (fs.existsSync(SQLITE_DB_PATH)) {
+    try {
+      const db = new DatabaseSync(SQLITE_DB_PATH, { open: true, readOnly: true });
+      for (const r of db.prepare('SELECT status, COUNT(*) AS c FROM applications GROUP BY status').all() as Array<{ status: string; c: number }>) statusCounts[r.status] = r.c;
+      const ghRows = db.prepare("SELECT last_error, payload FROM applications WHERE normalized_url LIKE '%greenhouse%' AND status = 'paused_for_review'").all() as Array<{ last_error: string | null; payload: string }>;
+      for (const r of ghRows) {
+        try {
+          const p = JSON.parse(r.payload || '{}');
+          if (p.submissionAttempted === true || p.receiptVerified === true || p.submission?.attempted === true) continue;
+          if (Number(p.fieldsFilled ?? p.report?.fieldsFilled ?? 0) !== 0) continue;
+          const rk = String(p.reviewKind ?? p.report?.reviewKind ?? '');
+          const rsn = String(p.reason ?? p.reviewReason ?? p.error ?? p.lastError ?? r.last_error ?? '');
+          if (rk === 'challenge' || /captcha/i.test(rsn)) ghSafeRequeueCount++;
+        } catch {}
+      }
+      db.close();
+    } catch {}
+  }
+  return {
+    ram: { totalGb: Number((os.totalmem() / 1e9).toFixed(1)), freeGb: Number((os.freemem() / 1e9).toFixed(1)), nodeRssMb: Math.round(process.memoryUsage().rss / 1e6), cpus: os.cpus().length },
+    llm: { providers, cacheEntries },
+    resumes: { fallbackCount: resumes.length, uniqueHashes: new Set(resumes.map(r => r.sha256)).size, runtimeDirs: runtimePdfCount, files: resumes },
+    queue: { statusCounts, ghSafeRequeueCount },
+  };
+}
 
 export function getOvernightErrorsData() {
   const now = Date.now();
@@ -900,6 +1050,9 @@ function renderDashboardHtml(initialTelemetry?: any, initialErrors?: any, initia
     <button class="nav-tab" data-tab="tab-overview">📊 All Jobs & Backfill Overview</button>
     <button class="nav-tab" data-tab="tab-diagnostics">🛠️ Live Diagnostics & Unmapped Questions</button>
     <button class="nav-tab" data-tab="tab-outreach" id="outreach-tab-btn">✉️ Outreach Center (<span id="outreach-tab-count">0</span> Ready)</button>
+    <button class="nav-tab" data-tab="tab-audit" id="audit-tab-btn">&#9201; Audit Window &amp; Diff</button>
+    <button class="nav-tab" data-tab="tab-field-gaps" id="field-gaps-tab-btn">&#129513; Field Gaps &amp; Scout</button>
+    <button class="nav-tab" data-tab="tab-ops" id="ops-tab-btn">&#129504; AI Router, Resumes &amp; Ops</button>
   </div>
 
   <!-- TAB 1: VERIFIED APPLIED JOBS (DEFAULT ACTIVE) -->
@@ -1260,6 +1413,81 @@ function renderDashboardHtml(initialTelemetry?: any, initialErrors?: any, initia
           </tbody>
         </table>
       </div>
+    </div>
+  </div>
+
+  <!-- TAB 6: AUDIT WINDOW & ERROR DIFF -->
+  <div id="tab-audit" class="tab-pane">
+    <div class="card" style="margin-bottom: 16px;">
+      <div class="card-title">
+        <span>&#9201; Rolling Time-Window Audit (Current vs Prior Window)</span>
+        <span id="audit-summary-pill" class="badge badge-accent">Loading...</span>
+      </div>
+      <div class="filter-bar">
+        <button class="filter-btn audit-hrs-btn" data-hours="1">Last 1h</button>
+        <button class="filter-btn active audit-hrs-btn" data-hours="4">Last 4h</button>
+        <button class="filter-btn audit-hrs-btn" data-hours="12">Last 12h</button>
+        <button class="filter-btn audit-hrs-btn" data-hours="24">Last 24h</button>
+        <button class="filter-btn audit-hrs-btn" data-hours="48">Last 48h</button>
+        <button class="action-btn" onclick="loadAuditWindow()">&#8635; Refresh Audit</button>
+      </div>
+      <div class="grid-strip" style="margin-bottom: 0;">
+        <div class="card"><div class="card-title"><span>Current Window</span></div><div class="kpi-row"><div id="aw-cur-applied" class="kpi-main" style="color:var(--success);">0</div><div class="kpi-sub">Applied / <span id="aw-cur-total">0</span> Runs (<span id="aw-cur-rate">0%</span>)</div></div></div>
+        <div class="card"><div class="card-title"><span>Prior Window</span></div><div class="kpi-row"><div id="aw-prev-applied" class="kpi-main">0</div><div class="kpi-sub">Applied / <span id="aw-prev-total">0</span> Runs</div></div></div>
+        <div class="card"><div class="card-title"><span>New vs Resolved Errors</span></div><div class="kpi-row"><div class="kpi-main"><span id="aw-new-count" style="color:var(--danger);">0</span> / <span id="aw-res-count" style="color:var(--success);">0</span></div><div class="kpi-sub">New / Resolved</div></div></div>
+      </div>
+    </div>
+    <div class="grid-strip">
+      <div class="card"><div class="card-title"><span>&#127381; New Errors</span></div><div id="aw-new-list" class="table-wrap" style="max-height:260px;font-size:12px;">Loading...</div></div>
+      <div class="card"><div class="card-title"><span>&#9888; Persistent Errors</span></div><div id="aw-pers-list" class="table-wrap" style="max-height:260px;font-size:12px;">Loading...</div></div>
+      <div class="card"><div class="card-title"><span>&#9989; Resolved Errors</span></div><div id="aw-res-list" class="table-wrap" style="max-height:260px;font-size:12px;">Loading...</div></div>
+    </div>
+    <div class="two-col">
+      <div class="card"><div class="card-title"><span>ATS Duration &amp; Timeout Health</span></div><div class="table-wrap"><table><thead><tr><th>ATS</th><th>Runs</th><th>OK</th><th>p50</th><th>p95</th><th>Max</th><th>Timeouts</th></tr></thead><tbody id="aw-ats-tbody"></tbody></table></div></div>
+      <div class="card"><div class="card-title"><span>Applied in Window</span></div><div class="table-wrap"><table><thead><tr><th>Company</th><th>Title</th><th>ATS</th><th>Dur</th><th>Fields</th></tr></thead><tbody id="aw-applied-tbody"></tbody></table></div></div>
+    </div>
+  </div>
+
+  <!-- TAB 7: FIELD GAPS & FORM SCOUT -->
+  <div id="tab-field-gaps" class="tab-pane">
+    <div class="card" style="margin-bottom: 16px;">
+      <div class="card-title"><span>&#128269; Safe Read-Only Form Scout (API or Submit-Blocked Sandbox)</span><span id="scout-status" class="mono">Ready</span></div>
+      <div class="filter-bar">
+        <input type="text" id="scout-url-input" class="search-input" placeholder="Paste Greenhouse, Ashby, Lever, Breezy, Workday or SmartRecruiters URL...">
+        <button class="action-btn" id="btn-run-scout" onclick="runSafeFormScout()">&#128269; Scout Fields (No Submit)</button>
+      </div>
+      <div id="scout-results" class="table-wrap" style="max-height:320px;font-size:12px;"></div>
+    </div>
+    <div class="two-col">
+      <div class="card"><div class="card-title"><span>Top Captured Field Gaps (out/field-gaps.jsonl)</span><button class="action-btn" onclick="loadFieldGaps()">&#8635; Refresh</button></div><div class="table-wrap"><table><thead><tr><th>Count</th><th>ATS</th><th>Kind</th><th>Question / DOM Label</th><th>Sample / Error</th></tr></thead><tbody id="fg-top-tbody"></tbody></table></div></div>
+      <div class="card"><div class="card-title"><span>Recent Validation Pause Snapshots</span></div><div class="table-wrap"><table><thead><tr><th>Time</th><th>ATS</th><th>Company</th><th>Filled</th><th>Gaps</th></tr></thead><tbody id="fg-runs-tbody"></tbody></table></div></div>
+    </div>
+  </div>
+
+  <!-- TAB 8: AI ROUTER, RESUMES & SAFE OPS -->
+  <div id="tab-ops" class="tab-pane">
+    <div class="grid-strip">
+      <div class="card">
+        <div class="card-title"><span>&#128187; Machine RAM &amp; SQLite Queue</span><button class="action-btn" onclick="loadOpsStatus()">&#8635; Refresh</button></div>
+        <div id="ops-ram-queue" style="font-size:12.5px;">Loading...</div>
+        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="action-btn" onclick="triggerOpsAction('requeue-gh-false-challenge')">&#9851; Safe Requeue GH False-Challenge (<span id="ops-gh-requeue-cnt">0</span>)</button>
+          <button class="action-btn" style="border-color:#10b981;color:#10b981;" onclick="triggerOpsAction('start-clean-worker')">&#128640; Launch Clean Worker (No HITL)</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span>&#129504; GroundedModel Free-LLM Pool</span><span id="ops-llm-cache" class="badge badge-accent">0 cached</span></div>
+        <div id="ops-llm-list" style="font-size:12px;">Loading...</div>
+        <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button class="action-btn" onclick="testGroundedModelLive()">&#9889; Live Smoke Test LLM</button>
+          <span id="ops-llm-test-res" class="mono" style="font-size:11.5px;color:var(--text-muted);"></span>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title"><span>&#128196; Tailored Resume Archetype Vault</span><div style="display:flex;gap:8px;align-items:center;"><span id="ops-resume-summary" class="badge badge-success">--</span><button class="action-btn" onclick="triggerOpsAction('pregenerate-resumes')">&#8635; Regenerate All 10 Resumes</button></div></div>
+      <div id="ops-action-banner" style="margin-bottom:8px;font-size:12px;color:var(--accent);"></div>
+      <div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>SHA-256</th><th>Updated</th></tr></thead><tbody id="ops-resumes-tbody"></tbody></table></div>
     </div>
   </div>
 
@@ -2098,6 +2326,124 @@ async function pollInboxLifecycle() {
   }
 }
 
+let activeAuditHours = 4;
+document.querySelectorAll('.audit-hrs-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.audit-hrs-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeAuditHours = Number(btn.dataset.hours) || 4;
+    loadAuditWindow();
+  });
+});
+
+async function loadAuditWindow() {
+  try {
+    const res = await fetch('/api/audit-window?hours=' + encodeURIComponent(activeAuditHours));
+    if (!res.ok) return;
+    const d = await res.json();
+    const rate = d.currentTotal ? ((d.currentApplied / d.currentTotal) * 100).toFixed(1) + '%' : '0.0%';
+    document.getElementById('audit-summary-pill').textContent = 'Last ' + d.hours + 'h vs prior ' + d.hours + 'h';
+    document.getElementById('aw-cur-applied').textContent = d.currentApplied;
+    document.getElementById('aw-cur-total').textContent = d.currentTotal;
+    document.getElementById('aw-cur-rate').textContent = rate;
+    document.getElementById('aw-prev-applied').textContent = d.priorApplied;
+    document.getElementById('aw-prev-total').textContent = d.priorTotal;
+    document.getElementById('aw-new-count').textContent = (d.newErrors || []).length;
+    document.getElementById('aw-res-count').textContent = (d.resolvedErrors || []).length;
+    const renderList = (id, items, fmt) => { const el = document.getElementById(id); if (el) el.innerHTML = items.length ? items.map(fmt).join('') : '<div style="color:var(--text-muted);">(none)</div>'; };
+    renderList('aw-new-list', d.newErrors || [], x => '<div style="padding:4px 0;border-bottom:1px solid var(--border);"><strong style="color:var(--danger);">+' + x.count + '</strong> ' + escapeHtml(x.key) + '</div>');
+    renderList('aw-pers-list', d.persistentErrors || [], x => '<div style="padding:4px 0;border-bottom:1px solid var(--border);"><strong style="color:var(--warning);">' + x.count + 'x</strong> <span class="mono" style="color:var(--text-muted);">(was ' + x.prev + 'x, ' + (x.delta >= 0 ? '+' : '') + x.delta + ')</span> ' + escapeHtml(x.key) + '</div>');
+    renderList('aw-res-list', d.resolvedErrors || [], x => '<div style="padding:4px 0;border-bottom:1px solid var(--border);"><strong style="color:var(--success);">0x</strong> <span class="mono" style="color:var(--text-muted);">(was ' + x.prev + 'x)</span> ' + escapeHtml(x.key) + '</div>');
+    const atsBody = document.getElementById('aw-ats-tbody');
+    if (atsBody) atsBody.innerHTML = (d.atsHealth || []).map(a => '<tr><td><strong>' + escapeHtml(a.ats) + '</strong></td><td class="mono">' + a.total + '</td><td class="mono" style="color:var(--success);">' + a.applied + '</td><td class="mono">' + a.p50s + 's</td><td class="mono">' + a.p95s + 's</td><td class="mono">' + a.maxs + 's</td><td class="mono" style="color:' + (a.timeouts ? 'var(--danger)' : 'var(--text-muted)') + ';">' + a.timeouts + '</td></tr>').join('') || '<tr><td colspan="7" style="color:var(--text-muted);">No attempts in window</td></tr>';
+    const appBody = document.getElementById('aw-applied-tbody');
+    if (appBody) appBody.innerHTML = (d.appliedItems || []).map(r => '<tr><td><strong>' + escapeHtml(r.company) + '</strong></td><td>' + escapeHtml(r.title) + '</td><td>' + escapeHtml(r.provider) + '</td><td class="mono">' + formatDuration(r.durationMs) + '</td><td class="mono">' + (r.fieldsFilled || 0) + '/' + (r.fieldsFound || 0) + '</td></tr>').join('') || '<tr><td colspan="5" style="color:var(--text-muted);">No applications in this window yet</td></tr>';
+  } catch (e) { console.error('Audit window err:', e); }
+}
+
+async function loadFieldGaps() {
+  try {
+    const res = await fetch('/api/field-gaps');
+    if (!res.ok) return;
+    const d = await res.json();
+    const topBody = document.getElementById('fg-top-tbody');
+    if (topBody) topBody.innerHTML = (d.topGaps || []).map(g => '<tr><td class="mono" style="font-weight:700;color:var(--warning);">' + g.count + 'x</td><td>' + escapeHtml(g.ats) + '</td><td><span class="badge badge-muted">' + escapeHtml(g.kind) + '</span></td><td>' + escapeHtml(g.label) + '</td><td style="font-size:11.5px;color:var(--text-muted);">' + escapeHtml(g.sampleCompany + (g.error ? ' - ' + g.error : '')) + '</td></tr>').join('') || '<tr><td colspan="5" style="color:var(--text-muted);">No captured field gaps yet</td></tr>';
+    const runsBody = document.getElementById('fg-runs-tbody');
+    if (runsBody) runsBody.innerHTML = (d.recentRuns || []).map(r => '<tr><td class="mono">' + escapeHtml(timeAgo(r.ts)) + '</td><td>' + escapeHtml(r.ats) + '</td><td><a href="' + escapeHtml(r.url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:none;">' + escapeHtml(r.company || r.ats) + '</a></td><td class="mono">' + (r.fieldsFilled || 0) + '/' + (r.fieldsFound || 0) + '</td><td class="mono">' + r.failedCount + 'f / ' + r.invalidCount + 'i</td></tr>').join('') || '<tr><td colspan="5" style="color:var(--text-muted);">No snapshots yet</td></tr>';
+  } catch (e) { console.error('Field gaps err:', e); }
+}
+
+async function runSafeFormScout() {
+  const inputEl = document.getElementById('scout-url-input');
+  const stEl = document.getElementById('scout-status');
+  const outEl = document.getElementById('scout-results');
+  const url = (inputEl?.value || '').trim();
+  if (!url) { if (stEl) stEl.textContent = 'Enter a URL first'; return; }
+  if (stEl) stEl.textContent = 'Scouting (read-only, no submit)...';
+  if (outEl) outEl.innerHTML = '';
+  try {
+    const res = await fetch('/api/scout-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+    const d = await res.json();
+    if (!res.ok || !d.ok) { if (stEl) stEl.textContent = 'Error: ' + (d.error || 'Failed'); return; }
+    if (stEl) stEl.textContent = 'Mode: ' + (d.report?.mode || 'scout');
+    if (Array.isArray(d.report?.questions)) {
+      outEl.innerHTML = '<table><thead><tr><th>Req</th><th>Question</th><th>Fields / Options</th></tr></thead><tbody>' + d.report.questions.map(q => '<tr><td>' + (q.required ? '<span class="badge badge-danger">REQ</span>' : '<span class="badge badge-muted">opt</span>') + '</td><td>' + escapeHtml(q.label) + '</td><td class="mono">' + escapeHtml((q.fields || []).map(f => f.type + (f.values?.length ? ' [' + f.values.slice(0, 6).join(', ') + ']' : '')).join(' | ')) + '</td></tr>').join('') + '</tbody></table>';
+    } else if (Array.isArray(d.report?.pages)) {
+      outEl.innerHTML = d.report.pages.map(pg => '<div style="margin-bottom:10px;"><strong>Page ' + pg.pageIndex + ' (' + pg.fields.length + ' fields)</strong><table><thead><tr><th>Req</th><th>Type</th><th>Label</th><th>Options</th></tr></thead><tbody>' + pg.fields.map(f => '<tr><td>' + (f.required ? '<span class="badge badge-danger">REQ</span>' : '<span class="badge badge-muted">opt</span>') + '</td><td class="mono">' + escapeHtml(f.tag + '[' + f.type + ']') + '</td><td>' + escapeHtml(f.label) + '</td><td style="color:var(--text-muted);">' + escapeHtml((f.options || []).slice(0, 8).join(', ')) + '</td></tr>').join('') + '</tbody></table></div>').join('');
+    } else {
+      outEl.innerHTML = '<pre class="mono">' + escapeHtml(JSON.stringify(d.report, null, 2).slice(0, 4000)) + '</pre>';
+    }
+  } catch (e) { if (stEl) stEl.textContent = 'Error: ' + e.message; }
+}
+
+async function loadOpsStatus() {
+  try {
+    const res = await fetch('/api/ops-status');
+    if (!res.ok) return;
+    const d = await res.json();
+    const rq = document.getElementById('ops-ram-queue');
+    if (rq) {
+      const sc = d.queue?.statusCounts || {};
+      rq.innerHTML = '<div><strong>RAM:</strong> ' + d.ram.freeGb + ' GB free / ' + d.ram.totalGb + ' GB total (' + d.ram.cpus + ' CPUs, Dashboard RSS ' + d.ram.nodeRssMb + ' MB)</div>' +
+        '<div style="margin-top:6px;"><strong>SQLite:</strong> Applied=<strong>' + (sc.applied || 0) + '</strong> | Queued=<strong>' + (sc.queued || 0) + '</strong> | Paused=<strong>' + (sc.paused_for_review || 0) + '</strong> | Skipped=' + (sc.skipped || 0) + ' | Failed=' + (sc.failed || 0) + '</div>';
+    }
+    const ghCnt = document.getElementById('ops-gh-requeue-cnt');
+    if (ghCnt) ghCnt.textContent = d.queue?.ghSafeRequeueCount || 0;
+    const cacheEl = document.getElementById('ops-llm-cache');
+    if (cacheEl) cacheEl.textContent = (d.llm?.cacheEntries || 0) + ' cached';
+    const llmList = document.getElementById('ops-llm-list');
+    if (llmList) llmList.innerHTML = (d.llm?.providers || []).map(p => '<div style="padding:3px 0;"><span class="badge badge-success">READY</span> <strong>' + escapeHtml(p.name) + '</strong> <span class="mono" style="color:var(--text-muted);">(' + p.rpmLimit + ' RPM / ' + p.rpdLimit + ' RPD)</span></div>').join('') || 'No external LLM keys active';
+    const rsSum = document.getElementById('ops-resume-summary');
+    if (rsSum) rsSum.textContent = (d.resumes?.uniqueHashes || 0) + ' unique / ' + (d.resumes?.fallbackCount || 0) + ' PDFs (' + (d.resumes?.runtimeDirs || 0) + ' runtime JDs)';
+    const rsBody = document.getElementById('ops-resumes-tbody');
+    if (rsBody) rsBody.innerHTML = (d.resumes?.files || []).map(f => '<tr><td class="mono">' + escapeHtml(f.name) + '</td><td class="mono">' + f.sizeKb + ' KB</td><td class="mono" style="color:var(--accent);">' + escapeHtml(f.sha256) + '</td><td class="mono">' + escapeHtml(timeAgo(f.updatedAt)) + '</td></tr>').join('');
+  } catch (e) { console.error('Ops status err:', e); }
+}
+
+async function triggerOpsAction(action) {
+  const b = document.getElementById('ops-action-banner');
+  if (b) b.textContent = 'Running ' + action + '...';
+  try {
+    const res = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
+    const d = await res.json();
+    if (b) b.textContent = d.ok ? (d.message || 'Completed ' + action) : ('Error: ' + (d.error || 'failed'));
+    loadOpsStatus();
+  } catch (e) { if (b) b.textContent = 'Error: ' + e.message; }
+}
+
+async function testGroundedModelLive() {
+  const el = document.getElementById('ops-llm-test-res');
+  if (el) el.textContent = 'Testing GroundedModel...';
+  try {
+    const res = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'test-grounded-model' }) });
+    const d = await res.json();
+    if (el) el.textContent = d.ok && d.result ? ('OK via ' + d.result.modelProvider + ' -> ' + d.result.value + ' (' + d.ms + 'ms)') : ('Result: ' + (d.error || 'none'));
+  } catch (e) { if (el) el.textContent = 'Error: ' + e.message; }
+}
+
+loadAuditWindow();
+loadFieldGaps();
+loadOpsStatus();
 pollTelemetry();
 pollAppliedJobs();
 pollHourlyJobs();
@@ -2210,6 +2556,35 @@ export function startDashboardServer(port = PORT): http.Server {
             cachedTelemetry = null;
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
             res.end(JSON.stringify({ ok: true, action, message: 'Sentinel cleared; sticky supervisor resumed' }));
+          } else if (action === 'requeue-gh-false-challenge') {
+            execFile(process.execPath, ['--import', 'tsx', 'scripts/requeue-greenhouse-false-challenge.ts', '--apply'], { timeout: 25_000 }, (err, stdout, stderr) => {
+              cachedTelemetry = null;
+              if (err) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: stderr || err.message })); return; }
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, action, message: (stdout || '').trim().split(/\r?\n/).pop() || 'Requeued' }));
+            });
+            return;
+          } else if (action === 'pregenerate-resumes') {
+            execFile(process.execPath, ['--import', 'tsx', 'scripts/pregenerate-resumes.ts'], { timeout: 120_000 }, (err, stdout, stderr) => {
+              if (err) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: stderr || err.message })); return; }
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, action, message: 'Regenerated all 10 archetype PDFs & DOCXs' }));
+            });
+            return;
+          } else if (action === 'test-grounded-model') {
+            try { (process as any).loadEnvFile?.(); } catch {}
+            const t0 = Date.now();
+            const cand = loadProfile(path.resolve('state/autoapply/portal-review/candidate.json'));
+            const gm = new GroundedModel();
+            const result = await gm.resolve(cand, { url: 'https://boards.greenhouse.io/example/jobs/1', country: 'India', question: 'How long would you need to serve before joining our team?', fieldType: 'select', options: ['Immediate (0 days)', '30 days'] }, [{ value: 'Immediate', label: 'Immediate (0 days)' }, { value: '30', label: '30 days' }]);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ms: Date.now() - t0, result: result ? { value: result.value, canonicalIntent: result.canonicalIntent, modelProvider: result.modelProvider, confidence: result.confidence } : null, diagnostics: gm.diagnostics() }));
+          } else if (action === 'start-clean-worker') {
+            const flagPath = path.resolve('state/autoapply/portal-review/STOP_AUTOAPPLY.flag');
+            if (fs.existsSync(flagPath)) { try { fs.unlinkSync(flagPath); } catch {} }
+            spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/start-clean-autoapply.ps1'], { detached: true, stdio: 'ignore' }).unref();
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, action, message: 'Launched scripts/start-clean-autoapply.ps1 in background' }));
           } else {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: `Unknown action: ${action}` }));
@@ -2234,6 +2609,54 @@ export function startDashboardServer(port = PORT): http.Server {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err?.message || 'Sync failed' }));
       }
+      return;
+    }
+
+    if (url.pathname === '/api/audit-window' && req.method === 'GET') {
+      const hrs = Number(url.searchParams.get('hours') || '4');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(buildAuditWindowPayload(hrs)));
+      return;
+    }
+
+    if (url.pathname === '/api/field-gaps' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(buildFieldGapsPayload()));
+      return;
+    }
+
+    if (url.pathname === '/api/ops-status' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(buildOpsStatusPayload()));
+      return;
+    }
+
+    if (url.pathname === '/api/scout-url' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; if (body.length > 10_000) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const parsed = body ? JSON.parse(body) : {};
+          const u = new URL(String(parsed.url || '').trim());
+          if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password || ['localhost', '127.0.0.1'].includes(u.hostname)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Provide a valid public http(s) job URL' }));
+            return;
+          }
+          execFile(process.execPath, ['--import', 'tsx', 'scripts/scout-form-fields.ts', '--url', u.href], { timeout: 60_000 }, (err, stdout, stderr) => {
+            if (err) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: stderr || err.message })); return; }
+            const slug = u.href.replace(/[^a-z0-9]+/gi, '_').slice(0, 60);
+            const outPath = path.resolve('out/scout-reports', `${slug}.json`);
+            let report: any = null;
+            if (fs.existsSync(outPath)) { try { report = JSON.parse(fs.readFileSync(outPath, 'utf8')); } catch {} }
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: true, report, output: (stdout || '').trim() }));
+          });
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Invalid URL' }));
+        }
+      });
       return;
     }
 

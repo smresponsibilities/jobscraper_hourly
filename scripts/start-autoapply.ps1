@@ -3,6 +3,7 @@
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
+$env:WORKDAY_BROWSER_ENGINE = "camoufox"
 $stateDir = Join-Path $repoRoot "state/autoapply"
 $flagPath = Join-Path $stateDir "portal-review/STOP_AUTOAPPLY.flag"
 

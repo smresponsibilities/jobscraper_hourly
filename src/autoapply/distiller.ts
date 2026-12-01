@@ -267,24 +267,34 @@ function _extractRawCleanQuestionText(box: Element, els: Element[] = []): string
       }
     }
 
-    // 2. Climb up to 4 levels looking for prompt wrappers while avoiding option text
+    // 2. Climb up to 4 levels looking for prompt wrappers while avoiding sibling option labels
     let curr: Element | null = choiceEl.parentElement;
     let depth = 0;
     while (curr && depth < 4) {
       const cls = curr.className || '';
       const tag = (curr.tagName || '').toLowerCase();
       if (
-        (typeof cls === 'string' && (cls.includes('field') || cls.includes('application-question'))) ||
+        (typeof cls === 'string' && (cls.includes('field') || cls.includes('application-question') || cls.includes('question'))) ||
         tag === 'fieldset'
       ) {
         let promptEl: Element | null = null;
         try {
-          const rawId = (choiceEl as any).id || '';
-          const escapedId = rawId ? rawId.replace(/["\\]/g, '\\$&') : '';
-          const selector = escapedId
-            ? `.text, label:not([for="${escapedId}"]), .prompt, h3, h4`
-            : '.text, label, .prompt, h3, h4';
-          promptEl = curr.querySelector?.(selector);
+          promptEl = curr.querySelector?.('.ashby-application-form-question-title, legend, .legend, .application-label, label.main-label, .field-label, .question-title, .text, .prompt, h3, h4') || null;
+          if (!promptEl) {
+            const rootNode = choiceEl.getRootNode?.() as any;
+            const candidateLabels = Array.from(curr.querySelectorAll?.('label') || []);
+            promptEl = candidateLabels.find((lbl: Element) => {
+              if (lbl.querySelector('input[type="radio"], input[type="checkbox"]')) return false;
+              const forId = lbl.getAttribute('for');
+              if (forId) {
+                const escFor = forId.replace(/["\\]/g, '\\$&');
+                const target = rootNode?.getElementById?.(forId) || rootNode?.querySelector?.(`[id="${escFor}"]`);
+                const tType = (target as HTMLInputElement | null)?.type?.toLowerCase();
+                if (tType === 'radio' || tType === 'checkbox' || target?.getAttribute?.('role') === 'radio') return false;
+              }
+              return Boolean(lbl.textContent?.trim());
+            }) || null;
+          }
         } catch {
           promptEl = null;
         }
@@ -483,11 +493,29 @@ export function groupKeyFor(el: Element): string | null {
     return `workday-split-date:${workdayDate.getAttribute('data-automation-id')}`;
   }
   const ashbyField = el.closest('.ashby-application-form-field-entry');
-  if (ashbyField && ashbyField.querySelector('.ashby-application-form-input-yesno, [role="radiogroup"]')) {
-    return `ashby-field:${ashbyField.getAttribute('data-field-path') || ashbyField.className}`;
+  if (ashbyField) {
+    const hasYesNoOrRg = Boolean(ashbyField.querySelector('.ashby-application-form-input-yesno, [role="radiogroup"]'));
+    const choiceCount = ashbyField.querySelectorAll('input[type="radio"], input[type="checkbox"]').length;
+    if (hasYesNoOrRg || (['radio', 'checkbox'].includes(input.type) && choiceCount >= 2)) {
+      const ashbyKey = ashbyField.getAttribute('data-field-path') || ashbyField.id || ashbyField.querySelector('.ashby-application-form-question-title, legend, label')?.textContent?.trim().slice(0, 80) || ashbyField.className;
+      return `ashby-field:${ashbyKey}`;
+    }
   }
   if (input.type === 'radio' && input.name) {
     return `radio:${input.name}`;
+  }
+  if (input.type === 'checkbox') {
+    if (input.name) {
+      const scope = (el.closest('form') || el.getRootNode()) as ParentNode | null;
+      const escaped = input.name.replace(/["\\]/g, '\\$&');
+      const sameNameCount = scope?.querySelectorAll?.(`input[type="checkbox"][name="${escaped}"]`)?.length || 0;
+      if (sameNameCount >= 2) return `checkbox-group:${input.name}`;
+    }
+    const groupBox = el.closest('fieldset, [role="group"], .application-question, li.question, .question');
+    if (groupBox && groupBox.querySelectorAll('input[type="checkbox"]').length >= 2) {
+      const boxKey = groupBox.id || groupBox.querySelector('legend, .question-title, .application-label, .text, h3, h4')?.textContent?.trim().slice(0, 80);
+      if (boxKey) return `checkbox-fieldset:${boxKey}`;
+    }
   }
   if (el.getAttribute('role') === 'radio' && el.closest('[role="radiogroup"]')) {
     const rg = el.closest('[role="radiogroup"]');
@@ -516,10 +544,10 @@ export function isHoneypot(el: Element): boolean {
   ].filter(Boolean).join(' ');
 
   if (/beecatcher|honey-?pot|bot[-_]?trap|website_url_confirm|fax_number|b_name/i.test(meta)) return true;
-  if (el.getAttribute('aria-hidden') === 'true' || el.closest('[aria-hidden="true"], [hidden]')) return true;
+  if (el.getAttribute?.('aria-hidden') === 'true' || el.closest?.('[aria-hidden="true"], [hidden]')) return true;
 
   const input = el as HTMLInputElement;
-  const isCombobox = el.getAttribute('role') === 'combobox' || el.getAttribute('data-uxi-widget-type') === 'selectinput';
+  const isCombobox = el.getAttribute?.('role') === 'combobox' || el.getAttribute?.('data-uxi-widget-type') === 'selectinput';
   if (input.tabIndex === -1 && !isCombobox && (input.type === 'text' || input.type === 'email' || input.type === 'url')) {
     return true;
   }
@@ -532,8 +560,8 @@ export function isBotTrapOrHoneypot(el: Element): boolean {
 
 export function isDisabledControl(el: Element): boolean {
   const input = el as HTMLInputElement;
-  if (input.disabled === true || el.getAttribute('aria-disabled') === 'true') return true;
-  if (el.closest('fieldset[disabled]')) return true;
+  if (input.disabled === true || el.getAttribute?.('aria-disabled') === 'true') return true;
+  if (el.closest?.('fieldset[disabled]')) return true;
   return false;
 }
 
@@ -542,10 +570,10 @@ export function collectControls(elements: Element[]): Element[] {
     if (isBotTrapOrHoneypot(el)) return false;
     if (isDisabledControl(el)) return false;
     // Ticket GEN-93.3: Exclude elements inside navigation, header, footer, cookies
-    if (el.closest('header, nav, footer, [role="navigation"], [role="banner"], [role="contentinfo"], [id*="cookie" i], [class*="cookie" i]')) {
+    if (el.closest?.('header, nav, footer, [role="navigation"], [role="banner"], [role="contentinfo"], [id*="cookie" i], [class*="cookie" i]')) {
       return false;
     }
-    if (el.classList.contains('select__input') && !!el.closest('.select__control')?.querySelector('.select__single-value, .select__multi-value')) {
+    if (el.classList?.contains('select__input') && !!el.closest?.('.select__control')?.querySelector('.select__single-value, .select__multi-value')) {
       return false;
     }
     const input = el as HTMLInputElement;
@@ -594,7 +622,7 @@ export function annotateQuestionClusters(elements: Element[]): void {
 
   for (const el of controls) {
     const input = el as HTMLInputElement;
-    const structural = el.closest('[data-automation-id^="formField-"],[data-field-path],.ashby-application-form-field-entry,li.application-question,fieldset,[role="radiogroup"],spl-form-element,spl-radio-group,oc-form-element,oc-question');
+    const structural = el.closest('[data-automation-id^="formField-"],[data-field-path],.ashby-application-form-field-entry,li.application-question,li.question,.question,.c-field,fieldset,[role="radiogroup"],spl-form-element,spl-radio-group,oc-form-element,oc-question');
     let box: Element = structural || el;
     if (!structural) {
       while (box.parentElement && !box.parentElement.matches('body,form')) {
@@ -633,14 +661,33 @@ export function annotateQuestionClusters(elements: Element[]): void {
     }
     const linked = elLinked || boxLinked;
     const isRadioOrCheckbox = ['radio', 'checkbox'].includes(input.type) || el.getAttribute('role') === 'radio';
+    const findNonOptionLabel = (container: Element | null | undefined): string => {
+      if (!container) return '';
+      const directTitle = container.querySelector('.ashby-application-form-question-title, legend, .question-title, .application-label, label.main-label, .field-label, .text, h3, h4')?.textContent?.trim();
+      if (directTitle) return directTitle;
+      const lbls = Array.from(container.querySelectorAll('label'));
+      for (const lbl of lbls) {
+        if (lbl.querySelector('input[type="radio"], input[type="checkbox"]')) continue;
+        const fid = lbl.getAttribute('for');
+        if (fid) {
+          const escFid = fid.replace(/["\\]/g, '\\$&');
+          const tgt = (root as Document).getElementById ? (root as Document).getElementById(fid) : root.querySelector(`[id="${escFid}"]`);
+          const tType = (tgt as HTMLInputElement | null)?.type?.toLowerCase();
+          if (tType === 'radio' || tType === 'checkbox') continue;
+        }
+        const txt = lbl.textContent?.trim();
+        if (txt) return txt;
+      }
+      return '';
+    };
     const groupPrompt = isRadioOrCheckbox
       ? el.closest('.application-question')?.querySelector('.text, .application-label, legend')?.textContent?.trim() ||
         el.closest('fieldset')?.querySelector('legend')?.textContent?.trim() ||
         el.closest('[data-automation-id^="formField-"]')?.querySelector('label[data-automation-id*="formLabel"], legend')?.textContent?.trim() ||
-        el.closest('.ashby-application-form-field-entry, [class*="_fieldEntry_"]')?.querySelector('.ashby-application-form-question-title, label')?.textContent?.trim() ||
+        findNonOptionLabel(el.closest('.ashby-application-form-field-entry, [class*="_fieldEntry_"], li.question, .question, .c-field')) ||
         ''
       : '';
-    const explicitTitle = box.querySelector('legend,.ashby-application-form-question-title,[data-automation-id$="-legend"],.application-label,.field-label')?.textContent?.trim();
+    const explicitTitle = box.querySelector('legend,.ashby-application-form-question-title,[data-automation-id$="-legend"],.application-label,.field-label,.question-title,h3,h4')?.textContent?.trim();
     const rawLabels = isRadioOrCheckbox ? '' : Array.from((el as HTMLInputElement).labels || []).map(label => label.textContent || '').join(' ').trim();
     const isGenericDropzoneLabel = input.type === 'file' && /^(?:choose\s+a\s+file|or\s+drop\s+it\s+here|drop\s+files?|drag\s+and\s+drop|browse\s+files?|upload\s+file)/i.test(rawLabels);
     const fileContainerLabel = input.type === 'file'
@@ -658,7 +705,7 @@ export function annotateQuestionClusters(elements: Element[]): void {
     if (/^(?:select|choose)\b|\.{3}/i.test(candidateText)) candidateText = '';
     let question = groupPrompt || linked || explicitTitle || fileContainerLabel || labels || candidateText;
     if (!question || question === 'Field' || /^cards\[[0-9a-f-]+\]\[[^\]]+\]$/i.test(question)) {
-      if (el.id) {
+      if (el.id && !isRadioOrCheckbox) {
         const explicitFor = (root as Document).querySelector?.(`label[for="${CSS.escape(el.id)}"]`);
         if (explicitFor?.textContent?.trim()) question = explicitFor.textContent.trim();
       }
@@ -670,16 +717,16 @@ export function annotateQuestionClusters(elements: Element[]): void {
         }
       }
       if (!question || question === 'Field') {
-        const wrapperLabel = el.closest('.select-shell, .input-wrapper, .field, [class*="field"], .application-question')?.querySelector('label');
+        const wrapperLabel = el.closest('.select-shell, .input-wrapper, .field, [class*="field"], .application-question, li.question, .question, .c-field')?.querySelector('label, h3, h4, .question-title, .label');
         if (wrapperLabel?.textContent?.trim() && !wrapperLabel.querySelector('input[type="radio"], input[type="checkbox"]')) {
           question = wrapperLabel.textContent.trim();
         }
       }
       if (!question || question === 'Field') {
-        const parentLabel = el.closest('.application-question,.custom-question,[class*="application-question"]')?.querySelector('.application-label,.field-label,.text,legend')?.textContent?.trim();
-        const leverQuestionLabel = el.closest('.application-question, li.application-question')?.querySelector('.application-label, .text')?.textContent?.trim() || '';
-  const rawFallbackId = !el.id || /^question_[a-f0-9-]{10,}$/i.test(el.id) || /^spl-form-element/i.test(el.id) ? '' : el.id;
-  const fallback = parentLabel || labels || leverQuestionLabel || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || rawFallbackId || 'Field';
+        const parentLabel = el.closest('.application-question,.custom-question,[class*="application-question"],li.question,.question,.c-field')?.querySelector('.application-label,.field-label,.question-title,.question-text,.text,legend,h3,h4')?.textContent?.trim();
+        const leverQuestionLabel = el.closest('.application-question, li.application-question')?.querySelector('.application-label, .text, .question-text')?.textContent?.trim() || '';
+        const rawFallbackId = !el.id || /^question_[a-f0-9-]{10,}$/i.test(el.id) || /^spl-form-element/i.test(el.id) ? '' : el.id;
+        const fallback = parentLabel || labels || leverQuestionLabel || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || rawFallbackId || 'Field';
         question = fallback.replace(/\s+/g, ' ').trim();
       }
     }

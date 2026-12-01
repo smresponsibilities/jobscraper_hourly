@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.build.json",
+  "include": [
+    "src/**/*.ts",
+    "scripts/replay-field-gaps.ts",
+    "scripts/check-invariants.ts",
+    "tests/**/*.ts"
+  ],
+  "exclude": ["**/*.test.ts", "node_modules", "out"]
+}

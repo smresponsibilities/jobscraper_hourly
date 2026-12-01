@@ -9,6 +9,12 @@ import type {
   ExtendedFieldCategory,
   FieldClassificationResult,
 } from './types.js';
+import {
+  resolveDisciplineAnswer,
+  resolveFormerEmployeeAnswer,
+  resolveTotalExperienceYears,
+  type MinimalProfileShape,
+} from './answers/profile-defaults.js';
 
 export function classifyFileUploadSlot(labelAndAttrs: string): 'resume' | 'cover_letter' | 'transcript' | 'portfolio' | 'other_optional' {
   const text = String(labelAndAttrs || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase();
@@ -185,7 +191,7 @@ export const CLASSIFICATION_RULES: FieldRuleDef[] = [
     mediumPatterns: [
       /territory/i,
     ],
-    negativePatterns: [/united\s+states/i, /statement/i, /authorized|eligible|right\s+to\s+work/i, /country/i, /\b(?:confirm|located|reside|are\s+you|do\s+you)\b/i],
+    negativePatterns: [/united\s+states/i, /statement/i, /authorized|eligible|right\s+to\s+work/i, /\bcountry\b/i, /\b(?:confirm|located|reside|are\s+you|do\s+you)\b/i],
   },
   {
     category: 'postal_code',
@@ -334,6 +340,7 @@ export const CLASSIFICATION_RULES: FieldRuleDef[] = [
     mediumPatterns: [
       /grade/i,
     ],
+    negativePatterns: [/\btravel\b/i],
   },
   {
     category: 'graduation_year',
@@ -408,7 +415,15 @@ export const CLASSIFICATION_RULES: FieldRuleDef[] = [
   // 4. Experience & Employment
   {
     category: 'current_company',
-    negativePatterns: [/\bemployment agreements?\b/i, /\bpost[-\s]employment restrictions?\b/i, /\brestrictive\b/i, /\bnon[-\s]?compete\b/i, /\bnon[-\s]?solicitation\b/i],
+    negativePatterns: [
+      /\bemployment agreements?\b/i,
+      /\bpost[-\s]employment restrictions?\b/i,
+      /\brestrictive\b/i,
+      /\bnon[-\s]?compete\b/i,
+      /\bnon[-\s]?solicitation\b/i,
+      /\bfor\s+research\s+purposes\s+only\b/i,
+      /\bchoosing\s+a\s+new\s+employer\b/i,
+    ],
     strongPatterns: [
       /\bcurrent[_\-\s]?company\b/i,
       /\bcurrent[_\-\s]?employer\b/i,
@@ -423,6 +438,7 @@ export const CLASSIFICATION_RULES: FieldRuleDef[] = [
   },
   {
     category: 'current_title',
+    negativePatterns: [/\bwhy\s+are\s+you\s+looking\b/i, /\blooking\s+to\s+leave\b/i],
     strongPatterns: [
       /\bcurrent[_\-\s]?(?:job[_\-\s]?)?title\b/i,
       /\bcurrent[_\-\s]?role\b/i,
@@ -548,6 +564,7 @@ export const CLASSIFICATION_RULES: FieldRuleDef[] = [
     strongPatterns: [
       /\bpreviously[_\-\s]?(?:been[_\-\s]?)?(?:employed|worked)\b/i,
       /\bformer[_\-\s]?employee\b/i,
+      /\b(?:current|present)\s+or\s+(?:previous|former)\s+employee\b/i,
       /\bhave[_\-\s]?you[_\-\s]?(?:ever)?[_\-\s]?worked[_\-\s]?(?:for|at)\b/i,
       /\bhave[_\-\s]?you[_\-\s]?(?:previously)?[_\-\s]?applied\b/i,
       /\bworked\s+(?:for|at)\s+.*\bin the past\b/i,
@@ -843,7 +860,7 @@ export function resolveExtendedProfileValue(
 
     case 'school': return edu?.school;
     case 'degree': return edu?.degree;
-    case 'discipline': return edu?.fieldOfStudy;
+    case 'discipline': return resolveDisciplineAnswer(profile as MinimalProfileShape);
     case 'gpa': return edu?.gpa;
     case 'graduation_year': return edu?.graduationYear;
     case 'start_year': return edu?.startYear;
@@ -853,7 +870,7 @@ export function resolveExtendedProfileValue(
 
     case 'current_company': return prof.currentCompany;
     case 'current_title': return prof.currentTitle;
-    case 'total_experience': return prof.totalYearsExperience;
+    case 'total_experience': return prof.totalYearsExperience !== undefined ? prof.totalYearsExperience : resolveTotalExperienceYears(profile as MinimalProfileShape);
     case 'notice_period': return prof.noticePeriodDays === undefined ? undefined : `${prof.noticePeriodDays} days`;
     case 'current_salary': return prof.currentSalary;
     case 'expected_salary': return prof.expectedSalary;
@@ -863,7 +880,7 @@ export function resolveExtendedProfileValue(
 
     case 'work_authorization': return auth.authorizedInCountry;
     case 'sponsorship': return auth.requiresSponsorshipNowOrFuture;
-    case 'former_employee': return auth.formerEmployee;
+    case 'former_employee': return auth.formerEmployee !== undefined ? auth.formerEmployee : resolveFormerEmployeeAnswer(profile as MinimalProfileShape) === 'Yes';
     case 'non_compete': return auth.hasNonCompete;
     case 'security_clearance': return auth.hasSecurityClearance;
     case 'felony_conviction': return auth.felonyConviction;

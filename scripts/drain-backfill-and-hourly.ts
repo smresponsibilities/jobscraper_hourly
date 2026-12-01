@@ -10,6 +10,7 @@ import { FairLaneSlots } from '../src/autoapply/lane-slots.js';
 import { AutoaplyQueueManager } from '../src/autoapply/autoaply.js';
 import { BatchBoundaryHotReloadDetector } from '../src/autoapply/hot-reload-detector.js';
 import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.js';
+import { GroundedModel } from '../src/autoapply/grounded-model.js';
 import { CatalogueIntake, HOURLY_CATALOGUE_URL } from '../src/autoapply/intake.js';
 import { preflightJob, isAtsRootUrl, isSupportedDirectAtsJobUrl, type PreflightResult } from '../src/autoapply/preflight.js';
 import { canonicalRequisition, canonicalEmployerKey } from '../src/autoapply/identity.js';
@@ -23,6 +24,7 @@ import { fetchLinkedInLastHourJobs, matchLinkedInJobToCompany, getCompanyAtsUrl,
 import { resolveEmployerDomain, findFreeCompanyLeads, generateColdOutreachDraft, recordOutreachLead } from '../src/leads/free-email-finder.js';
 import { isHostReadyForRequest, markHostOutcome, interleaveJobsByProvider, getRateLimitKey, recordClusterOutcome, extractWorkdayCluster } from '../src/autoapply/session-pool.js';
 import { reserveTenantRequest, recordTenantHttpOutcome } from '../src/autoapply/tenant-rate-limiter.js';
+import { AtsEgressGate } from '../src/autoapply/guardrails/ats-rate-limiter.js';
 import { fastApiPreflightCheck } from '../src/autoapply/tiered-fetcher.js';
 import { getProviderTimeoutConfig, JobActivityWatchdog, MAX_ADAPTIVE_ATTEMPT_MS } from '../src/autoapply/watchdog-timer.js';
 import { generateParkIssuesScoreboard } from '../src/autoapply/park-telemetry.js';
@@ -392,6 +394,8 @@ async function main(): Promise<void> {
   try {
     process.loadEnvFile();
   } catch {}
+  const sharedGroundedModel = new GroundedModel();
+  console.log(`[DRAIN] GroundedModel cache initialized (${sharedGroundedModel.diagnostics().map(d => d.provider).join(', ') || 'no external providers configured'}).`);
 
   // HYDRATED_CANONICAL_PROFILE_V2: ensure candidate.json employment/demographics/workAuth/qaBank aliases are always hydrated
   const loadedProfile: any = loadProfile(profilePath);
@@ -1055,6 +1059,7 @@ async function main(): Promise<void> {
     // Reset per-cycle counters (declared at cycle scope above)
     processedCount = 0; startedJobs = 0; appliedCount = 0;
     const laneSlots = new FairLaneSlots(() => Math.min(targetLanes, ramWatchdog.getRecommendedLanes()));
+    const workdayEgressGate = new AtsEgressGate('workday');
     loggedDeferredHosts.clear();
     // Hoist applied-list snapshot once per cycle (not per job) — O(N) SQLite scan amortized
     const cycleAppliedList = queue.list('applied');
@@ -1098,6 +1103,30 @@ async function main(): Promise<void> {
         return;
       }
 
+      const isWorkdayJob = /myworkdayjobs\.com|myworkdaysite\.com/i.test(job.jobUrl);
+      let heldWorkdayEgressLock = false;
+      if (isWorkdayJob) {
+        const egressCheck = workdayEgressGate.checkAllowed();
+        if (!egressCheck.allowed) {
+          const deferKey = `workday-egress:${egressCheck.reason}`;
+          if (!loggedDeferredHosts.has(deferKey)) {
+            loggedDeferredHosts.add(deferKey);
+            const wakeAt = new Date(Date.now() + egressCheck.waitMs).toISOString();
+            console.warn(`[DRAIN] Workday egress gated (${egressCheck.reason}); deferring Workday jobs until ${wakeAt}`);
+          }
+          activeAttempts.delete(job.id);
+          return;
+        }
+        const egressLock = workdayEgressGate.acquireExclusiveLock('submission-daemon');
+        if (!egressLock.acquired) {
+          console.warn(`[DRAIN] Workday egress lock held by ${egressLock.holder}; deferring Workday turn.`);
+          activeAttempts.delete(job.id);
+          return;
+        }
+        heldWorkdayEgressLock = true;
+      }
+
+      try {
       // Reserve before asynchronous preflight so sibling lanes cannot race.
       if (!isHostReadyForRequest(job.jobUrl, 45000, hostHealthPath)) {
         const hostKey = getRateLimitKey(job.jobUrl);
@@ -1118,6 +1147,9 @@ async function main(): Promise<void> {
         console.warn('[DRAIN] Tenant rate-limit state unavailable; deferring job.');
         activeAttempts.delete(job.id);
         return;
+      }
+      if (isWorkdayJob) {
+        workdayEgressGate.recordRunStart();
       }
       markHostOutcome(job.jobUrl, 'request', hostHealthPath);
 
@@ -1338,6 +1370,7 @@ async function main(): Promise<void> {
         applicationCountry: 'India',
         applicationLocation: job.location,
         applicationBrief: preflight.description ? { title: job.title, company: job.company, text: preflight.description } : undefined,
+        model: sharedGroundedModel,
         mailbox,
         vault,
         requisition: canonicalRequisition(job.jobUrl, job.externalJobId),
@@ -1352,6 +1385,8 @@ async function main(): Promise<void> {
         return;
       }
       startedJobs++;
+      const pooledBrowser = await getSharedPoolBrowser().catch(() => undefined);
+      if (pooledBrowser) (options as any).browser = pooledBrowser;
       const jobStartedAt = new Date().toISOString();
       const jobStartMs = Date.now();
       let report: BotRunReport | undefined;
@@ -1682,6 +1717,11 @@ async function main(): Promise<void> {
       console.log(
         `[DRAIN ${processedCount}/${maxJobs}] ${report.status === 'submitted' ? 'Applied' : 'Processed'}: ${job.company} (${report.status}${report.reason ? ': ' + report.reason : ''}) | Duration: ${(durationMs / 1000).toFixed(1)}s | Remaining Backfill: ${remainingBackfill}`
       );
+      } finally {
+        if (heldWorkdayEgressLock) {
+          workdayEgressGate.releaseExclusiveLock();
+        }
+      }
     };
 
     const runLane = async (laneKey: keyof typeof lanes): Promise<void> => {
@@ -1732,7 +1772,47 @@ async function main(): Promise<void> {
       }
     };
 
-    // Stagger lane launches by 3.5s to prevent concurrent browser initialization spikes
+    let sharedPoolBrowser: any = null;
+    let sharedPoolJobs = 0;
+    let sharedPoolLaunchPromise: Promise<any> | null = null;
+    async function getSharedPoolBrowser() {
+      if (sharedPoolBrowser && sharedPoolBrowser.isConnected?.() && sharedPoolJobs < 30) {
+        sharedPoolJobs++;
+        return sharedPoolBrowser;
+      }
+      if (!sharedPoolLaunchPromise) {
+        sharedPoolLaunchPromise = (async () => {
+          try {
+            if (sharedPoolBrowser && (sharedPoolJobs >= 30 || !sharedPoolBrowser.isConnected?.())) {
+              await sharedPoolBrowser.close().catch(() => {});
+              sharedPoolBrowser = null;
+            }
+            const { chromium } = await import('patchright');
+            const show = process.env.DEBUG_SHOW_BROWSER === '1';
+            sharedPoolBrowser = await chromium.launch({
+              channel: 'chrome',
+              headless: !show,
+              args: [
+                '--no-sandbox',
+                '--window-size=1280,900',
+                ...(show ? [] : ['--headless=new']),
+                '--disable-blink-features=AutomationControlled',
+                '--disable-dev-shm-usage',
+                '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+                '--force-webrtc-ip-handling-policy',
+              ],
+            });
+            sharedPoolJobs = 1;
+            return sharedPoolBrowser;
+          } finally {
+            sharedPoolLaunchPromise = null;
+          }
+        })();
+      }
+      return sharedPoolLaunchPromise;
+    }
+
+    // Stagger lane launches by 2.5s to prevent concurrent context spikes
     const laneResults = await Promise.allSettled(
       activeLanes.map(async (k, idx) => {
         if (idx > 0) {
@@ -1741,6 +1821,7 @@ async function main(): Promise<void> {
         return runLane(k);
       })
     );
+    if (sharedPoolBrowser) { await sharedPoolBrowser.close().catch(() => {}); sharedPoolBrowser = null; }
     const failedLane = laneResults.find((result): result is PromiseRejectedResult => result.status === 'rejected');
     if (failedLane) throw failedLane.reason;
 
@@ -1786,7 +1867,7 @@ async function main(): Promise<void> {
           }
         } catch {}
         if (Date.now() - lastHourlyAt >= 55 * 60 * 1000) {
-          console.log('[HOURLY-HUNT] 60m timer due: running isolated Tier-0 hourly sweep + hot-India fast-ATS harvest + safe self-requeue (60s cap)...');
+          console.log('[HOURLY-HUNT] 60m timer due: launching non-blocking isolated Tier-0 hourly sweep (180s cap) + hot-India fast-ATS harvest + safe self-requeue...');
           try {
             fs.writeFileSync(hourlyStatePath, JSON.stringify({ lastHourlyAt: Date.now(), lastRunIso: new Date().toISOString() }, null, 2), 'utf8');
           } catch {}
@@ -1796,21 +1877,21 @@ async function main(): Promise<void> {
           } catch {}
           try {
             const harvestScript = path.resolve('scripts/harvest-100-hourly-jobs.ts');
-            if (fs.existsSync(harvestScript)) {
-              await new Promise<void>(resolve => {
-                nodeChildProcess.execFile(
-                  process.execPath,
-                  ['--import', 'tsx', harvestScript],
-                  { timeout: 60_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-                  (err, stdout) => {
-                    if (err) console.warn(`[HOURLY-HUNT] Tier-0 child warning: ${err.message}`);
-                    else if (stdout) console.log(`[HOURLY-HUNT] ${stdout.trim().slice(-240)}`);
-                    resolve();
-                  }
-                );
-              });
+            if (fs.existsSync(harvestScript) && !(globalThis as any).__autoapplyHourlyHuntActive) {
+              (globalThis as any).__autoapplyHourlyHuntActive = true;
+              nodeChildProcess.execFile(
+                process.execPath,
+                ['--import', 'tsx', harvestScript],
+                { timeout: 180_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+                (err, stdout) => {
+                  (globalThis as any).__autoapplyHourlyHuntActive = false;
+                  if (err) console.warn(`[HOURLY-HUNT] Tier-0 child warning: ${err.message}`);
+                  else if (stdout) console.log(`[HOURLY-HUNT] ${stdout.trim().slice(-240)}`);
+                }
+              );
             }
           } catch (huntErr: any) {
+            (globalThis as any).__autoapplyHourlyHuntActive = false;
             console.warn(`[HOURLY-HUNT] Tier-0 hourly sweep warning: ${huntErr?.message || huntErr}`);
           }
           if (!backgroundHarvestPromise) {

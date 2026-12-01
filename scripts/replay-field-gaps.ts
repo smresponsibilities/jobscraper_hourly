@@ -1,0 +1,381 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import readline from 'node:readline';
+
+import { classifyAtsField } from '../src/autoapply/classifier.js';
+import { resolveCandidateAnswer } from '../src/autoapply/answers.js';
+import type { CandidateExtendedProfile } from '../src/autoapply/types.js';
+
+interface FailedActionEntry {
+  question?: string;
+  category?: string;
+  error?: string;
+}
+
+interface DomGapFieldEntry {
+  tag?: string;
+  type?: string;
+  name?: string;
+  label?: string;
+  required?: boolean;
+  invalid?: boolean;
+  validationMessage?: string;
+  options?: string[];
+}
+
+interface FieldGapLogRow {
+  runId?: string;
+  ts?: string;
+  ats: string;
+  company?: string;
+  url?: string;
+  step?: number;
+  failedActions?: FailedActionEntry[];
+  domGapFields?: DomGapFieldEntry[];
+  // Legacy / flat FieldGapRecord fallback fields
+  question?: string;
+  label?: string;
+  name?: string;
+  id?: string;
+  controlType?: string;
+  category?: string;
+  required?: boolean;
+  status?: string;
+  options?: string[];
+  reason?: string;
+}
+
+interface NormalizedGapItem {
+  ats: string;
+  url: string;
+  company?: string;
+  question: string;
+  name: string;
+  id: string;
+  controlType: string;
+  category: string;
+  options: string[];
+}
+
+interface BaselineMetrics {
+  generatedAt: string;
+  sourceFile: string;
+  sourceSha256: string;
+  totalRows: number;
+  requiredFailures: number;
+  unknownRequiredFailures: number;
+  resolvedByReplay: number;
+  replayResolutionRate: number;
+  byAts: Record<string, { requiredFailures: number; unknownFailures: number; resolvedByReplay: number }>;
+  topUnresolvedQuestions: Array<{ question: string; count: number }>;
+}
+
+const GAPS_PATH = path.resolve(process.cwd(), process.env.FIELD_GAPS_PATH ?? 'out/field-gaps.jsonl');
+const BASELINE_PATH = path.resolve(process.cwd(), 'tests/baselines/field-gaps.baseline.json');
+
+// Minimal deterministic profile used for reproducible offline replay.
+// Deliberately leaves optional workAuthorization booleans undefined to catch null-leak regressions.
+const REPLAY_PROFILE: CandidateExtendedProfile = {
+  skills: ['TypeScript', 'Playwright', 'Node.js', 'SQL'],
+  personal: {
+    firstName: 'Aarav',
+    lastName: 'Sharma',
+    email: 'aarav.sharma@example.com',
+    phone: '+91-9876543210',
+    city: 'Bangalore',
+    state: 'Karnataka',
+    country: 'India',
+    postalCode: '560001',
+  },
+  professional: {
+    skills: ['TypeScript', 'Playwright', 'Node.js', 'SQL'],
+    noticePeriodDays: 30,
+    totalYearsExperience: undefined,
+  },
+  education: [
+    {
+      school: 'Indian Institute of Technology',
+      degree: 'B.Tech',
+      fieldOfStudy: '', // Deliberately blank to verify TKT-401 fallback
+    },
+  ],
+  experience: [
+    {
+      company: 'Morgan Stanley',
+      title: 'Technology Apprentice',
+      startDate: '2024-06',
+      endDate: '2025-05',
+      current: false,
+    },
+  ],
+  workAuthorization: {
+    formerEmployee: undefined, // Deliberately undefined to catch === false bugs
+  },
+  declarations: {
+    relativesAtCompany: undefined,
+  },
+  eeo: {},
+} as unknown as CandidateExtendedProfile;
+
+// Skills explicitly NOT in REPLAY_PROFILE.skills — must never resolve to "Yes"
+const ABSENT_SKILLS = ['kubernetes', 'rust', 'cobol', 'sap abap', 'salesforce apex'];
+
+function sha256File(filePath: string): string {
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+}
+
+function normalizeQuestionText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function isNonEmptyAnswer(val: unknown): boolean {
+  if (val === null || val === undefined) return false;
+  if (typeof val === 'boolean') return true;
+  if (typeof val === 'number') return !Number.isNaN(val);
+  if (typeof val === 'string') return val.trim().length > 0;
+  if (Array.isArray(val)) return val.length > 0;
+  return false;
+}
+
+function detectFabrication(question: string, answer: unknown): string | null {
+  const qLower = question.toLowerCase();
+  const ansLower = String(answer ?? '').trim().toLowerCase();
+  const isAffirmative = ansLower === 'yes' || ansLower === 'true';
+  if (!isAffirmative) return null;
+
+  for (const absent of ABSENT_SKILLS) {
+    if (qLower.includes(absent)) {
+      return `Fabricated affirmative "${ansLower}" for absent skill "${absent}" on question: "${question}"`;
+    }
+  }
+  return null;
+}
+
+function expandRowToRequiredFailures(rec: FieldGapLogRow): NormalizedGapItem[] {
+  const ats = (rec.ats || 'unknown').toLowerCase();
+  const url = rec.url || 'https://neutral.invalid';
+  const company = rec.company || undefined;
+
+  if (Array.isArray(rec.failedActions)) {
+    const domByLabel = new Map<string, DomGapFieldEntry>();
+    for (const df of rec.domGapFields ?? []) {
+      const key = normalizeQuestionText(df.label || df.name || '').toLowerCase();
+      if (key && !domByLabel.has(key)) domByLabel.set(key, df);
+    }
+
+    const items: NormalizedGapItem[] = [];
+    for (const fa of rec.failedActions) {
+      const question = normalizeQuestionText(fa.question || '');
+      const domMatch = domByLabel.get(question.replace(/\*$/, '').trim().toLowerCase())
+        ?? domByLabel.get(question.toLowerCase());
+      items.push({
+        ats,
+        url,
+        company,
+        question,
+        name: domMatch?.name ?? '',
+        id: '',
+        controlType: domMatch?.type || domMatch?.tag || 'text',
+        category: fa.category || 'unknown',
+        options: domMatch?.options ?? [],
+      });
+    }
+    return items;
+  }
+
+  const isRequiredFailure = rec.required === true && (rec.status === 'failed' || rec.status === 'unfilled');
+  if (!isRequiredFailure) return [];
+
+  return [
+    {
+      ats,
+      url,
+      company,
+      question: normalizeQuestionText(rec.question || rec.label || rec.name || rec.id || ''),
+      name: rec.name ?? '',
+      id: rec.id ?? '',
+      controlType: rec.controlType ?? 'text',
+      category: rec.category ?? 'unknown',
+      options: rec.options ?? [],
+    },
+  ];
+}
+
+async function readJsonl(filePath: string): Promise<FieldGapLogRow[]> {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Field gaps log not found at ${filePath}. Run at least one baseline batch first.`);
+  }
+  const rows: FieldGapLogRow[] = [];
+  const rl = readline.createInterface({
+    input: fs.createReadStream(filePath, { encoding: 'utf8' }),
+    crlfDelay: Infinity,
+  });
+  let lineNo = 0;
+  for await (const line of rl) {
+    lineNo++;
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      rows.push(JSON.parse(trimmed) as FieldGapLogRow);
+    } catch (err) {
+      throw new Error(`Malformed JSONL at ${filePath}:${lineNo}: ${(err as Error).message}`);
+    }
+  }
+  return rows;
+}
+
+async function main(): Promise<void> {
+  const args = new Set(process.argv.slice(2));
+  const freezeMode = args.has('--freeze');
+  const minResolutionArg = [...args].find((a) => a.startsWith('--min-rate='));
+  const minTargetRate = minResolutionArg ? Number(minResolutionArg.split('=')[1]) : null;
+
+  const rows = await readJsonl(GAPS_PATH);
+  const byAts: BaselineMetrics['byAts'] = {};
+  const unresolvedCounts = new Map<string, number>();
+  const fabrications: string[] = [];
+
+  let requiredFailures = 0;
+  let unknownRequiredFailures = 0;
+  let resolvedByReplay = 0;
+
+  for (const row of rows) {
+    const failures = expandRowToRequiredFailures(row);
+    for (const rec of failures) {
+      requiredFailures++;
+      const ats = rec.ats;
+      byAts[ats] ??= { requiredFailures: 0, unknownFailures: 0, resolvedByReplay: 0 };
+      byAts[ats].requiredFailures++;
+
+      if (rec.category === 'unknown') {
+        unknownRequiredFailures++;
+        byAts[ats].unknownFailures++;
+      }
+
+      const question = rec.question;
+      let category = rec.category || 'unknown';
+      let answerValue: unknown;
+      try {
+        const classified = classifyAtsField({
+          label: question,
+          name: rec.name || question,
+          id: rec.id,
+          type: rec.controlType,
+          options: rec.options,
+        });
+        category = classified?.category ?? 'unknown';
+
+        const resolved = resolveCandidateAnswer(category, REPLAY_PROFILE, {
+          url: rec.url,
+          company: rec.company,
+          question,
+          fieldType: rec.controlType,
+          isRequired: true,
+          options: rec.options,
+        });
+        answerValue = resolved?.value;
+      } catch {
+        answerValue = undefined;
+      }
+
+      const fabrication = detectFabrication(question, answerValue);
+      if (fabrication) {
+        fabrications.push(fabrication);
+      }
+
+      if (isNonEmptyAnswer(answerValue)) {
+        resolvedByReplay++;
+        byAts[ats].resolvedByReplay++;
+      } else {
+        const key = question.slice(0, 110) || '<empty-question>';
+        unresolvedCounts.set(key, (unresolvedCounts.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  const replayResolutionRate =
+    requiredFailures > 0 ? Number(((resolvedByReplay / requiredFailures) * 100).toFixed(2)) : 100;
+
+  const topUnresolvedQuestions = [...unresolvedCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 15)
+    .map(([question, count]) => ({ question, count }));
+
+  const current: BaselineMetrics = {
+    generatedAt: new Date().toISOString(),
+    sourceFile: path.relative(process.cwd(), GAPS_PATH).replace(/\\/g, '/'),
+    sourceSha256: sha256File(GAPS_PATH),
+    totalRows: rows.length,
+    requiredFailures,
+    unknownRequiredFailures,
+    resolvedByReplay,
+    replayResolutionRate,
+    byAts,
+    topUnresolvedQuestions,
+  };
+
+  console.log('\n=== Offline field-gaps.jsonl Replay Report ===');
+  console.table(
+    Object.entries(byAts).map(([ats, stats]) => ({
+      ATS: ats,
+      'Req Failures': stats.requiredFailures,
+      'Historical Unknown': stats.unknownFailures,
+      'Resolved Now': stats.resolvedByReplay,
+      'Recovery %':
+        stats.requiredFailures > 0
+          ? `${((stats.resolvedByReplay / stats.requiredFailures) * 100).toFixed(1)}%`
+          : '100%',
+    }))
+  );
+  console.log(
+    `Total required failures: ${requiredFailures} | Historical unknown: ${unknownRequiredFailures} | Resolved now: ${resolvedByReplay} (${replayResolutionRate}%)`
+  );
+
+  if (fabrications.length > 0) {
+    console.error('\n[FAIL] Anti-fabrication violation(s) detected:');
+    for (const f of fabrications) console.error(`  - ${f}`);
+    process.exit(1);
+  }
+
+  if (freezeMode) {
+    fs.mkdirSync(path.dirname(BASELINE_PATH), { recursive: true });
+    fs.writeFileSync(BASELINE_PATH, JSON.stringify(current, null, 2) + '\n', 'utf8');
+    console.log(`\n[FROZEN] Baseline saved to ${BASELINE_PATH}`);
+    return;
+  }
+
+  if (!fs.existsSync(BASELINE_PATH)) {
+    console.error(`\n[FAIL] Missing baseline at ${BASELINE_PATH}. Run with --freeze once first.`);
+    process.exit(1);
+  }
+
+  const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8')) as BaselineMetrics;
+  const delta = current.resolvedByReplay - baseline.resolvedByReplay;
+  console.log(
+    `Baseline comparison: ${baseline.resolvedByReplay} -> ${current.resolvedByReplay} (${delta >= 0 ? '+' : ''}${delta} fields)`
+  );
+
+  if (current.resolvedByReplay < baseline.resolvedByReplay) {
+    console.error(
+      `[FAIL] Regression detected: resolved fields dropped from ${baseline.resolvedByReplay} to ${current.resolvedByReplay}.`
+    );
+    process.exit(1);
+  }
+
+  if (minTargetRate !== null && current.replayResolutionRate < minTargetRate) {
+    console.error(
+      `[FAIL] Replay recovery rate ${current.replayResolutionRate}% is below gate ${minTargetRate}%.`
+    );
+    process.exit(1);
+  }
+
+  console.log('[PASS] Offline replay gate passed with zero regressions and zero fabrications.');
+}
+
+main().catch((err) => {
+  console.error('[ERROR]', err);
+  process.exit(1);
+});

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <style>
+    .inner-scroll { height: 110px; overflow-y: auto; border: 1px solid #ccc; }
+    .spacer { height: 360px; }
+  </style>
+</head>
+<body>
+  <div class="inner-scroll">
+    <div class="spacer">Scrollable inner Workday card content</div>
+    <div data-automation-id="formField-startDate">
+      <input role="spinbutton" aria-label="Month" data-automation-id="dateSectionMonth-input" aria-valuenow="" />
+      <input role="spinbutton" aria-label="Year" data-automation-id="dateSectionYear-input" aria-valuenow="" />
+    </div>
+  </div>
+  <script>
+    window.__dateChangeEvents = [];
+    document.querySelectorAll('[role="spinbutton"]').forEach((el) => {
+      el.addEventListener('change', (e) => {
+        window.__dateChangeEvents.push({ label: el.getAttribute('aria-label'), value: e.target.value });
+      });
+    });
+  </script>
+</body>
+</html>

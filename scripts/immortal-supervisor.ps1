@@ -1,6 +1,7 @@
 ﻿# Keep one project worker alive. The worker owns locks and browser cleanup.
 param([switch]$CheckOnly, [int]$Lanes = 1)
 $env:ENABLE_SMARTRECRUITERS = "1"
+$env:WORKDAY_BROWSER_ENGINE = "camoufox"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $stateDir = Join-Path $repoRoot 'state/autoapply/portal-review'

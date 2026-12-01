@@ -1,0 +1,32 @@
+name: Autoapply Quality Gates
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run typecheck
+      - run: npm run lint:hardened
+      - run: npm run lint:invariants
+      - run: npm test
+      - run: npm run test:fixtures
+      - run: npm run bench:gaps -- --min-rate=65
+      - name: Upload Playwright & Failure Bundles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autoapply-failure-artifacts
+          retention-days: 14
+          path: |
+            playwright-report/
+            out/failures/

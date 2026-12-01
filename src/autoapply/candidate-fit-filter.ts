@@ -43,7 +43,7 @@ export const NON_TECH_TITLE_REGEX = new RegExp(
   'clinical|nurse|physician|medical|pharmacy|therapist|healthcare|doctor|' +
   'finance|accountant|payroll|tax|auditor|underwriter|teller|branch manager|' +
   'supply chain|logistics|procurement|warehouse|inventory|facilities|' +
-  'executive assistant|office manager|receptionist|customer service|customer support|lecturer|instructor|teacher|professor|costing|apparel|textile|garment|fashion|merchandising|technical support|it support|desktop support|application support|support engineer|support rep|support specialist|call center|hydrology|geology|environmental|regional engineer|field service|power platform|sharepoint|servicenow administrator' +
+  'executive assistant|office manager|receptionist|customer service|customer support|lecturer|instructor|teacher|professor|costing|apparel|textile|garment|fashion|merchandising|technical support|it support|desktop support|application support|support engineer|support rep|support specialist|call center|hydrology|geology|environmental|physical design|static timing|ehs|environmental health|regional engineer|field service|power platform|sharepoint|servicenow administrator' +
   ')\\b',
   'i'
 );

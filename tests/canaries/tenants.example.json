@@ -1,0 +1,7 @@
+[
+  { "name": "workday-radio", "ats": "workday", "url": "https://<tenant-a>.wd5.myworkdayjobs.com/..." },
+  { "name": "workday-visa-select", "ats": "workday", "url": "https://<visa-style>.wd1.myworkdayjobs.com/..." },
+  { "name": "workday-overlay-noheader", "ats": "workday", "url": "https://<overlay-tenant>.wd3.myworkdayjobs.com/..." },
+  { "name": "greenhouse-regression", "ats": "greenhouse", "url": "https://boards.greenhouse.io/..." },
+  { "name": "lever-or-ashby-regression", "ats": "ashby", "url": "https://jobs.ashbyhq.com/..." }
+]

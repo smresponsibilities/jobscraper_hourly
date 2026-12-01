@@ -1107,7 +1107,17 @@ export async function healDomValidationErrors(
 
       // 12. BUTTON 'Select One Required' (Workday custom dropdown fallback)
       if (inv.isButtonListbox || /select\s+one/i.test(inv.currentValue)) {
-        const handled = await selectListboxOptionAsync(page, inv.selectorHint, text => !/select\s+one/i.test(text));
+        const preferredBtnMatcher = /\bverif(?:ication|y)\b.*\bidentit[yf]y\b|\bidentit[yf]y\b.*\bupon\s+hire\b/i.test(combinedContext)
+          ? (text: string) => /^(?:yes|i\s+can)\b/i.test(text.trim())
+          : /\b(?:ai|automated\s+tools|sms)\b/i.test(combinedContext)
+          ? (text: string) => /^(?:opt[\s-]?in|yes)\b/i.test(text.trim())
+          : /\b(?:state|province|region)\b/i.test(combinedContext) && candidate?.personal?.state
+          ? (text: string) => text.trim().toLowerCase() === String(candidate.personal.state).trim().toLowerCase()
+          : (text: string) => !/select\s+one/i.test(text);
+        let handled = await selectListboxOptionAsync(page, inv.selectorHint, preferredBtnMatcher);
+        if (!handled && preferredBtnMatcher.toString() !== ((text: string) => !/select\s+one/i.test(text)).toString()) {
+          handled = await selectListboxOptionAsync(page, inv.selectorHint, text => !/select\s+one/i.test(text));
+        }
         if (handled) {
           healedFields.push(`button_dropdown:${inv.selectorHint}`);
           continue;

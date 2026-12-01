@@ -1,0 +1,299 @@
+{
+  "updatedAt": "2026-12-01T17:59:38.060Z",
+  "maxAllowedByRule": {
+    "NO_SILENT_CATCH": 618,
+    "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+    "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+    "NO_DEFAULT_STEP_FALLBACK": 0
+  },
+  "maxAllowedByFile": {
+    "src/autoapply/adaptive-relocator.ts": {
+      "NO_SILENT_CATCH": 9,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/answers.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/attempt-deadline.ts": {
+      "NO_SILENT_CATCH": 5,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/attempted-registry.ts": {
+      "NO_SILENT_CATCH": 4,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/authentication.ts": {
+      "NO_SILENT_CATCH": 47,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/captcha.ts": {
+      "NO_SILENT_CATCH": 6,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/dashboard-telemetry-snapshot.ts": {
+      "NO_SILENT_CATCH": 2,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/distiller.ts": {
+      "NO_SILENT_CATCH": 6,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/evidence-auditor.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/extension-answers.ts": {
+      "NO_SILENT_CATCH": 3,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/grounded-model.ts": {
+      "NO_SILENT_CATCH": 2,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/health-and-ram-watchdog.ts": {
+      "NO_SILENT_CATCH": 14,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/hitl-popup.ts": {
+      "NO_SILENT_CATCH": 5,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/imap-multiplexer.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/imap-verifier.ts": {
+      "NO_SILENT_CATCH": 21,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/inbox-lifecycle-tracker.ts": {
+      "NO_SILENT_CATCH": 8,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/intake.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/mailbox.ts": {
+      "NO_SILENT_CATCH": 8,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/overnight-error-logger.ts": {
+      "NO_SILENT_CATCH": 6,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/pareto-failure-doctor.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/park-telemetry.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/permissive-fallback.ts": {
+      "NO_SILENT_CATCH": 3,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/power-net-recovery.ts": {
+      "NO_SILENT_CATCH": 7,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/preflight.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/priority-scheduler.ts": {
+      "NO_SILENT_CATCH": 4,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/ram-and-pacing.ts": {
+      "NO_SILENT_CATCH": 7,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/resilient-context.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/run-history.ts": {
+      "NO_SILENT_CATCH": 3,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/runner.ts": {
+      "NO_SILENT_CATCH": 253,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/self-learning.ts": {
+      "NO_SILENT_CATCH": 4,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/session-pool.ts": {
+      "NO_SILENT_CATCH": 10,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/sqlite-maintenance.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/stale-recovery.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/stealth-fingerprint-verifier.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/store.ts": {
+      "NO_SILENT_CATCH": 9,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/submission.ts": {
+      "NO_SILENT_CATCH": 2,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/template-fingerprint-cache.ts": {
+      "NO_SILENT_CATCH": 2,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/tenant-rate-limiter.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/tiered-fetcher.ts": {
+      "NO_SILENT_CATCH": 3,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/validation-healer.ts": {
+      "NO_SILENT_CATCH": 14,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/watchdog-timer.ts": {
+      "NO_SILENT_CATCH": 2,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/widgets.ts": {
+      "NO_SILENT_CATCH": 99,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/wizard.ts": {
+      "NO_SILENT_CATCH": 2,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/workday-entry.ts": {
+      "NO_SILENT_CATCH": 25,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/workday-reconciliation.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/workday-tenant-registry.ts": {
+      "NO_SILENT_CATCH": 2,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/worker-lock.ts": {
+      "NO_SILENT_CATCH": 1,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    },
+    "src/autoapply/worker.ts": {
+      "NO_SILENT_CATCH": 7,
+      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
+      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
+      "NO_DEFAULT_STEP_FALLBACK": 0
+    }
+  }
+}

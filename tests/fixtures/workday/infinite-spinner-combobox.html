@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <div data-automation-id="formField-brokenCombo">
+    <label for="broken">Broken Country Typeahead *</label>
+    <input id="broken" role="combobox" aria-expanded="true" required />
+    <div data-automation-id="activeListContainer">Loading options forever...</div>
+  </div>
+  <div data-automation-id="formField-email">
+    <label for="email">Email *</label>
+    <input id="email" type="email" name="email" required />
+  </div>
+  <div data-automation-id="formField-city">
+    <label for="city">City *</label>
+    <input id="city" type="text" name="city" required />
+  </div>
+  <script>
+    // Simulates React re-rendering the broken combobox continuously on any interaction
+    const broken = document.getElementById('broken');
+    broken.addEventListener('input', () => {
+      setTimeout(() => { broken.value = ''; }, 20);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+{
+  "generatedAt": "2026-12-01T08:25:47.260Z",
+  "sourceFile": "out/field-gaps.jsonl",
+  "sourceSha256": "25d084af1f21af51407d9fe77efd01950fd994239d39d91bcfa37055dfbeaa52",
+  "totalRows": 130,
+  "requiredFailures": 315,
+  "unknownRequiredFailures": 244,
+  "resolvedByReplay": 39,
+  "replayResolutionRate": 12.38,
+  "byAts": {
+    "breezy": {
+      "requiredFailures": 48,
+      "unknownFailures": 47,
+      "resolvedByReplay": 6
+    },
+    "greenhouse": {
+      "requiredFailures": 151,
+      "unknownFailures": 126,
+      "resolvedByReplay": 22
+    },
+    "workday": {
+      "requiredFailures": 44,
+      "unknownFailures": 12,
+      "resolvedByReplay": 6
+    },
+    "ashby": {
+      "requiredFailures": 12,
+      "unknownFailures": 9,
+      "resolvedByReplay": 4
+    },
+    "lever": {
+      "requiredFailures": 60,
+      "unknownFailures": 50,
+      "resolvedByReplay": 1
+    }
+  },
+  "topUnresolvedQuestions": [
+    {
+      "question": "Field of Study*",
+      "count": 16
+    },
+    {
+      "question": "For research purposes only and unrelated to your application, please select the three factors that matter most",
+      "count": 10
+    },
+    {
+      "question": "Do you have dedicated highspeed internet? (Not shared)*",
+      "count": 6
+    },
+    {
+      "question": "Do you have power backup? (UPS/Inverter/Generator)*",
+      "count": 6
+    },
+    {
+      "question": "Relevant Skill related to the Job?*",
+      "count": 6
+    },
+    {
+      "question": "Have you worked for a WPP agency in the past 10 years?*",
+      "count": 6
+    },
+    {
+      "question": "Please mention holding offer details (DOJ, Location, CTC), if any.*",
+      "count": 6
+    },
+    {
+      "question": "Field",
+      "count": 4
+    },
+    {
+      "question": "How many total years of work experience do you have?*",
+      "count": 4
+    },
+    {
+      "question": "How many years of experience do you have that are relevant to the position you're applying to?*",
+      "count": 4
+    },
+    {
+      "question": "If Yes, please provide the name of the current GA or KKR employee and identify the familial relationship.*",
+      "count": 4
+    },
+    {
+      "question": "I certify that the facts set forth in this Application for Employment are true and complete to the best of my ",
+      "count": 4
+    },
+    {
+      "question": "Acknowledgment of Data Transfer*",
+      "count": 4
+    },
+    {
+      "question": "Do you have expert-level knowledge of Kubernetes? *",
+      "count": 4
+    },
+    {
+      "question": "If yes, when is your last working day?*",
+      "count": 4
+    }
+  ]
+}

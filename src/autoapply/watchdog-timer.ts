@@ -127,14 +127,15 @@ export class JobActivityWatchdog {
 
 export function getProviderTimeoutConfig(urlStr: string): { maxTotalMs: number; maxIdleMs: number } {
   const u = (urlStr || '').toLowerCase();
-  // Ticket GEN-302 & GEN-304: 180s OTP-safe timeout on Greenhouse, Ashby, Lever; 210s on Workday & SmartRecruiters
-  const isFastAts = /greenhouse\.io|ashbyhq\.com|lever\.co/i.test(u);
+  // Fast single-page ATS start at 180s/75s idle and auto-extend up to 15m on real field fills
+  const isFastAts = /greenhouse\.io|ashbyhq\.com|lever\.co|breezy\.hr|workable\.com|recruitee\.com/i.test(u);
   if (isFastAts) {
-    return { maxTotalMs: 300_000, maxIdleMs: 90_000 };
+    return { maxTotalMs: 180_000, maxIdleMs: 75_000 };
   }
-  const isSlowAts = /myworkdayjobs\.com|smartrecruiters\.com/i.test(u);
+  // Multi-step ATS (Workday, SmartRecruiters) keep 300s/90s initial budget (auto-extends up to 15m on active fills)
+  const isSlowAts = /myworkdayjobs\.com|myworkdaysite\.com|smartrecruiters\.com|smartr\.me/i.test(u);
   if (isSlowAts) {
     return { maxTotalMs: 300_000, maxIdleMs: 90_000 };
   }
-  return { maxTotalMs: 300_000, maxIdleMs: 90_000 };
+  return { maxTotalMs: 240_000, maxIdleMs: 85_000 };
 }

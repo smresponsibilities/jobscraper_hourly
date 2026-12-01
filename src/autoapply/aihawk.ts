@@ -35,9 +35,10 @@ export function matchBestOption(
 ): { value: string; label: string } | null {
   if (!options.length) return null;
 
-  const targetStr = String(targetValue).trim().toLowerCase();
+  const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u00a0/g, ' ').trim().toLowerCase();
+  const targetStr = fold(String(targetValue));
 
-  const exactLabels = options.filter(option => option.label.trim().toLowerCase() === targetStr);
+  const exactLabels = options.filter(option => fold(option.label) === targetStr);
   if (exactLabels.length === 1) return exactLabels[0]!;
   if (exactLabels.length > 1) return null;
 
@@ -59,16 +60,17 @@ export function matchBestOption(
     if (hasRange) return null;
   }
   // Exact labels and values are used only when range labels are absent.
-  const exact = options.find(o => o.value.trim().toLowerCase() === targetStr || o.label.trim().toLowerCase() === targetStr);
+  const exact = options.find(o => fold(o.value) === targetStr || fold(o.label) === targetStr);
   if (exact) return exact;
   if (/^\+\d{1,4}$/.test(targetStr)) {
     const dialingCodes = options.filter(option => /\(\s*(\+\d{1,4})\s*\)$/.exec(option.label.trim())?.[1] === targetStr);
     return dialingCodes.length === 1 ? dialingCodes[0]! : null;
   }
-  const normalized = (text: string) => text.toLowerCase().replace(/[.'’]/g, '').replace(/\s+/g, ' ').trim();
+  const normalized = (text: string) => fold(text).replace(/[.'’]/g, '').replace(/\s+/g, ' ').trim();
   const aliases = [
     ['mr'], ['mobile', 'cell', 'cellular', 'cell phone'],
     ['bengaluru', 'bangalore'], ['karnataka', 'ka'],
+    ['computer science', 'computer science and engineering', 'cse'],
     ['be', 'bachelor of engineering', 'bachelor of engineering (be)'],
     ['immediate', 'immediately', 'available immediately', '0 days'],
     ['not disclosed', 'prefer not to say', 'do not wish to disclose', 'decline to self-identify', 'decline to self identify', 'prefer not to answer', 'decline to disclose', 'i prefer not to say', 'i choose not to disclose'],

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
@@ -14,7 +14,7 @@ import type { AutoApplyOptions } from './runner.js';
 async function main() {
   const args = process.argv.slice(2);
   const flags = new Set(['--dry-run', '--headed', '--headless', '--submit', '--resume', '--run-queue', '--list-queue', '--fresh-only', '--help']);
-  const values = new Set(['--url', '--mode', '--profile', '--session', '--queue', '--catalog', '--max-jobs', '--max-age-hours', '--retry-reviewed', '--init-profile', '--prepare', '--output']);
+  const values = new Set(['--url', '--mode', '--profile', '--session', '--queue', '--catalog', '--max-jobs', '--max-age-hours', '--retry-reviewed', '--init-profile', '--prepare', '--output', '--report-out']);
   const parsed = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
     const key = args[i]!;
@@ -111,10 +111,17 @@ async function main() {
     const sessionDir = sessionFor(url);
     try {
       const report = await runWithReview({ ...common, url, sessionDir, resume: parsed.has('--resume') });
+      const reportOut = parsed.get('--report-out');
+      if (reportOut) {
+        mkdirSync(path.dirname(path.resolve(reportOut)), { recursive: true });
+        writeFileSync(path.resolve(reportOut), JSON.stringify(report, null, 2) + '\n', 'utf8');
+      }
       console.log(JSON.stringify(report, null, 2));
       if (report.status === 'failed') process.exitCode = 1;
-    } finally { await runner.close(); }
-    return;
+    } finally {
+      await Promise.race([runner.close(), new Promise((r) => setTimeout(r, 5000))]);
+    }
+    process.exit(process.exitCode ?? 0);
   }
   const queue = new AutoaplyQueueManager({ statePath: path.resolve(parsed.get('--queue') || path.join(root, 'queue.json')), candidateId, autoSkipOlderThanHours: parsed.has('--fresh-only'), maxAgeHours: number('--max-age-hours', 4) });
   try {

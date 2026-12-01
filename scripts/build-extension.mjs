@@ -6,10 +6,12 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const browserOnly = {
   name: 'browser-safe-answer-sources',
   setup(build) {
-    build.onResolve({ filter: /^\.\/(narrative-composer|portal-question-bank-1000)\.js$/ }, args => ({ path: args.path, namespace: 'browser-answer-stub' }));
+    build.onResolve({ filter: /^\.\/(narrative-composer|portal-question-bank-1000|self-learning)\.js$/ }, args => ({ path: args.path, namespace: 'browser-answer-stub' }));
     build.onLoad({ filter: /.*/, namespace: 'browser-answer-stub' }, args => ({
       contents: args.path.includes('narrative-composer')
         ? 'export const composeGroundedNarrative = () => null; export const composePortfolioProjectNarrative = () => null;'
+        : args.path.includes('self-learning')
+        ? 'export const logUnknownFieldForLearning = () => {}; export const DEFAULT_LEDGER_PATH = "";'
         : 'export const lookupQuestionIn1000Bank = () => undefined;',
       loader: 'js',
     }));

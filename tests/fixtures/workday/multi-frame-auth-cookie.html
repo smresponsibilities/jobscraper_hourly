@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <!-- Hidden password manager / cookie modal input in main document -->
+  <div id="cookie-modal" style="display:none">
+    <input type="password" name="hiddenPwd" />
+  </div>
+  <!-- Real application fields -->
+  <div data-automation-id="formField-legalName--firstName"><input name="firstName" required /></div>
+  <div data-automation-id="formField-legalName--lastName"><input name="lastName" required /></div>
+  <div data-automation-id="formField-email"><input name="email" type="email" required /></div>
+  <div data-automation-id="formField-phone"><input name="phone" type="tel" required /></div>
+  <!-- Separate auth iframe that must NEVER be touched by recovery fillFrame -->
+  <iframe
+    id="auth-frame"
+    name="workday-auth"
+    srcdoc='
+      <form id="signin">
+        <input type="email" name="username" />
+        <input type="password" name="password" />
+        <button type="submit">Sign In</button>
+      </form>
+      <script>
+        window.__authTouches = 0;
+        document.querySelectorAll("input").forEach(i => i.addEventListener("input", () => window.__authTouches++));
+      </script>
+    '
+  ></iframe>
+</body>
+</html>

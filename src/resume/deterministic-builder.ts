@@ -171,19 +171,19 @@ export interface VerifiedBullet {
 export const VERIFIED_MORGAN_STANLEY_BULLETS: VerifiedBullet[] = [
   {
     stack: 'backend',
-    text: 'Engineered and scaled production Java Spring Boot REST APIs and distributed backend services for Customer Identity and Access Management (CIAM), securing endpoints with OAuth 2.0, mutual TLS (mTLS), and granular RBAC.',
+    text: 'Architected and scaled Java Spring Boot REST APIs for enterprise Customer Identity and Access Management (CIAM), enforcing zero-trust OAuth 2.0, mutual TLS (mTLS), and RBAC across distributed services.',
   },
   {
     stack: 'data',
-    text: 'Engineered Customer Identity and Access Management (CIAM) data warehouse pipelines using Apache Kafka, PySpark, and Azure Snowflake with mTLS, OAuth 2.0, and RBAC, processing 5,000,000+ events with zero row-count tolerance and real-time client visibility.',
+    text: 'Engineered high-throughput CIAM data pipelines across Apache Kafka, PySpark, Hive, and Azure Snowflake, processing 5,000,000+ identity events with strict row-count integrity and real-time reporting.',
   },
   {
     stack: 'devops',
-    text: 'Automated end-to-end build, test, and release orchestration for Java Spring Boot microservices and Python/PySpark data pipelines using Jenkins CI/CD, Maven, and Git.',
+    text: 'Automated build, regression testing, and release orchestration for Spring Boot microservices and Python ETL jobs using Jenkins CI/CD, Maven, and Git.',
   },
   {
     stack: 'platform',
-    text: 'Integrated production observability, log analytics, and latency monitoring dashboards using Splunk and Grafana across Linux/Unix servers.',
+    text: 'Built production log analytics, SLA alerting, and latency dashboards in Splunk and Grafana across Linux/Unix environments to accelerate incident triage.',
   },
 ];
 
@@ -250,8 +250,9 @@ export function getArchetypeProjects(archetype: ResumeArchetype | RoleArchetype,
   const PROJECT_CLICKHOUSE: ResumeProject = {
     title: 'ClickHouse OLAP Data Ingestion Tool',
     stack: 'TypeScript, ClickHouse OLAP, SQL, Batch ETL',
+    url: 'https://github.com/smresponsibilities/Ingestion-Tool',
     bullets: [
-      'Engineered a bidirectional data engineering pipeline between ClickHouse OLAP databases and CSV flat files featuring real-time schema mapping, type validation, and batch export.',
+      'Engineered a bidirectional pipeline between ClickHouse OLAP databases and CSV datasets with schema mapping, type validation, and batch export.',
     ],
   };
 
@@ -259,13 +260,14 @@ export function getArchetypeProjects(archetype: ResumeArchetype | RoleArchetype,
     title: 'Morgan Stanley CIAM Platform & Pipelines',
     stack: 'Java, Spring Boot, Apache Kafka, PySpark, Snowflake',
     bullets: [
-      'Engineered Customer Identity and Access Management (CIAM) data pipelines and REST APIs processing 5M+ events with mTLS, OAuth 2.0, and granular RBAC.',
+      'Architected CIAM data pipelines and REST APIs processing 5M+ events with mTLS, OAuth 2.0, and granular RBAC.',
     ],
   };
 
   const PROJECT_SHOPIFY: ResumeProject = {
-    title: 'Shopify Insights — Cohort & LTV Analytics',
+    title: 'Shopify Insights \u2014 Cohort & LTV Analytics',
     stack: 'Next.js 15, React 19, Supabase PostgreSQL, Recharts',
+    url: 'https://github.com/smresponsibilities/Xeno2',
     bullets: [
       'Built an e-commerce analytics and customer segmentation platform backed by PostgreSQL tracking customer lifetime value (LTV) and cohort retention.',
     ],
@@ -274,30 +276,34 @@ export function getArchetypeProjects(archetype: ResumeArchetype | RoleArchetype,
   const PROJECT_FERTILIZER: ResumeProject = {
     title: 'Fertilizer Recommendation ML Microservice',
     stack: 'Python, XGBoost, Flask, Scikit-Learn',
+    url: 'https://github.com/smresponsibilities/fertilizertypeapi',
     bullets: [
-      'Built and deployed a production machine learning REST microservice predicting optimal formulations from soil chemistry (NPK), moisture, and climate metrics.',
+      'Deployed an ML REST microservice predicting optimal formulations from soil chemistry (NPK), moisture, and climate features.',
     ],
   };
 
   const PROJECT_CHAINCODE: ResumeProject = {
-    title: 'Chaincode — AI Code Validation & REST Platform',
+    title: 'Chaincode \u2014 AI Code Validation & REST Platform',
     stack: 'Python, MERN, Solidity, Gemini AI',
+    url: 'https://shivammahajan.com/projects/chaincode/',
     bullets: [
-      'Built a coding validation platform with 15+ REST APIs verifying code originality at 95%+ accuracy using Gemini AI; placed 3rd out of 200+ engineering teams at HackIndia.',
+      'Built a validation platform with 15+ REST APIs verifying code originality at 95%+ accuracy using Gemini AI; 3rd of 200+ teams at HackIndia.',
     ],
   };
 
   const PROJECT_QUIZDECK: ResumeProject = {
-    title: 'QuizDeck — Real-Time High-Concurrency Engine',
+    title: 'QuizDeck \u2014 Real-Time High-Concurrency Engine',
     stack: 'React, WebSockets, Node.js, TypeScript',
+    url: 'https://github.com/smresponsibilities/QuizDeck',
     bullets: [
-      'Engineered a real-time multiplayer quiz platform over WebSockets and React, stress-tested to support up to 500 concurrent players with a 31 ms average response latency.',
+      'Engineered a real-time multiplayer quiz platform over WebSockets and React, load-tested to 500 concurrent players at 31 ms average latency.',
     ],
   };
 
   const PROJECT_SMS_DEX: ResumeProject = {
     title: "SM'S DEX & Terminal Wordle Systems Utilities",
     stack: 'C99, WebAssembly, Rust pointer utilities, Astro',
+    url: 'https://github.com/smresponsibilities/clickless',
     bullets: [
       'Developed a 2.4 KB zero-dependency C99 WebAssembly engine using polynomial hashing and a low-level Rust OS keyboard pointer navigation tool.',
     ],
@@ -554,10 +560,8 @@ export function rankMorganStanleyBulletsForJd(jobTitle: string, jdText = ''): st
     const jdWeights = tokenizeJdAndExtractWeights(jdText, jobTitle);
     const candidateBullets = [
       ...VERIFIED_MORGAN_STANLEY_BULLETS.map(b => b.text),
-      'Developed full-stack internal tooling and data-access layers integrating React, TypeScript, Node.js, relational databases and MongoDB.',
-      'Engineered production machine learning microservices and validation pipelines using Python, XGBoost, Scikit-Learn, and Gemini AI for automated real-time classification.',
-      'Engineered low-level zero-dependency systems software, WebAssembly modules, and pointer navigation utilities using C99 and Rust with strict memory bounds.',
-      'Designed and maintained resilient Python and PySpark ETL pipelines processing high-volume streaming and batch datasets across Apache Kafka, Apache Spark, Hive, and Azure Snowflake.',
+      'Designed and maintained resilient Python and PySpark ETL workflows across Apache Kafka, Apache Spark, Hive, and Azure Snowflake.',
+      'Built internal data-access services and CIAM monitoring integrations connecting Java Spring Boot APIs with SQL databases and telemetry dashboards.',
     ];
 
     const uniqueCandidates = [...new Set(candidateBullets)].map((text, idx) => ({
@@ -619,10 +623,8 @@ export function buildDynamicResumePlanForJd(jobTitle: string, jdText = '') {
   try {
     const candidateBullets = [
       ...VERIFIED_MORGAN_STANLEY_BULLETS.map(b => b.text),
-      'Developed full-stack internal tooling and data-access layers integrating React, TypeScript, Node.js, relational databases and MongoDB.',
-      'Engineered production machine learning microservices and validation pipelines using Python, XGBoost, Scikit-Learn, and Gemini AI for automated real-time classification.',
-      'Engineered low-level zero-dependency systems software, WebAssembly modules, and pointer navigation utilities using C99 and Rust with strict memory bounds.',
-      'Designed and maintained resilient Python and PySpark ETL pipelines processing high-volume streaming and batch datasets across Apache Kafka, Apache Spark, Hive, and Azure Snowflake.',
+      'Designed and maintained resilient Python and PySpark ETL workflows across Apache Kafka, Apache Spark, Hive, and Azure Snowflake.',
+      'Built internal data-access services and CIAM monitoring integrations connecting Java Spring Boot APIs with SQL databases and telemetry dashboards.',
     ];
     const uniqueCandidates = [...new Set(candidateBullets)].map((text, idx) => ({
       id: `bullet_${idx}`,
@@ -913,7 +915,7 @@ export function generateResumeHtml(
       proj => `
     <div class="entry project-item project-entry">
       <div class="entry-header item-title-row">
-        <span>${proj.title}</span>
+        <span>${proj.url ? `<a href="${escapeResumeHtml(proj.url)}" style="color:#111;text-decoration:none">${proj.title}</a>` : proj.title}</span>
         <span>${proj.stack}</span>
       </div>
       <ul class="bullets bullet-list">
@@ -944,7 +946,7 @@ export function generateResumeHtml(
     padding: 0;
   }
   body {
-    font-family: 'Times New Roman', Times, serif;
+    font-family: Calibri, 'Segoe UI', Arial, sans-serif;
     font-size: var(--base-font-size);
     line-height: var(--base-line-height);
     color: #111;
@@ -1040,20 +1042,6 @@ export function generateResumeHtml(
   </div>
 
   <div class="section">
-    <div class="section-title section-header">EDUCATION</div>
-    <div class="entry">
-      <div class="entry-header item-title-row">
-        <span>Chitkara University</span>
-        <span>Punjab, India</span>
-      </div>
-      <div class="entry-sub item-sub-row">
-        <span>B.E. in Computer Science and Engineering (CGPA: 9.35 / 10.0)</span>
-        <span>2022 – 2026</span>
-      </div>
-    </div>
-  </div>
-
-  <div class="section">
     <div class="section-title section-header">EXPERIENCE</div>
     <div class="entry">
       <div class="entry-header item-title-row">
@@ -1067,6 +1055,20 @@ export function generateResumeHtml(
       <ul class="bullets bullet-list">
         ${experienceBulletsHtml}
       </ul>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title section-header">EDUCATION</div>
+    <div class="entry">
+      <div class="entry-header item-title-row">
+        <span>Chitkara University</span>
+        <span>Punjab, India</span>
+      </div>
+      <div class="entry-sub item-sub-row">
+        <span>B.E. in Computer Science and Engineering (CGPA: 9.35 / 10.0)</span>
+        <span>2022 – 2026</span>
+      </div>
     </div>
   </div>
 
@@ -1085,7 +1087,7 @@ export function generateResumeHtml(
   <div class="section">
     <div class="section-title section-header">ACHIEVEMENTS & MILESTONES</div>
     <div class="achievement-text">
-      1,255+ Consecutive Days of Code (2,002 Days Quest) &bull; 2,600+ Solved Algorithmic Problems (LeetCode/Codeforces) &bull; 425+ Automated Test Suites &bull; 3rd Place / 200+ Teams at HackIndia
+      3rd Place / 200+ Engineering Teams at HackIndia &bull; 2,600+ Algorithmic Problems Solved (LeetCode / Codeforces) &bull; 1,255+ Consecutive Days of Open-Source Engineering
     </div>
   </div>
 </body>

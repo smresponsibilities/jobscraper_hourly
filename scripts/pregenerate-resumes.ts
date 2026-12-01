@@ -1,11 +1,25 @@
 // scripts/pregenerate-resumes.ts
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'patchright';
 import { generateDualAtsResume, type ResumeArchetype } from '../src/resume/deterministic-builder.js';
 
 async function main() {
-  const archetypes: ResumeArchetype[] = ['BACKEND', 'DATA', 'DEVOPS', 'FULLSTACK'];
-  for (const arch of archetypes) {
-    const res = await generateDualAtsResume(arch);
-    console.log(`[GEN-42] Pre-generated ${arch}: docx=${res.docxPath}, pdf=${res.pdfPath}, clean=${res.verifiedClean}, maxFreq=${res.maxTermFrequency}`);
+  const archetypes: ResumeArchetype[] = [
+    'BACKEND', 'BACKEND_DISTRIBUTED', 'FULLSTACK', 'FULLSTACK_REACT',
+    'DATA', 'DATA_ENGINEERING', 'AI_ML_SYSTEMS', 'DEVOPS', 'SYSTEMS_LOWLEVEL', 'GENERAL_SWE',
+  ];
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--no-sandbox', '--disable-gpu'] });
+  try {
+    for (const arch of archetypes) {
+      const res = await generateDualAtsResume(arch, 'state/autoapply/resumes', browser);
+      if (arch === 'BACKEND') {
+        fs.copyFileSync(res.pdfPath, path.resolve('state/autoapply/resumes/Shivam_Mahajan_Resume.pdf'));
+      }
+      console.log(`[PREGEN] ${arch}: docx=${path.basename(res.docxPath)} pdf=${path.basename(res.pdfPath)} clean=${res.verifiedClean} maxFreq=${res.maxTermFrequency}`);
+    }
+  } finally {
+    await browser.close().catch(() => {});
   }
 }
 

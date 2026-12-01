@@ -115,7 +115,9 @@ export interface CandidateExtendedProfile {
   adult?: boolean;
   completeEmploymentHistory?: boolean;
   indiaOnlyWorkAuthorization?: boolean;
-  declarations?: { termsAndAccuracyConsent?: boolean; talentPoolConsent?: boolean; backgroundCheckConsent?: boolean; relativesAtCompany?: boolean; governmentOfficial?: boolean; big4Auditor?: boolean };
+  declarations?: { termsAndAccuracyConsent?: boolean; talentPoolConsent?: boolean; backgroundCheckConsent?: boolean; relativesAtCompany?: boolean; relativeName?: string; governmentOfficial?: boolean; big4Auditor?: boolean };
+  homeOffice?: { hasInternet?: boolean; hasPowerBackup?: boolean };
+  languages?: string[];
   answers?: ScopedAnswer[];
   skillYears?: Record<string, number>;
   unlistedSkillYears?: number;
@@ -167,6 +169,8 @@ export interface CandidateExtendedProfile {
     description?: string;
   }>;
   professional: {
+    skills?: string[];
+    primaryDiscipline?: string;
     totalYearsExperience: number;
     currentCompany?: string;
     currentTitle?: string;
@@ -242,8 +246,9 @@ export interface BotRunReport {
   unmappedFields: number;
   stepsTraversed: number;
   choiceFields?: Array<{ options: string[] }>;
-  status: 'completed' | 'submitted' | 'paused_for_review' | 'failed' | 'skipped' | 'queued';
+  status: 'completed' | 'submitted' | 'paused_for_review' | 'failed' | 'skipped' | 'queued' | 'blocked_circuit_break';
   reason?: string;
+  failureBundleDir?: string;
   reviewKind?: 'authentication' | 'challenge' | 'answers' | 'receipt' | 'network';
   pendingFormRequests?: boolean;
   automaticVerificationPending?: boolean;
@@ -261,6 +266,8 @@ export interface BotRunReport {
   verificationMessageId?: string;
   receipt?: { url: string; text: string; verifiedAt: string; existing?: boolean; selector?: string; applicationId?: string; evidenceDir?: string; emailConfirmationId?: string; domEvidenceDir?: string };
   actions: AutofillFieldAction[];
+  skippedFields?: Array<{ fieldKey: string; reason?: string }>;
+  duplicateRowsCreated?: number;
   logs: string[];
   attemptId?: string;
   unmappedRequiredFields?: number;

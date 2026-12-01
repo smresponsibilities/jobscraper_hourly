@@ -29,7 +29,9 @@ export function validateProfile(value: unknown): asserts value is CandidateExten
       if (!object(range) || typeof range.minimum !== 'number' || typeof range.maximum !== 'number' || !Number.isFinite(range.minimum) || !Number.isFinite(range.maximum) || range.minimum < 0 || range.maximum < range.minimum) throw new Error('Invalid annual INR salary range');
     }
   }
-  if (value.declarations !== undefined && (!object(value.declarations) || Object.entries(value.declarations).some(([key, answer]) => !['termsAndAccuracyConsent', 'talentPoolConsent', 'backgroundCheckConsent', 'relativesAtCompany', 'governmentOfficial', 'big4Auditor'].includes(key) || typeof answer !== 'boolean'))) throw new Error('Invalid declarations');
+  if (value.declarations !== undefined && (!object(value.declarations) || Object.entries(value.declarations).some(([key, answer]) => key === 'relativeName' ? typeof answer !== 'string' : (!['termsAndAccuracyConsent', 'talentPoolConsent', 'backgroundCheckConsent', 'relativesAtCompany', 'governmentOfficial', 'big4Auditor'].includes(key) || typeof answer !== 'boolean')))) throw new Error('Invalid declarations');
+  if (value.homeOffice !== undefined && (!object(value.homeOffice) || Object.entries(value.homeOffice).some(([key, val]) => !['hasInternet', 'hasPowerBackup'].includes(key) || (val !== undefined && typeof val !== 'boolean')))) throw new Error('Invalid homeOffice');
+  if (value.languages !== undefined && (!Array.isArray(value.languages) || value.languages.some(l => typeof l !== 'string' || !l.trim()))) throw new Error('languages must be an array of nonempty text');
   for (const key of ['personal', 'professional', 'workAuthorization', 'eeo']) {
     if (!object(value[key])) throw new Error(`Profile.${key} must be an object`);
   }
@@ -44,6 +46,8 @@ export function validateProfile(value: unknown): asserts value is CandidateExten
       if (item === undefined) continue;
       if (label === 'professional' && key === 'officeAttendance') {
         if (!object(item) || typeof item.city !== 'string' || !item.city.trim() || !Number.isInteger(item.maxDaysPerWeek) || Number(item.maxDaysPerWeek) < 1 || Number(item.maxDaysPerWeek) > 7 || Object.keys(item).some(key => !['city', 'maxDaysPerWeek'].includes(key))) throw new Error('professional.officeAttendance requires city and days from 1 to 7');
+      } else if (label === 'professional' && key === 'skills') {
+        if (!Array.isArray(item) || item.some(s => typeof s !== 'string' || !s.trim())) throw new Error('professional.skills must contain nonempty text');
       } else if (booleans.has(key)) {
         if (typeof item !== 'boolean') throw new Error(`${label}.${key} must be boolean or omitted`);
       } else if (numbers.has(key)) {

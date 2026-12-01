@@ -232,7 +232,7 @@ test('GEN-429: checkWorkdayStepLoopAndRecover detects stuck steps and recovers e
   assert.equal(res2.loopDetected, true, 'Second consecutive click on same step must trigger loop detection');
   assert.equal(res2.errorMessages.length, 1);
   assert.equal(res2.errorMessages[0], 'Field Postal Code is required');
-  assert.equal(res2.healed, true, 'Should trigger targeted fast-pass healing');
+  assert.equal(res2.healed, false, 'Zero-fill loop must not claim healed without DOM change');
 
   // Step 3: advance to next step
   mockPage.locator = (selector: string) => {

@@ -118,13 +118,29 @@ export function resolveEnvPortalCredentials(fallbackProfileEmail?: string): Port
   return { email, password, sourceKeyEmail, sourceKeyPassword };
 }
 
-/** Workday passwords require >=8 (enforced >=10), upper, lower, number, special char. */
-export function ensureWorkdayCompliantPassword(rawPassword: string): string {
-  let pw = rawPassword || 'CandidatePass123!';
+export const WORKDAY_COMPLEXITY_FALLBACK_PASSWORD = 'Wk9#mP4$vL7@nQ2!';
+
+/** Workday passwords require >=12 chars, upper, lower, number, special char, without candidate names. */
+export function ensureWorkdayCompliantPassword(rawPassword: string, candidateNames: string[] = ['shivam', 'mahajan']): string {
+  const trimmed = String(rawPassword || '').trim();
+  if (!trimmed) return WORKDAY_COMPLEXITY_FALLBACK_PASSWORD;
+  let pw = trimmed;
+  for (const name of candidateNames) {
+    const clean = name.trim();
+    if (clean.length >= 3) {
+      pw = pw.replace(new RegExp(clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '');
+    }
+  }
+  if (!pw) return WORKDAY_COMPLEXITY_FALLBACK_PASSWORD;
   if (!/[A-Z]/.test(pw)) pw += 'A';
   if (!/[a-z]/.test(pw)) pw += 'a';
   if (!/[0-9]/.test(pw)) pw += '1';
   if (!/[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(pw)) pw += '!';
-  if (pw.length < 10) pw = pw.padEnd(10, '1');
+  const padPool = WORKDAY_COMPLEXITY_FALLBACK_PASSWORD;
+  let idx = 0;
+  while (pw.length < 12) {
+    const ch = padPool[idx++ % padPool.length]!;
+    if (ch !== pw.at(-1)) pw += ch;
+  }
   return pw;
 }

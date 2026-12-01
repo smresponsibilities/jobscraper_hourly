@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <header data-automation-id="banner">
+    <input data-automation-id="globalSearchInput" placeholder="Search Jobs" />
+  </header>
+  <div data-automation-id="formField-legalName--firstName">
+    <input name="legalName--firstName" required />
+  </div>
+  <!-- Bare EEO select and consent checkbox OUTSIDE any formField-* wrapper -->
+  <section data-automation-id="voluntarySelfIdSection">
+    <label for="eeo-gender">Gender *</label>
+    <select id="eeo-gender" name="gender" required>
+      <option value="">Select</option>
+      <option value="decline">Decline to Self Identify</option>
+    </select>
+    <label>
+      <input id="consent-box" type="checkbox" required />
+      I certify that the facts set forth in this application are true and complete.
+    </label>
+  </section>
+</body>
+</html>

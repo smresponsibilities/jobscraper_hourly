@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <main data-automation-id="applyFlowPage">
+    <div data-automation-id="loadingSpinner" aria-busy="true">Loading step...</div>
+    <div id="mount-root"></div>
+  </main>
+  <script>
+    const delay = Number(new URLSearchParams(location.search).get('delayMs') || '1500');
+    setTimeout(() => {
+      document.querySelector('[data-automation-id="loadingSpinner"]').remove();
+      document.getElementById('mount-root').innerHTML = `
+        <h2 data-automation-id="pageHeader">My Information</h2>
+        <div data-automation-id="formField-legalName--firstName">
+          <label for="input-1">First Name *</label>
+          <input id="input-1" name="legalName--firstName" type="text" required />
+        </div>
+        <div data-automation-id="formField-legalName--lastName">
+          <label for="input-2">Last Name *</label>
+          <input id="input-2" name="legalName--lastName" type="text" required />
+        </div>
+        <button data-automation-id="bottom-navigation-next-button" type="button">Save and Continue</button>
+      `;
+    }, delay);
+  </script>
+</body>
+</html>

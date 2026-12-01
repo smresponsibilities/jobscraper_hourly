@@ -133,14 +133,14 @@ export async function createResilientBrowserContext(
     return createTier3Context(browser, storageStatePath, options);
   }
 
-  // Automatic fallback cascade: Tier 1 -> Tier 2 -> Tier 3
+  // Prefer native Patchright context (Tier 3) to avoid JS fingerprint-injector mismatches on Turnstile/hCaptcha
   try {
-    return await createTier1Context(browser, storageStatePath, options);
+    return await createTier3Context(browser, storageStatePath, options);
   } catch {
     try {
       return await createTier2Context(browser, storageStatePath, options);
     } catch {
-      return await createTier3Context(browser, storageStatePath, options);
+      return await createTier1Context(browser, storageStatePath, options);
     }
   }
 }

@@ -63,7 +63,7 @@ export async function verifyChoiceReadBack(
       return !expectedText || [label, value].some(item => item.trim().toLowerCase() === expectedText.trim().toLowerCase());
     }
     const evalPromise = control.evaluate((el, wanted) => {
-      const isPlaceholder = (s: string) => /^(?:select\b|choose\b|--|please\s+select|search\b|type\s+to|none\s+selected)/i.test(s.trim());
+      const isPlaceholder = (s: string) => /^(?:select\b|choose\b|--|please\s+select|search\b|type\s+to|none\s+selected|no\s+items?\.?|no\s+options?|no\s+results?(?:\s+found)?|loading\.{0,3}|searching\.{0,3})/i.test(s.trim());
 
       // 1. Workday button triggers / aria-haspopup="listbox"
       if (el.tagName.toLowerCase() === 'button' || el.getAttribute('aria-haspopup') === 'listbox') {
@@ -97,31 +97,31 @@ export async function verifyChoiceReadBack(
       const checkedRadio = root?.querySelector('input[type="radio"]:checked, input[type="checkbox"]:checked, [aria-checked="true"], [aria-pressed="true"], button[data-autoapply-btngroup-option][aria-pressed="true"], button[data-autoapply-btngroup-option][data-state="checked"], button[data-autoapply-btngroup-option][class*="selected"], button[data-autoapply-btngroup-option][class*="active"]');
       if (checkedRadio) return true;
 
-      // 6. Check surrounding text if button or div container
-      const containerText = (root?.textContent || '').trim();
-      if (wanted && containerText.toLowerCase().includes(wanted.toLowerCase())) return true;
+      // 6. Check surrounding text if button or div container (never match raw input value/question text blindly)
+      if (wanted && pillText && pillText.toLowerCase().includes(wanted.toLowerCase())) return true;
 
       const inputVal = ((el as HTMLInputElement).value || '').trim();
-      if (inputVal && !isPlaceholder(inputVal)) {
+      const isWorkdaySelectInput = el.getAttribute('data-uxi-widget-type') === 'selectinput';
+      if (!isWorkdaySelectInput && inputVal && !isPlaceholder(inputVal)) {
         // Reject single-char seed leftovers like 'a'
         if (wanted && inputVal.length === 1 && wanted.length > 1) return false;
         return true;
       }
-      return true;
+      return false;
     }, expectedText);
 
     return await Promise.race([
       evalPromise,
-      new Promise<boolean>(r => setTimeout(() => r(true), 600)),
+      new Promise<boolean>(r => setTimeout(() => r(false), 600)),
     ]);
   } catch {
-    return true;
+    return false;
   }
 }
 
 /** Open a bounded, control-associated menu before resolving its answer. */
 export const ASYNC_LOADING_PLACEHOLDER_REGEX = /^(?:loading\.{0,3}|searching\.{0,3}|fetching\.{0,3}|please\s+wait\.{0,3})$/i;
-export const INVALID_OPTION_PLACEHOLDER_REGEX = /^(?:loading\.{0,3}|searching\.{0,3}|no\s+options?|no\s+results?\s+found|type\s+to\s+search|select\.{0,3}|--\s*select\s*--)$/i;
+export const INVALID_OPTION_PLACEHOLDER_REGEX = /^(?:loading\.{0,3}|searching\.{0,3}|no\s+items?\.?|no\s+options?|no\s+results?(?:\s+found)?|type\s+to\s+search|select\.{0,3}|select\s+one|--\s*select\s*--)$/i;
 
 export async function harvestControlOptions(
   frame: Frame,
@@ -159,7 +159,13 @@ export async function harvestControlOptions(
     return { options: existingSelection.values, popupContainer: null };
   }
 
-  // Physics 2: Click trigger / overlay
+  // Physics 2: Click trigger / overlay (close any already-open dropdown first so popups never collide)
+  const preOpenListbox = frame.locator('[role="listbox"], [data-automation-id="activeListContainer"]').filter({ visible: true });
+  if ((await preOpenListbox.count().catch(() => 0)) > 0) {
+    await frame.page().keyboard.press('Escape').catch(() => {});
+    await frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 600 }).catch(() => {});
+    await frame.page().waitForTimeout(80);
+  }
   const overlay = control.locator('..').locator('[data-automation-id="click_filter"]').filter({ visible: true });
   if (await overlay.count() === 1) await overlay.click({ timeout: 800 }).catch(() => {});
   else await control.click({ timeout: 800 }).catch(() => {});
@@ -211,21 +217,18 @@ export async function harvestControlOptions(
     }
   }
 
-  // Ticket GEN-159: Only close menu if NO options were found.
-  // If options were found, keep menu open so selectHarvestedOption can click the choice immediately without re-opening!
+  // Ticket GEN-159: Close button[aria-haspopup="listbox"] after harvesting so another control never collides with its open menu.
   const isBtnListboxHarvest = await control.evaluate(el => el.tagName.toLowerCase() === 'button' && el.getAttribute('aria-haspopup') === 'listbox').catch(() => false);
-  if (isBtnListboxHarvest) {
-    await control.evaluate(el => {
-      const root = el.getRootNode() as Document | ShadowRoot;
-      root.querySelectorAll<HTMLElement>('ul[role="listbox"]:not([hidden])').forEach(u => { u.hidden = true; });
-    }).catch(() => {});
-  }
-  if (options.length === 0) {
+  if (isBtnListboxHarvest || options.length === 0) {
     await control.press('Escape').catch(() => {});
     await frame.page().keyboard.press('Escape').catch(() => {});
     const openMenu = frame.locator('.select__menu, [role="listbox"], [data-automation-id="activeListContainer"]').filter({ visible: true });
     if (await openMenu.count().catch(() => 0) > 0) {
       await frame.page().keyboard.press('Escape').catch(() => {});
+      await frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 800 }).catch(() => {});
+    }
+    if (isBtnListboxHarvest && (await control.getAttribute('aria-expanded').catch(() => null)) === 'true') {
+      await control.click({ force: true, timeout: 800 }).catch(() => {});
     }
     const popper = frame.locator('[data-popper-placement],[data-behavior-click-outside-close="topmost"]').filter({ visible: true });
     if (await popper.count() > 0) {
@@ -244,12 +247,13 @@ export function translateCanonicalAnswerToOption(
   questionText: string,
   optionLabels: string[]
 ): string | null {
-  const ans = String(canonicalAnswer || '').trim().toLowerCase();
-  const q = String(questionText || '').trim().toLowerCase();
-  const opts = optionLabels.map((o) => ({ raw: o, norm: o.trim().toLowerCase() })).filter((o) => o.norm !== '');
+  const foldOpt = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u00a0/g, ' ').trim().toLowerCase();
+  const ans = foldOpt(String(canonicalAnswer || ''));
+  const q = foldOpt(String(questionText || ''));
+  const opts = optionLabels.map((o) => ({ raw: o, norm: foldOpt(o) })).filter((o) => o.norm !== '');
   if (opts.length === 0 || !ans) return null;
 
-  // 1. Exact case-insensitive match
+  // 1. Exact case/diacritic-insensitive match
   const exact = opts.find((o) => o.norm === ans);
   if (exact) return exact.raw;
 
@@ -317,8 +321,15 @@ export function translateCanonicalAnswerToOption(
     if (noticeOpt) return noticeOpt.raw;
   }
 
-  // 5. Education / Degree ("Bachelor's Degree" / "B.E.") synonyms
-  if (/bachelor|b\.?\s*e\b|b\.?\s*tech|degree|qualification/i.test(ans + ' ' + q)) {
+  // 5. Education / Degree synonyms (Secondary vs Bachelor vs Master vs PhD)
+  if (/\b(?:senior\s+secondary|higher\s+secondary|12th|10th|secondary\s+school|high\s+school|matriculation|intermediate)\b/i.test(ans)) {
+    const secOpt =
+      opts.find((o) => /\b(?:upper\s+secondary|senior\s+secondary|high\s+school|isced\s*3|secondary\s+education)\b/i.test(o.norm)) ||
+      opts.find((o) => /\b(?:lower\s+secondary|isced\s*2)\b/i.test(o.norm)) ||
+      opts.find((o) => /\b(?:other\b|not\s+listed)\b/i.test(o.norm));
+    if (secOpt) return secOpt.raw;
+  }
+  if (/\b(?:bachelor|b\.?\s*e\b|b\.?\s*tech|undergraduate|b\.?\s*s\b|b\.?\s*sc\b)\b/i.test(ans) || (!/\b(?:secondary|12th|10th|high\s+school|master|mba|m\.?\s*tech|doctor|phd)\b/i.test(ans) && /degree|qualification/i.test(q))) {
     const degOpt = opts.find((o) =>
       /\b(?:b\.?\s*e\b|b\.?\s*tech|bachelor|undergraduate|4[\s-]*year|b\.?\s*s\b|engineering\s+graduate)\b/i.test(o.norm)
     );
@@ -347,8 +358,8 @@ export function translateCanonicalAnswerToOption(
   if (ans === 'yes' || ans === 'true' || ans === 'no' || ans === 'false') {
     const wantAffirmative = ans === 'yes' || ans === 'true';
     const polarityRegex = wantAffirmative
-      ? /^(?:yes\b|true\b|i\s+am\s+authorized\b|i\s+have\b|i\s+do\b|i\s+agree\b|i\s+consent\b|i\s+acknowledge\b|authorized|eligible|citizen|permanent\s+resident|no\s+sponsorship\s+required|comfortable)/i
-      : /^(?:no\b|false\b|i\s+do\s+not\b|i\s+don't\b|i\s+will\s+not\b|i\s+have\s+never\b|none\b|do\s+not\s+require|not\s+required|no\s+sponsorship|never|i\s+am\s+not)/i;
+      ? /^(?:opt[\s-]?in\b|yes\b|true\b|i\s+am\s+authorized\b|i\s+have\b|i\s+do\b|i\s+agree\b|i\s+consent\b|i\s+acknowledge\b|authorized|eligible|citizen|permanent\s+resident|no\s+sponsorship\s+required|comfortable)/i
+      : /^(?:opt[\s-]?out\b|no\b|false\b|i\s+do\s+not\b|i\s+don't\b|i\s+will\s+not\b|i\s+have\s+never\b|none\b|do\s+not\s+require|not\s+required|no\s+sponsorship|never|i\s+am\s+not)/i;
     const hit = opts.find((o) => polarityRegex.test(o.norm));
     if (hit) return hit.raw;
   }
@@ -410,7 +421,15 @@ export async function selectHarvestedOption(
       if (!label || /^(?:select|choose|--|please\s+select)/i.test(label)) continue;
       choices.push({ index, label, value: await item.getAttribute('value') ?? label });
     }
-    const target = translateCanonicalAnswerToOption(option, questionText, choices.map(choice => choice.label)) || option;
+    const translated = translateCanonicalAnswerToOption(option, questionText, choices.map(choice => choice.label));
+    const rejectUnsupportedOther = Boolean(
+      translated &&
+      /school|university|college|institution/i.test(questionText) &&
+      !/\bother\b/i.test(option) &&
+      /^(?:other\b|not listed\b|another university\b|foreign university\b)/i.test(translated.trim())
+    );
+    if (rejectUnsupportedOther) return false;
+    const target = translated || option;
     const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
     const exact = choices.filter(choice => normalize(choice.label) === normalize(target) || normalize(choice.value) === normalize(target));
     const partial = exact.length ? exact : choices.filter(choice => normalize(target).length >= 3 && normalize(choice.label).includes(normalize(target)));
@@ -431,30 +450,66 @@ export async function selectHarvestedOption(
 
   let visibleCount = await countVisibleOpts();
   if (isButtonListbox) {
-    if (visibleCount === 0) {
+    // Only reuse an open listbox if THIS control itself owns the expanded menu; otherwise close any stale menu and open THIS control.
+    const selfExpanded = (await control.getAttribute('aria-expanded').catch(() => null)) === 'true';
+    if (!selfExpanded) {
+      if (visibleCount > 0) {
+        await frame.page().keyboard.press('Escape').catch(() => {});
+        await frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 800 }).catch(() => {});
+        await frame.page().waitForTimeout(80);
+      }
       const clickFilter = control.locator('..').locator('[data-automation-id="click_filter"]').filter({ visible: true }).first();
       if ((await clickFilter.count().catch(() => 0)) > 0) {
         await clickFilter.click({ timeout: 1500 }).catch(() => {});
       } else {
         await control.click({ force: true, timeout: 3000 }).catch(() => {});
       }
-      await frame.page().waitForTimeout(150);
+      await frame.page().waitForTimeout(200);
     }
-    const listboxOpts = frame
-      .locator('[role="listbox"] [role="option"], [role="option"], [data-automation-id="activeListContainer"] [data-automation-id="promptOption"]')
-      .filter({ visible: true });
-    const count = await listboxOpts.count().catch(() => 0);
+    const ownedPopupId = await control.getAttribute('aria-controls').catch(() => null) || await control.getAttribute('aria-owns').catch(() => null);
+    const listboxScope = ownedPopupId
+      ? frame.locator(`[id=${JSON.stringify(ownedPopupId)}]`)
+      : frame.locator('[role="listbox"], [data-automation-id="activeListContainer"]').filter({ visible: true }).last();
+    let listboxOpts = listboxScope.locator('li[role="option"], [data-automation-id="promptOption"], li').filter({ visible: true });
+    let count = await listboxOpts.count().catch(() => 0);
+    if (count === 0) {
+      listboxOpts = listboxScope.locator('[role="option"]').filter({ visible: true });
+      count = await listboxOpts.count().catch(() => 0);
+    }
     const allTexts = (await listboxOpts.allTextContents().catch(() => [])).map(t => t.trim()).filter(Boolean);
     const matchedLabel = translateCanonicalAnswerToOption(option, questionText, allTexts) || option;
+    const foldLb = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u00a0/g, ' ').trim().toLowerCase();
+    const matchedNorm = foldLb(matchedLabel);
+    const optionNorm = foldLb(option);
     for (let i = 0; i < count; i++) {
       const opt = listboxOpts.nth(i);
       const txt = ((await opt.textContent().catch(() => '')) || '').trim();
-      if (txt.toLowerCase() === matchedLabel.trim().toLowerCase() || (matchedLabel.trim().length >= 3 && txt.toLowerCase().includes(matchedLabel.trim().toLowerCase()))) {
+      const txtNorm = foldLb(txt);
+      if (INVALID_OPTION_PLACEHOLDER_REGEX.test(txt)) continue;
+      if (txtNorm === matchedNorm || (matchedNorm.length >= 3 && txtNorm.includes(matchedNorm))) {
+        await opt.scrollIntoViewIfNeeded().catch(() => {});
         await opt.click({ timeout: 1500 }).catch(() => {});
-        await frame.page().waitForTimeout(80);
-        return true;
+        await frame.page().waitForTimeout(150);
+        const committed = ((await control.innerText().catch(() => '')) || '').trim();
+        const committedNorm = foldLb(committed);
+        const committedPrefix = committedNorm.replace(/\.+$/, '');
+        if (
+          committed &&
+          !INVALID_OPTION_PLACEHOLDER_REGEX.test(committed) &&
+          (committedNorm === matchedNorm ||
+            committedNorm === optionNorm ||
+            (committedPrefix.length >= 4 && (matchedNorm.includes(committedPrefix) || optionNorm.includes(committedPrefix))) ||
+            (matchedNorm.length >= 4 && committedNorm.includes(matchedNorm)))
+        ) {
+          return true;
+        }
       }
     }
+    if ((await control.getAttribute('aria-expanded').catch(() => null)) === 'true') {
+      await frame.page().keyboard.press('Escape').catch(() => {});
+      await frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 600 }).catch(() => {});
+    }
+    return false;
   }
   if (visibleCount === 0) {
     if (false) {
@@ -520,7 +575,50 @@ export async function selectHarvestedOption(
     matchCount = await choice.count().catch(() => 0);
   }
 
-  // Ticket GEN-145: Virtualized Combobox Type-to-Filter Fallback
+  // Ticket GEN-145: Virtualized Combobox Type-to-Filter Fallback + Workday Enter-to-Search
+  const isWorkdaySelectInput = await control.evaluate(el => el.getAttribute('data-uxi-widget-type') === 'selectinput').catch(() => false);
+  if (isWorkdaySelectInput) {
+    // Clear any stale mismatched Workday pill(s) before searching for the intended option
+    const staleRemoveBtns = control.locator('xpath=ancestor::*[@data-automation-id][1]').locator('[data-automation-id="DELETE_charm"], button[aria-label*="Delete" i]');
+    const staleCnt = await staleRemoveBtns.count().catch(() => 0);
+    if (staleCnt > 0) {
+      const curSel = await control.evaluate(comboboxSelection).catch(() => ({ values: [] as string[] }));
+      const foldS = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const firstWord = foldS(targetOption).split(' ')[0] || '';
+      const hasIntended = firstWord.length >= 2 && curSel.values.some(v => foldS(v).includes(firstWord));
+      if (!hasIntended) {
+        for (let d = staleCnt - 1; d >= 0; d--) {
+          await staleRemoveBtns.nth(d).click({ force: true, timeout: 1000 }).catch(() => {});
+        }
+        await frame.page().waitForTimeout(100);
+      }
+    }
+  }
+  if (matchCount === 0 && isWorkdaySelectInput) {
+    const searchTerms: string[] = [targetOption];
+    if (/computer science and engineering/i.test(targetOption)) searchTerms.push('Computer Science');
+    else if (targetOption.split(/\s+/).length >= 3) searchTerms.push(targetOption.split(/\s+/).slice(0, 2).join(' '));
+    if (/school|university|college|institution/i.test(questionText)) searchTerms.push('Other');
+    for (const term of searchTerms) {
+      await control.click({ force: true, timeout: 1500 }).catch(() => {});
+      await control.fill('').catch(() => {});
+      await control.fill(term).catch(async () => {
+        await control.pressSequentially(term, { delay: 20 }).catch(() => {});
+      });
+      await control.press('Enter').catch(() => {});
+      await waitForReactiveQuiescence(frame, { quietWindowMs: 120, maxWaitMs: 1200 }).catch(() => {});
+      await frame.page().waitForTimeout(350);
+      const visibleLabels = (await matchOptions.allInnerTexts().catch(() => [])).map(t => t.trim()).filter(t => t && !INVALID_OPTION_PLACEHOLDER_REGEX.test(t));
+      if (visibleLabels.length === 0) continue;
+      const translatedHit = translateCanonicalAnswerToOption(term, questionText, visibleLabels);
+      const bestLabel = translatedHit || visibleLabels.find(l => l.toLowerCase() === term.toLowerCase()) || visibleLabels.find(l => l.toLowerCase().includes(term.toLowerCase())) || (term === 'Other' ? visibleLabels[0] : undefined);
+      if (bestLabel) {
+        choice = matchOptions.filter({ hasText: new RegExp(`^${bestLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }).or(matchOptions.filter({ hasText: bestLabel }));
+        matchCount = await choice.count().catch(() => 0);
+        if (matchCount > 0) break;
+      }
+    }
+  }
   if (matchCount === 0) {
     const filterSeed = targetOption.replace(/\s*\(\+?\d+\).*$/, '').split(/[\/,]/)[0]!.trim().slice(0, 18);
     if (filterSeed.length > 0) {
@@ -539,8 +637,11 @@ export async function selectHarvestedOption(
 
   // Step 317.1: Safe option fallback if still 0 matches (Skyvern / ApplyPilot pattern)
   if (matchCount === 0) {
-    const safeRegex = /\b(?:yes|india|bengaluru|bangalore|remote|bachelor|full[\s-]*time|linkedin|job\s*board|website|other|none|no\b|prefer\s+not)\b/i;
-    const isBadPlaceholder = (txt: string) => /^(?:loading|searching|no\s+options|no\s+results|select|choose|--|type\s+to)/i.test(txt.trim());
+    const isDegreeField = /degree/i.test(questionText);
+    const safeRegex = isDegreeField
+      ? /\b(?:bachelor|b\.?\s*e\b|b\.?\s*tech|undergraduate)\b/i
+      : /\b(?:yes|india|bengaluru|bangalore|remote|bachelor|full[\s-]*time|linkedin|job\s*board|website|other|none|no\b|prefer\s+not)\b/i;
+    const isBadPlaceholder = (txt: string) => /^(?:loading|searching|no\s+items?\.?|no\s+options?|no\s+results?|select|choose|--|type\s+to)/i.test(txt.trim());
 
     const allVisible = matchOptions.filter({ visible: true });
     const count = await allVisible.count().catch(() => 0);
@@ -551,17 +652,6 @@ export async function selectHarvestedOption(
         choice = candidate;
         matchCount = 1;
         break;
-      }
-    }
-    if (matchCount === 0 && count > 0) {
-      for (let i = 0; i < count; i++) {
-        const candidate = allVisible.nth(i);
-        const txt = (await candidate.innerText().catch(() => '')).trim();
-        if (txt && !isBadPlaceholder(txt)) {
-          choice = candidate;
-          matchCount = 1;
-          break;
-        }
       }
     }
   }
@@ -610,7 +700,14 @@ export async function selectHarvestedOption(
     if (await matchingChild.count() > 0) {
       await matchingChild.first().click({ timeout: 2500 }).catch(() => {});
     } else {
-      await childOpts.first().click({ timeout: 2500 }).catch(() => {});
+      const childCount = await childOpts.count().catch(() => 0);
+      for (let i = 0; i < childCount; i++) {
+        const cTxt = ((await childOpts.nth(i).textContent().catch(() => '')) || '').trim();
+        if (cTxt && !INVALID_OPTION_PLACEHOLDER_REGEX.test(cTxt)) {
+          await childOpts.nth(i).click({ timeout: 2500 }).catch(() => {});
+          break;
+        }
+      }
     }
   }
 
@@ -627,7 +724,12 @@ export async function selectHarvestedOption(
     await frame.page().keyboard.press('Escape').catch(() => {});
   }
 
-  return (await control.evaluate(comboboxSelection)).values.includes(option) || (await control.innerText()).trim() === option || await verifyChoiceReadBack(control, control);
+  const sel = await control.evaluate(comboboxSelection).catch(() => ({ values: [] as string[] }));
+  const validSelValues = sel.values.map(v => v.trim()).filter(v => v && !INVALID_OPTION_PLACEHOLDER_REGEX.test(v));
+  if (isWorkdaySelectInput) {
+    return validSelValues.length > 0;
+  }
+  return validSelValues.some(v => v === option || v.toLowerCase().includes(targetOption.toLowerCase())) || (await control.innerText().catch(() => '')).trim() === option || await verifyChoiceReadBack(control, control, targetOption);
 }
 
 export async function selectCustomComboboxWithKeyboardFallback(
@@ -961,8 +1063,9 @@ export async function selectAshbyYesNoOrCheckboxGroup(
     }
   }
   if (btnCount > 0) {
-    const isYes = /^(true|yes|1|i agree)$/i.test(normalizedWanted);
-    const isNo = /^(false|no|0|decline|disagree)$/i.test(normalizedWanted);
+    const isBooleanLike = typeof wantedAnswer !== 'number';
+    const isYes = isBooleanLike && /^(true|yes|1|i agree)$/i.test(normalizedWanted);
+    const isNo = isBooleanLike && /^(false|no|0|decline|disagree)$/i.test(normalizedWanted);
     for (let i = 0; i < btnCount; i++) {
       const btn = ashbyBtns.nth(i);
       const txt = (await btn.innerText().catch(() => '')).trim().toLowerCase();
@@ -992,23 +1095,31 @@ export async function selectAshbyYesNoOrCheckboxGroup(
       return true;
     }
   } else if (cbCount > 1) {
+    const items: Array<{ cb: Locator; labelTxt: string }> = [];
     for (let i = 0; i < cbCount; i++) {
       const cb = checkboxes.nth(i);
       const labelTxt = await cb.evaluate(el => {
         const lbl = el.closest('label') || (el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null) || el.parentElement;
         return (lbl?.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
       }).catch(() => '');
-      if (
-        labelTxt === normalizedWanted ||
-        labelTxt.includes(normalizedWanted) ||
-        (normalizedWanted === 'yes' && /^yes\b/i.test(labelTxt)) ||
-        (/base/i.test(normalizedWanted) && /base/i.test(labelTxt))
-      ) {
-        if (!(await cb.isChecked().catch(() => false))) {
-          await cb.check({ force: true }).catch(async () => await cb.click());
-        }
-        return true;
+      items.push({ cb, labelTxt });
+    }
+    const exactMatches = items.filter(it => it.labelTxt === normalizedWanted);
+    const escapedWanted = normalizedWanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const wordBoundaryRe = normalizedWanted.length >= 2 ? new RegExp(`(?:^|\\b)${escapedWanted}(?:$|\\b)`, 'i') : null;
+    const matched = exactMatches.length > 0
+      ? exactMatches
+      : items.filter(it =>
+          (normalizedWanted === 'yes' && /^yes\b/i.test(it.labelTxt)) ||
+          (/\bbase\b/i.test(normalizedWanted) && /\bbase\b/i.test(it.labelTxt)) ||
+          Boolean(wordBoundaryRe && wordBoundaryRe.test(it.labelTxt))
+        );
+    if (matched.length === 1) {
+      const cb = matched[0]!.cb;
+      if (!(await cb.isChecked().catch(() => false))) {
+        await cb.check({ force: true }).catch(async () => await cb.click());
       }
+      return true;
     }
   }
   return false;

@@ -214,15 +214,15 @@ export function selectDiversifiedMultiLaneChunk(
   };
 
   const quantumMap: Record<string, number> = {
-    greenhouse: 6,
-    ashby: 5,
-    lever: 5,
-    workable: 4,
-    recruitee: 4,
-    breezy: 4,
+    greenhouse: 8,
+    ashby: 7,
     smartrecruiters: 4,
-    workday: 4,
-    other: 2,
+    workable: 3,
+    recruitee: 3,
+    workday: 2,
+    breezy: 2,
+    lever: 2,
+    other: 1,
   };
 
   const providerQueues: Record<string, AutoaplyJobItem[]> = {

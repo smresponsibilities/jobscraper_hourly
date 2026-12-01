@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <h2 data-automation-id="pageHeader">My Experience</h2>
+  <div id="work-list">
+    <section data-automation-id="workExperience-6">
+      <div data-automation-id="formField-jobTitle">
+        <input name="jobTitle" value="Technology Apprentice" />
+      </div>
+      <div data-automation-id="formField-company">
+        <input name="companyName" value="Morgan Stanley" />
+      </div>
+    </section>
+  </div>
+  <button data-automation-id="Add Work Experience" type="button">Add</button>
+  <script>
+    window.__addWorkClicks = 0;
+    let nextIdx = 7;
+    document.querySelector('[data-automation-id="Add Work Experience"]').addEventListener('click', () => {
+      window.__addWorkClicks++;
+      const sec = document.createElement('section');
+      sec.setAttribute('data-automation-id', `workExperience-${nextIdx++}`);
+      sec.innerHTML = `
+        <div data-automation-id="formField-jobTitle"><input name="jobTitle" value="" /></div>
+        <div data-automation-id="formField-company"><input name="companyName" value="" /></div>
+      `;
+      document.getElementById('work-list').appendChild(sec);
+    });
+  </script>
+</body>
+</html>
