@@ -9064,7 +9064,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "eventsandinterns"
+    "token": "eventsandinterns",
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Eventual",
@@ -57238,7 +57239,7 @@
     "site": "ericsson.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-02T05:02:08.258Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Erm",
@@ -61161,7 +61162,7 @@
     "token": "hginsights",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "hiddenlayer",
@@ -62217,7 +62218,7 @@
     "site": "infineon.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-01T19:01:53.461Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Infinitum",
@@ -67706,7 +67707,7 @@
     "token": "newrelic",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Dowjones",
@@ -71006,7 +71007,7 @@
     "token": "prodigal",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "productpeople",
@@ -73282,7 +73283,7 @@
     "token": "sarvam",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Sauce Labs Inc.",
@@ -74914,7 +74915,7 @@
     "token": "spacexglobal",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "SPAN",
@@ -79329,7 +79330,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "wabtec",
-    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Wagmo",
@@ -84176,7 +84177,7 @@
     "token": "casepoint",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Clean Max Enviro Energy Solutions Private Limited",
@@ -84552,7 +84553,7 @@
     "token": "lydesign",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Lera Technologies Pvt. Ltd.",
@@ -84664,7 +84665,7 @@
     "token": "nurix",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Oneture Technologies",
@@ -84848,7 +84849,7 @@
     "token": "softobiz",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-01T13:01:55.396Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Soho Dragon Solutions India Private Limited",
@@ -84920,7 +84921,7 @@
     "token": "tcglobal",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-01T13:01:55.396Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Teabox - (A Teaxpress Private Limited Brand)",
@@ -85040,7 +85041,7 @@
     "token": "unboxrobotics",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-01T09:01:57.678Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Vegapay Technology Private Limited",
@@ -85072,7 +85073,7 @@
     "token": "webito",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-02T04:01:59.933Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Wildnet Technologies Limited",
@@ -85262,7 +85263,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.swissre.com",
-    "lastIndiaAt": "2026-12-01T15:02:23.646Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "UPL Limited",
@@ -87066,7 +87067,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.bt.com",
-    "lastIndiaAt": "2026-12-01T15:02:23.646Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Careers at EY: search jobs",
@@ -90148,7 +90149,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "opportunities.vodafone.com",
-    "lastIndiaAt": "2026-12-01T17:01:58.140Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Vodafoneidea",
@@ -113830,7 +113831,7 @@
     "token": "beyondkey",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Plative",
@@ -115133,7 +115134,7 @@
     "token": "irsl",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "Kotak Education Foundation",
@@ -116664,7 +116665,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.asianpaints.com",
-    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
+    "lastIndiaAt": "2026-12-02T06:01:42.554Z"
   },
   {
     "name": "BerryWorks",
