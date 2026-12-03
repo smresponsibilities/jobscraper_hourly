@@ -3989,22 +3989,27 @@ export class AutoApplyRunner {
         let fieldFailed = false;
         try {
         let harvestTimedOut = false;
-        const harvestRes = await this.boundedFieldAction<{ options: string[]; popupContainer?: unknown } | undefined>(nextSk, remainingFieldMs, () =>
-          info.tag === 'select' || info.type === 'radio' || info.type === 'checkbox' || (info.combobox && !options.dryRun)
-            ? harvestControlOptions(
-                frame,
-                input,
-                input,
-                info.type === 'checkbox' ? 'MULTI_SELECT' : 'SINGLE_SELECT',
-                info.questionTitle || info.label
-              )
-            : undefined
+        type HarvestedChoice = Awaited<ReturnType<typeof harvestControlOptions>>;
+        // FIELD_DEADLINE_MS default (5s) bounds the option harvest; files keep 20s.
+        const harvestBudgetMs = info.type === 'file' ? 20_000 : Number(process.env.FIELD_DEADLINE_MS || 5_000);
+        const harvestRes = await this.boundedFieldAction<HarvestedChoice | undefined>(nextSk, () => harvestBudgetMs, () =>
+          Promise.resolve(
+            info.tag === 'select' || info.type === 'radio' || info.type === 'checkbox' || (info.combobox && !options.dryRun)
+              ? harvestControlOptions(
+                  frame,
+                  input,
+                  input,
+                  info.type === 'checkbox' ? 'MULTI_SELECT' : 'SINGLE_SELECT',
+                  info.questionTitle || info.label
+                )
+              : undefined
+          )
         );
         if (!harvestRes.ok) {
           harvestTimedOut = true;
         }
-        const harvested = harvestRes.value;
-        let effectiveHarvested = harvested;
+        const harvested = harvestRes.ok ? harvestRes.value : undefined;
+        let effectiveHarvested: HarvestedChoice | undefined = harvested;
         const optAttr = await input.getAttribute('data-autoapply-options').catch(() => null);
         if (optAttr) {
           try {
@@ -4045,7 +4050,7 @@ export class AutoApplyRunner {
             effectiveHarvested = { options: srOpts, popupContainer: null };
           }
         }
-        const binaryOptions = effectiveHarvested?.options.filter(option => !/^(?:select|choose|please select|--)/i.test(option.trim()));
+        const binaryOptions: string[] = (effectiveHarvested?.options ?? []).filter((option: string) => !/^(?:select|choose|please select|--)/i.test(option.trim()));
         const classification = classifyAtsField({ ...info, label: info.label || info.questionTitle || '', widgetKind: binaryOptions?.length === 2 && binaryOptions.every(option => /^(?:yes|no|true|false)$/i.test(option.trim())) ? 'BOOLEAN_TOGGLE' : info.type === 'radio' ? 'SINGLE_SELECT' : undefined });
         const fieldKey = info.id || [info.name, info.questionTitle, info.kind, info.index, info.type, ['radio', 'checkbox'].includes(info.type) ? info.optionLabel || info.value : ''].join('|');
         const descriptor = `${info.label} ${info.fieldDescription} ${info.ariaLabel} ${info.name} ${info.id} ${info.placeholder}`;
@@ -4908,13 +4913,13 @@ export class AutoApplyRunner {
             }
             if (!best && !selectedBySearch) {
               const liveChoices = await choices.evaluateAll(items => items.map((o, i) => ({ value: `option-${i}`, label: (o.textContent || '').trim() }))).catch(() => []);
-              let candidateChoices = (liveChoices.length > 0 ? liveChoices : (effectiveHarvested?.options || []).map((label, i) => ({ value: `option-${i}`, label }))).filter(o => !PLACEHOLDER_OPTION_RE.test(o.label.trim()));
+              let candidateChoices: Array<{ value: string; label: string }> = (liveChoices.length > 0 ? liveChoices : (effectiveHarvested?.options || []).map((label: string, i: number) => ({ value: `option-${i}`, label }))).filter((o: { value: string; label: string }) => !PLACEHOLDER_OPTION_RE.test(o.label.trim()));
               if (isPhoneTypeField) {
-                candidateChoices = candidateChoices.filter(o => PHONE_TYPE_ALLOWLIST.test(o.label));
+                candidateChoices = candidateChoices.filter((o: { value: string; label: string }) => PHONE_TYPE_ALLOWLIST.test(o.label));
               }
               if (candidateChoices.length > 0 && (!isPhoneTypeField || value !== undefined)) {
                 const grounded = selectGroundedOptionFromDropdown(action.question, candidateChoices, candidate);
-                best = grounded ? candidateChoices.find(choice => choice.value === grounded.value && choice.label === grounded.label) || null : null;
+                best = grounded ? candidateChoices.find((choice: { value: string; label: string }) => choice.value === grounded.value && choice.label === grounded.label) || null : null;
                 // Grounded-only: do not blindly select candidateChoices[0] when unbacked
               }
               if (best && isPhoneTypeField && !PHONE_TYPE_ALLOWLIST.test(best.label)) best = null;
