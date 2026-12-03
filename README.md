@@ -8,7 +8,7 @@
 
 An automated web crawler and alerting pipeline that continuously monitors **13,700+ company ATS career boards** (Greenhouse, Lever, Ashby, SmartRecruiters, Workday) and delivers hourly email notifications for early-career and remote software engineering positions — without paid proxies or database overhead.
 
-Live Project: [JobScraper Hourly on Shivam Mahajan Portfolio](https://shivammahajan.com/projects/)
+**Case study:** [Job feed filtering and deduplication case study](https://shivammahajan.com/projects/jobscraper-hourly/)
 
 ---
 
