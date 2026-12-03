@@ -870,10 +870,13 @@ export class AutoApplyRunner {
     action: () => Promise<T>
   ): Promise<{ ok: true; value: T } | { ok: false }> {
     try {
+      const t0 = Date.now();
       const value = await withFieldDeadline(refKey, budgetMs(), action);
+      this.log(`[BFA] ok "${String(refKey).slice(0, 40)}" ${Date.now() - t0}ms`);
       return { ok: true, value };
     } catch (err) {
       if (err instanceof FieldDeadlineError) {
+        this.log(`[BFA] deadline "${String(refKey).slice(0, 40)}" ${err.timeoutMs}ms`);
         await this.page?.keyboard.press('Escape').catch(() => 0);
         this.stepCircuitBreaker?.quarantineField(refKey);
         this.log(`[FIELD_TIMEOUT] Quarantined "${refKey}" after ${err.timeoutMs}ms; pressed Escape.`);
@@ -3640,8 +3643,17 @@ export class AutoApplyRunner {
       }
       let fields: Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }> = [];
       try {
-        await scope.locator(INPUTS).evaluateAll(annotateQuestionClusters);
-        fields = await scope.locator(INPUTS).evaluateAll((elements, { scan, serial, workday, chromeBlocklist }) => elements.filter(element => {
+        await scope
+          .locator(INPUTS)
+          .evaluateAll(annotateQuestionClusters, undefined)
+          .catch((scanErr: unknown) => {
+            // STALL-02: a busy page must not swallow the fill loop.
+            console.log(`[STALL-02] annotate scan skipped: ${scanErr instanceof Error ? scanErr.message : String(scanErr)}`);
+          });
+        fields = await scope
+          .locator(INPUTS)
+          .evaluateAll(
+            (elements, { scan, serial, workday, chromeBlocklist }) => elements.filter(element => {
           if (/beecatcher|honey-?pot|bot-trap|languageselector|iti-\d+__search/i.test([element.id, element.getAttribute('name'), element.getAttribute('data-automation-id'), element.className].join(' ')) || element.closest('.iti__dropdown-content, .iti__country-list')) return false;
           if (element.id === 'country' && element.closest('.iti, [class*="phone" i]')) return false;
           // Ticket GEN-473: NEVER fill or touch any OTP / Security Code input in fillFrame
@@ -3684,7 +3696,11 @@ export class AutoApplyRunner {
           const stableBase = desc || element.id || element.getAttribute('name') || '';
           const stableKey = stableBase ? `${control.type || element.tagName.toLowerCase()}|${stableBase}${choiceVal}` : key;
           return { key, stableKey, priority, postFillWaitMs, widget: element.getAttribute('role') === 'combobox' || element.getAttribute('aria-haspopup') === 'listbox' || element.getAttribute('data-uxi-widget-type') === 'selectinput', state: JSON.stringify([control.value, control.checked, element.getAttribute('aria-checked'), control.required, control.disabled, element.getAttribute('aria-required'), element.getAttribute('aria-invalid'), element.getAttribute('readonly')]) };
-        }), { scan, serial, workday: report.ats === 'workday', chromeBlocklist: WORKDAY_CHROME_BLOCKLIST_SELECTOR });
+        }), { scan, serial, workday: report.ats === 'workday', chromeBlocklist: WORKDAY_CHROME_BLOCKLIST_SELECTOR }).catch((scanErr: unknown) => {
+          // STALL-02: a busy page must not swallow the fill loop.
+          console.log(`[STALL-02] field scan skipped: ${scanErr instanceof Error ? scanErr.message : String(scanErr)}`);
+          return [] as Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }>;
+        });
       } catch (err: any) {
         const confirmedReceipt = await this.receipt().catch(() => undefined);
         if (confirmedReceipt) {
