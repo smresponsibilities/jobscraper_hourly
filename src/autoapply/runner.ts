@@ -3734,6 +3734,11 @@ export class AutoApplyRunner {
         throw err;
       }
       serial += fields.length;
+      // STEP-BREAKER-01: keep the breaker's fieldsFound in sync with the
+      // largest scanned count (Lever mounts sections lazily); the step budget
+      // is 90s + 4s × REAL fieldsFound, so a legitimately large form is never
+      // starved by an early undercount.
+      this.stepCircuitBreaker?.recordFieldProgress(Math.max(fields.length, report.fieldsFound), report.fieldsFilled);
       if (report.ats === 'workday') {
         for (const field of fields.filter(field => field.widget && !processed.has(field.key))) {
           field.state += JSON.stringify(await frame.locator(`[data-autoapply-control=${JSON.stringify(field.key)}]`).evaluate(comboboxSelection).catch(() => []));
