@@ -838,6 +838,8 @@ export class AutoApplyRunner {
   private activeWatchdog?: JobActivityWatchdog;
   private currentPhase: 'setup' | 'navigation' | 'auth' | 'form_entry' | 'fill' | 'validation' | 'submission' = 'setup';
   private lastVerifiedProgress = 'init';
+  private fillPhaseSince: number | undefined;
+  private fillPhase: string | undefined;
   public getLastVerifiedProgress(): string { return this.lastVerifiedProgress; }
   public getCurrentPhase(): string { return this.currentPhase; }
   private recordFieldFillProgress(report: BotRunReport, categoryOrKey: string): void {
@@ -3621,6 +3623,13 @@ export class AutoApplyRunner {
     let converged = false;
     // Resolve one current control, let dependent controls mount, then rescan.
     for (let iteration = 0; iteration < 300; iteration++) {
+      // FILL-SLOW probe: report any >6s gap inside a fill pass at 6s resolution.
+      const loopNow = Date.now();
+      if (this.fillPhaseSince !== undefined && loopNow - this.fillPhaseSince > 6_000) {
+        this.log(`[FILL-SLOW] ${Math.round((loopNow - this.fillPhaseSince) / 1000)}s inside ${this.fillPhase || 'scan'}`);
+      }
+      this.fillPhaseSince = loopNow;
+      this.fillPhase = 'scan';
       // Authentication can mount after an earlier field changes the page.
       // Credential controls belong exclusively to the authentication flow.
       if ((!loginAtStart || (options.vault && ['workday', 'icims'].includes(report.ats))) && (await isGenuineAuthGateFrame(frame))) {
@@ -3703,6 +3712,7 @@ export class AutoApplyRunner {
           // TICKET STALL-01: a long-poll / stuck XHR must never stall the fill
           // loop forever. Wait at most 5s total, then drop the stale entries
           // and keep filling — the form converges on fields, not on beacons.
+          this.fillPhase = 'in-flight-xhr-wait';
           this.lastInFlightWaitStart ??= Date.now();
           if (Date.now() - this.lastInFlightWaitStart >= 5_000) {
             this.log(`[STALL-01] Dropped ${inFlight.length} pending dependent request(s) after 5s; continuing fill.`);
@@ -3738,6 +3748,7 @@ export class AutoApplyRunner {
       // watchdog then only kills truly frozen pages (zero attempts), while
       // the budget cap (90s + 4s/field) still bounds combobox battles.
       this.stepCircuitBreaker?.noteFieldAttempt();
+      this.fillPhase = `field:${String(nextSk).slice(0, 60)}`;
       processed.set(key, next.state);
 
       // GEN-273: Ephemeral data-autoapply-ref Re-Binder on React Re-Renders
