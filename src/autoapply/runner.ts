@@ -3730,6 +3730,11 @@ export class AutoApplyRunner {
           await this.page?.waitForTimeout(150).catch(() => 0);
           continue;
         }
+        if (err instanceof Error && /_frame|frame was detached|Cannot read properties of undefined/i.test(err.message)) {
+          // The ATS detached/rotated the frame mid-scan (Lever anti-bot or
+          // SPA reload); end this fill pass so the step loop re-enters cleanly.
+          return report.fieldsFilled - startFilled;
+        }
         throw err;
       }
       serial += fields.length;
