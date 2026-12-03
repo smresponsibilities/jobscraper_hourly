@@ -4600,7 +4600,17 @@ export class AutoApplyRunner {
             }
           }
           else if (info.tag === 'select') {
-            const selectedFast = await selectHarvestedOption(frame, input, String(value), action.question).catch(() => false);
+            const selectedFastRes = await this.boundedFieldAction(
+              nextSk,
+              remainingFieldMs,
+              () => selectHarvestedOption(frame, input, String(value), action.question).catch(() => false)
+            );
+            if (!selectedFastRes.ok) {
+              action.status = info.required ? 'failed' : 'needs_review';
+              action.error = 'field_timeout_quarantined';
+              continue;
+            }
+            const selectedFast = selectedFastRes.value;
             if (selectedFast) {
               const committedFast = String(value);
               if (!PLACEHOLDER_OPTION_RE.test(committedFast.trim())) {
