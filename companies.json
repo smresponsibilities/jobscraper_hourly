@@ -10662,13 +10662,6 @@
     "token": "citadel-ai"
   },
   {
-    "name": "CITCON USA LLC",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "citcon"
-  },
-  {
     "name": "CITECH",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -40781,13 +40774,6 @@
     "token": "toms"
   },
   {
-    "name": "Tonic",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "tonic"
-  },
-  {
     "name": "Tonix Pharmaceuticals",
     "ats": "greenhouse",
     "industry": "tech",
@@ -41236,13 +41222,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "boxbot"
-  },
-  {
-    "name": "BoxLunch & Hot Topic",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "boxlunch"
   },
   {
     "name": "Boxxe Group",
@@ -44911,13 +44890,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "probablygenetic"
-  },
-  {
-    "name": "Probius",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "ProbiusDx"
   },
   {
     "name": "Probook",
@@ -48801,7 +48773,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-03T20:02:51.825Z"
+    "lastIndiaAt": "2026-12-03T23:03:04.639Z"
   },
   {
     "name": "Ambi Robotics",
@@ -51013,7 +50985,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "bhg-inc",
-    "lastIndiaAt": "2026-12-03T21:02:09.702Z"
+    "lastIndiaAt": "2026-12-03T23:03:04.639Z"
   },
   {
     "name": "Bicycle Health",
@@ -51644,14 +51616,6 @@
     "source": "discovered",
     "token": "brainwonders",
     "lastIndiaAt": "2026-11-30T21:01:56.090Z"
-  },
-  {
-    "name": "Branch",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "branch.gg",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
     "name": "branchmetrics",
@@ -53091,7 +53055,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "cin7",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-03T23:03:04.639Z"
   },
   {
     "name": "Cincinnati Children’s",
@@ -53135,7 +53099,7 @@
     "token": "circle",
     "host": "wd1",
     "site": "circle",
-    "lastIndiaAt": "2026-12-01T10:03:32.599Z"
+    "lastIndiaAt": "2026-12-03T23:03:04.639Z"
   },
   {
     "name": "CircleCI",
@@ -55578,7 +55542,7 @@
     "token": "donorschoose",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-03T23:03:04.639Z"
   },
   {
     "name": "DoorDash High Volume",
@@ -68029,14 +67993,6 @@
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
-    "name": "Nova",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "ioconnectservices.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
     "name": "nova401",
     "ats": "greenhouse",
     "token": "nova401",
@@ -77627,14 +77583,6 @@
     "lastIndiaAt": "2026-08-17T00:00:00.000Z"
   },
   {
-    "name": "TSMG",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "tsmg",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
     "name": "TSS Consultancy Pvt. Ltd.",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -80002,14 +79950,6 @@
     "source": "discovered",
     "token": "wynd-labs",
     "lastIndiaAt": "2026-11-30T22:01:52.512Z"
-  },
-  {
-    "name": "Xage Security",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "xage-security",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
     "name": "xAI",
@@ -89162,14 +89102,6 @@
     "name": "Centerlinebiomedical.com",
     "ats": "lever",
     "token": "centerlinebiomedical.com",
-    "industry": "tech",
-    "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
-    "name": "Cgsfederal",
-    "ats": "lever",
-    "token": "cgsfederal",
     "industry": "tech",
     "source": "discovered",
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
@@ -106777,13 +106709,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "paxoslabs"
-  },
-  {
-    "name": "Payactiv",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "payactiv"
   },
   {
     "name": "Payflip",
