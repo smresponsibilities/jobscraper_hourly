@@ -5314,7 +5314,30 @@ export class AutoApplyRunner {
                 new Promise<string>((resolve) => setTimeout(() => resolve(''), 250)),
               ]);
               if (!retainedText(typedVal, stringVal, info.type) && !typedVal.trim()) {
-                throw new Error('Typed field did not retain the intended value');
+                // One fast native-setter fallback (no second 5s Playwright
+                // attempt), then give up on the field immediately.
+                const fallbackVal = await input
+                  .evaluate((el, val) => {
+                    const target = el as HTMLInputElement | HTMLTextAreaElement;
+                    const proto = target instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                    if (setter) setter.call(target, val);
+                    else target.value = val;
+                    target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+                    target.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+                    return String(target.value ?? '');
+                  }, stringVal)
+                  .catch(() => '');
+                if (!retainedText(String(fallbackVal), stringVal, info.type) && !String(fallbackVal).trim()) {
+                  if (info.required) report.unmappedFields++;
+                  action.status = info.required ? 'failed' : 'needs_review';
+                  action.error = 'value_not_retained';
+                  continue;
+                }
+                action.status = 'filled';
+                action.value = String(fallbackVal);
+                this.recordFieldFillProgress(report, classification.category || key);
+                continue;
               }
             }
           }
