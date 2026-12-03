@@ -879,6 +879,9 @@ export class AutoApplyRunner {
         this.log(`[FIELD_TIMEOUT] Quarantined "${refKey}" after ${err.timeoutMs}ms; pressed Escape.`);
         return { ok: false };
       }
+      if (err instanceof Error && /Typed field did not retain|Select did not retain|Radio option did not retain|Uploaded file/i.test(err.message)) {
+        console.log(`[TRACE-FILL] retention-fail "${String(refKey).slice(0, 40)}" ${err.message}`);
+      }
       throw err;
     } finally {
       // Active bounded attempts count as liveness: true stalls (zero attempts)
@@ -5616,13 +5619,15 @@ export class AutoApplyRunner {
     let preserveExistingCheckpoint = false;
     let prefetchedJd = '';
     // TICKET STEP-BREAKER-01: progress-aware step watchdog kills only idle
-    // steps (30s) or budgets exhausted even while advancing
-    // (90s + 4s/field, capped 180s single-page / 240s Workday).
+    // steps or budgets exhausted even while advancing (90s + 4s/field, capped
+    // 180s single-page / 240s Workday). Idle threshold 45s: a single bounded
+    // field await can legitimately take ~35-42s on slow typeaheads; the
+    // JobActivityWatchdog (75-90s idle) still bounds true hangs.
     const stepCircuitBreaker = new StepCircuitBreaker({
       stepBudgetBaseMs: 90_000,
       perFieldBudgetMs: 4_000,
       stepBudgetCapMs: /(?:myworkdayjobs\.com|myworkdaysite\.com)/i.test(options.url) ? 240_000 : 180_000,
-      idleStallMs: 30_000,
+      idleStallMs: 45_000,
       maxNextClicksPerStep: 2,
       maxStaleFillIterations: 5,
       maxTouchesPerField: 3,
