@@ -48,6 +48,8 @@
     "test:fixtures:fast": "playwright test --config=playwright.config.ts --project=chromium-fixtures --workers=2",
     "test:fixtures:firefox": "playwright test --config=playwright.config.ts --project=firefox-fixtures --workers=1",
     "test:fast": "tsx scripts/test-fast.ts",
+    "test:integration": "tsx scripts/test-integration.ts",
+    "prove:100": "tsx scripts/prove-100-jobs.ts",
     "test:changed": "tsx scripts/test-fast.ts --changed",
     "gate:fast": "npm run test:fast && npm run test:fixtures:fast",
     "bench:gaps": "tsx scripts/replay-field-gaps.ts",

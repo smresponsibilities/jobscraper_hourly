@@ -1,0 +1,645 @@
+// scripts/prove-100-jobs.ts
+// 100-Stringent-Jobs Progression Gate (TICKET PROVE-100):
+//   npx tsx scripts/prove-100-jobs.ts --target=100 --mode=dry-run --ats=greenhouse,lever,ashby,breezy,workday
+// Runs real eligible jobs from queue.sqlite through the REAL AutoApplyRunner
+// hot path and enforces six hard progression criteria. Exit code 1 on any
+// failure. Flushes out/prove-100-report.json + .md every 5 jobs (crash-safe).
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.js';
+import type { BotRunReport } from '../src/autoapply/types.js';
+import { GroundedModel } from '../src/autoapply/grounded-model.js';
+import { runWithHardTimeout } from '../src/autoapply/attempt-deadline.js';
+import { checkJobUrlLiveness, sweepBatchLiveness } from '../src/autoapply/guardrails/liveness-sweeper.js';
+import { canonicalRequisition } from '../src/autoapply/identity.js';
+import { JobActivityWatchdog } from '../src/autoapply/watchdog-timer.js';
+import { loadProfile } from '../src/autoapply/profile.js';
+import { hasObservedApplicationReceipt } from '../src/autoapply/daemon-control.js';
+
+const STATE_DIR = path.resolve('state/autoapply/portal-review');
+const DB_PATH = path.join(STATE_DIR, 'queue.sqlite');
+const HOST_HEALTH_PATH = path.join(STATE_DIR, 'host-health.json');
+const PROFILE_PATH = path.join(STATE_DIR, 'candidate.json');
+const REPORT_JSON = path.resolve('out/prove-100-report.json');
+const REPORT_MD = path.resolve('out/prove-100-report.md');
+const SESSION_ROOT = path.resolve('out/prove-100-sessions');
+const WORKDAY_URL_RE = /myworkdayjobs\.com|myworkdaysite\.com/i;
+
+/** Per-ATS hard wall-clock caps mirroring the RUNNER-HANG-01 drain fix. */
+function hardCapMs(atsOrUrl: string): number {
+  return WORKDAY_URL_RE.test(atsOrUrl) ? 180_000 : 120_000;
+}
+
+function detectAts(url: string): string {
+  if (/greenhouse\.io|gh_jid=/i.test(url)) return 'greenhouse';
+  if (/ashbyhq\.com/i.test(url)) return 'ashby';
+  if (/lever\.co|workable\.com/i.test(url)) return 'lever';
+  if (/breezy\.hr/i.test(url)) return 'breezy';
+  if (WORKDAY_URL_RE.test(url)) return 'workday';
+  if (/smartrecruiters\.com|smartr\.me/i.test(url)) return 'smartrecruiters';
+  return 'other';
+}
+
+interface ParsedArgs {
+  target: number;
+  mode: 'dry-run' | 'live';
+  ats: Set<string>;
+}
+
+function parseArgs(): ParsedArgs {
+  const args = process.argv.slice(2);
+  const out: ParsedArgs = { target: 100, mode: 'dry-run', ats: new Set(['greenhouse', 'lever', 'ashby', 'breezy', 'workday']) };
+  for (const arg of args) {
+    const eq = arg.indexOf('=');
+    const key = eq > 0 ? arg.slice(0, eq) : arg;
+    const value = eq > 0 ? arg.slice(eq + 1) : undefined;
+    if (key === '--target' && value) out.target = Math.max(1, parseInt(value, 10) || 100);
+    else if (key === '--mode' && value) out.mode = value === 'live' ? 'live' : 'dry-run';
+    else if (key === '--ats' && value) out.ats = new Set(value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+  }
+  return out;
+}
+
+interface CandidateJob {
+  id: string;
+  url: string;
+/** Hosts with >= 3 consecutive challenges are captcha-quarantined for the gate. */
+function loadQuarantinedHosts(): Set<string> {
+  const blocked = new Set<string>();
+  try {
+    if (!fs.existsSync(HOST_HEALTH_PATH)) return blocked;
+    const health = JSON.parse(fs.readFileSync(HOST_HEALTH_PATH, 'utf8')) as Record<string, { consecutiveChallenges?: number }>;
+    for (const [key, value] of Object.entries(health)) {
+      if ((value?.consecutiveChallenges ?? 0) >= 3) blocked.add(String(key).toLowerCase());
+    }
+  } catch (err) {
+    console.warn(`[PROVE-100] host-health read warning: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return blocked;
+}
+
+function hostIsQuarantined(url: string, blocked: Set<string>): boolean {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase();
+    const full = `${host}${u.pathname}`.toLowerCase();
+    for (const key of blocked) {
+      if (key.startsWith(host) || full.startsWith(key) || host.startsWith(key.split('/')[0] || 'zzz')) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function loadCandidates(args: ParsedArgs): CandidateJob[] {
+  const blocked = loadQuarantinedHosts();
+  const jobs: CandidateJob[] = [];
+  const db = new DatabaseSync(DB_PATH, { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT id, normalized_url, status, payload FROM applications WHERE status = 'queued'").all() as Array<{
+      id: string;
+      normalized_url: string;
+      payload: string;
+    }>;
+    for (const row of rows) {
+      let payload: any = {};
+      try {
+        payload = JSON.parse(row.payload);
+      } catch {
+        continue;
+      }
+      const url = String(payload.jobUrl || row.normalized_url || '');
+      if (!url || !/^https?:\/\//i.test(url)) continue;
+      const ats = detectAts(url);
+      if (!args.ats.has(ats)) continue;
+      if (ats === 'smartrecruiters' || ats === 'other') continue;
+      // SmartRecruiters / Amazon excluded outright (CAPTCHA-hostile / no direct-ATS fills).
+      if (/smartrecruiters\.com|smartr\.me|amazon\.com|amzn\.jobs|amazonjobs|amazon\.jobs/i.test(url)) continue;
+      if (hostIsQuarantined(url, blocked)) continue;
+      jobs.push({
+        id: row.id,
+        url,
+        company: String(payload.company || ''),
+        title: String(payload.title || ''),
+        location: String(payload.location || ''),
+        externalJobId: String(payload.externalJobId || ''),
+        ats,
+      });
+    }
+  } finally {
+    db.close();
+  }
+  // Prioritize multi-field stringent jobs: previous live attempts recorded a
+  // discovered-field count in their session partial-report, if any.
+  const priorFields = new Map<string, number>();
+  try {
+    const attemptsDir = path.join(STATE_DIR, 'applications');
+    if (fs.existsSync(attemptsDir)) {
+      for (const dir of fs.readdirSync(attemptsDir, { withFileTypes: true })) {
+        if (!dir.isDirectory()) continue;
+        try {
+          const partial = JSON.parse(fs.readFileSync(path.join(attemptsDir, dir.name, 'partial-report.json'), 'utf8'));
+          const n = Number(partial?.fieldsFound || 0);
+          if (Number.isSafeInteger(n) && n > 0) priorFields.set(dir.name.split(':')[0], n);
+        } catch {
+          // No partial report for this job.
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`[PROVE-100] prior-attempt scan warning: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  jobs.sort((a, b) => {
+    const pa = priorFields.get(a.id) ?? 0;
+    const pb = priorFields.get(b.id) ?? 0;
+    const stringent = (pb >= 6 ? 1 : 0) - (pa >= 6 ? 1 : 0);
+    if (stringent !== 0) return stringent;
+    return (a.ats === 'workday' ? 1 : 0) - (b.ats === 'workday' ? 1 : 0);
+  });
+  return jobs;
+}
+
+/** HTTP-only pre-sweep so every selected URL is genuinely open (0 browser RAM). */
+async function preSweep(candidates: CandidateJob[], desired: number): Promise<{ pool: CandidateJob[]; closed: number }> {
+  const pool: CandidateJob[] = [];
+  let closed = 0;
+  const db = new DatabaseSync(DB_PATH);
+  try {
+    const markClosed = db.prepare("UPDATE applications SET status = 'skipped_closed' WHERE id = ?");
+    while (pool.length < desired && candidates.length > 0) {
+      const batch = candidates.splice(0, 40);
+      const result = await sweepBatchLiveness(batch.map((j) => ({ id: j.id, ats: j.ats, url: j.url })), 6, (ats, url) => checkJobUrlLiveness(ats, url));
+      for (const item of batch) {
+        if (result.live.some((l) => l.id === item.id)) {
+          pool.push(item);
+        } else {
+          closed++;
+          try {
+            markClosed.run(item.id);
+          } catch (err) {
+            console.warn(`[PROVE-100] skip-closed update warning: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
+      console.log(`[PROVE-100] Live sweep: pool=${pool.length} closed=${closed} remaining=${candidates.length}`);
+    }
+  } finally {
+    db.close();
+  }
+  return { pool, closed };
+}
+
+/** Conservative fabrication detector: filled values must be grounded in the profile. */
+function countFabrications(report: BotRunReport, profileText: string): number {
+  let count = 0;
+  const profileNorm = profileText.toLowerCase().replace(/[^a-z0-9]/g, '');
+  for (const act of report.actions ?? []) {
+    if (act.status !== 'filled' || !act.value) continue;
+    const value = String(act.value);
+    if (!/(?:\$|usd|lakh|lpa|ctc)\s?\d|₹/i.test(value)) continue;
+    const norm = value.toLowerCase().replace(/[^a-z0-9]/g, '');
+interface JobResult {
+  job: CandidateJob;
+  attemptId: string;
+  status: string;
+  reason: string;
+  bucket: string;
+  durationMs: number;
+  gapMs: number;
+  fieldsFound: number;
+  fieldsFilled: number;
+  validationErrors: number;
+  unmappedRequiredFields: number;
+  reachesReviewStep: boolean;
+  readyToSubmit: boolean;
+  submitAttempted: boolean;
+  receiptVerified: boolean;
+  ambiguousDispatch: boolean;
+  stepKill: boolean;
+  counterBug: boolean;
+  stringent: boolean;
+  fullyFilled: boolean;
+  fillMs: number;
+  llmCalls: number;
+  llmCacheHits: number;
+  fabrications: number;
+  receiptSource?: string;
+  replaced: boolean;
+}
+
+interface Accumulator {
+  eligibleEvaluated: number;
+  replaced: number;
+  totalFillMs: number;
+  totalFieldsFilled: number;
+  totalFieldsFound: number;
+  stringentCount: number;
+  stringentFullyFilled: number;
+  stepKills: number;
+  counterBugs: number;
+  fabrications: number;
+  llmCalls: number;
+  llmCacheHits: number;
+  maxGapMsNonWorkday: number;
+  maxDurationMs: number;
+  submitAttempts: number;
+  receiptVerified: number;
+  ambiguousDispatch: number;
+  readyToSubmit: number;
+}
+
+function freshAccumulator(): Accumulator {
+  return {
+    eligibleEvaluated: 0,
+    replaced: 0,
+    totalFillMs: 0,
+    totalFieldsFilled: 0,
+    totalFieldsFound: 0,
+    stringentCount: 0,
+    stringentFullyFilled: 0,
+    stepKills: 0,
+    counterBugs: 0,
+    fabrications: 0,
+    llmCalls: 0,
+    llmCacheHits: 0,
+    maxGapMsNonWorkday: 0,
+    maxDurationMs: 0,
+    submitAttempts: 0,
+    receiptVerified: 0,
+    ambiguousDispatch: 0,
+    readyToSubmit: 0,
+  };
+}
+
+function bucketReason(reportOrReason: { status?: string; reason?: string }, ats: string): string {
+  const blob = `${reportOrReason.status ?? ''} ${reportOrReason.reason ?? ''}`.toLowerCase();
+  if (/captcha|turnstile|challenge|cloudflare|captcha-delivery/i.test(blob)) return 'CAPTCHA_OR_WAF';
+  if (/step_idle_stall/i.test(blob)) return 'STEP_IDLE_STALL';
+  if (/circuit_break:step_timeout/i.test(blob)) return 'STEP_TIMEOUT_KILL';
+  if (/no receipt observed|no receipt|unconfirmed|verify manually|verify the employer receipt/i.test(blob)) return 'AMBIGUOUS_DISPATCH';
+  if (/validation|required|unmapped|unfilled|field errors/i.test(blob)) return 'VALIDATION_OR_UNFILLED';
+  if (/closed|no longer|expired|expired posting|position.*filled/i.test(blob)) return 'JOB_CLOSED';
+  if (/login|sign.?in|password|otp|verification/i.test(blob)) return 'AUTH_OR_LOGIN';
+  if (/timed out|timeout|stall/i.test(blob)) return 'TIMEOUT_OR_STALL';
+  if (/ready for submission|submitted|confirmation observed/i.test(blob)) return 'SUCCESS_OR_READY';
+  return `OTHER:${(reportOrReason.status || 'unknown').slice(0, 24)}`;
+}
+
+function toJobResult(job: CandidateJob, report: BotRunReport, gapMs: number, replaced: boolean, profileText: string): JobResult {
+  const filled = Math.max(0, Number(report.fieldsFilled) || 0);
+  const found = Math.max(0, Number(report.fieldsFound) || 0);
+  const validationErrors = Number(report.validationErrors) || 0;
+  const unmappedRequired = Number(report.unmappedRequiredFields) || 0;
+  const reason = report.reason || report.status || 'unknown';
+  const stringent = found >= 6;
+  const fullyFilled = found > 0 && filled >= found && validationErrors === 0 && unmappedRequired === 0;
+  const readyToSubmit = Boolean(report.reachesReviewStep) && found > 0 && validationErrors === 0 && unmappedRequired === 0 &&
+    /ready for submission review/i.test(reason);
+  const receiptObserved = hasObservedApplicationReceipt(report);
+  const submitAttempted = report.submissionAttempted === true;
+  const ambiguous = submitAttempted && !receiptObserved && /no receipt|unconfirmed|verify manually|verify the employer receipt/i.test(reason);
+  return {
+    job,
+    attemptId: report.attemptId || `${job.id}:${Date.now()}`,
+    status: report.status || 'failed',
+    reason,
+    bucket: bucketReason({ status: report.status, reason }, job.ats),
+    durationMs: Number(report.durationMs) || 0,
+    gapMs,
+    fieldsFound: found,
+    fieldsFilled: filled,
+    validationErrors,
+    unmappedRequiredFields: unmappedRequired,
+    reachesReviewStep: Boolean(report.reachesReviewStep),
+    readyToSubmit,
+    submitAttempted,
+    receiptVerified: receiptObserved,
+    ambiguousDispatch: ambiguous,
+    stepKill: /circuit_break:step_timeout|step_idle_stall/i.test(reason),
+    counterBug: filled > found,
+    stringent,
+    fullyFilled,
+    fillMs: Number(report.fillMs) || 0,
+    llmCalls: Number(report.llmCalls) || 0,
+    llmCacheHits: Number(report.llmCacheHits) || 0,
+    fabrications: countFabrications(report, profileText),
+    receiptSource: (report as { receiptSource?: string }).receiptSource,
+    replaced,
+  };
+}
+
+function applyMetrics(acc: Accumulator, r: JobResult): void {
+  acc.eligibleEvaluated++;
+  acc.totalFillMs += r.fillMs;
+  acc.totalFieldsFilled += r.fieldsFilled;
+  acc.totalFieldsFound += r.fieldsFound;
+  acc.llmCalls += r.llmCalls;
+  acc.llmCacheHits += r.llmCacheHits;
+  acc.maxDurationMs = Math.max(acc.maxDurationMs, r.durationMs);
+  if (r.fieldsFound > 0) {
+    acc.stringentCount += r.stringent ? 1 : 0;
+    acc.stringentFullyFilled += r.stringent && r.fullyFilled ? 1 : 0;
+  }
+  if (r.stepKill) acc.stepKills++;
+  if (r.counterBug) acc.counterBugs++;
+  acc.fabrications += r.fabrications;
+  if (r.job.ats !== 'workday') acc.maxGapMsNonWorkday = Math.max(acc.maxGapMsNonWorkday, r.gapMs);
+  if (r.submitAttempted) {
+    acc.submitAttempts++;
+function buildReportData(args: ParsedArgs, results: JobResult[], acc: Accumulator, startedAtIso: string) {
+  const meanSecondsPerField = acc.totalFieldsFilled > 0 ? acc.totalFillMs / acc.totalFieldsFilled / 1000 : Infinity;
+  const meanFillRate = acc.totalFieldsFound > 0 ? (acc.totalFieldsFilled / acc.totalFieldsFound) * 100 : 0;
+  const stringentFullRate = acc.stringentCount > 0 ? (acc.stringentFullyFilled / acc.stringentCount) * 100 : 0;
+  const readyRate = acc.eligibleEvaluated > 0 ? (acc.readyToSubmit / acc.eligibleEvaluated) * 100 : 0;
+  const receiptRate = acc.submitAttempts > 0 ? (acc.receiptVerified / acc.submitAttempts) * 100 : 0;
+  const ambiguousRate = acc.eligibleEvaluated > 0 ? (acc.ambiguousDispatch / acc.eligibleEvaluated) * 100 : 0;
+  const cappedMs = args.ats.has('workday') ? 180_000 : 120_000;
+  const hangRows = results.filter((r) => r.durationMs > cappedMs + 5_000);
+  const byAts: Record<string, { total: number; ready: number; meanFillRate: number; fieldsFound: number; fieldsFilled: number }> = {};
+  for (const r of results) {
+    const key = r.job.ats;
+    const entry = byAts[key] ?? { total: 0, ready: 0, meanFillRate: 0, fieldsFound: 0, fieldsFilled: 0 };
+    entry.total++;
+    if (r.readyToSubmit) entry.ready++;
+    entry.fieldsFound += r.fieldsFound;
+    entry.fieldsFilled += r.fieldsFilled;
+    byAts[key] = entry;
+  }
+  for (const entry of Object.values(byAts)) {
+    entry.meanFillRate = entry.fieldsFound > 0 ? (entry.fieldsFilled / entry.fieldsFound) * 100 : 0;
+  }
+  const slowest = [...results]
+    .filter((r) => r.fieldsFilled > 0)
+    .sort((a, b) => b.fillMs / Math.max(1, b.fieldsFilled) - a.fillMs / Math.max(1, a.fieldsFilled))
+    .slice(0, 10)
+    .map((r) => ({ company: r.job.company, ats: r.job.ats, secondsPerField: +(r.fillMs / Math.max(1, r.fieldsFilled) / 1000).toFixed(2), url: r.job.url }));
+  const failed = results
+    .filter((r) => !r.readyToSubmit && !r.receiptVerified && !r.replaced)
+    .map((r) => ({ company: r.job.company, ats: r.job.ats, url: r.job.url, reason: r.reason.slice(0, 200), durationMs: r.durationMs }));
+  const buckets: Record<string, number> = {};
+  for (const r of results) buckets[r.bucket] = (buckets[r.bucket] ?? 0) + 1;
+  return { args, startedAtIso, results, acc, meanSecondsPerField, meanFillRate, stringentFullRate, readyRate, receiptRate, ambiguousRate, hangRows, byAts, slowest, failed, buckets };
+}
+function writeReport(data: ReturnType<typeof buildReportData>): void {
+  const { results, acc, meanSecondsPerField, meanFillRate, stringentFullRate, readyRate, receiptRate, ambiguousRate, hangRows, byAts, slowest, failed, buckets, args, startedAtIso } = data;
+  const percentStr = (n: number) => `${n.toFixed(1)}%`;
+  const criteriaRows: Array<[string, string, boolean]> = [
+    ['1. eligible >= target, 0 hangs, gap <= 15s', `${acc.eligibleEvaluated}/${args.target} evaluated; hangs=${hangRows.length}; maxGap=${(acc.maxGapMsNonWorkday / 1000).toFixed(1)}s`, acc.eligibleEvaluated >= args.target && hangRows.length === 0 && acc.maxGapMsNonWorkday <= 15_000],
+    ['2. meanSecondsPerField <= 3.5', Number.isFinite(meanSecondsPerField) ? meanSecondsPerField.toFixed(2) : 'n/a', meanSecondsPerField <= 3.5],
+    ['3. meanFillRate >= 92% + 85% stringent 100%', `${percentStr(meanFillRate)} / ${acc.stringentCount > 0 ? percentStr(stringentFullRate) : 'n/a'} (${acc.stringentFullyFilled}/${acc.stringentCount})`, meanFillRate >= 92 && (acc.stringentCount === 0 || stringentFullRate >= 85)],
+    ['4. stepTimeoutKills === 0 && counterBugs === 0', `kills=${acc.stepKills} bugs=${acc.counterBugs}`, acc.stepKills === 0 && acc.counterBugs === 0],
+    ['5. fabrications === 0 && llmCalls+cacheHits > 0', `fab=${acc.fabrications} llm=${acc.llmCalls + acc.llmCacheHits}`, acc.fabrications === 0 && acc.llmCalls + acc.llmCacheHits > 0],
+  ];
+  if (args.mode === 'live') {
+    criteriaRows.push(['6. receiptVerifiedRate >= 70% && ambiguous <= 3%', `${percentStr(receiptRate)} / ${percentStr(ambiguousRate)}`, receiptRate >= 70 && ambiguousRate <= 3]);
+  } else {
+    criteriaRows.push(['6. readyToSubmitRate >= 80%', percentStr(readyRate), readyRate >= 80]);
+  }
+  const passed = criteriaRows.every(([, , ok]) => ok);
+  const md = [
+    `# Prove-100 Report (${args.mode})`,
+    '',
+    `- Generated: ${new Date().toISOString()} (started ${startedAtIso})`,
+    `- Target: ${args.target} | ATS: ${[...args.ats].join(', ')}`,
+    `- Eligible evaluated: ${acc.eligibleEvaluated} | Replaced (captcha/closed at runtime): ${acc.replaced}`,
+    `- **VERDICT: ${passed ? 'PASS' : 'FAIL'}**`,
+    '',
+    '## Criteria',
+    '',
+    '| # | Criterion | Metric | Pass |',
+    '|---|-----------|--------|------|',
+    ...criteriaRows.map(([name, metric, ok]) => `| ${name} | ${metric} | ${ok ? 'PASS' : 'FAIL'} |`),
+    '',
+    '## Per-ATS',
+    '',
+    '| ATS | Total | Ready | MeanFillRate |',
+    '|-----|-------|-------|--------------|',
+    ...Object.entries(byAts).map(([ats, e]) => `| ${ats} | ${e.total} | ${e.ready} | ${percentStr(e.meanFillRate)} |`),
+    '',
+    '## Failure buckets',
+    '',
+    ...Object.entries(buckets).sort((a, b) => b[1] - a[1]).map(([k, v]) => `- ${k}: ${v}`),
+    '',
+    '## Slowest 10 fields',
+    '',
+    '| Company | ATS | Seconds/Field | URL |',
+    '|---------|-----|---------------|-----|',
+    ...slowest.map((s) => `| ${s.company} | ${s.ats} | ${s.secondsPerField} | ${s.url} |`),
+    '',
+    '## Failed jobs (exact reasons)',
+    '',
+    ...(failed.length ? failed.map((f) => `- **${f.company}** (${f.ats}) ${f.durationMs}ms: ${f.reason} — ${f.url}`) : ['(none)']),
+    '',
+  ].join('\n');
+  const json = JSON.stringify(
+    {
+      passed,
+      criteria: criteriaRows.map(([name, metric, ok]) => ({ name, metric, passed: ok })),
+      metrics: {
+        eligibleEvaluated: acc.eligibleEvaluated,
+        replaced: acc.replaced,
+        meanSecondsPerField,
+        meanFillRate,
+        stringentFullRate,
+        readyRate,
+        receiptRate,
+        ambiguousRate,
+        stepKills: acc.stepKills,
+        counterBugs: acc.counterBugs,
+        fabrications: acc.fabrications,
+        llmCalls: acc.llmCalls,
+        llmCacheHits: acc.llmCacheHits,
+        maxGapMsNonWorkday: acc.maxGapMsNonWorkday,
+        maxDurationMs: acc.maxDurationMs,
+      },
+      byAts,
+      buckets,
+      slowest,
+      failed,
+      results,
+    },
+    null,
+    2
+  );
+  fs.writeFileSync(REPORT_JSON, json, 'utf8');
+  fs.writeFileSync(REPORT_MD, md, 'utf8');
+}
+    if (r.receiptVerified) acc.receiptVerified++;
+async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, profileText: string): Promise<JobResult> {
+  const capMs = hardCapMs(job.url);
+  const gapMs = prevEndMs > 0 ? Date.now() - prevEndMs : 0;
+  const attemptId = `${job.id}:${Date.now()}`;
+  const sessionDir = path.join(SESSION_ROOT, job.id.replace(/[^a-z0-9_-]/gi, '_'));
+  fs.mkdirSync(sessionDir, { recursive: true });
+  const runner = new AutoApplyRunner();
+  const watchdog = new JobActivityWatchdog(capMs, 90_000);
+  const profile = loadProfile(PROFILE_PATH) as any;
+  if (profile?.documents?.resume && !path.isAbsolute(profile.documents.resume)) {
+    profile.documents.resume = path.resolve(path.dirname(PROFILE_PATH), profile.documents.resume);
+  }
+  const options: AutoApplyOptions = {
+    url: job.url,
+    jobId: job.id,
+    attemptId,
+    lane: job.ats,
+    profile: profile as never,
+    mode: 'stealth',
+    headless: true,
+    submit: args.mode === 'live',
+    dryRun: false,
+    resume: true,
+    retryReviewed: false,
+    preserveReviewedValues: false,
+    safeCrashRecovery: false,
+    keepOpen: false,
+    recordHistory: false,
+    sessionDir,
+    company: job.company,
+    applicationCountry: 'India',
+    applicationLocation: job.location,
+    roleTitle: job.title,
+    jobTitle: job.title,
+    model: new GroundedModel(),
+    requisition: canonicalRequisition(job.url, job.externalJobId),
+    timeoutMs: capMs,
+    activityWatchdog: watchdog,
+  };
+  let report: BotRunReport;
+  try {
+    report = await runWithHardTimeout(
+      runner.run(options),
+      capMs + 5_000,
+      `Prove-100 ${job.company}`,
+      () => {
+        runner.abort();
+        void runner.close().catch(() => undefined);
+      },
+      () => watchdog.remainingMs(),
+      () => runner.getLastVerifiedProgress()
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    report = {
+      mode: 'stealth',
+      url: job.url,
+      ats: job.ats,
+      startTime: new Date(Date.now() - 1000).toISOString(),
+      endTime: new Date().toISOString(),
+      durationMs: Math.min(360_000, capMs + 5_000),
+      status: 'failed',
+      reason: message.slice(0, 300),
+      lastVerifiedProgress: runner.getLastVerifiedProgress(),
+      fieldsFound: 0,
+      fieldsFilled: 0,
+      unmappedFields: 0,
+      unmappedRequiredFields: 0,
+      validationErrors: 0,
+      reachesReviewStep: false,
+      isFullyCompleted: false,
+      stepsTraversed: 0,
+      submissionAttempted: false,
+      humanInterventionRequired: false,
+      actions: [],
+async function main(): Promise<void> {
+  const args = parseArgs();
+  const startedAtIso = new Date().toISOString();
+  console.log(`[PROVE-100] mode=${args.mode} target=${args.target} ats=${[...args.ats].join(',')}`);
+
+  // Strict gate environment: real hot path with LLM resolver + RAM diet + no
+  // captcha sidecar + Camoufox for Workday.
+  process.env.LLM_FIELD_RESOLVER = '1';
+  process.env.ATS_BLOCK_RESOURCES = '1';
+  process.env.DISABLE_CAPTCHA_SIDECAR = '1';
+  process.env.WORKDAY_BROWSER_ENGINE = 'camoufox';
+  process.env.AUTOAPPLY_DISABLE_HITL_POPUP = '1';
+
+  if (!fs.existsSync(PROFILE_PATH)) {
+    console.error(`[PROVE-100] Missing profile ${PROFILE_PATH}`);
+    process.exit(1);
+  }
+  const profile = loadProfile(PROFILE_PATH) as any;
+  const profileText = JSON.stringify(profile);
+
+  const candidates = loadCandidates(args);
+  console.log(`[PROVE-100] ${candidates.length} candidate queued jobs after host quarantine`);
+  if (candidates.length < args.target) {
+    console.error(`[PROVE-100] Not enough candidates (${candidates.length} < ${args.target})`);
+    process.exit(1);
+  }
+  const { pool, closed } = await preSweep([...candidates], args.target * 2);
+  console.log(`[PROVE-100] Live pool=${pool.length} closed=${closed}`);
+  if (pool.length < args.target) {
+    console.error(`[PROVE-100] Live pool too small (${pool.length} < ${args.target})`);
+    process.exit(1);
+  }
+
+  const acc = freshAccumulator();
+  const results: JobResult[] = [];
+  let prevEndMs = 0;
+  let lastFlushAt = Date.now();
+
+  while (acc.eligibleEvaluated < args.target && pool.length > 0) {
+    const job = pool.shift()!;
+    const result = await runJob(job, args, prevEndMs, profileText);
+    prevEndMs = Date.now();
+    if (result.replaced) {
+      acc.replaced++;
+      console.log(`[PROVE-100] ${result.job.company} REPLACED (${result.bucket}): ${result.reason.slice(0, 120)}`);
+    } else {
+      applyMetrics(acc, result);
+      results.push(result);
+      console.log(
+        `[PROVE-100] ${acc.eligibleEvaluated}/${args.target} ${job.ats} ${job.company} ${result.status} fields=${result.fieldsFilled}/${result.fieldsFound} ${result.reason.slice(0, 110)}`
+      );
+    }
+    if (Date.now() - lastFlushAt >= 300_000 || acc.eligibleEvaluated % 5 === 0) {
+      writeReport(buildReportData(args, results, acc, startedAtIso));
+      lastFlushAt = Date.now();
+    }
+  }
+
+  if (acc.eligibleEvaluated < args.target) {
+    console.error(`[PROVE-100] Ran out of live jobs after ${acc.eligibleEvaluated} eligible evaluations`);
+  }
+  writeReport(buildReportData(args, results, acc, startedAtIso));
+  const data = buildReportData(args, results, acc, startedAtIso);
+  const passed = JSON.parse(fs.readFileSync(REPORT_JSON, 'utf8')).passed === true;
+  console.log(`[PROVE-100] Report: ${REPORT_MD}`);
+  console.log(`[PROVE-100] VERDICT: ${passed ? 'PASS' : 'FAIL'}`);
+  process.exit(passed ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error(`[PROVE-100] fatal: ${err instanceof Error ? err.stack || err.message : String(err)}`);
+  process.exit(1);
+});
+      logs: [],
+      attemptId,
+    };
+  } finally {
+    await runner.close().catch(() => undefined);
+    try {
+      fs.rmSync(sessionDir, { recursive: true, force: true });
+    } catch (err) {
+      console.warn(`[PROVE-100] session cleanup warning: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const replaced = /captcha|challenge|cloudflare|job_closed|no longer accepting|position.*closed|page.*doesn'?t exist/i.test(`${report.status} ${report.reason}`);
+  return toJobResult(job, report, gapMs, replaced, profileText);
+}
+    if (r.ambiguousDispatch) acc.ambiguousDispatch++;
+  }
+  if (r.readyToSubmit) acc.readyToSubmit++;
+}
+    if (norm.length > 0 && !profileNorm.includes(norm)) count++;
+  }
+  return count;
+}
+  company: string;
+  title: string;
+  location: string;
+  externalJobId: string;
+  ats: string;
+}

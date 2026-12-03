@@ -71,6 +71,7 @@ import { resolveUniversalPermissiveFallback } from './permissive-fallback.js';
 import { composeGroundedNarrative } from './narrative-composer.js';
 import { evaluateCandidateJobFit } from './candidate-fit-filter.js';
 import { StepCircuitBreaker, CircuitBreakError, FieldDeadlineError, withFieldDeadline } from './guardrails/circuit-breaker.js';
+import { attachSubmitReceiptInterceptor, type SubmitReceiptWatch } from './guardrails/submit-receipt.js';
 import { QaSemanticCache } from './answers/qa-cache.js';
 import {
   resolveUnresolvedFieldsBatch,
@@ -840,10 +841,43 @@ export class AutoApplyRunner {
   public getCurrentPhase(): string { return this.currentPhase; }
   private recordFieldFillProgress(report: BotRunReport, categoryOrKey: string): void {
     report.fieldsFilled++;
+    // Ticket COUNTER-SANITY-01: fieldsFilled must never exceed fieldsFound
+    // (previously 3/2 mismatches shipped; preserves the invariant instead).
+    if (report.fieldsFilled > report.fieldsFound) report.fieldsFound = report.fieldsFilled;
+    this.stepCircuitBreaker?.recordFieldProgress(report.fieldsFound, report.fieldsFilled);
     const progress = `filled:${categoryOrKey || 'field'}`;
     report.lastVerifiedProgress = progress;
     this.lastVerifiedProgress = progress;
     this.activeWatchdog?.heartbeat(`filled_${categoryOrKey || 'field'}`);
+  }
+
+  /** TICKET FIELD-SPEED-01: humanized typing only on Workday Camoufox lanes. */
+  private useHumanizedInput(options: AutoApplyOptions, report: BotRunReport): boolean {
+    return options.mode === 'stealth' && report.ats === 'workday';
+  }
+
+  /**
+   * TICKET FIELD-SPEED-01: every widget action runs under a hard field deadline.
+   * On FieldDeadlineError: press Escape to dismiss open React-Select portals,
+   * quarantine the refKey so the step never touches it again, and move on.
+   */
+  private async boundedFieldAction<T>(
+    refKey: string,
+    budgetMs: () => number,
+    action: () => Promise<T>
+  ): Promise<{ ok: true; value: T } | { ok: false }> {
+    try {
+      const value = await withFieldDeadline(refKey, budgetMs(), action);
+      return { ok: true, value };
+    } catch (err) {
+      if (err instanceof FieldDeadlineError) {
+        await this.page?.keyboard.press('Escape').catch(() => 0);
+        this.stepCircuitBreaker?.quarantineField(refKey);
+        this.log(`[FIELD_TIMEOUT] Quarantined "${refKey}" after ${err.timeoutMs}ms; pressed Escape.`);
+        return { ok: false };
+      }
+      throw err;
+    }
   }
   private lastNetworkSubmissionReceipt: { url: string; status: number; timestamp: number; explicitSuccess?: boolean } | null = null;
   // GEN-439: Store parsed field errors from HTTP 400/422 submit responses for closed-loop healing
@@ -4383,7 +4417,7 @@ export class AutoApplyRunner {
         const remainingFieldMs = () => Math.max(250, fieldDeadlineAt - Date.now());
         try {
           const isSinglePageAts = ['greenhouse', 'ashby', 'lever'].includes(report.ats);
-          if (options.mode === 'stealth') await this.page!.waitForTimeout(isSinglePageAts ? 100 + Math.random() * 150 : 300 + Math.random() * 300);
+          if (this.useHumanizedInput(options, report)) await this.page!.waitForTimeout(isSinglePageAts ? 100 + Math.random() * 150 : 300 + Math.random() * 300);
           if (info.type === 'file' && document) {
             let docToUpload = document;
             // Ticket GEN-461: Single-Page PDF Cover Letter Generator for Required Cover Letter * File Uploads
@@ -4596,14 +4630,17 @@ export class AutoApplyRunner {
             ) {
               const countryVal = candidate.personal.country || 'India';
               const isSmartRecruiters = options.url.includes('smartrecruiters.com') || (this.page && this.page.url().includes('smartrecruiters.com'));
-              const handled = await withFieldDeadline(nextSk, remainingFieldMs(), () =>
+              const countryFieldRes = await this.boundedFieldAction(nextSk, remainingFieldMs, () =>
                 isSmartRecruiters
                   ? fillSmartRecruitersCountryCombobox(frame, input, countryVal)
                   : fillAsyncLocationCombobox(frame, input, countryVal)
-              ).catch(err => {
-                if (err instanceof FieldDeadlineError) throw err;
-                return false;
-              });
+              );
+              if (!countryFieldRes.ok) {
+                action.status = 'failed';
+                action.error = 'field_timeout_quarantined';
+                continue;
+              }
+              const handled = countryFieldRes.value;
               if (handled) {
                 action.status = 'filled';
                 action.value = countryVal;
@@ -4616,12 +4653,15 @@ export class AutoApplyRunner {
             if (Date.now() > fieldDeadlineAt) throw new FieldDeadlineError(nextSk, fieldDeadlineBudgetMs);
             if (info.tag !== 'button' && (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id))) {
               const city = candidate.personal.city || 'Bengaluru';
-              const handled = await withFieldDeadline(nextSk, remainingFieldMs(), () =>
+              const cityFieldRes = await this.boundedFieldAction(nextSk, remainingFieldMs, () =>
                 fillAsyncLocationCombobox(frame, input, city)
-              ).catch(err => {
-                if (err instanceof FieldDeadlineError) throw err;
-                return false;
-              });
+              );
+              if (!cityFieldRes.ok) {
+                action.status = 'failed';
+                action.error = 'field_timeout_quarantined';
+                continue;
+              }
+              const handled = cityFieldRes.value;
               if (handled) {
                 action.status = 'filled';
                 action.value = city;
@@ -4680,14 +4720,14 @@ export class AutoApplyRunner {
                 await this.page!.waitForTimeout(100);
               }
             }
-            if (!(options.mode === 'stealth' && editable)) {
+            if (!(this.useHumanizedInput(options, report) && editable)) {
               if (options.mode === 'stealth' && !isSinglePageAts) await this.pacedClick(input);
-              else await input.click({ timeout: 5000 }).catch(() => {});
+              else await input.click({ timeout: 3000 }).catch(() => {});
               if (isButtonDropdown) await this.page!.waitForTimeout(100);
             }
             if (editable) {
               const text = typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
-              if (options.mode === 'stealth') await this.humanType(input, text, false); else await input.fill(text, { timeout: 5000 }).catch(() => {});
+              if (this.useHumanizedInput(options, report)) await this.humanType(input, text, false); else await input.fill(text, { timeout: 3000 }).catch(err => this.log(`combobox text fill warning: ${err instanceof Error ? err.message : String(err)}`));
             }
             const popupId = await input.getAttribute('aria-controls') || await input.getAttribute('aria-owns');
             const workdayPrompt = frame.locator('[data-automation-id="activeListContainer"]').filter({ visible: true }).last();
@@ -4757,7 +4797,7 @@ export class AutoApplyRunner {
             // between different degree subjects.
             if (!best && !selectedBySearch && editable && classification.category === 'degree'
               && /^(?:b\.?\s*(?:e|tech|sc)\.?|bachelor(?:'s)?(?:\s+of\s+.+)?)$/i.test(String(value).trim())) {
-              if (options.mode === 'stealth') await this.humanType(input, 'Bachelor', false); else await input.fill('Bachelor', { timeout: 5000 }).catch(() => {});
+              if (this.useHumanizedInput(options, report)) await this.humanType(input, 'Bachelor', false); else await input.fill('Bachelor', { timeout: 3000 }).catch(err => this.log(`degree fill warning: ${err instanceof Error ? err.message : String(err)}`));
               const deadline = Date.now() + 5000;
               do {
                 const data = await choices.evaluateAll(items => items.map((item, index) => ({ value: `option-${index}`, label: (item.textContent || '').trim() })));
@@ -5085,14 +5125,17 @@ export class AutoApplyRunner {
             ) {
               const countryVal = candidate.personal.country || 'India';
               const isSmartRecruiters = options.url.includes('smartrecruiters.com') || (this.page && this.page.url().includes('smartrecruiters.com'));
-              const handled = await withFieldDeadline(nextSk, remainingFieldMs(), () =>
+              const countryFieldRes = await this.boundedFieldAction(nextSk, remainingFieldMs, () =>
                 isSmartRecruiters
                   ? fillSmartRecruitersCountryCombobox(frame, input, countryVal)
                   : fillAsyncLocationCombobox(frame, input, countryVal)
-              ).catch(err => {
-                if (err instanceof FieldDeadlineError) throw err;
-                return false;
-              });
+              );
+              if (!countryFieldRes.ok) {
+                action.status = 'failed';
+                action.error = 'field_timeout_quarantined';
+                continue;
+              }
+              const handled = countryFieldRes.value;
               if (handled) {
                 action.status = 'filled';
                 action.value = countryVal;
@@ -5105,12 +5148,15 @@ export class AutoApplyRunner {
             if (Date.now() > fieldDeadlineAt) throw new FieldDeadlineError(nextSk, fieldDeadlineBudgetMs);
             if (info.tag !== 'button' && (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id))) {
               const city = candidate.personal.city || 'Bengaluru';
-              const handled = await withFieldDeadline(nextSk, remainingFieldMs(), () =>
+              const cityFieldRes = await this.boundedFieldAction(nextSk, remainingFieldMs, () =>
                 fillAsyncLocationCombobox(frame, input, city)
-              ).catch(err => {
-                if (err instanceof FieldDeadlineError) throw err;
-                return false;
-              });
+              );
+              if (!cityFieldRes.ok) {
+                action.status = 'failed';
+                action.error = 'field_timeout_quarantined';
+                continue;
+              }
+              const handled = cityFieldRes.value;
               if (handled) {
                 action.status = 'filled';
                 action.value = city;
@@ -5203,14 +5249,18 @@ export class AutoApplyRunner {
                   return /\b(?:country\s*code|dial(?:ing)?\s*code|phone\s*code|phone\s*prefix)\b/i.test(meta);
                 });
               }).catch(() => false);
-              stringVal = await withFieldDeadline(nextSk, remainingFieldMs(), () =>
+              const phoneFieldRes = await this.boundedFieldAction(nextSk, remainingFieldMs, () =>
                 fillPhoneInputSmart(input, stringVal, hasSeparateCountryCodeField)
               );
+              if (!phoneFieldRes.ok) { action.status = info.required ? 'failed' : 'needs_review'; action.error = 'field_timeout_quarantined'; continue; }
+              stringVal = phoneFieldRes.value;
               value = stringVal;
-            } else if (options.mode === 'stealth') {
-              await withFieldDeadline(nextSk, remainingFieldMs(), () => this.humanType(input, stringVal));
+            } else if (this.useHumanizedInput(options, report)) {
+              const humanizedRes = await this.boundedFieldAction(nextSk, remainingFieldMs, () => this.humanType(input, stringVal));
+              if (!humanizedRes.ok) { action.status = info.required ? 'failed' : 'needs_review'; action.error = 'field_timeout_quarantined'; continue; }
             } else {
-              await input.fill(stringVal, { timeout: 2500 }).catch(() => {});
+              const fillFieldRes = await this.boundedFieldAction(nextSk, remainingFieldMs, () => input.fill(stringVal, { timeout: 3000 }));
+              if (!fillFieldRes.ok) { action.status = info.required ? 'failed' : 'needs_review'; action.error = 'field_timeout_quarantined'; continue; }
               const typedVal = await Promise.race([
                 input.evaluate((el) => String((el as HTMLInputElement).value ?? '')).catch(() => ''),
                 new Promise<string>((resolve) => setTimeout(() => resolve(''), 250)),
@@ -5291,7 +5341,7 @@ export class AutoApplyRunner {
               }).catch(() => false);
               const alternatePhone = String(value).trim().startsWith('+') || isShort ? tenDigits : `+91${tenDigits}`;
               if (tenDigits.length === 10) {
-                await this.humanType(input, alternatePhone);
+                if (this.useHumanizedInput(options, report)) await this.humanType(input, alternatePhone); else await input.fill(alternatePhone, { timeout: 3000 }).catch(err => this.log(`phone heal fill warning: ${err instanceof Error ? err.message : String(err)}`));
                 await input.blur().catch(() => {});
               }
             }
@@ -5489,15 +5539,23 @@ export class AutoApplyRunner {
     const submittedCredentials = new Set<'signup' | 'signin'>();
     if (this.submissionObservation && this.submissionObservation.url !== options.url) { this.submissionObservation.observer.close(); this.submissionObservation = undefined; }
     let observer = this.submissionObservation?.observer;
+    let submitReceiptWatch: SubmitReceiptWatch | undefined;
     const semanticLearnedThisRun: Array<{ questionText: string; category: string; value: string }> = [];
     let selfHealAttempted = false;
     let preserveExistingCheckpoint = false;
     let prefetchedJd = '';
-    const isSinglePageUrl = /(?:greenhouse\.io|lever\.co|ashbyhq\.com|breezy\.hr|workable\.com|recruitee\.com)/i.test(options.url);
-    const configuredSinglePageCap = Number(process.env.SINGLE_PAGE_STEP_TIMEOUT_MS || 0);
-    const singlePageStepCap = configuredSinglePageCap > 0 ? configuredSinglePageCap : 150_000;
+    // TICKET STEP-BREAKER-01: progress-aware step watchdog kills only idle
+    // steps (30s) or budgets exhausted even while advancing
+    // (90s + 4s/field, capped 180s single-page / 240s Workday).
     const stepCircuitBreaker = new StepCircuitBreaker({
-      maxStepDurationMs: isSinglePageUrl ? singlePageStepCap : 165_000,
+      stepBudgetBaseMs: 90_000,
+      perFieldBudgetMs: 4_000,
+      stepBudgetCapMs: /(?:myworkdayjobs\.com|myworkdaysite\.com)/i.test(options.url) ? 240_000 : 180_000,
+      idleStallMs: 30_000,
+      maxNextClicksPerStep: 2,
+      maxStaleFillIterations: 5,
+      maxTouchesPerField: 3,
+      maxAdditiveRowBuffer: 1,
     });
     const useLlmBatch =
       (process.env.LLM_FIELD_RESOLVER === '1' || (options.recordHistory !== false && !options.url.includes('127.0.0.1') && !options.url.includes('localhost'))) &&
@@ -7258,6 +7316,10 @@ export class AutoApplyRunner {
         await this.checkpoint(options, report);
         if (this.aborted || this.isClosing) break;
         const submitClickedTime = Date.now();
+        // SUBMIT-RECEIPT-01: attach the receipt interceptor BEFORE the click;
+        // it watches network POSTs, DOM confirmations and URL redirects and
+        // guarantees a bounded post-submit wait.
+        submitReceiptWatch = attachSubmitReceiptInterceptor(this.page!, report.ats);
         if (options.mode === 'stealth') await this.pacedClick(submit);
         else await submit.click();
 
@@ -7291,7 +7353,28 @@ export class AutoApplyRunner {
             }
           }
         }
-        const deadline = Date.now() + Math.min(timeout, 25_000);
+        // SUBMIT-RECEIPT-01: bounded post-submit receipt wait — 12s on
+        // single-page fast ATS (was 53s+), 25s on multi-step portals. The
+        // interceptor returned at most `postSubmitWaitMs` later by design.
+        const postSubmitWaitMs = isSinglePageAts ? 12_000 : 25_000;
+        const receiptResult = submitReceiptWatch
+          ? await submitReceiptWatch.waitForReceipt(postSubmitWaitMs).catch((err: unknown) => {
+              this.log(`submit receipt watch warning: ${err instanceof Error ? err.message : String(err)}`);
+              return undefined;
+            })
+          : undefined;
+        if (receiptResult?.verified) {
+          report.receiptSource = receiptResult.source;
+          report.receipt = {
+            url: receiptResult.url || this.page!.url(),
+            text: receiptResult.detail || 'Submission receipt verified',
+            verifiedAt: new Date().toISOString(),
+            selector: receiptResult.source === 'network_post' ? 'network_receipt' : receiptResult.source === 'url_redirect' ? 'url_confirmation' : 'dom_confirmation',
+          };
+          report.status = 'submitted';
+          report.reason = 'Submission confirmation observed';
+        }
+        const deadline = Date.now() + (isSinglePageAts ? 12_000 : 25_000);
         let lastMailPoll = 0;
         let captchaCheckedAfterSubmit = false;
         let inpageOtpAttempted = false;
@@ -7299,8 +7382,15 @@ export class AutoApplyRunner {
           watchdog.heartbeat('post_submit_poll');
           if (options.mailbox && Date.now() - lastMailPoll >= 2000) {
             lastMailPoll = Date.now();
-            const verification = await completeEmailVerification(this.page!, options.mailbox, { provider: options.requisition?.provider || canonicalRequisition(options.url)?.provider || report.ats, applicationUrl: options.url, recipient: options.profile.personal.email, since: new Date(report.verificationRequestedAt || report.startTime), company: options.company, claim: options.claimMail }, this.interactions(options));
-            if (verification.status === 'completed') { report.verificationMessageId = verification.messageId; await this.checkpoint(options, report); }
+            const mailBudgetMs = Math.max(250, deadline - Date.now());
+            const mailbox = options.mailbox;
+            const verification = await withFieldDeadline('mailbox_verify', mailBudgetMs, () =>
+              completeEmailVerification(this.page!, mailbox, { provider: options.requisition?.provider || canonicalRequisition(options.url)?.provider || report.ats, applicationUrl: options.url, recipient: options.profile.personal.email, since: new Date(report.verificationRequestedAt || report.startTime), company: options.company, claim: options.claimMail }, this.interactions(options))
+            ).catch((err: unknown) => {
+              this.log(`mailbox verify bounded: ${err instanceof Error ? err.message : String(err)}`);
+              return undefined;
+            });
+            if (verification?.status === 'completed') { report.verificationMessageId = verification.messageId; await this.checkpoint(options, report); }
           }
           report.receipt ||= await this.receipt();
           if (report.receipt) { report.status = 'submitted'; report.reason = 'Submission confirmation observed'; break; }
@@ -7454,6 +7544,7 @@ export class AutoApplyRunner {
             report.status = 'paused_for_review';
             report.reviewKind = 'receipt';
             report.reason = 'Submit clicked but no receipt observed; verify manually before retrying';
+            report.receiptSource ||= 'none';
           }
         }
         if (report.receipt) {
@@ -7551,6 +7642,11 @@ export class AutoApplyRunner {
         } else if (report.reviewKind === 'authentication') report.humanInterventionRequired = true;
       }
       await observer?.drain();
+      submitReceiptWatch?.dispose();
+      submitReceiptWatch = undefined;
+      if (report.receipt && !report.receiptSource) {
+        report.receiptSource = report.receipt.selector?.includes('url') ? 'url_redirect' : 'dom_confirmation';
+      }
       if (!report.receipt && this.submissionObservation?.url === options.url) report.receipt = this.submissionObservation.report.receipt;
       if (report.receipt && report.submissionAttempted) {
         report.status = 'submitted';

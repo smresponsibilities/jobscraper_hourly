@@ -45,6 +45,8 @@ import { getProviderTimeoutConfig, JobActivityWatchdog, MAX_ADAPTIVE_ATTEMPT_MS 
 import { generateParkIssuesScoreboard } from '../src/autoapply/park-telemetry.js';
 import { buildTailoredResumePair } from '../src/resume/deterministic-builder.js';
 import { appendJobRunHistory } from '../src/autoapply/run-history.js';
+import { gatePreForkRam } from '../src/autoapply/ram-and-pacing.js';
+import { isCaptchaSidecarEnabled } from '../src/autoapply/captcha.js';
 import {
   isStrictlyIsolatedTenant,
   isEligibleEngineeringRoleTitle,
@@ -727,8 +729,10 @@ async function main(): Promise<void> {
   const mailbox = mailboxFromEnvironment();
   const vault = new CredentialVault(path.join(stateDir, 'vault'));
 
-  // Bring the free captcha sidecar up before the first challenge arrives unless explicitly disabled.
-  if (process.env.DISABLE_CAPTCHA_SIDECAR !== '1') {
+  // Bring the free captcha sidecar up before the first challenge arrives only
+  // when the operator explicitly opted in (ENABLE_CAPTCHA_SIDECAR=1); the
+  // sidecar burned RAM chasing visual grids that never solved.
+  if (isCaptchaSidecarEnabled()) {
     ensureCaptchaSolverRunning()
       .then(up => console.log(up ? '[CAPTCHA] Solver sidecar ready' : '[CAPTCHA] No solver sidecar configured or reachable'))
       .catch(() => {});
@@ -1580,13 +1584,16 @@ async function main(): Promise<void> {
         return;
       }
 
-      // ADAPTIVE_WATCHDOG_CEILING_V2: actively filling forms earn full 15m runway (idle stall still exits in 90s/120s)
-      const baseAdaptiveCeilingMs = Math.max(remainingBudgetMs, Math.max(12 * 60_000, MAX_ADAPTIVE_ATTEMPT_MS) - deadline.elapsedMs());
-      const overnightJobCapMs = isWorkdayJob
-        ? Number(process.env.OVERNIGHT_WORKDAY_TIMEOUT_MS || 240_000)
-        : Number(process.env.OVERNIGHT_JOB_TIMEOUT_MS || 180_000);
-      const adaptiveCeilingMs = isOvernight ? Math.min(baseAdaptiveCeilingMs, overnightJobCapMs) : baseAdaptiveCeilingMs;
-      const watchdogRunwayMs = isOvernight ? Math.min(remainingBudgetMs, overnightJobCapMs) : remainingBudgetMs;
+      // RUNNER-HANG-01: HARD outer per-job wall-clock kill — 120s for
+      // greenhouse/lever/ashby/breezy, 180s for Workday. No setup phase can
+      // spin 31 minutes waiting for a browser ever again.
+      const perJobHardCapMs = isWorkdayJob ? 180_000 : 120_000;
+      const baseAdaptiveCeilingMs = Math.min(
+        Math.max(remainingBudgetMs, Math.max(12 * 60_000, MAX_ADAPTIVE_ATTEMPT_MS) - deadline.elapsedMs()),
+        perJobHardCapMs
+      );
+      const adaptiveCeilingMs = Math.min(baseAdaptiveCeilingMs, perJobHardCapMs);
+      const watchdogRunwayMs = Math.min(remainingBudgetMs, perJobHardCapMs);
       const activityWatchdog = new JobActivityWatchdog(watchdogRunwayMs, timeoutConfig.maxIdleMs, adaptiveCeilingMs);
       const options: AutoApplyOptions = {
         url: job.jobUrl,
@@ -1624,6 +1631,19 @@ async function main(): Promise<void> {
         return;
       }
       startedJobs++;
+      // RUNNER-HANG-01: pre-fork RAM gate. Measure Windows available RAM via
+      // Win32_OperatingSystem (5s cache), reap orphans once, and if the host is
+      // still below 550MB, exit this job as deferred_low_ram instead of
+      // spinning for 31 minutes before the browser fork.
+      const ramGate = await gatePreForkRam({ reapOrphans: () => Promise.resolve(reapOrphanedAutomationBrowsers()) });
+      if (ramGate.status === 'deferred_low_ram') {
+        console.warn(`[DRAIN] deferred_low_ram only ${ramGate.freeMb}MB free before browser fork for ${job.company}; moving to next job.`);
+        await childRunner.close().catch(() => {});
+        activeAttempts.delete(job.id);
+        queue.markFailed(job.id, `deferred_low_ram: only ${ramGate.freeMb}MB available before browser fork; safe to retry`);
+        startedJobs--;
+        return;
+      }
       const pooledBrowser = await getSharedPoolBrowser().catch(() => undefined);
       if (pooledBrowser) (options as any).browser = pooledBrowser;
       const jobStartedAt = new Date().toISOString();
@@ -1946,6 +1966,7 @@ async function main(): Promise<void> {
           finishedAt: jobFinishedAt,
           durationMs,
           receiptVerified: isConfirmedApplied,
+          receiptSource: (report as { receiptSource?: 'network_post' | 'dom_confirmation' | 'url_redirect' | 'none' }).receiptSource,
           phaseOfFailure: report.phaseOfFailure,
           lastVerifiedProgress: report.lastVerifiedProgress,
           setupMs: report.setupMs,

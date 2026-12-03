@@ -275,6 +275,7 @@ export interface BotRunReport {
   submittedFields?: Array<{ label: string; selector: string; value: string | boolean }>;
   verificationMessageId?: string;
   receipt?: { url: string; text: string; verifiedAt: string; existing?: boolean; selector?: string; applicationId?: string; evidenceDir?: string; emailConfirmationId?: string; domEvidenceDir?: string };
+  receiptSource?: 'network_post' | 'dom_confirmation' | 'url_redirect' | 'none';
   actions: AutofillFieldAction[];
   skippedFields?: Array<{ fieldKey: string; reason?: string }>;
   duplicateRowsCreated?: number;

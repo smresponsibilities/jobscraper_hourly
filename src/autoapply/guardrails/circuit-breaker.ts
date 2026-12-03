@@ -2,6 +2,7 @@ export type CircuitBreakReason =
   | 'NEXT_CLICK_BUDGET_EXCEEDED'
   | 'SECOND_CLICK_WITHOUT_VERIFIED_HEAL'
   | 'STEP_TIMEOUT_EXCEEDED'
+  | 'STEP_IDLE_STALL'
   | 'FILL_FRAME_STALE_CONVERGENCE'
   | 'ADDITIVE_ROW_CAP_EXCEEDED'
   | 'UNHYDRATED_EMPTY_STEP';
@@ -20,6 +21,14 @@ export class CircuitBreakError extends Error {
 export interface StepGuardConfig {
   maxNextClicksPerStep: number;
   maxStepDurationMs: number;
+  /** Progress-aware budget: kill the step only when no recordFieldProgress() advance resumes it. */
+  stepBudgetBaseMs: number;
+  /** Extra budget per discovered field while progress keeps advancing. */
+  perFieldBudgetMs: number;
+  /** Hard ceiling for a single page pass (non-Workday 180s, Workday 240s per live-baker spec). */
+  stepBudgetCapMs: number;
+  /** Kill the step after this many ms with zero field progress (STEP_IDLE_STALL). */
+  idleStallMs: number;
   maxStaleFillIterations: number;
   maxTouchesPerField: number;
   maxAdditiveRowBuffer: number;
@@ -77,6 +86,10 @@ export async function withFieldDeadline<T>(
 const DEFAULT_CONFIG: StepGuardConfig = {
   maxNextClicksPerStep: 2,
   maxStepDurationMs: 45_000,
+  stepBudgetBaseMs: 90_000,
+  perFieldBudgetMs: 4_000,
+  stepBudgetCapMs: 180_000,
+  idleStallMs: 30_000,
   maxStaleFillIterations: 5,
   maxTouchesPerField: 3,
   maxAdditiveRowBuffer: 1,
@@ -87,6 +100,9 @@ export class StepCircuitBreaker {
   private stepIndex = 0;
   private stepHash = '';
   private stepStartedAt = Date.now();
+  private lastProgressAt = Date.now();
+  private fieldsFound = 0;
+  private fieldsFilled = 0;
   private nextClicks = 0;
   private lastHealMutated = false;
   private staleIterations = 0;
@@ -103,6 +119,9 @@ export class StepCircuitBreaker {
     this.stepIndex = stepIndex;
     this.stepHash = stepHash;
     this.stepStartedAt = Date.now();
+    this.lastProgressAt = Date.now();
+    this.fieldsFound = 0;
+    this.fieldsFilled = 0;
     this.nextClicks = 0;
     this.lastHealMutated = false;
     this.staleIterations = 0;
@@ -117,12 +136,47 @@ export class StepCircuitBreaker {
     this.events.push({ ts: Date.now() - this.stepStartedAt, event, detail });
   }
 
+  /**
+   * Progress-aware step watchdog: `recordFieldProgress()` must keep advancing
+   * or the step dies after `idleStallMs` with a STEP_IDLE_STALL kill. While it
+   * advances, the budget grows to `base + 4s * fieldsFound`, capped at
+   * `stepBudgetCapMs`. A static kill can no longer murder a healthy form.
+   */
+  recordFieldProgress(fieldsFound: number, fieldsFilled = 0): void {
+    if (!Number.isSafeInteger(fieldsFound) || fieldsFound < 0 || !Number.isSafeInteger(fieldsFilled) || fieldsFilled < 0) return;
+    const advanced = fieldsFound > this.fieldsFound || fieldsFilled > this.fieldsFilled;
+    this.fieldsFound = Math.max(this.fieldsFound, fieldsFound);
+    if (advanced) {
+      this.fieldsFilled = Math.max(this.fieldsFilled, fieldsFilled);
+      this.lastProgressAt = Date.now();
+    }
+  }
+
+  /** Explicitly quarantine a field (e.g. after a FieldDeadlineError) so the step skips it. */
+  quarantineField(refKey: string): void {
+    if (this.quarantined.has(refKey)) return;
+    this.quarantined.add(refKey);
+    this.record('field_timeout_quarantined', refKey);
+  }
+
   checkStepTimeout(): void {
     const elapsed = Date.now() - this.stepStartedAt;
-    if (elapsed > this.cfg.maxStepDurationMs) {
+    const idleElapsed = Date.now() - this.lastProgressAt;
+    if (idleElapsed > this.cfg.idleStallMs) {
+      throw new CircuitBreakError(
+        'STEP_IDLE_STALL',
+        `Step ${this.stepIndex} stalled ${idleElapsed}ms without field progress (fieldsFound=${this.fieldsFound}, last progress ${idleElapsed}ms ago).`,
+        this.snapshot()
+      );
+    }
+    // Legacy static ceiling: a caller that configures maxStepDurationMs alone
+    // (no progress-aware fields) keeps the old kill semantics.
+    const progressBudget = this.cfg.stepBudgetBaseMs + this.cfg.perFieldBudgetMs * this.fieldsFound;
+    const effectiveBudget = Math.min(this.cfg.stepBudgetCapMs, Math.max(this.cfg.maxStepDurationMs, progressBudget));
+    if (elapsed > effectiveBudget) {
       throw new CircuitBreakError(
         'STEP_TIMEOUT_EXCEEDED',
-        `Step ${this.stepIndex} exceeded ${this.cfg.maxStepDurationMs}ms (${elapsed}ms).`,
+        `Step ${this.stepIndex} exceeded ${effectiveBudget}ms (${elapsed}ms) at ${this.fieldsFound} fields.`,
         this.snapshot()
       );
     }

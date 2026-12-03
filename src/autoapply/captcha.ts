@@ -290,9 +290,20 @@ export function pickSolverToken(payload: unknown): string | undefined {
 
 let solverStartAttempted = false;
 
+/**
+ * The loopback captcha sidecar is OFF by default (it burned RAM chasing
+ * visual grids that never solved). It starts automatically only when
+ * ENABLE_CAPTCHA_SIDECAR=1 or an explicit CAPTCHA_SOLVER_URL is configured;
+ * DISABLE_CAPTCHA_SIDECAR=1 always wins.
+ */
+export function isCaptchaSidecarEnabled(): boolean {
+  if (process.env.DISABLE_CAPTCHA_SIDECAR === '1') return false;
+  return process.env.ENABLE_CAPTCHA_SIDECAR === '1' || Boolean(process.env.CAPTCHA_SOLVER_URL);
+}
+
 /** The free sidecar this run would use, if any is configured. */
 export function localSolverBaseUrl(): string | undefined {
-  return process.env.CAPTCHA_SOLVER_URL || (localSolverSecret() ? 'http://127.0.0.1:8088' : undefined);
+  return process.env.CAPTCHA_SOLVER_URL || (isCaptchaSidecarEnabled() && localSolverSecret() ? 'http://127.0.0.1:8088' : undefined);
 }
 
 async function solverReachable(baseUrl: string): Promise<boolean> {
@@ -308,7 +319,7 @@ async function solverReachable(baseUrl: string): Promise<boolean> {
  * The launcher installs on first use, so a slow start costs this job only.
  */
 export async function ensureCaptchaSolverRunning(): Promise<boolean> {
-  if (process.env.DISABLE_CAPTCHA_SIDECAR === '1') return false;
+  if (!isCaptchaSidecarEnabled()) return false;
   const base = localSolverBaseUrl();
   if (!base) return false;
   if (await solverReachable(base)) return true;

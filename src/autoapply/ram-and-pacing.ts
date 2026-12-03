@@ -215,3 +215,61 @@ export async function enforceHumanSubmissionPacingFloor(
 
   return stepMs;
 }
+
+/**
+ * 6. Cached Windows Available-RAM Probe (B1 live-baker fix, ticket RUNNER-HANG-01):
+ * `os.freemem()` is not Windows-available-commit and lied to the lane clamp,
+ * so the drain spun "before browser fork" for 31+ minutes. Query
+ * Win32_OperatingSystem.FreePhysicalMemory once per 5s instead.
+ */
+let cachedFreeRamMb = 0;
+let cachedFreeRamAtMs = 0;
+
+export function invalidateFreeRamCache(): void {
+  cachedFreeRamMb = 0;
+  cachedFreeRamAtMs = 0;
+}
+
+export async function getAvailableFreeRamMb(): Promise<number> {
+  const now = Date.now();
+  if (cachedFreeRamMb > 0 && now - cachedFreeRamAtMs < 5_000) return cachedFreeRamMb;
+  let freeMb = -1;
+  try {
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const { stdout } = await promisify(execFile)(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', '(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory'],
+      { timeout: 4_000, windowsHide: true }
+    );
+    const kbs = Number(String(stdout).trim());
+    if (Number.isFinite(kbs) && kbs > 0) freeMb = Math.round(kbs / 1024);
+  } catch {
+    freeMb = -1;
+  }
+  if (freeMb <= 0) freeMb = Math.round(os.freemem() / (1024 * 1024));
+  if (!Number.isFinite(freeMb) || freeMb <= 0) freeMb = 0;
+  cachedFreeRamMb = freeMb;
+  cachedFreeRamAtMs = now;
+  return freeMb;
+}
+
+/** RunnerHang-01: fail fast before forking a browser instead of waiting for RAM that never comes. */
+export async function gatePreForkRam(
+  option: { minFreeMb?: number; reapOrphans?: () => unknown } = {}
+): Promise<{ status: 'ok' | 'deferred_low_ram'; freeMb: number }> {
+  const minFreeMb = option.minFreeMb ?? 550;
+  let freeMb = await getAvailableFreeRamMb();
+  if (freeMb >= minFreeMb) return { status: 'ok', freeMb };
+  // One bounded orphan-reap, then a fresh measurement. If still starving, defer at once.
+  try {
+    if (option.reapOrphans) await Promise.resolve(option.reapOrphans());
+  } catch (err) {
+    // Reaping may fail on missing privileges; the fresh read decides anyway.
+    void err;
+  }
+  invalidateFreeRamCache();
+  freeMb = await getAvailableFreeRamMb();
+  if (freeMb >= minFreeMb) return { status: 'ok', freeMb };
+  return { status: 'deferred_low_ram', freeMb };
+}

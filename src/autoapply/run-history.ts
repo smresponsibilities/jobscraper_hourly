@@ -15,6 +15,7 @@ export interface JobRunHistoryEntry {
   finishedAt: string;
   durationMs: number;
   receiptVerified?: boolean;
+  receiptSource?: 'network_post' | 'dom_confirmation' | 'url_redirect' | 'none';
   attemptId?: string;
   fieldsFound?: number;
   unmappedRequiredFields?: number;
