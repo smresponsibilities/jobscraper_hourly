@@ -830,6 +830,7 @@ export class AutoApplyRunner {
   }
   private applicationPages = new Set<Page>();
   private dependentRequests = new Map<Request, { epoch: number; status?: number; contentType?: string }>();
+  private lastInFlightWaitStart: number | undefined;
   private frameEpochs = new Map<Frame, number>();
   private lastRecoveryPoll = 0;
   private submissionObservation?: { url: string; report: BotRunReport; observer: ReturnType<typeof observeSubmission> };
@@ -1912,6 +1913,7 @@ export class AutoApplyRunner {
     await closeWithTimeout(() => closePdfBrowser());
     this.applicationPages.clear();
     this.dependentRequests.clear();
+    this.lastInFlightWaitStart = undefined;
     this.frameEpochs.clear();
   }
 
@@ -3697,7 +3699,23 @@ export class AutoApplyRunner {
       });
       if (!unprocessed.length) {
         const inFlight = [...this.dependentRequests.values()].filter(p => !p.status);
-        if (inFlight.length) { await this.page!.waitForTimeout(100); continue; }
+        if (inFlight.length) {
+          // TICKET STALL-01: a long-poll / stuck XHR must never stall the fill
+          // loop forever. Wait at most 5s total, then drop the stale entries
+          // and keep filling — the form converges on fields, not on beacons.
+          this.lastInFlightWaitStart ??= Date.now();
+          if (Date.now() - this.lastInFlightWaitStart >= 5_000) {
+            this.log(`[STALL-01] Dropped ${inFlight.length} pending dependent request(s) after 5s; continuing fill.`);
+            for (const [req, pending] of this.dependentRequests) {
+              if (!pending.status) this.dependentRequests.delete(req);
+            }
+            this.lastInFlightWaitStart = undefined;
+          } else {
+            await this.page!.waitForTimeout(100);
+            continue;
+          }
+        }
+        this.lastInFlightWaitStart = undefined;
         converged = true; break;
       }
       if (this.stepCircuitBreaker?.recordFillIteration(unprocessed.map(f => f.stableKey || f.key))) {
