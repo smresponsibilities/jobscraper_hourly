@@ -3645,22 +3645,18 @@ export class AutoApplyRunner {
       }
       let fields: Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }> = [];
       try {
-        // STALL-05: locator.evaluateAll has no options in these typings, but the
-      // runtime supports { timeout } — cast forces the 5s bound so a busy page
-      // can never cost 12s per scan (this WAS the 18-42s mystery await).
-      const scanAll = (scope.locator(INPUTS).evaluateAll as (fn: (els: Element[], arg: unknown) => unknown, arg?: unknown, opts?: { timeout: number }) => Promise<unknown>);
+        // STALL-05: evaluateAll must be called ON its locator (method extraction
+      // loses `this` -> patchright reads _frame of undefined and crashes).
+      const scanLocator = scope.locator(INPUTS);
+      const runScan = (fn: (els: Element[], arg: unknown) => unknown, arg: unknown) => scanLocator.evaluateAll(fn as never, arg as never);
       let scanOk = true;
       try {
-        await scanAll(annotateQuestionClusters as never, undefined);
+        await runScan(annotateQuestionClusters as unknown as (els: Element[], arg: unknown) => unknown, undefined);
       } catch (scanErr: unknown) {
         scanOk = false;
         console.log(`[STALL-05] annotate scan skipped: ${scanErr instanceof Error ? scanErr.message : String(scanErr)}`);
       }
-        const fieldScanFn2 = scope.locator(INPUTS).evaluateAll as unknown as (
-          fn: (els: Element[], arg: unknown) => unknown,
-          arg: unknown
-        ) => Promise<unknown>;
-        fields = await fieldScanFn2(
+        fields = await runScan(
             (elements, args) => {
               const payload = (args ?? {}) as { scan: string; serial: number; workday: boolean; chromeBlocklist: string };
               const { scan, serial, workday, chromeBlocklist } = payload;
