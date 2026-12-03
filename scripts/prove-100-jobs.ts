@@ -273,20 +273,21 @@ function freshAccumulator(): Accumulator {
   };
 }
 
-function bucketReason(reportOrReason: { status?: string; reason?: string }, ats: string): string {
-  const blob = `${reportOrReason.status ?? ''} ${reportOrReason.reason ?? ''}`.toLowerCase();
+function bucketReason(report: { status?: string; reason?: string }): string {
+  const blob = `${report.status ?? ''} ${report.reason ?? ''}`.toLowerCase();
   if (/captcha|turnstile|challenge|cloudflare|captcha-delivery/i.test(blob)) return 'CAPTCHA_OR_WAF';
   if (/step_idle_stall/i.test(blob)) return 'STEP_IDLE_STALL';
   if (/circuit_break:step_timeout/i.test(blob)) return 'STEP_TIMEOUT_KILL';
   if (/no receipt observed|no receipt|unconfirmed|verify manually|verify the employer receipt/i.test(blob)) return 'AMBIGUOUS_DISPATCH';
   if (/validation|required|unmapped|unfilled|field errors/i.test(blob)) return 'VALIDATION_OR_UNFILLED';
-  if (/closed|no longer|expired|expired posting|position.*filled/i.test(blob)) return 'JOB_CLOSED';
+  if (/closed|no longer|expired|position.*filled/i.test(blob)) return 'JOB_CLOSED';
   if (/login|sign.?in|password|otp|verification/i.test(blob)) return 'AUTH_OR_LOGIN';
   if (/timed out|timeout|stall/i.test(blob)) return 'TIMEOUT_OR_STALL';
   if (/ready for submission|submitted|confirmation observed/i.test(blob)) return 'SUCCESS_OR_READY';
-  return `OTHER:${(reportOrReason.status || 'unknown').slice(0, 24)}`;
+  return `OTHER:${(report.status || 'unknown').slice(0, 24)}`;
 }
 
+/** Builds the per-job record used by both metrics and the crash-safe report. */
 function toJobResult(job: CandidateJob, report: BotRunReport, gapMs: number, replaced: boolean, profileText: string): JobResult {
   const filled = Math.max(0, Number(report.fieldsFilled) || 0);
   const found = Math.max(0, Number(report.fieldsFound) || 0);
@@ -305,7 +306,7 @@ function toJobResult(job: CandidateJob, report: BotRunReport, gapMs: number, rep
     attemptId: report.attemptId || `${job.id}:${Date.now()}`,
     status: report.status || 'failed',
     reason,
-    bucket: bucketReason({ status: report.status, reason }, job.ats),
+    bucket: bucketReason({ status: report.status, reason }),
     durationMs: Number(report.durationMs) || 0,
     gapMs,
     fieldsFound: found,
@@ -382,6 +383,7 @@ function buildReportData(args: ParsedArgs, results: JobResult[], acc: Accumulato
   for (const r of results) buckets[r.bucket] = (buckets[r.bucket] ?? 0) + 1;
   return { args, startedAtIso, results, acc, meanSecondsPerField, meanFillRate, stringentFullRate, readyRate, receiptRate, ambiguousRate, hangRows, byAts, slowest, failed, buckets };
 }
+
 function writeReport(data: ReturnType<typeof buildReportData>): void {
   const { results, acc, meanSecondsPerField, meanFillRate, stringentFullRate, readyRate, receiptRate, ambiguousRate, hangRows, byAts, slowest, failed, buckets, args, startedAtIso } = data;
   const percentStr = (n: number) => `${n.toFixed(1)}%`;
@@ -397,8 +399,7 @@ function writeReport(data: ReturnType<typeof buildReportData>): void {
   } else {
     criteriaRows.push(['6. readyToSubmitRate >= 80%', percentStr(readyRate), readyRate >= 80]);
   }
-  const passed = criteriaRows.every(([, , ok]) => ok);
-  const md = [
+const md = [
     `# Prove-100 Report (${args.mode})`,
     '',
     `- Generated: ${new Date().toISOString()} (started ${startedAtIso})`,
@@ -466,7 +467,7 @@ function writeReport(data: ReturnType<typeof buildReportData>): void {
   fs.writeFileSync(REPORT_JSON, json, 'utf8');
   fs.writeFileSync(REPORT_MD, md, 'utf8');
 }
-    if (r.receiptVerified) acc.receiptVerified++;
+
 async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, profileText: string): Promise<JobResult> {
   const capMs = hardCapMs(job.url);
   const gapMs = prevEndMs > 0 ? Date.now() - prevEndMs : 0;
@@ -484,7 +485,7 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
     jobId: job.id,
     attemptId,
     lane: job.ats,
-    profile: profile as never,
+    profile,
     mode: 'stealth',
     headless: true,
     submit: args.mode === 'live',
@@ -514,7 +515,7 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
       `Prove-100 ${job.company}`,
       () => {
         runner.abort();
-        void runner.close().catch(() => undefined);
+        void runner.close().catch(() => 0);
       },
       () => watchdog.remainingMs(),
       () => runner.getLastVerifiedProgress()
@@ -542,6 +543,19 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
       submissionAttempted: false,
       humanInterventionRequired: false,
       actions: [],
+      logs: [],
+      attemptId,
+    };
+  } finally {
+    await runner.close().catch(() => 0);
+    try {
+      fs.rmSync(sessionDir, { recursive: true, force: true });
+    } catch (err) {
+      console.warn(`[PROVE-100] session cleanup warning: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const replaced = /captcha|challenge|cloudflare|job_closed|no longer accepting|position.*closed|page.*doesn'?t exist/i.test(`${report.status} ${report.reason}`);
+  return toJobResult(job, report, gapMs, replaced, profileText);
 async function main(): Promise<void> {
   const args = parseArgs();
   const startedAtIso = new Date().toISOString();
@@ -578,7 +592,6 @@ async function main(): Promise<void> {
   const acc = freshAccumulator();
   const results: JobResult[] = [];
   let prevEndMs = 0;
-  let lastFlushAt = Date.now();
 
   while (acc.eligibleEvaluated < args.target && pool.length > 0) {
     const job = pool.shift()!;
@@ -594,9 +607,9 @@ async function main(): Promise<void> {
         `[PROVE-100] ${acc.eligibleEvaluated}/${args.target} ${job.ats} ${job.company} ${result.status} fields=${result.fieldsFilled}/${result.fieldsFound} ${result.reason.slice(0, 110)}`
       );
     }
-    if (Date.now() - lastFlushAt >= 300_000 || acc.eligibleEvaluated % 5 === 0) {
+    // Crash-safe flush every 5 eligible evaluations.
+    if (acc.eligibleEvaluated > 0 && acc.eligibleEvaluated % 5 === 0) {
       writeReport(buildReportData(args, results, acc, startedAtIso));
-      lastFlushAt = Date.now();
     }
   }
 
@@ -604,7 +617,6 @@ async function main(): Promise<void> {
     console.error(`[PROVE-100] Ran out of live jobs after ${acc.eligibleEvaluated} eligible evaluations`);
   }
   writeReport(buildReportData(args, results, acc, startedAtIso));
-  const data = buildReportData(args, results, acc, startedAtIso);
   const passed = JSON.parse(fs.readFileSync(REPORT_JSON, 'utf8')).passed === true;
   console.log(`[PROVE-100] Report: ${REPORT_MD}`);
   console.log(`[PROVE-100] VERDICT: ${passed ? 'PASS' : 'FAIL'}`);
@@ -615,20 +627,9 @@ main().catch((err) => {
   console.error(`[PROVE-100] fatal: ${err instanceof Error ? err.stack || err.message : String(err)}`);
   process.exit(1);
 });
-      logs: [],
-      attemptId,
-    };
-  } finally {
-    await runner.close().catch(() => undefined);
-    try {
-      fs.rmSync(sessionDir, { recursive: true, force: true });
-    } catch (err) {
-      console.warn(`[PROVE-100] session cleanup warning: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  const replaced = /captcha|challenge|cloudflare|job_closed|no longer accepting|position.*closed|page.*doesn'?t exist/i.test(`${report.status} ${report.reason}`);
-  return toJobResult(job, report, gapMs, replaced, profileText);
 }
+  const passed = criteriaRows.every(([, , ok]) => ok);
+    if (r.receiptVerified) acc.receiptVerified++;
     if (r.ambiguousDispatch) acc.ambiguousDispatch++;
   }
   if (r.readyToSubmit) acc.readyToSubmit++;
