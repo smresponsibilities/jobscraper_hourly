@@ -3734,6 +3734,10 @@ export class AutoApplyRunner {
       }
       stableProcessCounts.set(nextSk, (stableProcessCounts.get(nextSk) || 0) + 1);
       this.activeWatchdog?.heartbeat(`field_${key}`);
+      // STALL-01: every field-processing iteration is liveness. The idle
+      // watchdog then only kills truly frozen pages (zero attempts), while
+      // the budget cap (90s + 4s/field) still bounds combobox battles.
+      this.stepCircuitBreaker?.noteFieldAttempt();
       processed.set(key, next.state);
 
       // GEN-273: Ephemeral data-autoapply-ref Re-Binder on React Re-Renders
