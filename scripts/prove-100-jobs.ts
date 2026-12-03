@@ -105,9 +105,15 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
   const jobs: CandidateJob[] = [];
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
   try {
-    const rows = db.prepare("SELECT id, normalized_url, status, payload FROM applications WHERE status = 'queued'").all() as Array<{
+    // Supply fix: only ~31 fast-ATS rows sit in status 'queued'. Re-include
+    // paused_for_review rows with zero submit attempts and no captcha/login
+    // blocker — they are exactly the stringent forms the gate must re-evaluate.
+    const rows = db.prepare(
+      "SELECT id, normalized_url, status, payload FROM applications WHERE status IN ('queued', 'paused_for_review')"
+    ).all() as Array<{
       id: string;
       normalized_url: string;
+      status: string;
       payload: string;
     }>;
     for (const row of rows) {
@@ -125,6 +131,12 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
       // SmartRecruiters / Amazon excluded outright (CAPTCHA-hostile / no direct-ATS fills).
       if (/smartrecruiters\.com|smartr\.me|amazon\.com|amzn\.jobs|amazonjobs|amazon\.jobs/i.test(url)) continue;
       if (hostIsQuarantined(url, blocked)) continue;
+      if (row.status === 'paused_for_review') {
+        const reason = String(payload.reason || payload.error || '');
+        const submissionAttempted = payload.submissionAttempted === true || /clicked|dispatched/.test(String(payload.submission?.phase || ''));
+        if (submissionAttempted) continue;
+        if (/captcha|challenge|cloudflare|login|sign.?in|password|verification|mailbox|otp|submit clicked|no receipt|reconcile|ambiguous/i.test(reason)) continue;
+      }
       jobs.push({
         id: row.id,
         url,
@@ -192,7 +204,7 @@ async function preSweep(candidates: CandidateJob[], desired: number): Promise<{ 
         clearTimeout(timer);
       }
     };
-    while (pool.length < desired && candidates.length > 0 && swept < 400) {
+    while (pool.length < desired && candidates.length > 0 && swept < 1200) {
       const batch = candidates.splice(0, 40);
       swept += batch.length;
       console.log(`[PROVE-100] Sweeping batch of ${batch.length} URLs (timeout 8s each)...`);
