@@ -3801,15 +3801,17 @@ export class AutoApplyRunner {
 
       const input = frame.locator(`[data-autoapply-ref="${ref}"], [data-autoapply-control=${JSON.stringify(key)}]`).first();
       try {
+        // STALL-03: every preamble read carries an explicit 3s action timeout;
+        // a single slow protocol round trip must never cost 12s (page default).
         if (!await input.count().catch(() => 0)) continue;
-        const yesNo = await input.evaluate(el => !!el.closest('.ashby-application-form-input-yesno')).catch(() => false);
+        const yesNo = await input.evaluate(el => !!el.closest('.ashby-application-form-input-yesno'), undefined, { timeout: 3000 }).catch(() => false);
         const visualTarget = yesNo ? input.locator('..').first() : input;
-        const inputType = await input.getAttribute('type').catch(() => null);
-        const isVisible = await visualTarget.evaluate(isVisibleApplicationControl).catch(() => false);
+        const inputType = await input.getAttribute('type', { timeout: 3000 }).catch(() => null);
+        const isVisible = await visualTarget.evaluate(isVisibleApplicationControl, undefined, { timeout: 3000 }).catch(() => false);
         if (inputType !== 'file' && !isVisible) continue;
-        if (!await input.isEnabled().catch(() => false)) continue;
-        const isReadonly = await input.getAttribute('readonly').catch(() => null) !== null;
-        if (isReadonly && !await input.evaluate(isInteractiveChoiceReadOnly).catch(() => false)) continue;
+        if (!await input.isEnabled({ timeout: 3000 }).catch(() => false)) continue;
+        const isReadonly = await input.getAttribute('readonly', { timeout: 3000 }).catch(() => null) !== null;
+        if (isReadonly && !await input.evaluate(isInteractiveChoiceReadOnly, undefined, { timeout: 3000 }).catch(() => false)) continue;
         const info: any = await input.evaluate(el => {
           const root = el.getRootNode() as Document | ShadowRoot;
           const control = el as HTMLInputElement;
@@ -3974,7 +3976,7 @@ export class AutoApplyRunner {
             radioAnswered: roleRadio ? !!questionGroup?.querySelector('[role=radio][aria-checked=true]') : control.type === 'radio' && Array.from(root.querySelectorAll<HTMLInputElement>('input[type=radio]')).some(peer => peer.checked && (peer === control || (control.name && peer.name === control.name && peer.form === control.form))),
             value: control.value || '', kind, index: workdayRow ? rowKeys.indexOf(workdayRow[2]) : ghEduMatch ? Number(ghEduMatch[1]) : group ? peers.indexOf(group as HTMLFieldSetElement) : (kind === 'education' ? 0 : -1),
           };
-        }).catch(() => null);
+        }, undefined, { timeout: 4000 }).catch(() => null);
         if (!info) continue;
         const refOpt = ['radio', 'checkbox'].includes(info.type) ? `_${info.optionLabel || info.value}` : '';
         const refKey = `${info.name}_${info.id}_${info.fieldPath}_${info.datePart}_${info.questionTitle || info.label}${refOpt}`.trim().toLowerCase();
