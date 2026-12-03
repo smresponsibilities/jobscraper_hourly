@@ -47166,7 +47166,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "nearform"
+    "token": "nearform",
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Nearmap",
@@ -48930,7 +48931,7 @@
     "token": "egug",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-03T09:01:48.982Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Fa Ewwt Saasfaprod1",
@@ -50762,7 +50763,7 @@
     "token": "basf.jobs",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T22:01:52.512Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Basic Capital",
@@ -50822,7 +50823,7 @@
     "token": "careers.bcg.com",
     "industry": "consulting",
     "source": "curated",
-    "lastIndiaAt": "2026-12-02T21:01:56.307Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "BD",
@@ -52410,7 +52411,7 @@
     "token": "capco",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-03T10:02:06.165Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "capita",
@@ -53260,7 +53261,7 @@
     "token": "careers.cisco.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "cision",
@@ -56090,7 +56091,7 @@
     "site": "eaton.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "ebanx",
@@ -56126,7 +56127,7 @@
     "siteNumber": "CX_1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-03T08:01:57.610Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "ECC",
@@ -57773,7 +57774,7 @@
     "token": "fa-ertb-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Fa Esgu Saasfaprod1",
@@ -57813,7 +57814,7 @@
     "token": "fa-etqo-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-03T10:02:06.165Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Fa Etvl Saasfaprod1",
@@ -57823,7 +57824,7 @@
     "token": "fa-etvl-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Fa Eugx Saasfaprod1",
@@ -59684,7 +59685,7 @@
     "token": "gitlab",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-02T21:01:56.307Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "givedirectly",
@@ -60380,7 +60381,7 @@
     "token": "jobs.gsk.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "gsknch",
@@ -61553,7 +61554,7 @@
     "host": "career2.successfactors.eu",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-03T10:02:06.165Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Huawei Technologies",
@@ -63295,7 +63296,7 @@
     "siteNumber": "CX_1001",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Jubilant Corporate",
@@ -64013,7 +64014,7 @@
     "token": "hcxs",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-01T16:02:00.140Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Kruze Consulting",
@@ -64165,7 +64166,7 @@
     "token": "larsentoubrocareers",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "LAT Aerospace Private",
@@ -64652,7 +64653,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "linkedin3",
-    "lastIndiaAt": "2026-12-02T13:06:04.206Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "LinkedIn Partner Sandbox - RSC testing",
@@ -66914,7 +66915,7 @@
     "site": "morganstanley.com",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-02T13:06:04.206Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "morganmorganjobsapplynow",
@@ -69913,7 +69914,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "pditechnologies",
-    "lastIndiaAt": "2026-12-01T20:01:50.738Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Pear-VC",
@@ -73239,7 +73240,7 @@
     "token": "sarvam",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-02T07:02:04.295Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Sauce Labs Inc.",
@@ -73971,7 +73972,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "sigmoid",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Signers National",
@@ -74797,7 +74798,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "SopraSteria1",
-    "lastIndiaAt": "2026-12-03T07:02:15.401Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "SOTI",
@@ -78876,7 +78877,7 @@
     "token": "egup",
     "host": "fa.us2",
     "siteNumber": "CX",
-    "lastIndiaAt": "2026-12-03T10:02:06.165Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "verto",
@@ -80392,7 +80393,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "zeely",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Zeiss Group",
@@ -84920,14 +84921,6 @@
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
-    "name": "Tohands",
-    "ats": "keka",
-    "token": "tohands",
-    "industry": "tech",
-    "source": "discovered",
-    "lastIndiaAt": "2026-11-19T07:01:54.945Z"
-  },
-  {
     "name": "Toprankers",
     "ats": "keka",
     "token": "toprankers",
@@ -87015,7 +87008,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.bt.com",
-    "lastIndiaAt": "2026-12-03T10:02:06.165Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Careers at EY: search jobs",
@@ -87493,7 +87486,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "gramian",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Gravitics, Inc",
@@ -87589,7 +87582,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "liftedanupworkcompany",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "LRN Corporation",
@@ -90089,7 +90082,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "opportunities.vodafone.com",
-    "lastIndiaAt": "2026-12-03T08:01:57.610Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Vodafoneidea",
@@ -90161,7 +90154,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.yash.com",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Evorait",
@@ -107886,7 +107879,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.abb",
-    "lastIndiaAt": "2026-12-02T23:01:59.315Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Accion International",
@@ -108206,7 +108199,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.cencora.com",
-    "lastIndiaAt": "2026-12-02T17:02:11.506Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Centric Brands",
@@ -108500,7 +108493,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.fisglobal.com",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Fitch",
@@ -108614,7 +108607,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.hpe.com",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Human Made, makers of Altis DXP",
@@ -109996,7 +109989,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.zimmerbiomet.com",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Firstwork",
@@ -111611,7 +111604,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "atlys",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Bitfocus",
@@ -112027,7 +112020,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "eneba",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Equum Medical",
@@ -113445,7 +113438,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "provenirinc",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Voy",
@@ -119170,7 +119163,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "join.disneycareers.com",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Thornton Tomasetti",
@@ -119186,7 +119179,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.quest-global.com",
-    "lastIndiaAt": "2026-12-03T11:02:06.901Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "Hempel",
@@ -124624,7 +124617,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "indiajobs-ajg.icims.com",
-    "lastIndiaAt": "2026-12-02T12:02:00.342Z"
+    "lastIndiaAt": "2026-12-03T12:01:50.894Z"
   },
   {
     "name": "GR8 Global",
