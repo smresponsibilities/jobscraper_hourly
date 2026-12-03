@@ -60379,7 +60379,7 @@
     "token": "jobs.gsk.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-02T19:02:17.750Z"
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "name": "gsknch",
@@ -62641,7 +62641,7 @@
     "token": "interviewengineering",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-09-10T21:54:36.002Z"
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "name": "Intuit",
@@ -65267,7 +65267,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "madisonenergyinfrastructure",
-    "lastIndiaAt": "2026-10-14T17:01:56.584Z"
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "name": "madisonlogicinc",
@@ -76078,7 +76078,7 @@
     "token": "hcxg",
     "host": "fa.em2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-02T19:02:17.750Z"
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "name": "T1 Energy",
@@ -77152,7 +77152,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "tmc",
-    "lastIndiaAt": "2026-08-27T19:47:21.172Z"
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "name": "tmobile",
@@ -82410,7 +82410,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "proficio-inc",
-    "lastIndiaAt": "2026-09-28T15:50:20.356Z"
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "name": "ProfitCoach",
@@ -83298,7 +83298,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "peoplecert",
-    "lastIndiaAt": "2026-11-28T07:01:44.066Z"
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "token": "phcgroup",
@@ -98627,7 +98627,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "prolific"
+    "token": "prolific",
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "name": "Prolific Machines",
@@ -108611,7 +108612,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.hpe.com",
-    "lastIndiaAt": "2026-12-02T17:02:11.506Z"
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "name": "Human Made, makers of Altis DXP",
@@ -109473,7 +109474,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "richpanel-1",
-    "lastIndiaAt": "2026-11-28T07:01:44.066Z"
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "name": "Riverbed Technology, Inc.",
@@ -109497,7 +109498,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "rollingarrays-tech",
-    "lastIndiaAt": "2026-11-28T07:01:44.066Z"
+    "lastIndiaAt": "2026-12-03T03:01:56.088Z"
   },
   {
     "name": "Ruby Labs",
