@@ -3651,17 +3651,16 @@ export class AutoApplyRunner {
       const scanAll = (scope.locator(INPUTS).evaluateAll as (fn: (els: Element[], arg: unknown) => unknown, arg?: unknown, opts?: { timeout: number }) => Promise<unknown>);
       let scanOk = true;
       try {
-        await scanAll(annotateQuestionClusters as never, undefined, { timeout: 5000 });
+        await scanAll(annotateQuestionClusters as never, undefined);
       } catch (scanErr: unknown) {
         scanOk = false;
         console.log(`[STALL-05] annotate scan skipped: ${scanErr instanceof Error ? scanErr.message : String(scanErr)}`);
       }
-        const fieldScanFn = scope.locator(INPUTS).evaluateAll as unknown as (
+        const fieldScanFn2 = scope.locator(INPUTS).evaluateAll as unknown as (
           fn: (els: Element[], arg: unknown) => unknown,
-          arg: unknown,
-          opts: { timeout: number }
+          arg: unknown
         ) => Promise<unknown>;
-        fields = await fieldScanFn(
+        fields = await fieldScanFn2(
             (elements, args) => {
               const payload = (args ?? {}) as { scan: string; serial: number; workday: boolean; chromeBlocklist: string };
               const { scan, serial, workday, chromeBlocklist } = payload;
@@ -3712,8 +3711,7 @@ export class AutoApplyRunner {
                   return { key, stableKey, priority, postFillWaitMs, widget: element.getAttribute('role') === 'combobox' || element.getAttribute('aria-haspopup') === 'listbox' || element.getAttribute('data-uxi-widget-type') === 'selectinput', state: JSON.stringify([control.value, control.checked, element.getAttribute('aria-checked'), control.required, control.disabled, element.getAttribute('aria-required'), element.getAttribute('aria-invalid'), element.getAttribute('readonly')]) };
                 });
             },
-            { scan, serial, workday: report.ats === 'workday', chromeBlocklist: WORKDAY_CHROME_BLOCKLIST_SELECTOR },
-            { timeout: 5000 }
+            { scan, serial, workday: report.ats === 'workday', chromeBlocklist: WORKDAY_CHROME_BLOCKLIST_SELECTOR }
           ) as Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }>;
       } catch (err: any) {
         const confirmedReceipt = await this.receipt().catch(() => undefined);
