@@ -64,6 +64,13 @@ function parseArgs(): ParsedArgs {
 interface CandidateJob {
   id: string;
   url: string;
+  company: string;
+  title: string;
+  location: string;
+  externalJobId: string;
+  ats: string;
+}
+
 /** Hosts with >= 3 consecutive challenges are captcha-quarantined for the gate. */
 function loadQuarantinedHosts(): Set<string> {
   const blocked = new Set<string>();
@@ -200,6 +207,11 @@ function countFabrications(report: BotRunReport, profileText: string): number {
     const value = String(act.value);
     if (!/(?:\$|usd|lakh|lpa|ctc)\s?\d|₹/i.test(value)) continue;
     const norm = value.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (norm.length > 0 && !profileNorm.includes(norm)) count++;
+  }
+  return count;
+}
+
 interface JobResult {
   job: CandidateJob;
   attemptId: string;
@@ -349,6 +361,12 @@ function applyMetrics(acc: Accumulator, r: JobResult): void {
   if (r.job.ats !== 'workday') acc.maxGapMsNonWorkday = Math.max(acc.maxGapMsNonWorkday, r.gapMs);
   if (r.submitAttempted) {
     acc.submitAttempts++;
+    if (r.receiptVerified) acc.receiptVerified++;
+    if (r.ambiguousDispatch) acc.ambiguousDispatch++;
+  }
+  if (r.readyToSubmit) acc.readyToSubmit++;
+}
+
 function buildReportData(args: ParsedArgs, results: JobResult[], acc: Accumulator, startedAtIso: string) {
   const meanSecondsPerField = acc.totalFieldsFilled > 0 ? acc.totalFillMs / acc.totalFieldsFilled / 1000 : Infinity;
   const meanFillRate = acc.totalFieldsFound > 0 ? (acc.totalFieldsFilled / acc.totalFieldsFound) * 100 : 0;
@@ -399,7 +417,8 @@ function writeReport(data: ReturnType<typeof buildReportData>): void {
   } else {
     criteriaRows.push(['6. readyToSubmitRate >= 80%', percentStr(readyRate), readyRate >= 80]);
   }
-const md = [
+  const passed = criteriaRows.every(([, , ok]) => ok);
+  const md = [
     `# Prove-100 Report (${args.mode})`,
     '',
     `- Generated: ${new Date().toISOString()} (started ${startedAtIso})`,
@@ -556,6 +575,8 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
   }
   const replaced = /captcha|challenge|cloudflare|job_closed|no longer accepting|position.*closed|page.*doesn'?t exist/i.test(`${report.status} ${report.reason}`);
   return toJobResult(job, report, gapMs, replaced, profileText);
+}
+
 async function main(): Promise<void> {
   const args = parseArgs();
   const startedAtIso = new Date().toISOString();
@@ -627,20 +648,3 @@ main().catch((err) => {
   console.error(`[PROVE-100] fatal: ${err instanceof Error ? err.stack || err.message : String(err)}`);
   process.exit(1);
 });
-}
-  const passed = criteriaRows.every(([, , ok]) => ok);
-    if (r.receiptVerified) acc.receiptVerified++;
-    if (r.ambiguousDispatch) acc.ambiguousDispatch++;
-  }
-  if (r.readyToSubmit) acc.readyToSubmit++;
-}
-    if (norm.length > 0 && !profileNorm.includes(norm)) count++;
-  }
-  return count;
-}
-  company: string;
-  title: string;
-  location: string;
-  externalJobId: string;
-  ats: string;
-}
