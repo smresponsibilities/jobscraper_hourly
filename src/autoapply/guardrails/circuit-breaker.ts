@@ -159,6 +159,16 @@ export class StepCircuitBreaker {
     this.record('field_timeout_quarantined', refKey);
   }
 
+  /**
+   * Active fill work renews the idle deadline without growing the budget:
+   * a form that is fighting one stubborn field (bounded 5s attempts +
+   * quarantine rotation) must not be murdered by STEP_IDLE_STALL; a form
+   * that truly hangs (zero attempts) still dies at idleStallMs.
+   */
+  noteFieldAttempt(): void {
+    this.lastProgressAt = Date.now();
+  }
+
   checkStepTimeout(): void {
     const elapsed = Date.now() - this.stepStartedAt;
     const idleElapsed = Date.now() - this.lastProgressAt;

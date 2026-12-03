@@ -140,16 +140,23 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
   }
   // Prioritize multi-field stringent jobs: previous live attempts recorded a
   // discovered-field count in their session partial-report, if any.
+  // Bound the scan: 7k dirs with per-file reads stalls the gate for minutes.
   const priorFields = new Map<string, number>();
   try {
     const attemptsDir = path.join(STATE_DIR, 'applications');
     if (fs.existsSync(attemptsDir)) {
-      for (const dir of fs.readdirSync(attemptsDir, { withFileTypes: true })) {
+      let scanned = 0;
+      const dirs = fs.readdirSync(attemptsDir, { withFileTypes: true });
+      for (const dir of dirs) {
         if (!dir.isDirectory()) continue;
+        if (++scanned > 1500) break;
         try {
-          const partial = JSON.parse(fs.readFileSync(path.join(attemptsDir, dir.name, 'partial-report.json'), 'utf8'));
+          const partialPath = path.join(attemptsDir, dir.name, 'partial-report.json');
+          const stat = fs.statSync(partialPath);
+          if (!stat.isFile() || stat.size > 2 * 1024 * 1024) continue;
+          const partial = JSON.parse(fs.readFileSync(partialPath, 'utf8'));
           const n = Number(partial?.fieldsFound || 0);
-          if (Number.isSafeInteger(n) && n > 0) priorFields.set(dir.name.split(':')[0], n);
+          if (Number.isSafeInteger(n) && n > 0) priorFields.set(dir.name.split(':')[0] ?? dir.name, n);
         } catch {
           // No partial report for this job.
         }
@@ -172,12 +179,24 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
 async function preSweep(candidates: CandidateJob[], desired: number): Promise<{ pool: CandidateJob[]; closed: number }> {
   const pool: CandidateJob[] = [];
   let closed = 0;
+  let swept = 0;
   const db = new DatabaseSync(DB_PATH);
   try {
     const markClosed = db.prepare("UPDATE applications SET status = 'skipped_closed' WHERE id = ?");
-    while (pool.length < desired && candidates.length > 0) {
+    const boundedCheck = async (ats: string, url: string) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8_000);
+      try {
+        return await checkJobUrlLiveness(ats, url, { signal: controller.signal, timeoutMs: 7_000 });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    while (pool.length < desired && candidates.length > 0 && swept < 400) {
       const batch = candidates.splice(0, 40);
-      const result = await sweepBatchLiveness(batch.map((j) => ({ id: j.id, ats: j.ats, url: j.url })), 6, (ats, url) => checkJobUrlLiveness(ats, url));
+      swept += batch.length;
+      console.log(`[PROVE-100] Sweeping batch of ${batch.length} URLs (timeout 8s each)...`);
+      const result = await sweepBatchLiveness(batch.map((j) => ({ id: j.id, ats: j.ats, url: j.url })), 6, boundedCheck);
       for (const item of batch) {
         if (result.live.some((l) => l.id === item.id)) {
           pool.push(item);
@@ -594,15 +613,17 @@ async function main(): Promise<void> {
     console.error(`[PROVE-100] Missing profile ${PROFILE_PATH}`);
     process.exit(1);
   }
+  console.log('[PROVE-100] step=load-profile');
   const profile = loadProfile(PROFILE_PATH) as any;
   const profileText = JSON.stringify(profile);
-
+  console.log('[PROVE-100] step=load-candidates');
   const candidates = loadCandidates(args);
   console.log(`[PROVE-100] ${candidates.length} candidate queued jobs after host quarantine`);
   if (candidates.length < args.target) {
     console.error(`[PROVE-100] Not enough candidates (${candidates.length} < ${args.target})`);
     process.exit(1);
   }
+  console.log('[PROVE-100] step=pre-sweep');
   const { pool, closed } = await preSweep([...candidates], args.target * 2);
   console.log(`[PROVE-100] Live pool=${pool.length} closed=${closed}`);
   if (pool.length < args.target) {

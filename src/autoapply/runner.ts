@@ -877,6 +877,11 @@ export class AutoApplyRunner {
         return { ok: false };
       }
       throw err;
+    } finally {
+      // Active bounded attempts count as liveness: true stalls (zero attempts)
+      // still die at the 30s idle threshold, but a rotating quarantine battle
+      // is not a hang.
+      this.stepCircuitBreaker?.noteFieldAttempt();
     }
   }
   private lastNetworkSubmissionReceipt: { url: string; status: number; timestamp: number; explicitSuccess?: boolean } | null = null;
