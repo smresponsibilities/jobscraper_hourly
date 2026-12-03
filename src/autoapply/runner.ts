@@ -3988,16 +3988,22 @@ export class AutoApplyRunner {
         let trackedAction: { status: string } | undefined;
         let fieldFailed = false;
         try {
-        const harvested =
+        let harvestTimedOut = false;
+        const harvestRes = await this.boundedFieldAction<{ options: string[]; popupContainer?: unknown } | undefined>(nextSk, remainingFieldMs, () =>
           info.tag === 'select' || info.type === 'radio' || info.type === 'checkbox' || (info.combobox && !options.dryRun)
-            ? await harvestControlOptions(
+            ? harvestControlOptions(
                 frame,
                 input,
                 input,
                 info.type === 'checkbox' ? 'MULTI_SELECT' : 'SINGLE_SELECT',
                 info.questionTitle || info.label
               )
-            : undefined;
+            : undefined
+        );
+        if (!harvestRes.ok) {
+          harvestTimedOut = true;
+        }
+        const harvested = harvestRes.value;
         let effectiveHarvested = harvested;
         const optAttr = await input.getAttribute('data-autoapply-options').catch(() => null);
         if (optAttr) {
@@ -4338,6 +4344,13 @@ export class AutoApplyRunner {
           } catch {}
         }
         const action = { documentHash: undefined as string | undefined, controlKey: key, question: effectiveQuestion, category: classification.category, confidence: classification.confidence, selector: info.id || info.name || info.tag, value: '', elementTag: info.tag, status: 'needs_review' as 'needs_review' | 'filled' | 'failed' | 'skipped', error: undefined as string | undefined };
+        if (harvestTimedOut) {
+          action.status = info.required ? 'failed' : 'needs_review';
+          action.error = 'field_timeout_quarantined';
+          report.actions.push(action);
+          trackedAction = action;
+          continue;
+        }
         if (/^(?:back|previous|return|cancel|dismiss|skip|reset|save\s*and\s*close|save\s*draft)$/i.test(effectiveQuestion.trim())) {
           action.status = 'skipped';
           report.actions.push(action);
@@ -5005,6 +5018,7 @@ export class AutoApplyRunner {
               continue;
             }
           } else if (info.type === 'radio') {
+            if (Date.now() > fieldDeadlineAt) throw new FieldDeadlineError(nextSk, fieldDeadlineBudgetMs);
             if (yesNo) {
               const cluster = input.locator('..');
               const handled = await selectAshbyYesNoOrCheckboxGroup(cluster, value ?? 'Yes').catch(() => false);
@@ -5062,6 +5076,7 @@ export class AutoApplyRunner {
               if (!await input.isChecked().catch(() => true)) throw new Error('Radio option did not retain selection');
             }
           } else if (info.type === 'checkbox') {
+            if (Date.now() > fieldDeadlineAt) throw new FieldDeadlineError(nextSk, fieldDeadlineBudgetMs);
             if (yesNo) {
               const cluster = input.locator('..');
               const handled = await selectAshbyYesNoOrCheckboxGroup(cluster, value ?? true).catch(() => false);
