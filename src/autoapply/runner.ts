@@ -904,6 +904,8 @@ export class AutoApplyRunner {
   private llmBatchDecisions = new Map<string, LlmFieldDecision>();
   private collectLlmBatchPass = false;
   private qaCache?: QaSemanticCache;
+  private fieldDeadlineKey = '';
+  private fieldDeadlineAtLocal = 0;
 
   private closeQaCache(): void {
     if (!this.qaCache) return;
@@ -3756,6 +3758,21 @@ export class AutoApplyRunner {
       const key = next.key;
       const ref = key;
       const nextSk = next.stableKey || key;
+      // STALL-04: ONE wall-clock slice (5s) per field identity across ALL of
+      // its attempts. Whatever the mystery 18-42s await is, the moment the
+      // loop re-enters for the same field the slice is spent: quarantine it,
+      // mark processed and move on — the form converges instead of dying on
+      // the step budget.
+      if (this.fieldDeadlineKey !== nextSk) {
+        this.fieldDeadlineKey = String(nextSk);
+        this.fieldDeadlineAtLocal = Date.now() + 5_000;
+      }
+      if (Date.now() > this.fieldDeadlineAtLocal) {
+        this.stepCircuitBreaker?.quarantineField(String(nextSk));
+        quarantinedInFill.add(String(nextSk));
+        processed.set(key, next.state);
+        continue;
+      }
       if (this.stepCircuitBreaker?.touchField(nextSk)) {
         quarantinedInFill.add(nextSk);
         processed.set(key, next.state);
