@@ -3645,64 +3645,76 @@ export class AutoApplyRunner {
       }
       let fields: Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }> = [];
       try {
-        await scope
-          .locator(INPUTS)
-          .evaluateAll(annotateQuestionClusters, undefined)
-          .catch((scanErr: unknown) => {
-            // STALL-02: a busy page must not swallow the fill loop.
-            console.log(`[STALL-02] annotate scan skipped: ${scanErr instanceof Error ? scanErr.message : String(scanErr)}`);
-          });
-        fields = await scope
-          .locator(INPUTS)
-          .evaluateAll(
-            (elements, { scan, serial, workday, chromeBlocklist }) => elements.filter(element => {
-          if (/beecatcher|honey-?pot|bot-trap|languageselector|iti-\d+__search/i.test([element.id, element.getAttribute('name'), element.getAttribute('data-automation-id'), element.className].join(' ')) || element.closest('.iti__dropdown-content, .iti__country-list')) return false;
-          if (element.id === 'country' && element.closest('.iti, [class*="phone" i]')) return false;
-          // Ticket GEN-473: NEVER fill or touch any OTP / Security Code input in fillFrame
-          const id = (element.id || '').toLowerCase();
-          const name = (element.getAttribute('name') || '').toLowerCase();
-          const auto = (element.getAttribute('autocomplete') || '').toLowerCase();
-          if (element instanceof HTMLInputElement && element.maxLength === 1) return false;
-          if (id.includes('security') || name.includes('security') || (name.includes('code') && !/postal|zip|country|dial|area|currency|phone/i.test(name)) || auto === 'one-time-code') return false;
-          if (element.closest('[class*="security-code"], [id*="security_code"], [class*="security_code"], [id*="security-code"]')) return false;
-          if (workday && element.closest(chromeBlocklist)) return false;
-          if (/^question_[a-f0-9-]{10,}$/i.test(element.id)) {
-            const container = element.closest('spl-form-element, [class*="form-element" i]');
-            if (container && container.querySelector('spl-radio-group, spl-radio, [role="radiogroup"]')) {
-              return false;
-            }
-          }
-          return true;
-        }).map((element, index) => {
-          let key = element.getAttribute('data-autoapply-control');
-          if (!key?.startsWith(scan)) { key = `${scan}-${serial + index}`; element.setAttribute('data-autoapply-control', key); }
-          const control = element as HTMLInputElement;
-          const labels = Array.from(control.labels || []).map(label => label.textContent || '').join(' ');
-          const ariaLabel = element.getAttribute('aria-label') || '';
-          const name = element.getAttribute('name') || '';
-          const id = element.id || '';
-          const placeholder = element.getAttribute('placeholder') || '';
-          const desc = `${name} ${id} ${labels} ${ariaLabel} ${placeholder}`.toLowerCase();
-          let priority = 70;
-          let postFillWaitMs = 50;
-          if (control.type === 'file' || /\b(resume|cv|curriculum vitae)\b/i.test(desc)) { priority = 1; postFillWaitMs = 1500; }
-          else if (/\b(country|country\/region)\b/i.test(desc) && !/code|phone|citizenship/i.test(desc)) { priority = 10; postFillWaitMs = 700; }
-          else if (/\b(country code|phone code|dial code)\b/i.test(desc)) { priority = 15; postFillWaitMs = 300; }
-          else if (/\b(state|province|region)\b/i.test(desc) && !/united states/i.test(desc)) { priority = 20; postFillWaitMs = 450; }
-          else if (/\b(phone|mobile|contact number|telephone)\b/i.test(desc)) { priority = 25; postFillWaitMs = 100; }
-          else if (/\b(city|town|locality)\b/i.test(desc)) { priority = 30; postFillWaitMs = 200; }
-          else if (/\b(postal|zip|pin\s*code)\b/i.test(desc)) { priority = 40; postFillWaitMs = 100; }
-          else if (/\b(currency)\b/i.test(desc)) { priority = 45; postFillWaitMs = 250; }
-          else if (/\b(ctc|salary|compensation|pay expectation|remuneration)\b/i.test(desc)) { priority = 46; postFillWaitMs = 100; }
-          const choiceVal = (control.type === 'radio' || control.type === 'checkbox') ? `|${control.value || ''}` : '';
-          const stableBase = desc || element.id || element.getAttribute('name') || '';
-          const stableKey = stableBase ? `${control.type || element.tagName.toLowerCase()}|${stableBase}${choiceVal}` : key;
-          return { key, stableKey, priority, postFillWaitMs, widget: element.getAttribute('role') === 'combobox' || element.getAttribute('aria-haspopup') === 'listbox' || element.getAttribute('data-uxi-widget-type') === 'selectinput', state: JSON.stringify([control.value, control.checked, element.getAttribute('aria-checked'), control.required, control.disabled, element.getAttribute('aria-required'), element.getAttribute('aria-invalid'), element.getAttribute('readonly')]) };
-        }), { scan, serial, workday: report.ats === 'workday', chromeBlocklist: WORKDAY_CHROME_BLOCKLIST_SELECTOR }).catch((scanErr: unknown) => {
-          // STALL-02: a busy page must not swallow the fill loop.
-          console.log(`[STALL-02] field scan skipped: ${scanErr instanceof Error ? scanErr.message : String(scanErr)}`);
-          return [] as Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }>;
-        });
+        // STALL-05: locator.evaluateAll has no options in these typings, but the
+      // runtime supports { timeout } — cast forces the 5s bound so a busy page
+      // can never cost 12s per scan (this WAS the 18-42s mystery await).
+      const scanAll = (scope.locator(INPUTS).evaluateAll as (fn: (els: Element[], arg: unknown) => unknown, arg?: unknown, opts?: { timeout: number }) => Promise<unknown>);
+      let scanOk = true;
+      try {
+        await scanAll(annotateQuestionClusters as never, undefined, { timeout: 5000 });
+      } catch (scanErr: unknown) {
+        scanOk = false;
+        console.log(`[STALL-05] annotate scan skipped: ${scanErr instanceof Error ? scanErr.message : String(scanErr)}`);
+      }
+        const fieldScanFn = scope.locator(INPUTS).evaluateAll as unknown as (
+          fn: (els: Element[], arg: unknown) => unknown,
+          arg: unknown,
+          opts: { timeout: number }
+        ) => Promise<unknown>;
+        fields = await fieldScanFn(
+            (elements, args) => {
+              const payload = (args ?? {}) as { scan: string; serial: number; workday: boolean; chromeBlocklist: string };
+              const { scan, serial, workday, chromeBlocklist } = payload;
+              return elements
+                .filter(element => {
+                  if (/beecatcher|honey-?pot|bot-trap|languageselector|iti-\d+__search/i.test([element.id, element.getAttribute('name'), element.getAttribute('data-automation-id'), element.className].join(' ')) || element.closest('.iti__dropdown-content, .iti__country-list')) return false;
+                  if (element.id === 'country' && element.closest('.iti, [class*="phone" i]')) return false;
+                  // Ticket GEN-473: NEVER fill or touch any OTP / Security Code input in fillFrame
+                  const id = (element.id || '').toLowerCase();
+                  const name = (element.getAttribute('name') || '').toLowerCase();
+                  const auto = (element.getAttribute('autocomplete') || '').toLowerCase();
+                  if (element instanceof HTMLInputElement && element.maxLength === 1) return false;
+                  if (id.includes('security') || name.includes('security') || (name.includes('code') && !/postal|zip|country|dial|area|currency|phone/i.test(name)) || auto === 'one-time-code') return false;
+                  if (element.closest('[class*="security-code"], [id*="security_code"], [class*="security_code"], [id*="security-code"]')) return false;
+                  if (workday && element.closest(chromeBlocklist)) return false;
+                  if (/^question_[a-f0-9-]{10,}$/i.test(element.id)) {
+                    const container = element.closest('spl-form-element, [class*="form-element" i]');
+                    if (container && container.querySelector('spl-radio-group, spl-radio, [role="radiogroup"]')) {
+                      return false;
+                    }
+                  }
+                  return true;
+                })
+                .map((element, index) => {
+                  let key = element.getAttribute('data-autoapply-control');
+                  if (!key?.startsWith(scan)) { key = `${scan}-${serial + index}`; element.setAttribute('data-autoapply-control', key); }
+                  const control = element as HTMLInputElement;
+                  const labels = Array.from(control.labels || []).map(label => label.textContent || '').join(' ');
+                  const ariaLabel = element.getAttribute('aria-label') || '';
+                  const name = element.getAttribute('name') || '';
+                  const id = element.id || '';
+                  const placeholder = element.getAttribute('placeholder') || '';
+                  const desc = `${name} ${id} ${labels} ${ariaLabel} ${placeholder}`.toLowerCase();
+                  let priority = 70;
+                  let postFillWaitMs = 50;
+                  if (control.type === 'file' || /\b(resume|cv|curriculum vitae)\b/i.test(desc)) { priority = 1; postFillWaitMs = 1500; }
+                  else if (/\b(country|country\/region)\b/i.test(desc) && !/code|phone|citizenship/i.test(desc)) { priority = 10; postFillWaitMs = 700; }
+                  else if (/\b(country code|phone code|dial code)\b/i.test(desc)) { priority = 15; postFillWaitMs = 300; }
+                  else if (/\b(state|province|region)\b/i.test(desc) && !/united states/i.test(desc)) { priority = 20; postFillWaitMs = 450; }
+                  else if (/\b(phone|mobile|contact number|telephone)\b/i.test(desc)) { priority = 25; postFillWaitMs = 100; }
+                  else if (/\b(city|town|locality)\b/i.test(desc)) { priority = 30; postFillWaitMs = 200; }
+                  else if (/\b(postal|zip|pin\s*code)\b/i.test(desc)) { priority = 40; postFillWaitMs = 100; }
+                  else if (/\b(currency)\b/i.test(desc)) { priority = 45; postFillWaitMs = 250; }
+                  else if (/\b(ctc|salary|compensation|pay expectation|remuneration)\b/i.test(desc)) { priority = 46; postFillWaitMs = 100; }
+                  const choiceVal = (control.type === 'radio' || control.type === 'checkbox') ? `|${control.value || ''}` : '';
+                  const stableBase = desc || element.id || element.getAttribute('name') || '';
+                  const stableKey = stableBase ? `${control.type || element.tagName.toLowerCase()}|${stableBase}${choiceVal}` : key;
+                  return { key, stableKey, priority, postFillWaitMs, widget: element.getAttribute('role') === 'combobox' || element.getAttribute('aria-haspopup') === 'listbox' || element.getAttribute('data-uxi-widget-type') === 'selectinput', state: JSON.stringify([control.value, control.checked, element.getAttribute('aria-checked'), control.required, control.disabled, element.getAttribute('aria-required'), element.getAttribute('aria-invalid'), element.getAttribute('readonly')]) };
+                });
+            },
+            { scan, serial, workday: report.ats === 'workday', chromeBlocklist: WORKDAY_CHROME_BLOCKLIST_SELECTOR },
+            { timeout: 5000 }
+          ) as Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }>;
       } catch (err: any) {
         const confirmedReceipt = await this.receipt().catch(() => undefined);
         if (confirmedReceipt) {
@@ -3713,6 +3725,12 @@ export class AutoApplyRunner {
         }
         if (frame.isDetached() || /execution context was destroyed/i.test(err?.message || '')) {
           return report.fieldsFilled - startFilled;
+        }
+        if (err instanceof Error && /timeout|timed out|Timeout/i.test(err.message)) {
+          // STALL-05: a bounded scan/fill timeout is transient (Lever's resume
+          // parser churns the main thread); rescan instead of killing the run.
+          await this.page?.waitForTimeout(150).catch(() => 0);
+          continue;
         }
         throw err;
       }
