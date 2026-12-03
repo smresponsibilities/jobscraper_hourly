@@ -18,9 +18,7 @@ const FAST_UNIT_PARTITIONS: string[][] = [
     'src/autoapply/answers/llm-field-resolver.test.ts',
     'src/autoapply/grounded-model.test.ts',
     'src/autoapply/extension-answer-safety.test.ts',
-    'src/autoapply/gen-114-122.test.ts',
-    'src/autoapply/gen-123-128.test.ts',
-    'src/autoapply/gen-144-149.test.ts',
+    'src/autoapply/watchdog-timer.test.ts',
   ],
   [
     'src/autoapply/guardrails/ats-rate-limiter.test.ts',

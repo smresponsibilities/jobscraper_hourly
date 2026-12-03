@@ -5,6 +5,9 @@ import { spawn } from 'node:child_process';
 
 const SLOW_BROWSER_UNIT_TESTS = [
   'src/autoapply/autoapply.test.ts',
+  'src/autoapply/gen-114-122.test.ts',
+  'src/autoapply/gen-123-128.test.ts',
+  'src/autoapply/gen-144-149.test.ts',
   'src/autoapply/authentication.test.ts',
   'src/autoapply/interactions.test.ts',
   'src/autoapply/submission.test.ts',
