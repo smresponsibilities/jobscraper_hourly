@@ -21700,13 +21700,6 @@
     "token": "amenitiz"
   },
   {
-    "name": "American Ballet Theatre",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "abt"
-  },
-  {
     "name": "Ajna Infotech",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -22463,13 +22456,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "bluebirdkidshealth"
-  },
-  {
-    "name": "Enforce Consulting",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "enforceconsulting"
   },
   {
     "name": "BlueCat",
@@ -23893,13 +23879,6 @@
     "token": "aboutyougmbh"
   },
   {
-    "name": "UnifyID (acquired by Prove)",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "unify"
-  },
-  {
     "name": "Attivo Partners",
     "ats": "greenhouse",
     "industry": "tech",
@@ -24533,13 +24512,6 @@
     "token": "rebel-space-technologies"
   },
   {
-    "name": "Jupe",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "jupe"
-  },
-  {
     "name": "Janux Therapeutics",
     "ats": "lever",
     "industry": "tech",
@@ -24910,13 +24882,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "mirage"
-  },
-  {
-    "name": "MIRAI FOODS AG",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "mirai-foods"
   },
   {
     "name": "miraibio",
@@ -29705,13 +29670,6 @@
     "token": "evr"
   },
   {
-    "name": "LatchBio",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "latch"
-  },
-  {
     "name": "Arsenal Biosciences",
     "ats": "lever",
     "industry": "tech",
@@ -32895,13 +32853,6 @@
     "token": "overjet"
   },
   {
-    "name": "Overmind",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "overmind"
-  },
-  {
     "name": "Overtone",
     "ats": "ashby",
     "industry": "tech",
@@ -33135,13 +33086,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "curicapital"
-  },
-  {
-    "name": "Curio Research",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "curio.gg"
   },
   {
     "name": "Current",
@@ -38167,13 +38111,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "flashfood"
-  },
-  {
-    "name": "Flat.mx",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "Flat.mx"
   },
   {
     "name": "Flatiron Energy",
@@ -43455,13 +43392,6 @@
     "source": "discovered",
     "token": "securebio",
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
-    "name": "Secureframe",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "secureframe"
   },
   {
     "name": "Securitize",
@@ -78240,7 +78170,7 @@
     "token": "upwardhealth",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-09-25T17:18:02.770Z"
+    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
   },
   {
     "name": "upwork",
@@ -80961,7 +80891,7 @@
     "token": "atherenergy",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-18T19:01:43.609Z"
+    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
   },
   {
     "token": "atsg",
@@ -92374,7 +92304,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "moneyview",
-    "lastIndiaAt": "2026-11-27T03:01:56.322Z"
+    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
   },
   {
     "name": "Mordor Intelligence",
@@ -92382,7 +92312,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "mordorintelligence",
-    "lastIndiaAt": "2026-11-27T03:01:56.322Z"
+    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
   },
   {
     "name": "More Retail",
@@ -92478,7 +92408,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "rebithr",
-    "lastIndiaAt": "2026-11-27T03:01:56.322Z"
+    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
   },
   {
     "name": "SBI Life Insurance",
@@ -92518,7 +92448,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "spml",
-    "lastIndiaAt": "2026-11-27T03:01:56.322Z"
+    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
   },
   {
     "name": "Strides Pharma Science",
@@ -92550,7 +92480,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "thermaxglobal",
-    "lastIndiaAt": "2026-11-24T16:01:55.167Z"
+    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
   },
   {
     "name": "Times Internet",
@@ -106457,13 +106387,6 @@
     "token": "scanner"
   },
   {
-    "name": "Schedule Engine",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "scheduleengine"
-  },
-  {
     "name": "Schimenti Construction Company",
     "ats": "greenhouse",
     "industry": "tech",
@@ -116577,7 +116500,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.apotex.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
   },
   {
     "name": "Maksegroup",
@@ -127514,13 +127437,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "Primark"
-  },
-  {
-    "name": "RM Staffing B.V.",
-    "ats": "recruitee",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "rebootmonkey"
   },
   {
     "name": "Spectris",
