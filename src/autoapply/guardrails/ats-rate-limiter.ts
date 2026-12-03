@@ -10,6 +10,7 @@ export interface AtsEgressState {
   lastBlockReason: EgressBlockReason | null;
   lastRequestStartedAtMs: number;
   recentRunTimestampsMs: number[];
+  recentCaptchaTimestampsMs?: number[];
 }
 
 export interface EgressPolicy {
@@ -29,6 +30,31 @@ export const WORKDAY_EGRESS_POLICY: EgressPolicy = {
   maxCooldownMs: 120 * 60_000, // Cap exponential backoff at 2h
   staleLockMs: 10 * 60_000,    // Reclaim lock if owner crashed >10m ago
 };
+
+export const SMARTRECRUITERS_EGRESS_POLICY: EgressPolicy = {
+  minIntervalMs: 30_000,       // Space SmartRecruiters runs to avoid DataDome bursts
+  jitterMs: 15_000,
+  maxRunsPerHour: 15,
+  baseCooldownMs: 10 * 60_000, // 10m cooldown after CAPTCHA / DataDome interstitial
+  maxCooldownMs: 60 * 60_000,
+  staleLockMs: 10 * 60_000,
+};
+
+export const GREENHOUSE_EGRESS_POLICY: EgressPolicy = {
+  minIntervalMs: 5_000,
+  jitterMs: 3_000,
+  maxRunsPerHour: 60,
+  baseCooldownMs: 5 * 60_000,
+  maxCooldownMs: 30 * 60_000,
+  staleLockMs: 10 * 60_000,
+};
+
+export function resolveDefaultEgressPolicy(ats: string): EgressPolicy {
+  const norm = ats.toLowerCase();
+  if (norm === 'smartrecruiters') return SMARTRECRUITERS_EGRESS_POLICY;
+  if (norm === 'greenhouse') return GREENHOUSE_EGRESS_POLICY;
+  return WORKDAY_EGRESS_POLICY;
+}
 
 export interface EgressCheckResult {
   allowed: boolean;
@@ -50,7 +76,7 @@ export class AtsEgressGate {
     fs.mkdirSync(stateDir, { recursive: true });
     this.statePath = path.join(stateDir, `${ats}-egress-state.json`);
     this.lockPath = path.join(stateDir, `${ats}-egress.lock`);
-    this.policy = { ...WORKDAY_EGRESS_POLICY, ...policy };
+    this.policy = { ...resolveDefaultEgressPolicy(ats), ...policy };
   }
 
   readState(nowMs = Date.now()): AtsEgressState {
@@ -134,7 +160,30 @@ export class AtsEgressGate {
     state.consecutiveBlocks = 0;
     state.cooldownUntilMs = 0;
     state.lastBlockReason = null;
+    state.recentCaptchaTimestampsMs = [];
     this.writeState(state);
+  }
+
+  /** Records a CAPTCHA interstitial and quarantines the whole ATS for 12h once threshold (default 3) is hit. */
+  recordCaptchaChallenge(
+    nowMs = Date.now(),
+    threshold = 3,
+    quarantineMs = 12 * 60 * 60_000
+  ): AtsEgressState {
+    const state = this.readState(nowMs);
+    const windowCutoff = nowMs - 24 * 60 * 60_000;
+    const recent = [...(state.recentCaptchaTimestampsMs ?? []).filter((ts) => ts >= windowCutoff), nowMs].slice(-5);
+    state.recentCaptchaTimestampsMs = recent;
+    state.consecutiveBlocks += 1;
+    state.lastBlockReason = 'captcha_interstitial';
+    if (recent.length >= threshold) {
+      state.cooldownUntilMs = Math.max(state.cooldownUntilMs, nowMs + quarantineMs);
+    } else {
+      const fallbackCooldown = Math.min(this.policy.maxCooldownMs, this.policy.baseCooldownMs);
+      state.cooldownUntilMs = Math.max(state.cooldownUntilMs, nowMs + fallbackCooldown);
+    }
+    this.writeState(state);
+    return state;
   }
 
   /**

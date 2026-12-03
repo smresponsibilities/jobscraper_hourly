@@ -28,7 +28,7 @@ import { captureEvidence, sanitizedDocument } from './evidence.js';
 import { authenticateApplication, hasEmailAuthenticationGate, markWorkdayHostVerified } from './authentication.js';
 import type { CredentialVault } from './vault.js';
 import { attemptAutonomousCaptchaSolve, lastCaptchaDeferralCode } from './captcha.js';
-import { comboboxSelection, isVisibleApplicationControl, harvestControlOptions, stealthClick, fillAsyncLocationCombobox, fillSmartRecruitersCountryCombobox, selectAshbyYesNoOrCheckboxGroup, selectHarvestedOption, translateCanonicalAnswerToOption, fillLeverLocationInput, fillPhoneInputSmart, getActiveFormFrame, waitForReactiveQuiescence, uploadFileWithCdpFallback } from './widgets.js';
+import { comboboxSelection, consumeLastWidgetOpError, isVisibleApplicationControl, harvestControlOptions, stealthClick, fillAsyncLocationCombobox, fillSmartRecruitersCountryCombobox, selectAshbyYesNoOrCheckboxGroup, selectHarvestedOption, translateCanonicalAnswerToOption, fillLeverLocationInput, fillPhoneInputSmart, getActiveFormFrame, waitForReactiveQuiescence, uploadFileWithCdpFallback } from './widgets.js';
 import { unwrapDirectAtsApplicationUrl, isOfflineDinoPage, waitForInternetRecoveryIfOffline } from './url-unwrapper.js';
 import { installRamDietRouteFilter, enforceHumanSubmissionPacingFloor } from './ram-and-pacing.js';
 export { stealthClick, getActiveFormFrame } from './widgets.js';
@@ -57,7 +57,7 @@ import { recordLearnedSuccess, penalizeLearnedRuleOnValidationFailure, logUnknow
 import { resolveEmployerDomain, findFreeCompanyLeads, generateColdOutreachDraft, recordOutreachLead } from '../leads/free-email-finder.js';
 import { captureElementFingerprint, saveAdaptiveFingerprint, findAdaptiveLocator } from './adaptive-relocator.js';
 import { loadHostSessionState, saveHostSessionState, markHostOutcome } from './session-pool.js';
-import { fastApiPreflightCheck } from './tiered-fetcher.js';
+import { checkJobUrlLiveness } from './guardrails/liveness-sweeper.js';
 import { createResilientBrowserContext, getResilientContextTier } from './resilient-context.js';
 import { JobActivityWatchdog, getProviderTimeoutConfig } from './watchdog-timer.js';
 import { AttemptTimeoutError } from './attempt-deadline.js';
@@ -70,10 +70,26 @@ import { capturePageDiagnostics, recordOvernightError, normalizeReasonCode } fro
 import { resolveUniversalPermissiveFallback } from './permissive-fallback.js';
 import { composeGroundedNarrative } from './narrative-composer.js';
 import { evaluateCandidateJobFit } from './candidate-fit-filter.js';
-import { StepCircuitBreaker, CircuitBreakError } from './guardrails/circuit-breaker.js';
+import { StepCircuitBreaker, CircuitBreakError, FieldDeadlineError, withFieldDeadline } from './guardrails/circuit-breaker.js';
+import { QaSemanticCache } from './answers/qa-cache.js';
+import {
+  resolveUnresolvedFieldsBatch,
+  type LlmFieldDecision,
+  type ResolverControlType,
+  type UnresolvedPageField,
+} from './answers/llm-field-resolver.js';
+import { isHumanOnlyPrompt } from './answers/qa-bank-rules.js';
 import { FailureBundleRecorder } from './guardrails/failure-bundle.js';
 import { AtsEgressGate, parseProxyUrl, type PlaywrightProxyConfig } from './guardrails/ats-rate-limiter.js';
-import { launchCamoufoxPersistentContext, shouldUseCamoufoxForUrl, type WorkdayBrowserEngine } from './browser-launcher.js';
+import {
+  closePdfBrowser,
+  detectAtsForUrl,
+  launchCamoufoxPersistentContext,
+  resolveCamoufoxProfileDir,
+  shouldUseCamoufoxForUrl,
+  withPdfBrowser,
+  type WorkdayBrowserEngine,
+} from './browser-launcher.js';
 
 export interface ReceiptValidationOptions {
   hasConfirmationUrl?: boolean;
@@ -829,13 +845,27 @@ export class AutoApplyRunner {
     this.lastVerifiedProgress = progress;
     this.activeWatchdog?.heartbeat(`filled_${categoryOrKey || 'field'}`);
   }
-  private lastNetworkSubmissionReceipt: { url: string; status: number; timestamp: number } | null = null;
+  private lastNetworkSubmissionReceipt: { url: string; status: number; timestamp: number; explicitSuccess?: boolean } | null = null;
   // GEN-439: Store parsed field errors from HTTP 400/422 submit responses for closed-loop healing
   private lastNetworkValidationErrors: Array<{ field?: string; message: string }> = [];
   private profile?: CandidateExtendedProfile;
   private attemptedFieldRefs?: Set<string>;
   private readonly fieldAttempts = new FieldAttemptRegistry();
   private stepCircuitBreaker?: StepCircuitBreaker;
+  private pendingLlmBatchFields = new Map<string, UnresolvedPageField>();
+  private llmBatchDecisions = new Map<string, LlmFieldDecision>();
+  private collectLlmBatchPass = false;
+  private qaCache?: QaSemanticCache;
+
+  private closeQaCache(): void {
+    if (!this.qaCache) return;
+    try {
+      this.qaCache.close();
+    } catch (err) {
+      this.log(`qa-cache close warning: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.qaCache = undefined;
+  }
 
   /**
    * Ticket GEN-131: Lever Async parseResume Field-Wipe Protection.
@@ -1546,6 +1576,7 @@ export class AutoApplyRunner {
           if (!isSubmitMutation) return;
         }
         // For GraphQL (Ashby), ensure response JSON doesn't contain errors
+        let explicitSuccess = false;
         const contentType = response.headers()['content-type'] || '';
         if (contentType.includes('application/json')) {
           const bodyText = await response.text().catch(() => '');
@@ -1573,12 +1604,14 @@ export class AutoApplyRunner {
             } catch {}
             return;
           }
+          explicitSuccess = /FormSubmitSuccess|"isSuccess"\s*:\s*true|"success"\s*:\s*true/i.test(bodyText);
           this.log(`Submit endpoint returned SUCCESS: ${bodyText.slice(0, 100)}`);
         }
         this.lastNetworkSubmissionReceipt = {
           url: respUrl,
           status,
           timestamp: Date.now(),
+          explicitSuccess,
         };
       } catch {
         // Ignore response read errors on navigation
@@ -1597,6 +1630,13 @@ export class AutoApplyRunner {
     }
   }
 
+  private async runWithPdfTarget<T>(fn: (target: Pick<Browser, 'newPage'>) => Promise<T>): Promise<T> {
+    if (this.activeBrowserEngine !== 'camoufox' && this.context) {
+      return await fn(this.context);
+    }
+    return await withPdfBrowser((browser) => fn(browser));
+  }
+
   private async coverLetter(options: AutoApplyOptions): Promise<string | undefined> {
     if (!options.sessionDir || !options.applicationBrief || !this.context) return;
     const text = prepareText(options.profile, options.applicationBrief).coverLetter;
@@ -1604,26 +1644,29 @@ export class AutoApplyRunner {
     if (existsSync(filename)) return filename;
     mkdirSync(options.sessionDir, { recursive: true });
     const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const page = await this.context.newPage();
-    try {
-      await page.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>body{font:11pt Arial;line-height:1.5;white-space:pre-wrap}</style><body>${escaped}</body>`);
-      let pdf: Buffer;
+    return await this.runWithPdfTarget(async (pdfTarget) => {
+      const page = await pdfTarget.newPage();
       try {
-        pdf = await page.pdf({ format: 'A4', margin: { top: '16mm', bottom: '16mm', left: '16mm', right: '16mm' } });
-      } catch {
-        const headlessBrowser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--headless=new'] });
+        await page.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>body{font:11pt Arial;line-height:1.5;white-space:pre-wrap}</style><body>${escaped}</body>`);
+        let pdf: Buffer;
         try {
-          const headlessPage = await headlessBrowser.newPage();
-          await headlessPage.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>body{font:11pt Arial;line-height:1.5;white-space:pre-wrap}</style><body>${escaped}</body>`);
-          pdf = await headlessPage.pdf({ format: 'A4', margin: { top: '16mm', bottom: '16mm', left: '16mm', right: '16mm' } });
-        } finally {
-          await headlessBrowser.close().catch(() => {});
+          pdf = await page.pdf({ format: 'A4', margin: { top: '16mm', bottom: '16mm', left: '16mm', right: '16mm' } });
+        } catch {
+          pdf = await withPdfBrowser(async (headlessBrowser) => {
+            const headlessPage = await headlessBrowser.newPage();
+            try {
+              await headlessPage.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>body{font:11pt Arial;line-height:1.5;white-space:pre-wrap}</style><body>${escaped}</body>`);
+              return await headlessPage.pdf({ format: 'A4', margin: { top: '16mm', bottom: '16mm', left: '16mm', right: '16mm' } });
+            } finally {
+              await headlessPage.close().catch(() => {});
+            }
+          });
         }
-      }
-      try { writeFileSync(filename, pdf, { flag: 'wx', mode: 0o600 }); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-      return filename;
-    } finally { await page.close(); }
+        try { writeFileSync(filename, pdf, { flag: 'wx', mode: 0o600 }); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+        return filename;
+      } finally { await page.close(); }
+    });
   }
 
   private interactions(options: AutoApplyOptions): BrowserInteractions | undefined {
@@ -1827,6 +1870,7 @@ export class AutoApplyRunner {
     this.browser = null;
     this.context = null;
     this.page = null;
+    await closeWithTimeout(() => closePdfBrowser());
     this.applicationPages.clear();
     this.dependentRequests.clear();
     this.frameEpochs.clear();
@@ -2984,14 +3028,19 @@ export class AutoApplyRunner {
           const msgEls = Array.from(document.querySelectorAll<HTMLElement>('.error-message, [role="alert"], .field-error'));
           for (const el of msgEls) {
             const txt = (el.textContent || '').trim();
-            if (txt.length > 0) {
+            if (
+              txt.length > 0 &&
+              !/(?:application\s+(?:has\s+been\s+)?(?:submitted|received)|thank\s+you\s+for\s+applying|successfully\s+submitted|we\s+(?:have\s+)?received\s+your\s+application)/i.test(
+                txt
+              )
+            ) {
               const rect = el.getBoundingClientRect();
               if (rect.width > 0 && rect.height > 0 && window.getComputedStyle(el).visibility !== 'hidden') return true;
             }
           }
           return false;
         }).catch(() => false);
-        if (!hasVisibleErrors) {
+        if (!hasVisibleErrors || this.lastNetworkSubmissionReceipt.explicitSuccess) {
           return {
             url: this.lastNetworkSubmissionReceipt.url,
             text: `Application submitted via verified network POST (${this.lastNetworkSubmissionReceipt.status})`,
@@ -3803,6 +3852,21 @@ export class AutoApplyRunner {
                   }
                 }
               }
+              const bareQt = qt.replace(/[\s*?✱]+$/g, '').trim();
+              if (bareQt && (bareQt.length < 4 || /^(?:field|attach|from|to|overall|answer|value|input)$/i.test(bareQt))) {
+                const secContainer = effectiveEl.closest('fieldset, [role="group"], section, [class*="section" i], [data-automation-id*="Section"]');
+                if (secContainer) {
+                  const headingTexts = Array.from(
+                    secContainer.querySelectorAll('legend, h2, h3, h4, [class*="title" i], [class*="heading" i], [data-automation-id*="Header"]')
+                  )
+                    .filter(node => !isOptionLabelNode(node) && node !== effectiveEl)
+                    .map(node => (node.textContent || '').replace(/\s+/g, ' ').trim())
+                    .filter(txt => txt.length >= 3 && txt.length <= 160 && txt.toLowerCase() !== qt.toLowerCase());
+                  if (headingTexts.length > 0) {
+                    qt = `${headingTexts[0]} — ${qt}`;
+                  }
+                }
+              }
               return qt;
             })(),
             fieldPath: fieldEntry?.getAttribute('data-field-path') || '',
@@ -3831,7 +3895,16 @@ export class AutoApplyRunner {
         let trackedAction: { status: string } | undefined;
         let fieldFailed = false;
         try {
-        const harvested = info.tag === 'select' || info.type === 'radio' || info.combobox && !options.dryRun ? await harvestControlOptions(frame, input, input, info.type === 'radio' ? 'SINGLE_SELECT' : 'SINGLE_SELECT', info.questionTitle || info.label) : undefined;
+        const harvested =
+          info.tag === 'select' || info.type === 'radio' || info.type === 'checkbox' || (info.combobox && !options.dryRun)
+            ? await harvestControlOptions(
+                frame,
+                input,
+                input,
+                info.type === 'checkbox' ? 'MULTI_SELECT' : 'SINGLE_SELECT',
+                info.questionTitle || info.label
+              )
+            : undefined;
         let effectiveHarvested = harvested;
         const optAttr = await input.getAttribute('data-autoapply-options').catch(() => null);
         if (optAttr) {
@@ -4200,7 +4273,76 @@ export class AutoApplyRunner {
               value = fallbackVal;
             }
           }
+          if ((value === undefined || value === '') && !blockUngroundedWorkdayGuess && info.type !== 'password' && info.type !== 'file') {
+            const normQKey = normalizeQuestion(action.question || fieldQuestionText || '');
+            const llmKey =
+              (info.type === 'radio' || info.type === 'checkbox') && normQKey
+                ? `${info.type}|${normQKey}`
+                : nextSk;
+            const llmDec = this.llmBatchDecisions.get(llmKey) ?? this.llmBatchDecisions.get(nextSk);
+            if (llmDec) {
+              if (llmDec.action === 'select_indices' && effectiveHarvested?.options?.length && llmDec.optionIndices?.length) {
+                const chosenOpts = llmDec.optionIndices
+                  .map(idx => effectiveHarvested!.options[idx])
+                  .filter((opt): opt is string => Boolean(opt && opt.trim()));
+                if (chosenOpts.length > 0) {
+                  value = info.type === 'checkbox' ? chosenOpts.join(', ') : chosenOpts[0];
+                  action.category = classification.category;
+                }
+              } else if (llmDec.action === 'fill_text' && llmDec.textValue) {
+                value = llmDec.textValue;
+              } else if (llmDec.action === 'park_human_only') {
+                if (info.required) {
+                  action.status = 'failed';
+                  action.error = 'needs_human_input';
+                  report.unmappedFields++;
+                } else {
+                  action.status = 'needs_review';
+                }
+                continue;
+              }
+            }
+          }
           if (value === undefined || value === '' || info.type === 'password') {
+          if (
+            this.collectLlmBatchPass &&
+            !blockUngroundedWorkdayGuess &&
+            info.type !== 'password' &&
+            info.type !== 'file' &&
+            action.question.trim().length > 0 &&
+            !isHumanOnlyPrompt(action.question)
+          ) {
+            const normQKey = normalizeQuestion(action.question || fieldQuestionText || '');
+            const llmKey =
+              (info.type === 'radio' || info.type === 'checkbox') && normQKey
+                ? `${info.type}|${normQKey}`
+                : nextSk;
+            const controlType: ResolverControlType =
+              info.tag === 'select'
+                ? 'select'
+                : info.combobox
+                  ? 'combobox'
+                  : info.tag === 'textarea'
+                    ? 'textarea'
+                    : info.type === 'radio'
+                      ? 'radio'
+                      : info.type === 'checkbox'
+                        ? 'checkbox'
+                        : info.type === 'date'
+                          ? 'date'
+                          : 'text';
+            if (!this.pendingLlmBatchFields.has(llmKey)) {
+              this.pendingLlmBatchFields.set(llmKey, {
+                fieldKey: llmKey,
+                label: action.question,
+                controlType,
+                required: Boolean(info.required),
+                options: (effectiveHarvested?.options || []).slice(0, 40),
+              });
+            }
+            action.status = 'needs_review';
+            continue;
+          }
           const alreadyFailedGroup = (info.type === 'checkbox' || info.type === 'radio') && info.name && report.actions.some(a => a.status === 'failed' && a.question === action.question && (a as any)._groupName === info.name);
           if (info.required && action.question.trim().length > 0 && !alreadyFailedGroup) {
             (action as any)._groupName = info.name || '';
@@ -4235,6 +4377,10 @@ export class AutoApplyRunner {
         }
         attempts.set(fieldKey, (attempts.get(fieldKey) || 0) + 1);
         this.activeWatchdog?.recordActivity(`widget_fill:${fieldKey || 'attempt'}`);
+        const configuredFieldDeadlineMs = Number(process.env.FIELD_DEADLINE_MS || 5_000);
+        const fieldDeadlineBudgetMs = info.type === 'file' ? Math.max(20_000, configuredFieldDeadlineMs) : configuredFieldDeadlineMs;
+        const fieldDeadlineAt = Date.now() + fieldDeadlineBudgetMs;
+        const remainingFieldMs = () => Math.max(250, fieldDeadlineAt - Date.now());
         try {
           const isSinglePageAts = ['greenhouse', 'ashby', 'lever'].includes(report.ats);
           if (options.mode === 'stealth') await this.page!.waitForTimeout(isSinglePageAts ? 100 + Math.random() * 150 : 300 + Math.random() * 300);
@@ -4450,25 +4596,40 @@ export class AutoApplyRunner {
             ) {
               const countryVal = candidate.personal.country || 'India';
               const isSmartRecruiters = options.url.includes('smartrecruiters.com') || (this.page && this.page.url().includes('smartrecruiters.com'));
-              const handled = isSmartRecruiters
-                ? await fillSmartRecruitersCountryCombobox(frame, input, countryVal).catch(() => false)
-                : await fillAsyncLocationCombobox(frame, input, countryVal).catch(() => false);
+              const handled = await withFieldDeadline(nextSk, remainingFieldMs(), () =>
+                isSmartRecruiters
+                  ? fillSmartRecruitersCountryCombobox(frame, input, countryVal)
+                  : fillAsyncLocationCombobox(frame, input, countryVal)
+              ).catch(err => {
+                if (err instanceof FieldDeadlineError) throw err;
+                return false;
+              });
               if (handled) {
                 action.status = 'filled';
                 action.value = countryVal;
                 this.recordFieldFillProgress(report, classification.category || 'country');
                 continue;
               }
+              const wErrCountry = consumeLastWidgetOpError();
+              if (wErrCountry) action.error = `${wErrCountry.reason}:${wErrCountry.action}:${wErrCountry.detail}`;
             }
+            if (Date.now() > fieldDeadlineAt) throw new FieldDeadlineError(nextSk, fieldDeadlineBudgetMs);
             if (info.tag !== 'button' && (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id))) {
               const city = candidate.personal.city || 'Bengaluru';
-              const handled = await fillAsyncLocationCombobox(frame, input, city).catch(() => false);
+              const handled = await withFieldDeadline(nextSk, remainingFieldMs(), () =>
+                fillAsyncLocationCombobox(frame, input, city)
+              ).catch(err => {
+                if (err instanceof FieldDeadlineError) throw err;
+                return false;
+              });
               if (handled) {
                 action.status = 'filled';
                 action.value = city;
                 this.recordFieldFillProgress(report, classification.category || 'city');
                 continue;
               }
+              const wErrCity = consumeLastWidgetOpError();
+              if (wErrCity) action.error = `${wErrCity.reason}:${wErrCity.action}:${wErrCity.detail}`;
             }
             const preSelected = await input.evaluate(comboboxSelection).catch(() => ({ values: [] as string[], multiple: false }));
             const readButtonDisplayText = async () =>
@@ -4547,7 +4708,8 @@ export class AutoApplyRunner {
             let selectedBySearch = false;
             let handledComboFast = false;
             let degreeLevelFallback = false;
-            const choicesDeadline = Date.now() + 5000;
+            if (Date.now() > fieldDeadlineAt) throw new FieldDeadlineError(nextSk, fieldDeadlineBudgetMs);
+            const choicesDeadline = Math.min(fieldDeadlineAt, Date.now() + 5000);
             do {
               if (workdayInput) {
                 if (value !== undefined && value !== '') {
@@ -4585,6 +4747,8 @@ export class AutoApplyRunner {
               if (!best && classification.category === 'country') best = matchBestOption(value, data.map(o => ({ ...o, label: o.label.replace(/\s+\+\d+\s*$/, '') })));
               if (!best && classification.category === 'city') best = matchBestOption([candidate.personal.city, candidate.personal.state, candidate.personal.country].filter(Boolean).join(', '), data);
               if (best) break;
+              const stillAsyncLoading = rawData.some(o => /\b(?:loading|searching|fetching)\b/i.test(o.label));
+              if (!workdayInput && data.length > 0 && !stillAsyncLoading) break;
               await this.page!.waitForTimeout(100);
             } while (Date.now() < choicesDeadline);
             if (handledComboFast) continue;
@@ -4818,25 +4982,33 @@ export class AutoApplyRunner {
 
             let targetBool: boolean;
             const isExplicitChoiceOpt = /^(?:yes|no|true|false)\b/i.test(optText.trim());
+            const multiParts = typeof value === 'string' && value.includes(',')
+              ? value.split(/\s*,\s*/).map(p => p.trim()).filter(Boolean)
+              : [];
             if (typeof value === 'boolean') {
               targetBool = isExplicitChoiceOpt
                 ? (value ? /^(?:yes|true)\b/i.test(optText.trim()) : /^(?:no|false)\b/i.test(optText.trim()))
                 : value;
             } else if (typeof value === 'string') {
+              const isMultiMatch = multiParts.length > 0 && multiParts.some(part =>
+                matchBestOption(part, [{ value: info.value, label: info.optionLabel }]) !== null ||
+                normalizeQuestion(info.optionLabel || '') === normalizeQuestion(part)
+              );
               targetBool =
+                isMultiMatch ||
                 (isExplicitChoiceOpt
                   ? ((/^(?:true|yes|1|y)\b/i.test(value.trim()) && /^(?:yes|true)\b/i.test(optText.trim())) || (/^(?:false|no|0|n)\b/i.test(value.trim()) && /^(?:no|false)\b/i.test(optText.trim())))
                   : /^(?:true|yes|1|y)$/i.test(value.trim())) ||
                 isLocationSynonymMatch ||
                 isSkillsMatch ||
-                matchBestOption(value, [{ value: info.value, label: info.optionLabel }]) !== null;
+                (!multiParts.length && matchBestOption(value, [{ value: info.value, label: info.optionLabel }]) !== null);
             } else {
               targetBool = isLocationSynonymMatch || isSkillsMatch;
             }
 
             // Ticket GEN-206: Guarantee screening & compensation clusters check >= 1 box (Particle41)
             const isScreeningCluster = /\b(?:compensation|salary|range|package|current|desired|expected|budget|align|location|city|skills?|shift|eligib|agreement|confirm|hear|source|find|vacancy|channel)\b/i.test(qText);
-            if (!targetBool && (info.required || isScreeningCluster)) {
+            if (!targetBool && !multiParts.length && (info.required || isScreeningCluster)) {
               const isSafeDefault = /yes|align|agree|confirm|comfortable|understand|accept|bengaluru|bangalore|india|remote|10|12|15|linkedin|other.*(?:job|online)|job.*board|website|newsletter|google|none of the above|do not wish|prefer not|javascript|typescript|python|node|react|git|full\s*stack|software/i.test(optText);
               if (isSafeDefault) targetBool = true;
             }
@@ -4913,25 +5085,40 @@ export class AutoApplyRunner {
             ) {
               const countryVal = candidate.personal.country || 'India';
               const isSmartRecruiters = options.url.includes('smartrecruiters.com') || (this.page && this.page.url().includes('smartrecruiters.com'));
-              const handled = isSmartRecruiters
-                ? await fillSmartRecruitersCountryCombobox(frame, input, countryVal).catch(() => false)
-                : await fillAsyncLocationCombobox(frame, input, countryVal).catch(() => false);
+              const handled = await withFieldDeadline(nextSk, remainingFieldMs(), () =>
+                isSmartRecruiters
+                  ? fillSmartRecruitersCountryCombobox(frame, input, countryVal)
+                  : fillAsyncLocationCombobox(frame, input, countryVal)
+              ).catch(err => {
+                if (err instanceof FieldDeadlineError) throw err;
+                return false;
+              });
               if (handled) {
                 action.status = 'filled';
                 action.value = countryVal;
                 this.recordFieldFillProgress(report, classification.category || 'country');
                 continue;
               }
+              const wErrCountry = consumeLastWidgetOpError();
+              if (wErrCountry) action.error = `${wErrCountry.reason}:${wErrCountry.action}:${wErrCountry.detail}`;
             }
+            if (Date.now() > fieldDeadlineAt) throw new FieldDeadlineError(nextSk, fieldDeadlineBudgetMs);
             if (info.tag !== 'button' && (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id))) {
               const city = candidate.personal.city || 'Bengaluru';
-              const handled = await fillAsyncLocationCombobox(frame, input, city).catch(() => false);
+              const handled = await withFieldDeadline(nextSk, remainingFieldMs(), () =>
+                fillAsyncLocationCombobox(frame, input, city)
+              ).catch(err => {
+                if (err instanceof FieldDeadlineError) throw err;
+                return false;
+              });
               if (handled) {
                 action.status = 'filled';
                 action.value = city;
                 this.recordFieldFillProgress(report, classification.category || 'city');
                 continue;
               }
+              const wErrCity = consumeLastWidgetOpError();
+              if (wErrCity) action.error = `${wErrCity.reason}:${wErrCity.action}:${wErrCity.detail}`;
             }
             if (info.type === 'range') {
               const appliedVal = await input.evaluate((el) => {
@@ -5016,10 +5203,13 @@ export class AutoApplyRunner {
                   return /\b(?:country\s*code|dial(?:ing)?\s*code|phone\s*code|phone\s*prefix)\b/i.test(meta);
                 });
               }).catch(() => false);
-              stringVal = await fillPhoneInputSmart(input, stringVal, hasSeparateCountryCodeField);
+              stringVal = await withFieldDeadline(nextSk, remainingFieldMs(), () =>
+                fillPhoneInputSmart(input, stringVal, hasSeparateCountryCodeField)
+              );
               value = stringVal;
-            } else if (options.mode === 'stealth') await this.humanType(input, stringVal);
-            else {
+            } else if (options.mode === 'stealth') {
+              await withFieldDeadline(nextSk, remainingFieldMs(), () => this.humanType(input, stringVal));
+            } else {
               await input.fill(stringVal, { timeout: 2500 }).catch(() => {});
               const typedVal = await Promise.race([
                 input.evaluate((el) => String((el as HTMLInputElement).value ?? '')).catch(() => ''),
@@ -5137,6 +5327,12 @@ export class AutoApplyRunner {
           }
         } catch (error) {
           fieldFailed = true;
+          if (error instanceof FieldDeadlineError) {
+            quarantinedInFill.add(nextSk);
+            await this.page?.keyboard.press('Escape').catch((escErr) => {
+              this.log(`Escape dismissal warning after field deadline: ${escErr instanceof Error ? escErr.message : String(escErr)}`);
+            });
+          }
           if (info.required) {
             action.status = 'failed';
             action.error = error instanceof Error && error.message ? error.message : 'Field interaction failed; inspect the saved review';
@@ -5214,6 +5410,10 @@ export class AutoApplyRunner {
     if (this.aborted || this.isClosing) {
       this.log('Job cancelled or runner closed before run started');
       this.activeLogTag = '';
+      this.collectLlmBatchPass = false;
+      this.pendingLlmBatchFields.clear();
+      this.llmBatchDecisions.clear();
+      this.closeQaCache();
       return {
         mode: options.mode || 'copilot',
         url: options.url,
@@ -5294,39 +5494,48 @@ export class AutoApplyRunner {
     let preserveExistingCheckpoint = false;
     let prefetchedJd = '';
     const isSinglePageUrl = /(?:greenhouse\.io|lever\.co|ashbyhq\.com|breezy\.hr|workable\.com|recruitee\.com)/i.test(options.url);
+    const configuredSinglePageCap = Number(process.env.SINGLE_PAGE_STEP_TIMEOUT_MS || 0);
+    const singlePageStepCap = configuredSinglePageCap > 0 ? configuredSinglePageCap : 150_000;
     const stepCircuitBreaker = new StepCircuitBreaker({
-      maxStepDurationMs: isSinglePageUrl ? 150_000 : 165_000,
+      maxStepDurationMs: isSinglePageUrl ? singlePageStepCap : 165_000,
     });
+    const useLlmBatch =
+      (process.env.LLM_FIELD_RESOLVER === '1' || (options.recordHistory !== false && !options.url.includes('127.0.0.1') && !options.url.includes('localhost'))) &&
+      Boolean(process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY || process.env.ZAI_API_KEY);
     this.stepCircuitBreaker = stepCircuitBreaker;
     const failureBundleRecorder = new FailureBundleRecorder();
-    const isWorkdayEgressTarget =
-      /myworkdayjobs\.com|myworkdaysite\.com/i.test(options.url) &&
+    const detectedUrlAts = detectAtsForUrl(options.url);
+    const isLocalhostUrl = options.url.includes('127.0.0.1') || options.url.includes('localhost');
+    const isGatedEgressAts =
+      (detectedUrlAts === 'workday' || detectedUrlAts === 'smartrecruiters' || detectedUrlAts === 'greenhouse') &&
       options.recordHistory !== false &&
-      !options.url.includes('127.0.0.1') &&
-      !options.url.includes('localhost');
-    const workdayGate = isWorkdayEgressTarget ? new AtsEgressGate('workday') : undefined;
-    let sawWorkdayBlock = false;
+      !isLocalhostUrl;
+    const atsGate = isGatedEgressAts ? new AtsEgressGate(detectedUrlAts) : undefined;
+    let sawEgressBlock = false;
     const onWorkdayResponse = (res: { url: () => string; status: () => number; headers: () => Record<string, string> }) => {
       if (res.status() !== 429) return;
-      if (!/myworkdayjobs\.com|myworkdaysite\.com/i.test(res.url())) return;
-      if (sawWorkdayBlock) return;
-      sawWorkdayBlock = true;
+      const resAts = detectAtsForUrl(res.url());
+      if (resAts !== detectedUrlAts) return;
+      if (sawEgressBlock) return;
+      sawEgressBlock = true;
       const retryAfterRaw = res.headers()['retry-after'];
       const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : undefined;
-      workdayGate?.recordBlock('http_429', retryAfterSec);
+      atsGate?.recordBlock('http_429', retryAfterSec);
     };
     let attachedWorkdayPage: Page | undefined;
     try {
-      const apiCheck = await fastApiPreflightCheck(options.url).catch(() => ({ status: 'eligible' as const }));
-      if (apiCheck.status === 'skipped') {
+      const liveness = await checkJobUrlLiveness(detectedUrlAts, options.url).catch(() => ({ live: true as const, reason: undefined }));
+      if (!liveness.live) {
         report.status = 'skipped';
-        report.reason = apiCheck.reason || 'Job closed or exceeds experience requirement';
+        report.reason = liveness.reason || 'Job closed or exceeds experience requirement';
         return report;
       }
       validateProfile(options.profile);
       this.profile = options.profile;
       const timeoutConfig = getProviderTimeoutConfig(options.url);
-      const effectiveMaxTotalMs = Math.max(1, options.timeoutMs ?? timeoutConfig.maxTotalMs);
+      // options.timeoutMs < 30s bounds per-control Playwright actions (see step loop), not total job budget.
+      const effectiveMaxTotalMs =
+        options.timeoutMs !== undefined && options.timeoutMs >= 30_000 ? options.timeoutMs : timeoutConfig.maxTotalMs;
       const watchdog = options.activityWatchdog ?? new JobActivityWatchdog(effectiveMaxTotalMs, timeoutConfig.maxIdleMs);
       watchdog.onHeartbeat = () => {
         watchdog.observeForm(report.fieldsFound, report.fieldsFilled);
@@ -5374,7 +5583,14 @@ export class AutoApplyRunner {
           this.trackPage(this.page);
         } else {
           const normLane = (options.lane || '0').replace(/^lane-?/, '');
-          const defaultProfileDir = path.resolve('state/autoapply', `${useCamoufox ? 'camoufox' : 'browser'}-profile-lane-${normLane}`);
+          const camoufoxProfileKey = detectedUrlAts !== 'other' ? detectedUrlAts : 'workday';
+          const defaultProfileDir = useCamoufox
+            ? resolveCamoufoxProfileDir(normLane === '0' ? camoufoxProfileKey : `${camoufoxProfileKey}-${normLane}`)
+            : path.resolve('state/autoapply', `browser-profile-lane-${normLane}`);
+          const camoufoxProfileDir =
+            useCamoufox && (!options.browserProfileDir || /browser-profile-lane-/i.test(options.browserProfileDir))
+              ? resolveCamoufoxProfileDir(normLane === '0' ? camoufoxProfileKey : `${camoufoxProfileKey}-${normLane}`)
+              : options.browserProfileDir || defaultProfileDir;
           // SmartRecruiters' oneclick-ui sits behind DataDome, which answers 403
           // to headless Chrome even with a warm profile while a headful window
           // loads the form (verified against a live posting). Force a real
@@ -5384,10 +5600,10 @@ export class AutoApplyRunner {
             (/myworkdayjobs\.com|myworkdaysite\.com/i.test(options.url) ? process.env.WORKDAY_PROXY_URL : undefined) ||
             process.env.AUTOAPPLY_PROXY_URL;
           const proxyConfig = rawProxy ? parseProxyUrl(rawProxy) : undefined;
-          await this.initBrowser(options.headless ?? true, options.sessionDir, options.browserProfileDir || defaultProfileDir, datadomeHosted, proxyConfig, useCamoufox ? 'camoufox' : 'patchright');
+          await this.initBrowser(options.headless ?? true, options.sessionDir, camoufoxProfileDir, datadomeHosted, proxyConfig, useCamoufox ? 'camoufox' : 'patchright');
         }
       }
-      if (workdayGate && this.page) {
+      if (atsGate && this.page) {
         attachedWorkdayPage = this.page;
         attachedWorkdayPage.on('response', onWorkdayResponse);
       }
@@ -5690,8 +5906,13 @@ export class AutoApplyRunner {
             : hasManual
             ? applyManually
             : this.page!.getByRole('link', { name: applyName }).or(this.page!.getByRole('button', { name: applyName })).filter({ visible: true }).first();
-          if (!await applicationInputs.count() && !await entry.isVisible().catch(() => false)) await entry.waitFor({ state: 'visible', timeout: Math.min(5000, Math.max(1000, options.timeoutMs ?? 5000)) }).catch(() => {});
-          if (await applicationInputs.count() || !await entry.isVisible().catch(() => false) || await entry.evaluate(el => Boolean(el.closest('form')))) break;
+          const entryVisible = await entry.isVisible().catch(() => false);
+          if (!await applicationInputs.count() && !entryVisible) await entry.waitFor({ state: 'visible', timeout: Math.min(5000, Math.max(1000, options.timeoutMs ?? 5000)) }).catch(() => {});
+          const entryInForm = await Promise.race([
+            entry.evaluate(el => Boolean(el.closest('form'))).catch(() => false),
+            new Promise<boolean>(resolve => setTimeout(() => resolve(true), 2500)),
+          ]);
+          if (await applicationInputs.count() || !await entry.isVisible().catch(() => false) || entryInForm || /\/apply\/applyManually/i.test(this.page!.url())) break;
           const origin = this.page!;
           if (!await reserveStateAction(origin.mainFrame(), entry, 'entry')) break;
           const popup = origin.waitForEvent('popup', { timeout: 1500 }).catch(() => undefined);
@@ -5751,17 +5972,19 @@ export class AutoApplyRunner {
 
       let resumePdfPath = options.profile.documents?.resume || fallbackResumePdf;
 
-      // Attempt runtime personalization if Chromium browser context is active and JD text is available
-      if (this.activeBrowserEngine !== 'camoufox' && this.context && liveJd.trim()) {
+      // Attempt runtime personalization when JD text is available (decoupled PDF Chromium worker on Camoufox)
+      if (this.context && liveJd.trim()) {
         try {
-          const runtimeResume = await compileRuntimeTailoredResumeForJob({
-            jobId: options.jobId || options.url,
-            company: options.company,
-            jobTitle: titleCandidate,
-            jdText: liveJd,
-            browser: this.context,
-            profile: options.profile,
-          });
+          const runtimeResume = await this.runWithPdfTarget((pdfBrowser) =>
+            compileRuntimeTailoredResumeForJob({
+              jobId: options.jobId || options.url,
+              company: options.company,
+              jobTitle: titleCandidate,
+              jdText: liveJd,
+              browser: pdfBrowser,
+              profile: options.profile,
+            })
+          );
           if (runtimeResume?.pdfPath && existsSync(runtimeResume.pdfPath)) {
             resumePdfPath = runtimeResume.pdfPath;
           }
@@ -5852,9 +6075,9 @@ export class AutoApplyRunner {
           report.humanInterventionRequired = true;
           report.reviewKind = 'challenge';
           report.reason = 'CAPTCHA needs browser review';
-          if (workdayGate && !sawWorkdayBlock) {
-            sawWorkdayBlock = true;
-            workdayGate.recordBlock('cloudflare_turnstile');
+          if (atsGate && !sawEgressBlock) {
+            sawEgressBlock = true;
+            atsGate.recordBlock(detectedUrlAts === 'workday' ? 'cloudflare_turnstile' : 'captcha_interstitial');
           }
           break;
         }
@@ -5874,9 +6097,9 @@ export class AutoApplyRunner {
             report.humanInterventionRequired = true;
             report.reviewKind = 'challenge';
             report.reason = 'CAPTCHA needs browser review';
-            if (workdayGate && !sawWorkdayBlock) {
-              sawWorkdayBlock = true;
-              workdayGate.recordBlock('captcha_interstitial');
+            if (atsGate && !sawEgressBlock) {
+              sawEgressBlock = true;
+              atsGate.recordBlock('captcha_interstitial');
             }
             break;
           }
@@ -6178,6 +6401,9 @@ export class AutoApplyRunner {
 
         this.currentPhase = 'fill';
         const fillStart = Date.now();
+        this.pendingLlmBatchFields.clear();
+        this.llmBatchDecisions.clear();
+        this.collectLlmBatchPass = useLlmBatch;
         const workdayFastPassCtx: WorkdayFastPassContext = {
           resumePdfPath: options.profile.documents?.resume,
           experience: (options.profile.experience || []).map((e) => ({
@@ -6244,8 +6470,38 @@ export class AutoApplyRunner {
           }
         }
 
-        // Ticket GEN-94.5: 2-Pass Conditional Field Delta Sweep
-        // Wait 500ms for conditional fields to reveal, then perform pass 2
+        // Ticket GEN-94.5 & TKT-1003: Batched LLM + Cache resolution between Pass 1 and Pass 2
+        this.collectLlmBatchPass = false;
+        if (useLlmBatch && this.pendingLlmBatchFields.size > 0) {
+          try {
+            this.qaCache ??= new QaSemanticCache();
+            const pendingList = [...this.pendingLlmBatchFields.values()];
+            const batchRes = await resolveUnresolvedFieldsBatch({
+              profile: options.profile,
+              jobContext: { company: options.company, title: options.applicationBrief?.title, ats: report.ats },
+              fields: pendingList,
+              cache: this.qaCache,
+            });
+            for (const [k, dec] of batchRes.decisions.entries()) {
+              this.llmBatchDecisions.set(k, dec);
+            }
+            report.llmCalls = (report.llmCalls ?? 0) + batchRes.llmCalls;
+            report.llmCacheHits = (report.llmCacheHits ?? 0) + batchRes.cacheHits;
+            report.llmProvider = batchRes.providerUsed ?? report.llmProvider ?? null;
+            report.llmFieldsResolved = (report.llmFieldsResolved ?? 0) + batchRes.decisions.size;
+            if (batchRes.decisions.size > 0) {
+              this.log(
+                `[TKT-1003] Batched LLM resolved ${batchRes.decisions.size}/${pendingList.length} fields ` +
+                `(provider=${batchRes.providerUsed ?? 'none'}, cacheHits=${batchRes.cacheHits}, calls=${batchRes.llmCalls})`
+              );
+            }
+          } catch (err) {
+            this.log(`[TKT-1003] Batched LLM warning: ${err instanceof Error ? err.message : String(err)}`);
+          } finally {
+            this.pendingLlmBatchFields.clear();
+          }
+        }
+        // Wait 500ms for conditional fields to reveal, then perform pass 2 (deltas + LLM-resolved fields)
         await this.page!.waitForTimeout(500);
         for (const frame of this.page!.frames()) {
           try { await this.fillFrame(frame, { ...options, resume: preserveReviewedValues && step === 1 }, report); }
@@ -6518,7 +6774,7 @@ export class AutoApplyRunner {
                         const isReq = el.required || el.getAttribute('aria-required') === 'true';
                         if (!isInv && !isReq) return;
                         const container = el.closest('.ashby-application-form-field-entry, .application-question, li.question, .question, .field, fieldset, [data-automation-id^="formField-"]');
-                        const lbl = (container?.querySelector('.ashby-application-form-question-title, legend, .application-label, .question-title, label')?.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || el.id || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+                        const lbl = (container?.querySelector('.ashby-application-form-question-title, legend, .application-label, .question-title, label')?.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || el.id || '').replace(/\s+/g, ' ').trim().slice(0, 320);
                         const opts = el.tagName === 'SELECT' ? Array.from((el as unknown as HTMLSelectElement).options).map(o => o.text.trim()).filter(Boolean).slice(0, 12) : [];
                         items.push({ tag: el.tagName.toLowerCase(), type: el.type || el.getAttribute('role') || '', name: (el.name || '').slice(0, 60), label: lbl, required: isReq, invalid: isInv, validationMessage: (el.validationMessage || '').slice(0, 100), options: opts });
                       });
@@ -6528,8 +6784,11 @@ export class AutoApplyRunner {
                     return items.slice(0, 40);
                   }).catch(() => []);
                   const failedActions = report.actions.filter(a => a.status === 'failed').map(a => ({ question: a.question, category: a.category, error: a.error })).slice(0, 25);
-                  mkdirSync(path.resolve('out'), { recursive: true });
-                  writeFileSync(path.resolve('out', 'field-gaps.jsonl'), JSON.stringify({ ts: new Date().toISOString(), ats: report.ats, company: options.company || '', url: this.page.url(), step, fieldsFound: report.fieldsFound, fieldsFilled: report.fieldsFilled, failedActions, domGapFields }) + '\n', { flag: 'a', encoding: 'utf8' });
+                  const gapUrl = this.page.url();
+                  if (options.recordHistory !== false && !/^https?:\/\/(?:127\.0\.0\.1|localhost)[:/]/i.test(gapUrl)) {
+                    mkdirSync(path.resolve('out'), { recursive: true });
+                    writeFileSync(path.resolve('out', 'field-gaps.jsonl'), JSON.stringify({ ts: new Date().toISOString(), ats: report.ats, company: options.company || '', url: gapUrl, step, fieldsFound: report.fieldsFound, fieldsFilled: report.fieldsFilled, failedActions, domGapFields }) + '\n', { flag: 'a', encoding: 'utf8' });
+                  }
                 } catch {}
               }
               break;
@@ -6768,6 +7027,11 @@ export class AutoApplyRunner {
             report.humanInterventionRequired = true;
             report.reviewKind = 'challenge';
             report.reason = 'captcha_deferred:visual_grid_no_solver';
+            if (atsGate && !sawEgressBlock) {
+              sawEgressBlock = true;
+              atsGate.recordCaptchaChallenge();
+            }
+            markHostOutcome(options.url, 'visual_captcha');
             break;
           }
           if (preSubmitGates.login) {
@@ -6838,10 +7102,11 @@ export class AutoApplyRunner {
             report.humanInterventionRequired = true;
             report.reviewKind = 'challenge';
             report.reason = 'captcha_deferred:visual_grid_no_solver';
-            if (workdayGate && !sawWorkdayBlock) {
-              sawWorkdayBlock = true;
-              workdayGate.recordBlock('captcha_interstitial');
+            if (atsGate && !sawEgressBlock) {
+              sawEgressBlock = true;
+              atsGate.recordCaptchaChallenge();
             }
+            markHostOutcome(options.url, 'visual_captcha');
             break;
           }
           if (settledGates.login) {
@@ -7266,8 +7531,8 @@ export class AutoApplyRunner {
       if (attachedWorkdayPage) {
         attachedWorkdayPage.off('response', onWorkdayResponse);
       }
-      if (workdayGate && !sawWorkdayBlock && report.reviewKind !== 'challenge' && (report.fieldsFound > 0 || report.stepsTraversed > 0)) {
-        workdayGate.recordCleanRun();
+      if (atsGate && !sawEgressBlock && report.reviewKind !== 'challenge' && (report.fieldsFound > 0 || report.stepsTraversed > 0)) {
+        atsGate.recordCleanRun();
       }
       this.activeWatchdog = undefined;
       if (this.context) {
@@ -7457,6 +7722,10 @@ export class AutoApplyRunner {
         }
       }
       this.activeLogTag = '';
+      this.collectLlmBatchPass = false;
+      this.pendingLlmBatchFields.clear();
+      this.llmBatchDecisions.clear();
+      this.closeQaCache();
     }
     return report;
   }

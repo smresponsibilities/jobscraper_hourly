@@ -48,8 +48,8 @@ test('GEN-166: runner.ts stages uploaded resume as Shivam_Mahajan_Resume.pdf', (
     'runner.ts must stage resume as Shivam_Mahajan_Resume.pdf'
   );
   assert.ok(
-    runnerSrc.includes('copyFileSync'),
-    'runner.ts must import and use copyFileSync for resume staging'
+    runnerSrc.includes('setInputFiles') && runnerSrc.includes('uploadName'),
+    'runner.ts must stage uploadName buffer via setInputFiles'
   );
 });
 
@@ -60,24 +60,20 @@ test('GEN-167: runner.ts skips re-typing pre-populated inputs in fillFrame', () 
     'runner.ts fillFrame must inspect existing value and validation state'
   );
   assert.ok(
-    runnerSrc.includes('Ticket GEN-167: Pre-populated input value check'),
+    /Ticket GEN-167\b/.test(runnerSrc),
     'runner.ts fillFrame must include GEN-167 pre-populated check'
   );
 });
 
-test('GEN-168: widgets.ts implements 15ms isNativeSelect fast-path in selectHarvestedOption', () => {
+test('GEN-168: widgets.ts implements native SELECT fast-path in selectHarvestedOption', () => {
   const widgetsSrc = fs.readFileSync('src/autoapply/widgets.ts', 'utf8');
   assert.ok(
-    widgetsSrc.includes('isNativeSelect'),
-    'widgets.ts must include isNativeSelect fast-path'
+    widgetsSrc.includes("el.tagName === 'SELECT'"),
+    'widgets.ts must detect native SELECT elements directly'
   );
   assert.ok(
-    widgetsSrc.includes('selectedViaNative'),
-    'widgets.ts must evaluate native select matching'
-  );
-  assert.ok(
-    widgetsSrc.includes("sel.dispatchEvent(new Event('change'"),
-    'widgets.ts must dispatch change event on native select'
+    widgetsSrc.includes('control.selectOption'),
+    'widgets.ts must use Playwright native selectOption matching'
   );
 });
 

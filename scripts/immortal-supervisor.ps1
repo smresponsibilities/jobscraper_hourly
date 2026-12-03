@@ -1,7 +1,12 @@
 ﻿# Keep one project worker alive. The worker owns locks and browser cleanup.
 param([switch]$CheckOnly, [int]$Lanes = 1)
+$env:TEMP = "D:\autoapply-tmp"
+$env:TMP = "D:\autoapply-tmp"
+$env:PLAYWRIGHT_BROWSERS_PATH = "D:\playwright-browsers"
+New-Item -ItemType Directory -Force -Path $env:TEMP, $env:PLAYWRIGHT_BROWSERS_PATH | Out-Null
 $env:ENABLE_SMARTRECRUITERS = "1"
 $env:WORKDAY_BROWSER_ENGINE = "camoufox"
+$env:CAMOUFOX_ATS = "workday,smartrecruiters"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $stateDir = Join-Path $repoRoot 'state/autoapply/portal-review'
@@ -60,6 +65,7 @@ public static class Win32SupPower {
 
 $script:lastCaptchaCheck = [DateTimeOffset]::MinValue
 function Ensure-CaptchaSidecar {
+    if ($env:DISABLE_CAPTCHA_SIDECAR -eq '1') { return }
     if (([DateTimeOffset]::UtcNow - $script:lastCaptchaCheck).TotalSeconds -lt 30) { return }
     $script:lastCaptchaCheck = [DateTimeOffset]::UtcNow
     $isHealthy = $false
@@ -112,8 +118,36 @@ function Get-SystemFreeRamGb {
     }
 }
 
+function Stop-OrphanedAutomationBrowsers {
+    try {
+        $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        if (-not $all.Count) { return }
+        $liveIds = @{}
+        foreach ($p in $all) { $liveIds[[int]$p.ProcessId] = $true }
+        $reaped = 0
+        foreach ($p in $all) {
+            if ($p.Name -notin @('chrome.exe', 'firefox.exe', 'camoufox.exe')) { continue }
+            $ppid = [int]$p.ParentProcessId
+            if ($liveIds.ContainsKey($ppid)) { continue }
+            $cmd = [string]$p.CommandLine
+            $isAuto = ($cmd -match 'Jobscraper-next|ms-playwright|playwright-browsers|camoufox|rust_mozprofile|autoapply-tmp|browser-profile-|autoapply-owner|--headless=new') -or ($p.Name -eq 'camoufox.exe')
+            if ($p.Name -eq 'chrome.exe' -and ($cmd -match 'Profile\s+\d+|--profile-directory="Default"')) { continue }
+            if ($isAuto) {
+                try {
+                    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+                    $reaped++
+                } catch {}
+            }
+        }
+        if ($reaped -gt 0) {
+            Log-Supervisor "[RAM-GUARD] Reaped $reaped orphaned automation browser process(es) with dead parent PID."
+        }
+    } catch {}
+}
+
 function Set-EmergencyLaneClamp {
     Log-Supervisor "[EMERGENCY] Free RAM < 0.8 GB. Clamping to 1 lane."
+    Stop-OrphanedAutomationBrowsers
     $clamp = @{ reason = "Emergency Free RAM < 0.8 GB floor clamp"; lanes = 1; updatedAt = [DateTimeOffset]::UtcNow.ToString("o") } | ConvertTo-Json
     foreach ($p in @((Join-Path $stateDir 'lanes.json'), (Join-Path $repoRoot 'state/autoapply/lanes.json'))) {
         try { Set-Content -LiteralPath $p -Value $clamp -ErrorAction SilentlyContinue } catch {}
@@ -141,6 +175,9 @@ function Sync-SleepModeAndExecutionState {
 
     $freeGb = Get-SystemFreeRamGb
     if ($null -ne $freeGb) {
+        if ($freeGb -lt 1.2) {
+            Stop-OrphanedAutomationBrowsers
+        }
         if ($freeGb -lt 0.8 -and -not $script:lowRam) {
             Set-EmergencyLaneClamp
         }
@@ -288,6 +325,7 @@ if (-not $lockHandle) {
 
 try {
     Log-Supervisor "IMMORTAL SUPERVISOR STARTED (PID: $PID)"
+    Stop-OrphanedAutomationBrowsers
     $restartDelaySeconds = 5
 
     while (-not (Test-StopRequested)) {

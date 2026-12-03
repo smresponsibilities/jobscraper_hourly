@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { loadDotEnvIntoProcess } from './env-credentials.js';
 import { withSingleFlightImapLock } from './imap-multiplexer.js';
+import { safeOp } from './workday/safe-op.js';
 
 export interface ImapVerificationResult {
   found: boolean;
@@ -32,7 +33,9 @@ export function loadConsumedOtpCodes(): void {
         }
       }
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[IMAP] Failed loading used OTP codes:', err instanceof Error ? err.message : String(err));
+  }
 }
 loadConsumedOtpCodes();
 
@@ -45,7 +48,9 @@ export function recordConsumedOtpCode(code: string): void {
     const list = Array.from(consumedOtpCodes).slice(-50);
     fs.mkdirSync(path.dirname(USED_OTP_CODES_FILE), { recursive: true });
     fs.writeFileSync(USED_OTP_CODES_FILE, JSON.stringify(list, null, 2), 'utf8');
-  } catch {}
+  } catch (err) {
+    console.warn('[IMAP] Failed recording used OTP code:', err instanceof Error ? err.message : String(err));
+  }
 }
 
 export function hasConsumedVerificationToken(token: string): boolean {
@@ -143,7 +148,9 @@ export function makeGmailTenantAlias(baseEmail: string, tenantUrl: string): stri
     const rawUrl = tenantUrl.includes('://') ? tenantUrl : `https://${tenantUrl}`;
     const host = new URL(rawUrl).hostname.toLowerCase();
     tenantSlug = host.split('.')[0]?.replace(/[^a-z0-9]/g, '').slice(0, 10) || 'wd';
-  } catch {}
+  } catch (err) {
+    console.warn('[IMAP] Invalid tenant URL for alias derivation:', err instanceof Error ? err.message : String(err));
+  }
   const cleanLocal = local.split('+')[0]!;
   return `${cleanLocal}+wd_${tenantSlug}@${domain}`;
 }
@@ -195,7 +202,9 @@ export async function pollImapForVerificationCodeOrLink(params: {
             try {
               const res = await client.search({ since: searchSince }, { uid: true });
               if (Array.isArray(res)) uids = res;
-            } catch {}
+            } catch (err) {
+              console.warn('[IMAP] Inbox search failed:', err instanceof Error ? err.message : String(err));
+            }
 
             const messages: Array<{ seq: number; date: Date; subject: string; sourceText: string }> = [];
 
@@ -210,7 +219,9 @@ export async function pollImapForVerificationCodeOrLink(params: {
                   const subject = msg.envelope?.subject || '';
                   const rawSource = msg.source ? msg.source.toString('utf8') : '';
                   messages.push({ seq: msg.seq, date: msgDate, subject, sourceText: rawSource });
-                } catch {}
+                } catch (err) {
+                  console.warn(`[IMAP] Failed fetching UID ${uid}:`, err instanceof Error ? err.message : String(err));
+                }
               }
             } else {
               const startSeq = Math.max(1, total - 12);
@@ -277,10 +288,18 @@ export async function pollImapForVerificationCodeOrLink(params: {
         } finally {
           lock.release();
         }
-      } catch {
+      } catch (err) {
         // Connection cleanup is shared by success, failure, and early return.
+        console.warn('[IMAP] Poll iteration error:', err instanceof Error ? err.message : String(err));
       } finally {
-        await client.logout().catch(() => { try { client.close(); } catch {} });
+        await client.logout().catch((logoutErr) => {
+          console.warn('[IMAP] Logout error; closing socket:', logoutErr instanceof Error ? logoutErr.message : String(logoutErr));
+          try {
+            client.close();
+          } catch (closeErr) {
+            console.warn('[IMAP] Socket close error:', closeErr instanceof Error ? closeErr.message : String(closeErr));
+          }
+        });
       }
       return null;
     });
@@ -338,19 +357,20 @@ export async function completeInPageEmailVerificationIfPrompted(
 
   // Case 1: Activation URL clicked via background tab
   if (res.verificationUrl) {
+    const warnImap = (reason: string, detail: string) => console.warn(`[IMAP] verifyUrl (${reason}): ${detail}`);
     const verifyPage = await page.context().newPage();
     try {
-      await verifyPage.goto(res.verificationUrl, { waitUntil: 'domcontentloaded', timeout: 20_000 }).catch(() => {});
+      await safeOp(() => verifyPage.goto(res.verificationUrl!, { waitUntil: 'domcontentloaded', timeout: 20_000 }), warnImap);
       await verifyPage.waitForTimeout(2500);
       const confirmBtn = verifyPage.locator('button:has-text("Verify"), button:has-text("Confirm"), button:has-text("Continue")').first();
       if (await confirmBtn.isVisible().catch(() => false)) {
-        await confirmBtn.click({ timeout: 3000 }).catch(() => {});
+        await safeOp(() => confirmBtn.click({ timeout: 3000 }), warnImap);
         await verifyPage.waitForTimeout(2000);
       }
     } finally {
-      await verifyPage.close().catch(() => {});
+      await safeOp(() => verifyPage.close(), warnImap);
     }
-    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    await safeOp(() => page.reload({ waitUntil: 'domcontentloaded' }), warnImap);
     await page.waitForTimeout(2000);
 
     return true;
@@ -358,47 +378,58 @@ export async function completeInPageEmailVerificationIfPrompted(
 
   // Case 2: 6-to-8 Character OTP Code Input (Workday / Greenhouse security-input-0..7 / SmartRecruiters)
   if (res.otpCode) {
+    const warnOtp = (reason: string, detail: string) => console.warn(`[IMAP] otpInput (${reason}): ${detail}`);
     const code = res.otpCode.trim();
     // Ticket GEN-473: Check if Greenhouse split 6-to-8 box security code inputs exist
     const splitBoxes = frame.locator('input[id^="security-input-"], input[id^="security-code-"], [class*="security-code"] input, fieldset input[maxlength="1"], input[maxlength="1"]').filter({ visible: true });
     const splitCount = await splitBoxes.count().catch(() => 0);
     if (splitCount >= 6) {
-      await splitBoxes.first().click({ timeout: 2000 }).catch(() => {});
+      await safeOp(() => splitBoxes.first().click({ timeout: 2000 }), warnOtp);
       // Dispatch synthetic ClipboardEvent('paste') with res.otpCode on splitBoxes.first()
-      await splitBoxes.first().evaluate((el, otp) => {
-        try {
-          const dt = new DataTransfer();
-          dt.setData('text/plain', otp);
-          el.dispatchEvent(
-            new ClipboardEvent('paste', {
-              clipboardData: dt,
-              bubbles: true,
-              cancelable: true,
-              composed: true,
-            })
-          );
-        } catch {}
-      }, code).catch(() => {});
+      await safeOp(
+        () =>
+          splitBoxes.first().evaluate((el, otp) => {
+            try {
+              const dt = new DataTransfer();
+              dt.setData('text/plain', otp);
+              el.dispatchEvent(
+                new ClipboardEvent('paste', {
+                  clipboardData: dt,
+                  bubbles: true,
+                  cancelable: true,
+                  composed: true,
+                })
+              );
+            } catch (evalErr) {
+              console.warn('[IMAP] Synthetic OTP paste dispatch failed:', evalErr);
+            }
+          }, code),
+        warnOtp
+      );
 
       // AND loop i = 0 to code.length - 1: on splitBoxes.nth(i), set the single character code[i] using the native HTMLInputElement.prototype.value setter and dispatch input, change, and keyup events!
       for (let i = 0; i < code.length && i < splitCount; i++) {
         const char = code[i]!;
         const box = splitBoxes.nth(i);
-        await box.evaluate((el: HTMLInputElement, ch: string) => {
-          el.focus();
-          const setter = Object.getOwnPropertyDescriptor(
-            window.HTMLInputElement.prototype,
-            'value'
-          )?.set;
-          if (setter) {
-            setter.call(el, ch);
-          } else {
-            el.value = ch;
-          }
-          el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-          el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-          el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, composed: true, key: ch }));
-        }, char).catch(() => {});
+        await safeOp(
+          () =>
+            box.evaluate((el: HTMLInputElement, ch: string) => {
+              el.focus();
+              const setter = Object.getOwnPropertyDescriptor(
+                window.HTMLInputElement.prototype,
+                'value'
+              )?.set;
+              if (setter) {
+                setter.call(el, ch);
+              } else {
+                el.value = ch;
+              }
+              el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+              el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, composed: true, key: ch }));
+            }, char),
+          warnOtp
+        );
       }
     } else {
       const codeInput = frame
@@ -408,12 +439,12 @@ export async function completeInPageEmailVerificationIfPrompted(
         .filter({ visible: true })
         .first();
       if (await codeInput.isVisible().catch(() => false)) {
-        await codeInput.click({ timeout: 2000 }).catch(() => {});
-        await codeInput.press('ControlOrMeta+A').catch(() => {});
-        await codeInput.press('Backspace').catch(() => {});
-        await codeInput.fill(code).catch(() => {});
-        await codeInput.dispatchEvent('input').catch(() => {});
-        await codeInput.dispatchEvent('change').catch(() => {});
+        await safeOp(() => codeInput.click({ timeout: 2000 }), warnOtp);
+        await safeOp(() => codeInput.press('ControlOrMeta+A'), warnOtp);
+        await safeOp(() => codeInput.press('Backspace'), warnOtp);
+        await safeOp(() => codeInput.fill(code), warnOtp);
+        await safeOp(() => codeInput.dispatchEvent('input'), warnOtp);
+        await safeOp(() => codeInput.dispatchEvent('change'), warnOtp);
       }
     }
 

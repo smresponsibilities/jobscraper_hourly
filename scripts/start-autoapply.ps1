@@ -3,7 +3,12 @@
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
+$env:TEMP = "D:\autoapply-tmp"
+$env:TMP = "D:\autoapply-tmp"
+$env:PLAYWRIGHT_BROWSERS_PATH = "D:\playwright-browsers"
+New-Item -ItemType Directory -Force -Path $env:TEMP, $env:PLAYWRIGHT_BROWSERS_PATH | Out-Null
 $env:WORKDAY_BROWSER_ENGINE = "camoufox"
+$env:CAMOUFOX_ATS = "workday,smartrecruiters"
 $stateDir = Join-Path $repoRoot "state/autoapply"
 $flagPath = Join-Path $stateDir "portal-review/STOP_AUTOAPPLY.flag"
 

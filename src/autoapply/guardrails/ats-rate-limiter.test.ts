@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AtsEgressGate, parseProxyUrl } from './ats-rate-limiter.js';
+import { detectAtsForUrl, resolveCamoufoxAtsSet, shouldUseCamoufoxForUrl } from '../browser-launcher.js';
 
 function makeTmpGate(overrides = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'egress-gate-'));
@@ -71,4 +72,42 @@ void test('TKT-504.4: parseProxyUrl extracts server and decoded credentials', ()
     username: 'alice',
     password: 'p@ss',
   });
+});
+
+void test('TKT-705: SmartRecruiters egress gate trips independent cooldown on captcha_interstitial', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'egress-sr-'));
+  try {
+    const srGate = new AtsEgressGate('smartrecruiters', dir);
+    const wdGate = new AtsEgressGate('workday', dir);
+    const t0 = 1_700_000_000_000;
+
+    assert.equal(srGate.checkAllowed(t0).allowed, true);
+    srGate.recordBlock('captcha_interstitial', undefined, t0);
+
+    const srBlocked = srGate.checkAllowed(t0 + 60_000);
+    assert.equal(srBlocked.allowed, false);
+    assert.equal(srBlocked.reason, 'cooldown_active');
+    assert.equal(wdGate.checkAllowed(t0 + 60_000).allowed, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test('TKT-705: CAMOUFOX_ATS enables per-ATS Camoufox routing alongside Workday', () => {
+  const prevAts = process.env.CAMOUFOX_ATS;
+  const prevWd = process.env.WORKDAY_BROWSER_ENGINE;
+  try {
+    delete process.env.WORKDAY_BROWSER_ENGINE;
+    process.env.CAMOUFOX_ATS = 'workday,smartrecruiters';
+    assert.equal(detectAtsForUrl('https://jobs.smartrecruiters.com/Acme/123'), 'smartrecruiters');
+    assert.equal(resolveCamoufoxAtsSet().has('smartrecruiters'), true);
+    assert.equal(shouldUseCamoufoxForUrl('https://jobs.smartrecruiters.com/Acme/123'), true);
+    assert.equal(shouldUseCamoufoxForUrl('https://wd5.myworkdayjobs.com/acme/job/123'), true);
+    assert.equal(shouldUseCamoufoxForUrl('https://boards.greenhouse.io/acme/jobs/1'), false);
+  } finally {
+    if (prevAts === undefined) delete process.env.CAMOUFOX_ATS;
+    else process.env.CAMOUFOX_ATS = prevAts;
+    if (prevWd === undefined) delete process.env.WORKDAY_BROWSER_ENGINE;
+    else process.env.WORKDAY_BROWSER_ENGINE = prevWd;
+  }
 });

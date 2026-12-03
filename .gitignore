@@ -86,3 +86,4 @@ scripts/test-temp.mjs
 tests/canaries/tenants.local.json
 playwright-report/
 test-results/
+.cache/

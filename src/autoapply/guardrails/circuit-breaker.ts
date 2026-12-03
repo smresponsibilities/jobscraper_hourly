@@ -37,6 +37,43 @@ export interface StepGuardSnapshot {
   events: Array<{ ts: number; event: string; detail?: string }>;
 }
 
+export class FieldDeadlineError extends Error {
+  constructor(
+    public readonly fieldKey: string,
+    public readonly timeoutMs: number
+  ) {
+    super(`[FIELD_TIMEOUT] Field "${fieldKey}" exceeded ${timeoutMs}ms budget`);
+    this.name = 'FieldDeadlineError';
+  }
+}
+
+/**
+ * Enforces a hard wall-clock ceiling on a single field interaction so one stuck
+ * combobox/dropdown cannot consume the entire step budget.
+ */
+export async function withFieldDeadline<T>(
+  fieldKey: string,
+  timeoutMs: number,
+  action: () => Promise<T>
+): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return await action();
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      action(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new FieldDeadlineError(fieldKey, timeoutMs));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 const DEFAULT_CONFIG: StepGuardConfig = {
   maxNextClicksPerStep: 2,
   maxStepDurationMs: 45_000,

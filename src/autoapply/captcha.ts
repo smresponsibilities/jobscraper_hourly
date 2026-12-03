@@ -308,6 +308,7 @@ async function solverReachable(baseUrl: string): Promise<boolean> {
  * The launcher installs on first use, so a slow start costs this job only.
  */
 export async function ensureCaptchaSolverRunning(): Promise<boolean> {
+  if (process.env.DISABLE_CAPTCHA_SIDECAR === '1') return false;
   const base = localSolverBaseUrl();
   if (!base) return false;
   if (await solverReachable(base)) return true;

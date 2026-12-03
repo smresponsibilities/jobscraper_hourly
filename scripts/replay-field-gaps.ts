@@ -5,6 +5,13 @@ import readline from 'node:readline';
 
 import { classifyAtsField } from '../src/autoapply/classifier.js';
 import { resolveCandidateAnswer } from '../src/autoapply/answers.js';
+import { QaSemanticCache } from '../src/autoapply/answers/qa-cache.js';
+import {
+  resolveUnresolvedFieldsBatch,
+  type LlmFieldDecision,
+  type ResolverControlType,
+  type UnresolvedPageField,
+} from '../src/autoapply/answers/llm-field-resolver.js';
 import type { CandidateExtendedProfile } from '../src/autoapply/types.js';
 
 interface FailedActionEntry {
@@ -92,6 +99,20 @@ const REPLAY_PROFILE: CandidateExtendedProfile = {
     skills: ['TypeScript', 'Playwright', 'Node.js', 'SQL'],
     noticePeriodDays: 30,
     totalYearsExperience: undefined,
+    workPreference: 'hybrid',
+  },
+  compensation: {
+    expectedSalaryINR: 1200000,
+    currentSalaryINR: 1044000,
+    variablePayINR: 0,
+    monthlySalaryINR: 100000,
+    currency: 'INR',
+  },
+  languages: ['English', 'Hindi'],
+  unlistedSkillYears: 0,
+  referralSources: ['LinkedIn', 'Job Board'],
+  applicationPreferences: {
+    demographicDisclosure: 'prefer_not_to_disclose',
   },
   education: [
     {
@@ -227,20 +248,49 @@ async function readJsonl(filePath: string): Promise<FieldGapLogRow[]> {
   return rows;
 }
 
+function normalizeControlTypeForLlm(rawType: string): ResolverControlType {
+  const lower = (rawType || 'text').toLowerCase();
+  if (lower === 'textarea') return 'textarea';
+  if (lower === 'select' || lower === 'select-one') return 'select';
+  if (lower === 'combobox') return 'combobox';
+  if (lower === 'radio') return 'radio';
+  if (lower === 'checkbox') return 'checkbox';
+  if (lower === 'date') return 'date';
+  return 'text';
+}
+
 async function main(): Promise<void> {
   const args = new Set(process.argv.slice(2));
   const freezeMode = args.has('--freeze');
+  const dumpUnresolved = args.has('--dump-unresolved');
+  const useLlm = args.has('--use-llm');
+  if (useLlm) {
+    try { process.loadEnvFile(); } catch {}
+  }
   const minResolutionArg = [...args].find((a) => a.startsWith('--min-rate='));
   const minTargetRate = minResolutionArg ? Number(minResolutionArg.split('=')[1]) : null;
 
   const rows = await readJsonl(GAPS_PATH);
   const byAts: BaselineMetrics['byAts'] = {};
   const unresolvedCounts = new Map<string, number>();
+  const unresolvedByAts = new Map<string, Map<string, { category: string; controlType: string; options: string[]; count: number }>>();
   const fabrications: string[] = [];
 
   let requiredFailures = 0;
   let unknownRequiredFailures = 0;
   let resolvedByReplay = 0;
+  let humanOnlyCount = 0;
+
+  interface ReplayCandidate {
+    ats: string;
+    rec: NormalizedGapItem;
+    category: string;
+    answerValue: unknown;
+    resolvedReason?: string;
+    fieldKey: string;
+  }
+  const evaluated: ReplayCandidate[] = [];
+  const pendingLlm = new Map<string, UnresolvedPageField>();
 
   for (const row of rows) {
     const failures = expandRowToRequiredFailures(row);
@@ -258,6 +308,7 @@ async function main(): Promise<void> {
       const question = rec.question;
       let category = rec.category || 'unknown';
       let answerValue: unknown;
+      let resolvedReason: string | undefined;
       try {
         const classified = classifyAtsField({
           label: question,
@@ -277,23 +328,110 @@ async function main(): Promise<void> {
           options: rec.options,
         });
         answerValue = resolved?.value;
+        resolvedReason = resolved?.reason;
       } catch {
         answerValue = undefined;
       }
 
-      const fabrication = detectFabrication(question, answerValue);
-      if (fabrication) {
-        fabrications.push(fabrication);
+      const fieldKey = `${ats}::${normalizeControlTypeForLlm(rec.controlType)}::${question.toLowerCase()}::${rec.options.join('|')}`;
+      if (useLlm && !isNonEmptyAnswer(answerValue) && resolvedReason !== 'needs_human_input' && !pendingLlm.has(fieldKey)) {
+        pendingLlm.set(fieldKey, {
+          fieldKey,
+          label: question,
+          controlType: normalizeControlTypeForLlm(rec.controlType),
+          required: true,
+          options: rec.options,
+        });
       }
 
-      if (isNonEmptyAnswer(answerValue)) {
-        resolvedByReplay++;
-        byAts[ats].resolvedByReplay++;
-      } else {
-        const key = question.slice(0, 110) || '<empty-question>';
-        unresolvedCounts.set(key, (unresolvedCounts.get(key) ?? 0) + 1);
+      evaluated.push({ ats, rec, category, answerValue, resolvedReason, fieldKey });
+    }
+  }
+
+  let llmCacheHits = 0;
+  let llmCalls = 0;
+  let llmProviderUsed: string | null = null;
+  const llmDecisions = new Map<string, LlmFieldDecision>();
+  if (useLlm && pendingLlm.size > 0) {
+    const cache = new QaSemanticCache();
+    try {
+      const batchRes = await resolveUnresolvedFieldsBatch({
+        profile: REPLAY_PROFILE,
+        jobContext: { ats: 'multi' },
+        fields: [...pendingLlm.values()],
+        cache,
+      });
+      llmCacheHits = batchRes.cacheHits;
+      llmCalls = batchRes.llmCalls;
+      llmProviderUsed = batchRes.providerUsed;
+      for (const [k, v] of batchRes.decisions.entries()) {
+        llmDecisions.set(k, v);
+      }
+    } finally {
+      cache.close();
+    }
+  }
+
+  for (const item of evaluated) {
+    const { ats, rec, category, fieldKey } = item;
+    const question = rec.question;
+    let answerValue = item.answerValue;
+    let resolvedReason = item.resolvedReason;
+
+    if (useLlm && !isNonEmptyAnswer(answerValue) && resolvedReason !== 'needs_human_input') {
+      const llm = llmDecisions.get(fieldKey);
+      if (llm) {
+        if (llm.action === 'select_indices' && llm.optionIndices && llm.optionIndices.length > 0) {
+          answerValue = llm.optionIndices.map((idx) => rec.options[idx]).filter(Boolean).join(', ');
+        } else if (llm.action === 'fill_text' && llm.textValue) {
+          answerValue = llm.textValue;
+        } else if (llm.action === 'park_human_only') {
+          resolvedReason = 'needs_human_input';
+        }
       }
     }
+
+    const fabrication = detectFabrication(question, answerValue);
+    if (fabrication) {
+      fabrications.push(fabrication);
+    }
+
+    if (isNonEmptyAnswer(answerValue)) {
+      resolvedByReplay++;
+      const bucket = byAts[ats];
+      if (bucket) {
+        bucket.resolvedByReplay++;
+      }
+    } else {
+      if (resolvedReason === 'needs_human_input') {
+        humanOnlyCount++;
+      }
+      const key = question.slice(0, 110) || '<empty-question>';
+      unresolvedCounts.set(key, (unresolvedCounts.get(key) ?? 0) + 1);
+      let atsMap = unresolvedByAts.get(ats);
+      if (!atsMap) {
+        atsMap = new Map();
+        unresolvedByAts.set(ats, atsMap);
+      }
+      const atsKey = `${category} | ${question}`;
+      const prev = atsMap.get(atsKey);
+      if (prev) {
+        prev.count++;
+        if (prev.options.length === 0 && rec.options.length > 0) {
+          prev.options = rec.options.slice(0, 8);
+        }
+      } else {
+        atsMap.set(atsKey, {
+          category,
+          controlType: rec.controlType,
+          options: rec.options.slice(0, 8),
+          count: 1,
+        });
+      }
+    }
+  }
+  if (useLlm) {
+    console.log(`[bench:gaps --use-llm] cacheHits=${llmCacheHits}, llmCalls=${llmCalls}, provider=${llmProviderUsed ?? 'none'}`);
   }
 
   const replayResolutionRate =
@@ -330,9 +468,24 @@ async function main(): Promise<void> {
           : '100%',
     }))
   );
+  const autoAnswerable = Math.max(0, requiredFailures - humanOnlyCount);
+  const autoRecoveryRate =
+    autoAnswerable > 0 ? ((resolvedByReplay / autoAnswerable) * 100).toFixed(2) : '100.00';
   console.log(
-    `Total required failures: ${requiredFailures} | Historical unknown: ${unknownRequiredFailures} | Resolved now: ${resolvedByReplay} (${replayResolutionRate}%)`
+    `Total required failures: ${requiredFailures} | Historical unknown: ${unknownRequiredFailures} | Resolved now: ${resolvedByReplay} (${replayResolutionRate}%) | Human-only paused: ${humanOnlyCount} | Auto-answerable recovery: ${resolvedByReplay}/${autoAnswerable} (${autoRecoveryRate}%)`
   );
+
+  if (dumpUnresolved) {
+    console.log('\n=== Unresolved Required Fields by ATS ===');
+    for (const [ats, items] of [...unresolvedByAts.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const total = [...items.values()].reduce((acc, x) => acc + x.count, 0);
+      console.log(`\n--- ${ats} (${total} unresolved) ---`);
+      for (const [label, info] of [...items.entries()].sort((a, b) => b[1].count - a[1].count)) {
+        const optNote = info.options.length > 0 ? ` opts=${JSON.stringify(info.options)}` : '';
+        console.log(`  [${info.count}x] (${info.controlType}) ${label}${optNote}`);
+      }
+    }
+  }
 
   if (fabrications.length > 0) {
     console.error('\n[FAIL] Anti-fabrication violation(s) detected:');

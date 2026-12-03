@@ -1,5 +1,6 @@
 // src/autoapply/workday-entry.ts
 import type { Page } from 'patchright';
+import { safeOp } from './workday/safe-op.js';
 
 export interface WorkdayEntryOptions {
   onActivity?: (stage: string) => void;
@@ -71,17 +72,17 @@ export async function ensureWorkdayApplicationStarted(
     const sessionBtn = page.locator(
       'button:has-text("Continue"), button:has-text("Yes"), button:has-text("I\'m still here"), [data-automation-id="sessionTimeoutContinueButton"], [data-automation-id="dialogKeepAliveButton"]'
     ).first();
-    await sessionBtn.click({ timeout: 2000 }).catch(() => {});
+    await safeOp(() => sessionBtn.click({ timeout: 2000 }));
   }
 
   options?.onActivity?.('wait_controls');
   // 1. Wait for Workday SPA client to mount controls, posting header, or closed banner (Ticket GEN-67)
-  await page.locator?.(
-      '[data-automation-id="adventureButton"], [data-automation-id="applyButton"], [data-automation-id="jobPostingHeader"], [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="legalNoticeAcceptButton"], [data-automation-id="applyAdventurePage"], [data-automation-id="autofillWithResume"], [data-automation-id="applyManually"], button:has-text("Apply"), button:has-text("Accept Cookies")'
-    )
-    .first()
-    .waitFor({ state: 'visible', timeout: 8000 })
-    .catch(() => {});
+  const initialControl = page.locator?.(
+    '[data-automation-id="adventureButton"], [data-automation-id="applyButton"], [data-automation-id="jobPostingHeader"], [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id="bottom-navigation-next-button"], [data-automation-id="legalNoticeAcceptButton"], [data-automation-id="applyAdventurePage"], [data-automation-id="autofillWithResume"], [data-automation-id="applyManually"], button:has-text("Apply"), button:has-text("Accept Cookies")'
+  );
+  if (initialControl) {
+    await safeOp(() => initialControl.first().waitFor({ state: 'visible', timeout: 8000 }));
+  }
 
   if (await checkRateLimitedOrMaintenance()) {
     options?.onActivity?.('rate_limited');
@@ -101,7 +102,7 @@ export async function ensureWorkdayApplicationStarted(
     if (isApplyRoute && await utilitySignIn.isVisible().catch(() => false)) {
       const inputs = await page.locator('input[type="email"], input[type="password"], input[autocomplete="email"]').filter({ visible: true }).count().catch(() => 0);
       if (inputs === 0) {
-        await utilitySignIn.click({ timeout: 2500 }).catch(() => {});
+        await safeOp(() => utilitySignIn.click({ timeout: 2500 }));
         await page.waitForTimeout(1000);
       }
     }
@@ -132,7 +133,7 @@ export async function ensureWorkdayApplicationStarted(
     )
     .first();
   if (await cookieAccept.isVisible().catch(() => false)) {
-    await cookieAccept.click({ timeout: 2000 }).catch(() => {});
+    await safeOp(() => cookieAccept.click({ timeout: 2000 }));
     await page.waitForTimeout(1200);
   }
 
@@ -145,15 +146,16 @@ export async function ensureWorkdayApplicationStarted(
     .first();
 
   if (await applyBtn.isVisible().catch(() => false)) {
-    await applyBtn.scrollIntoViewIfNeeded().catch(() => {});
-    await applyBtn.click({ timeout: 4000 }).catch(() => {});
+    await safeOp(() => applyBtn.scrollIntoViewIfNeeded());
+    await safeOp(() => applyBtn.click({ timeout: 4000 }));
     // The start chooser is the usual result of clicking Apply, and it takes a
     // while to paint; waiting only for form fields made the chooser look absent.
-    await page
-      .locator('[data-automation-id="applyAdventurePage"], [data-automation-id="applyManually"], [data-automation-id="useMyLastApplication"], [data-automation-id="autofillWithResume"], [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id^="formField-"], input[type="email"], input[type="password"]')
-      .first()
-      .waitFor({ state: 'visible', timeout: 10_000 })
-      .catch(() => {});
+    await safeOp(() =>
+      page
+        .locator('[data-automation-id="applyAdventurePage"], [data-automation-id="applyManually"], [data-automation-id="useMyLastApplication"], [data-automation-id="autofillWithResume"], [data-automation-id="signInContent"], [data-automation-id="createAccountContent"], [data-automation-id^="formField-"], input[type="email"], input[type="password"]')
+        .first()
+        .waitFor({ state: 'visible', timeout: 10_000 })
+    );
   } else {
     // If no Apply button is visible on a Workday overview page, check again if closed
     if (await checkRateLimitedOrMaintenance()) {
@@ -191,13 +193,13 @@ export async function ensureWorkdayApplicationStarted(
     for (const opt of modalOptions) {
       const loc = page.locator(opt.selector).first();
       if (await loc.isVisible().catch(() => false)) {
-        await loc.click({ timeout: 4000 }).catch(() => {});
+        await safeOp(() => loc.click({ timeout: 4000 }));
         await page.waitForTimeout(2500);
         const wizardCookie = page
           .locator('button[data-automation-id="legalNoticeAcceptButton"], button:has-text("Accept Cookies")')
           .first();
         if (await wizardCookie.isVisible().catch(() => false)) {
-          await wizardCookie.click({ timeout: 2000 }).catch(() => {});
+          await safeOp(() => wizardCookie.click({ timeout: 2000 }));
           await page.waitForTimeout(1500);
         }
         if (await hasWizardOrAuth()) return opt.method;
@@ -218,12 +220,12 @@ export async function ensureWorkdayApplicationStarted(
     const dismissCookie = async () => {
       const accept = page.locator('button[data-automation-id="legalNoticeAcceptButton"], button:has-text("Accept Cookies")').first();
       if (await accept.isVisible().catch(() => false)) {
-        await accept.click({ timeout: 2000 }).catch(() => {});
+        await safeOp(() => accept.click({ timeout: 2000 }));
         await page.waitForTimeout(1000);
       }
     };
     if (/\/job\//i.test(cleanBase)) {
-      await page.goto(cleanBase, { waitUntil: 'domcontentloaded', timeout: 12_000 }).catch(() => {});
+      await safeOp(() => page.goto(cleanBase, { waitUntil: 'domcontentloaded', timeout: 12_000 }));
       if (await checkRateLimitedOrMaintenance()) {
         options?.onActivity?.('rate_limited');
         return { enteredWizard: false, jobClosed: false, entryMethod: 'rate_limited', rateLimited: true };
@@ -235,14 +237,15 @@ export async function ensureWorkdayApplicationStarted(
       await page.waitForTimeout(1_500);
       await dismissCookie();
       const retryApply = page.locator('[data-automation-id="adventureButton"], [data-automation-id="applyButton"], button:has-text("Apply")').first();
-      await retryApply.waitFor({ state: 'visible', timeout: 8_000 }).catch(() => {});
+      await safeOp(() => retryApply.waitFor({ state: 'visible', timeout: 8_000 }));
       if (await retryApply.isVisible().catch(() => false)) {
-        await retryApply.click({ timeout: 4000 }).catch(() => {});
-        await page
-          .locator('[data-automation-id="applyAdventurePage"], [data-automation-id="applyManually"], [data-automation-id="autofillWithResume"], [data-automation-id="useMyLastApplication"], [data-automation-id="signInContent"]')
-          .first()
-          .waitFor({ state: 'visible', timeout: 8_000 })
-          .catch(() => {});
+        await safeOp(() => retryApply.click({ timeout: 4000 }));
+        await safeOp(() =>
+          page
+            .locator('[data-automation-id="applyAdventurePage"], [data-automation-id="applyManually"], [data-automation-id="autofillWithResume"], [data-automation-id="useMyLastApplication"], [data-automation-id="signInContent"]')
+            .first()
+            .waitFor({ state: 'visible', timeout: 8_000 })
+        );
         const retried = await clickStartChoice();
         if (retried) return { enteredWizard: true, jobClosed: false, entryMethod: retried };
         if (await hasWizardOrAuth()) return { enteredWizard: true, jobClosed: false, entryMethod: 'already_in_wizard' };
@@ -250,7 +253,7 @@ export async function ensureWorkdayApplicationStarted(
 
       options?.onActivity?.('direct_manual_url');
       const directManualUrl = `${cleanBase}/apply/applyManually`;
-      await page.goto(directManualUrl, { waitUntil: 'domcontentloaded', timeout: 10_000 }).catch(() => {});
+      await safeOp(() => page.goto(directManualUrl, { waitUntil: 'domcontentloaded', timeout: 10_000 }));
       await page.waitForTimeout(1_500);
       await dismissCookie();
       if (await checkRateLimitedOrMaintenance()) {
@@ -294,18 +297,20 @@ export async function ensureWorkdayApplicationStarted(
     .catch(() => false);
 
   if (utilitySignInVisible && !authOrFormMounted) {
-    await page
-      .locator('[data-automation-id="utilityButtonSignIn"]')
-      .first()
-      .click({ timeout: 5000 })
-      .catch(() => {});
-    await page
-      .locator(
-        '[data-automation-id="formField-email"] input, [data-automation-id="email"], input[type="password"], [data-automation-id="createAccountLink"]'
-      )
-      .first()
-      .waitFor({ state: 'visible', timeout: 7000 })
-      .catch(() => {});
+    await safeOp(() =>
+      page
+        .locator('[data-automation-id="utilityButtonSignIn"]')
+        .first()
+        .click({ timeout: 5000 })
+    );
+    await safeOp(() =>
+      page
+        .locator(
+          '[data-automation-id="formField-email"] input, [data-automation-id="email"], input[type="password"], [data-automation-id="createAccountLink"]'
+        )
+        .first()
+        .waitFor({ state: 'visible', timeout: 7000 })
+    );
   }
 
   options?.onActivity?.('settle_wait');
@@ -368,7 +373,7 @@ export async function ensureSmartRecruitersApplicationStarted(
       if ((await countShadowAndLightInputs()) >= 2) {
         return true;
       }
-      await page.waitForTimeout(350).catch(() => {});
+      await safeOp(() => page.waitForTimeout(350));
     }
     return false;
   };
@@ -385,19 +390,21 @@ export async function ensureSmartRecruitersApplicationStarted(
     }
     // If DataDome blocked a direct /oneclick-ui/ load and we have the public overview URL, go back to overview
     if (originalEntryUrl && !/\/oneclick-ui\//i.test(originalEntryUrl)) {
-      await page.goto(originalEntryUrl, { waitUntil: 'domcontentloaded', timeout: 20000, referer: 'https://www.google.com/' }).catch(() => {});
+      await safeOp(() =>
+        page.goto(originalEntryUrl, { waitUntil: 'domcontentloaded', timeout: 20000, referer: 'https://www.google.com/' })
+      );
     }
   }
 
   // Dismiss cookie banner if present so it doesn't intercept the click on a#st-apply
   const cookieBtn = page.locator('#onetrust-accept-btn-handler, button:has-text("Accept All")').first();
   if (await cookieBtn.isVisible().catch(() => false)) {
-    await cookieBtn.click({ timeout: 2500 }).catch(() => {});
+    await safeOp(() => cookieBtn.click({ timeout: 2500 }));
   }
 
   // Ensure a#st-apply opens in the SAME tab to preserve Referer and cookies
-  await page
-    .evaluate(() => {
+  await safeOp(() =>
+    page.evaluate(() => {
       const links = document.querySelectorAll(
         'a#st-apply, a[data-test="apply-button"], a[href*="/oneclick-ui/"]'
       );
@@ -405,7 +412,7 @@ export async function ensureSmartRecruitersApplicationStarted(
         a.removeAttribute('target');
       }
     })
-    .catch(() => {});
+  );
 
   // Ticket GEN-160: SmartRecruiters a.js-oneclick + in-page location.assign(href) Referer Fallback
   const applySelectors = [
@@ -421,14 +428,14 @@ export async function ensureSmartRecruitersApplicationStarted(
   for (const sel of applySelectors) {
     const loc = page.locator(sel).first();
     if (await loc.isVisible().catch(() => false)) {
-      await loc.scrollIntoViewIfNeeded().catch(() => {});
-      await loc.click({ timeout: 6000 }).catch(() => {});
+      await safeOp(() => loc.scrollIntoViewIfNeeded());
+      await safeOp(() => loc.click({ timeout: 6000 }));
       break;
     }
   }
 
   // Wait up to 3500ms for URL transition to /oneclick-ui/
-  await page.waitForTimeout(1000).catch(() => {});
+  await safeOp(() => page.waitForTimeout(1000));
   if (!/\/oneclick-ui\//i.test(page.url())) {
     const triggeredInPageAssign = await page
       .evaluate(() => {
@@ -450,9 +457,9 @@ export async function ensureSmartRecruitersApplicationStarted(
       .catch(() => false);
 
     if (triggeredInPageAssign) {
-      await page
-        .waitForURL((u) => /\/oneclick-ui\//i.test(u.toString()), { timeout: 8000 })
-        .catch(() => {});
+      await safeOp(() =>
+        page.waitForURL((u) => /\/oneclick-ui\//i.test(u.toString()), { timeout: 8000 })
+      );
     }
   }
 

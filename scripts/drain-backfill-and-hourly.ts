@@ -13,6 +13,8 @@ import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.
 import { GroundedModel } from '../src/autoapply/grounded-model.js';
 import { CatalogueIntake, HOURLY_CATALOGUE_URL } from '../src/autoapply/intake.js';
 import { preflightJob, isAtsRootUrl, isSupportedDirectAtsJobUrl, type PreflightResult } from '../src/autoapply/preflight.js';
+import { INDIA } from '../src/config.js';
+import { isServiceCompany, locationMatches } from '../src/filter.js';
 import { canonicalRequisition, canonicalEmployerKey } from '../src/autoapply/identity.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
@@ -25,7 +27,20 @@ import { resolveEmployerDomain, findFreeCompanyLeads, generateColdOutreachDraft,
 import { isHostReadyForRequest, markHostOutcome, interleaveJobsByProvider, getRateLimitKey, recordClusterOutcome, extractWorkdayCluster } from '../src/autoapply/session-pool.js';
 import { reserveTenantRequest, recordTenantHttpOutcome } from '../src/autoapply/tenant-rate-limiter.js';
 import { AtsEgressGate } from '../src/autoapply/guardrails/ats-rate-limiter.js';
-import { fastApiPreflightCheck } from '../src/autoapply/tiered-fetcher.js';
+import { detectAtsForUrl } from '../src/autoapply/browser-launcher.js';
+import { assertSufficientDiskSpace, checkAndPruneDiskSpace } from '../src/autoapply/guardrails/disk-guard.js';
+import { checkJobUrlLiveness, sweepBatchLiveness } from '../src/autoapply/guardrails/liveness-sweeper.js';
+import {
+  computeOvernightLaneCount,
+  DEFAULT_OVERNIGHT_CONFIG,
+  getAvailableRamMb,
+  OvernightSafetyGuard,
+  parseAllowedOvernightAtsSet,
+  parseDisabledAtsSet,
+  writeOvernightDigest,
+  writeOvernightHeartbeat,
+  type OvernightSummary,
+} from '../src/autoapply/overnight/overnight-controller.js';
 import { getProviderTimeoutConfig, JobActivityWatchdog, MAX_ADAPTIVE_ATTEMPT_MS } from '../src/autoapply/watchdog-timer.js';
 import { generateParkIssuesScoreboard } from '../src/autoapply/park-telemetry.js';
 import { buildTailoredResumePair } from '../src/resume/deterministic-builder.js';
@@ -264,13 +279,15 @@ export function resetEligiblePausedJobs(dbPath: string, maxRows = 60): number {
   if (!fs.existsSync(dbPath)) return 0;
   const db = new DatabaseSync(dbPath);
   try {
-    const result = db.prepare(`
+    const candRow = db.prepare("SELECT value FROM metadata WHERE key = 'candidate' LIMIT 1").get() as { value?: string } | undefined;
+    const candidateFilterSql = candRow?.value ? 'candidate_id = ? AND ' : '';
+    const sql = `
       UPDATE applications
       SET status = 'queued', payload = json_set(payload, '$.status', 'queued',
         '$.retryCount', COALESCE(json_extract(payload, '$.retryCount'), json_extract(payload, '$.retry_count'), 0) + 1)
       WHERE rowid IN (
         SELECT rowid FROM applications
-        WHERE status IN ('failed', 'paused_for_review')
+        WHERE ${candidateFilterSql}status IN ('failed', 'paused_for_review')
           AND COALESCE(json_extract(payload, '$.retryCount'), json_extract(payload, '$.retry_count'), 0) < 2
           AND json_extract(payload, '$.receipt') IS NULL
           AND COALESCE(json_extract(payload, '$.receiptVerified'), 0) = 0
@@ -293,7 +310,8 @@ export function resetEligiblePausedJobs(dbPath: string, maxRows = 60): number {
           )
         LIMIT ?
       )
-    `).run(maxRows);
+    `;
+    const result = candRow?.value ? db.prepare(sql).run(candRow.value, maxRows) : db.prepare(sql).run(maxRows);
     return Number(result.changes);
   } finally { db.close(); }
 }
@@ -303,12 +321,22 @@ async function main(): Promise<void> {
   const values = new Map<string, string>();
   const flags = new Set<string>();
 
+  const valueFlagNames = ['--profile', '--state', '--max-jobs', '--max-cycles', '--time-budget', '--time-budget-minutes', '--catalog-url', '--lanes', '--hours'];
   for (let i = 0; i < args.length; i++) {
-    const key = args[i]!;
-    if (['--submit', '--headless', '--skip-sync', '--force-sync', '--once', '--dry-run', '--no-submit'].includes(key)) {
+    const rawArg = args[i]!;
+    const eqIdx = rawArg.indexOf('=');
+    if (eqIdx > 0) {
+      const eqKey = rawArg.slice(0, eqIdx);
+      if (valueFlagNames.includes(eqKey)) {
+        values.set(eqKey, rawArg.slice(eqIdx + 1));
+        continue;
+      }
+    }
+    const key = rawArg;
+    if (['--submit', '--headless', '--skip-sync', '--force-sync', '--once', '--dry-run', '--no-submit', '--overnight'].includes(key)) {
       flags.add(key);
     } else if (
-      ['--profile', '--state', '--max-jobs', '--max-cycles', '--time-budget', '--time-budget-minutes', '--catalog-url', '--lanes'].includes(key) &&
+      valueFlagNames.includes(key) &&
       args[i + 1] &&
       !args[i + 1]!.startsWith('--')
     ) {
@@ -333,14 +361,95 @@ async function main(): Promise<void> {
     : values.has('--time-budget')
       ? parseInt(values.get('--time-budget')!, 10)
       : 50;
-  const skipSync = flags.has('--skip-sync');
+  const isOvernight = flags.has('--overnight') || process.env.OVERNIGHT_MODE === '1';
+  const skipSync = flags.has('--skip-sync') || isOvernight || process.env.OVERNIGHT_SKIP_SYNC === '1';
   const forceSync = flags.has('--force-sync');
+  const overnightHoursRaw = Number(values.get('--hours') || process.env.OVERNIGHT_HOURS || DEFAULT_OVERNIGHT_CONFIG.durationHours);
+  const overnightHours = Number.isFinite(overnightHoursRaw) && overnightHoursRaw > 0 ? overnightHoursRaw : DEFAULT_OVERNIGHT_CONFIG.durationHours;
+  const shiftStartedAtIso = new Date().toISOString();
+  const shiftStartedMs = Date.now();
+  const overnightEndsAtMs = isOvernight ? shiftStartedMs + overnightHours * 3_600_000 : Infinity;
+  const disabledAts = parseDisabledAtsSet();
+  const allowedOvernightAts = isOvernight ? parseAllowedOvernightAtsSet() : null;
+  const overnightGuard = new OvernightSafetyGuard();
+  const overnightFlushEveryN = Math.max(1, Number(process.env.OVERNIGHT_FLUSH_EVERY_N || 5));
+  let overnightHaltedReason: string | null = null;
+  const overnightTracker = {
+    preFlightClosedPruned: 0,
+    attempted: 0,
+    applied: 0,
+    pausedHumanOnly: 0,
+    deferredCaptcha: 0,
+    failedValidation: 0,
+    failedTimeout: 0,
+    llmCalls: 0,
+    llmCacheHits: 0,
+    llmProvider: null as string | null,
+    completedSinceFlush: 0,
+    minAvailableRamMb: getAvailableRamMb(),
+    appliedJobs: [] as OvernightSummary['appliedJobs'],
+    humanQuestions: new Map<string, number>(),
+    errorCounts: new Map<string, number>(),
+  };
+  const flushOvernightReport = () => {
+    if (!isOvernight) return;
+    try {
+      const eligibleDenominator = Math.max(1, overnightTracker.attempted - overnightTracker.deferredCaptcha - overnightTracker.pausedHumanOnly);
+      const netRate = Number(((overnightTracker.applied / eligibleDenominator) * 100).toFixed(1));
+      const topHumanOnlyQuestions = [...overnightTracker.humanQuestions.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 15)
+        .map(([question, count]) => ({ question, count }));
+      const topErrors = [...overnightTracker.errorCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([reason, count]) => ({ reason, count }));
+      const health = overnightGuard.getHealthState();
+      writeOvernightDigest({
+        startedAt: shiftStartedAtIso,
+        endedAt: new Date().toISOString(),
+        durationMinutes: Math.max(1, Math.round((Date.now() - shiftStartedMs) / 60_000)),
+        preFlightClosedPruned: overnightTracker.preFlightClosedPruned,
+        attempted: overnightTracker.attempted,
+        applied: overnightTracker.applied,
+        netEligibleSubmitRatePct: netRate,
+        pausedHumanOnly: overnightTracker.pausedHumanOnly,
+        deferredCaptcha: overnightTracker.deferredCaptcha,
+        failedValidation: overnightTracker.failedValidation,
+        failedTimeout: overnightTracker.failedTimeout,
+        llmCalls: overnightTracker.llmCalls,
+        llmCacheHits: overnightTracker.llmCacheHits,
+        llmProvider: overnightTracker.llmProvider,
+        minAvailableRamMb: overnightTracker.minAvailableRamMb,
+        haltedReason: overnightHaltedReason,
+        shedAts: health.quarantinedAtsForShift,
+        appliedJobs: overnightTracker.appliedJobs,
+        topHumanOnlyQuestions,
+        topErrors,
+      });
+      writeOvernightHeartbeat({
+        ...health,
+        attempted: overnightTracker.attempted,
+        applied: overnightTracker.applied,
+        llmCalls: overnightTracker.llmCalls,
+        llmCacheHits: overnightTracker.llmCacheHits,
+      });
+      console.log(`[OVERNIGHT] Morning report saved to ${DEFAULT_OVERNIGHT_CONFIG.reportPath}`);
+    } catch (err) {
+      console.warn('[OVERNIGHT] Failed writing overnight digest:', err instanceof Error ? err.message : String(err));
+    }
+  };
   // Phase A keeps its own timestamp: the pillar sync used to rewrite the shared
   // file, which made the next cycle skip a Phase A that had actually run.
   const discoveryCachePath = path.join(stateDir, 'last-phase-a-sync.json');
 
   const rawLanes = values.get('--lanes') || process.env.AUTOAPPLY_LANES || process.env.LANES;
   let configuredLanes = rawLanes ? Math.max(1, Math.min(8, parseInt(rawLanes, 10))) : undefined;
+  if (!configuredLanes && isOvernight) {
+    const scaled = computeOvernightLaneCount(DEFAULT_OVERNIGHT_CONFIG);
+    configuredLanes = scaled.lanes;
+    overnightTracker.minAvailableRamMb = Math.min(overnightTracker.minAvailableRamMb, scaled.availableRamMb);
+  }
   if (!configuredLanes) {
     for (const checkFile of [path.join(stateDir, 'lanes.json'), path.resolve('state/autoapply/lanes.json')]) {
       try {
@@ -375,7 +484,7 @@ async function main(): Promise<void> {
   const dashboard = startDashboardServer(4321);
   (dashboard as any)?.unref?.();
   let stopRequested = false;
-  const stopping = () => stopRequested || isStopRequested(stateDir);
+  const stopping = () => stopRequested || Boolean(overnightHaltedReason) || isStopRequested(stateDir) || Date.now() >= overnightEndsAtMs;
   const requestStop = () => { stopRequested = true; };
   const onHangup = () => { if (isStopRequested(stateDir)) requestStop(); };
   process.on('SIGINT', requestStop);
@@ -618,11 +727,14 @@ async function main(): Promise<void> {
   const mailbox = mailboxFromEnvironment();
   const vault = new CredentialVault(path.join(stateDir, 'vault'));
 
-  // Bring the free captcha sidecar up before the first challenge arrives, so a
-  // cold start costs the daemon nothing instead of parking a job.
-  ensureCaptchaSolverRunning()
-    .then(up => console.log(up ? '[CAPTCHA] Solver sidecar ready' : '[CAPTCHA] No solver sidecar configured or reachable'))
-    .catch(() => {});
+  // Bring the free captcha sidecar up before the first challenge arrives unless explicitly disabled.
+  if (process.env.DISABLE_CAPTCHA_SIDECAR !== '1') {
+    ensureCaptchaSolverRunning()
+      .then(up => console.log(up ? '[CAPTCHA] Solver sidecar ready' : '[CAPTCHA] No solver sidecar configured or reachable'))
+      .catch(() => {});
+  } else {
+    console.log('[CAPTCHA] Sidecar auto-launch disabled via DISABLE_CAPTCHA_SIDECAR=1.');
+  }
 
   try {
     const countFastAtsQueued = (): number => {
@@ -882,11 +994,13 @@ async function main(): Promise<void> {
         }
       }
       batchNumber++;
+      let cycleEligibleCount = 0;
       const cycleStartMs = Date.now();
       const cycleBudgetMs = Math.min(timeBudgetMinutes * 60 * 1000, 25 * 60 * 1000);
       const cycleDeadline = cycleStartMs + cycleBudgetMs;
       const targetChunkSize = Math.min(maxJobs, 20);
       const idleWaitMs = maxCycles < Infinity ? 200 : 30_000;
+      let getCycleSleepMs = (fallbackMs = idleWaitMs) => (isOvernight ? 1_500 : fallbackMs);
 
       console.log(`\n================================================================`);
       console.log(`[INFINITE-DAEMON] 🚀 STARTING CYCLE #${batchNumber} at ${new Date(cycleStartMs).toISOString()}`);
@@ -897,6 +1011,10 @@ async function main(): Promise<void> {
         if (stopping()) {
           console.log(`[DRAIN] STOP_AUTOAPPLY.flag detected at ${stopFlag}. Explicit operator stop requested. Exiting loop.`);
           break;
+        }
+        const diskCheck = assertSufficientDiskSpace();
+        if (diskCheck.prunedPaths.length > 0) {
+          console.log(`[DRAIN] [DISK GUARD] Pruned ${diskCheck.prunedPaths.length} stale temp/failure artifact(s) (>48h).`);
         }
 
         // Replenishment must never hold ready browser lanes behind discovery.
@@ -947,12 +1065,22 @@ async function main(): Promise<void> {
           // Rows are picked normally again.
           // Ticket GEN-91: Fast-fail non-direct ATS jobs (filter in-memory without blocking disk writes)
           if (!isSupportedDirectAtsJobUrl(job.jobUrl)) { try { queue.skip(job.id, 'unsupported_non_direct_ats_url'); } catch {} continue; }
+          if (isAtsRootUrl(job.jobUrl)) { try { queue.skip(job.id, 'board_root_not_requisition'); } catch {} continue; }
           if (isStrictlyIsolatedTenant(job.company, job.jobUrl)) { try { queue.skip(job.id, 'isolated_tenant'); } catch {} continue; }
+          if (job.company && isServiceCompany(job.company)) { try { queue.skip(job.id, 'ineligible_service_company'); } catch {} continue; }
           const titleCheck = isEligibleEngineeringRoleTitle(job.title);
           if (!titleCheck.eligible) { try { queue.skip(job.id, titleCheck.reason || 'ineligible_title'); } catch {} continue; }
+          if (job.location) {
+            if (!locationMatches(job.location)) { try { queue.skip(job.id, 'ineligible_jd_location'); } catch {} continue; }
+            if (!INDIA.test(job.location) && !/\b(?:worldwide|global|anywhere)\b/i.test(job.location)) {
+              try { queue.skip(job.id, 'unconfirmed_india_remote'); } catch {}
+              continue;
+            }
+          }
           eligible.push(job);
         }
 
+        cycleEligibleCount = eligible.length;
         console.log(`[DRAIN] Candidate selection: ${eligible.length} eligible in ${Date.now() - selectionStartedAt}ms`);
         if (stopping()) break;
         if (eligible.length === 0) {
@@ -1001,19 +1129,42 @@ async function main(): Promise<void> {
 
       const hostHealthPath = path.join(stateDir, 'host-health.json');
 
-      // Ticket GEN-532: Asynchronous background harvest when fast-ATS pool < 80 (low-watermark)
+      // Ticket GEN-532: Asynchronous background harvest only when fast-ATS employer breadth is genuinely low (< 20)
       const currentFastAtsPool = countFastAtsEmployerBreadth(freshQueued);
-      if (currentFastAtsPool < 80 && !skipSync) {
+      if (currentFastAtsPool < 20 && !skipSync) {
         void requestFastAtsReplenishment(dbPath, ramWatchdog.getSnapshot().healthStatus === 'CRITICAL_RAM_RECOVERY');
       }
 
-      // Ticket GEN-513, GEN-520, GEN-524 & GEN-532: Multi-lane DRR chunk selection capping Workday <= 2 and SR <= 2
-      // Fetch 4x the target: per-tenant caps plus preflight skips were draining
-      // a 2x candidate pool down below the batch budget.
-      // MEMOIZED_HOST_READY_V2: avoid re-reading host-health.json 3,700+ times per cycle
+      const workdayMaxRuns = Number(process.env.WORKDAY_MAX_RUNS_PER_HOUR || 0);
+      const atsEgressGates: Record<string, AtsEgressGate> = {
+        workday: new AtsEgressGate('workday', undefined, workdayMaxRuns > 0 ? { maxRunsPerHour: workdayMaxRuns } : {}),
+        smartrecruiters: new AtsEgressGate('smartrecruiters'),
+        greenhouse: new AtsEgressGate('greenhouse'),
+      };
+
+      // Ticket GEN-513, GEN-520, GEN-524 & GEN-532: Multi-lane DRR chunk selection excluding cooled-down ATS providers
       const _origHostReadyFn: (url: string) => boolean = (url) => isHostReadyForRequest(url, 45000, hostHealthPath);
       const hostReadyMemo = new Map<string, boolean>();
+      const atsReadyMemo = new Map<string, boolean>();
       const isHostReadyMemoized = (url: string): boolean => {
+        const urlAts = detectAtsForUrl(url);
+        if (allowedOvernightAts && !allowedOvernightAts.has(urlAts)) {
+          return false;
+        }
+        if (isOvernight && overnightGuard.isAtsShedForShift(urlAts)) {
+          return false;
+        }
+        if (disabledAts.has(urlAts) || (disabledAts.has('amazon') && /amazon\.jobs/i.test(url))) {
+          return false;
+        }
+        let atsOk = atsReadyMemo.get(urlAts);
+        if (atsOk === undefined) {
+          const gate = atsEgressGates[urlAts];
+          const res = gate ? gate.checkAllowed() : undefined;
+          atsOk = !res || res.allowed || res.reason === 'min_interval_pacing';
+          atsReadyMemo.set(urlAts, atsOk);
+        }
+        if (!atsOk) return false;
         let hostKey = url;
         try { hostKey = new URL(url).hostname.toLowerCase(); } catch {}
         const cached = hostReadyMemo.get(hostKey);
@@ -1022,28 +1173,92 @@ async function main(): Promise<void> {
         hostReadyMemo.set(hostKey, ready);
         return ready;
       };
-      const chunkCandidates = selectDiversifiedMultiLaneChunk(sortedEligible, targetChunkSize * 4, isHostReadyMemoized);
+      getCycleSleepMs = (fallbackMs = idleWaitMs) => {
+        if (!isOvernight) return fallbackMs;
+        if (overnightHaltedReason) return 0;
+        const candidateAts = [...(allowedOvernightAts ?? [])].filter((a) => !overnightGuard.isAtsShedForShift(a) && !disabledAts.has(a));
+        if (candidateAts.length === 0) return 1_500;
+        let shortestWaitMs = Infinity;
+        for (const ats of candidateAts) {
+          const gate = atsEgressGates[ats];
+          if (!gate) return 1_500;
+          const status = gate.checkAllowed();
+          if (status.allowed) return 1_500;
+          if (status.waitMs > 0 && status.waitMs < shortestWaitMs) {
+            shortestWaitMs = status.waitMs;
+          }
+        }
+        return Number.isFinite(shortestWaitMs) ? Math.min(60_000, Math.max(1_500, shortestWaitMs)) : 1_500;
+      };
+      const chunkCandidates = selectDiversifiedMultiLaneChunk(sortedEligible, Math.max(targetChunkSize * 6, 120), isHostReadyMemoized);
       const verifiedChunkJobs: AutoaplyJobItem[] = [];
+      const preflightCacheById = new Map<string, PreflightResult>();
       let workdayInChunk = 0;
       let srInChunk = 0;
 
-      for (const cand of chunkCandidates) {
-        if (verifiedChunkJobs.length >= targetChunkSize) break;
-        const isWd = /myworkdayjobs\.com|myworkdaysite\.com/i.test(cand.jobUrl);
-        const isSr = /smartrecruiters\.com|smartr\.me/i.test(cand.jobUrl);
-        if (isWd && workdayInChunk >= Math.max(12, Math.floor(targetChunkSize * 0.6))) continue;
-        if (isSr && srInChunk >= Math.max(10, Math.floor(targetChunkSize * 0.5))) continue;
-
-        // processSingleJob owns API preflight, inside its attempt deadline and
-        // before browser setup. Checking here too serializes all provider starts.
-        if (isWd) workdayInChunk++;
-        if (isSr) srInChunk++;
-        verifiedChunkJobs.push(cand);
+      if (chunkCandidates.length > 0) {
+        const sweepLimit = Math.min(chunkCandidates.length, 120);
+        const preSweepPool = chunkCandidates.slice(0, sweepLimit);
+        let sweepCursor = 0;
+        let preSkipped = 0;
+        const sweepWorker = async (): Promise<void> => {
+          while (sweepCursor < preSweepPool.length && verifiedChunkJobs.length < targetChunkSize && !stopping()) {
+            const cand = preSweepPool[sweepCursor++];
+            if (!cand) break;
+            const ats = detectAtsForUrl(cand.jobUrl);
+            try {
+              const liveRes = await checkJobUrlLiveness(ats, cand.jobUrl, { timeoutMs: 5_000 });
+              if (!liveRes.live) {
+                try { queue.skip(cand.id, liveRes.reason || 'job_closed'); } catch {}
+                if (/job_closed|http_404|http_410|closed_posting_marker|closed/i.test(liveRes.reason || '')) {
+                  overnightTracker.preFlightClosedPruned++;
+                }
+                preSkipped++;
+                continue;
+              }
+              const pfTimeout = /myworkdayjobs\.com|myworkdaysite\.com/i.test(cand.jobUrl) ? 4_000 : 8_000;
+              const pf = await preflightJob(
+                {
+                  externalJobId: cand.externalJobId,
+                  title: cand.title,
+                  company: cand.company,
+                  jobUrl: cand.jobUrl,
+                  location: cand.location,
+                },
+                profile,
+                { signal: AbortSignal.timeout(pfTimeout) }
+              );
+              if (pf.status === 'skipped') {
+                try { queue.skip(cand.id, pf.reason || 'preflight_skipped'); } catch {}
+                preSkipped++;
+                continue;
+              }
+              if (verifiedChunkJobs.length >= targetChunkSize) break;
+              const isWd = /myworkdayjobs\.com|myworkdaysite\.com/i.test(cand.jobUrl);
+              const isSr = /smartrecruiters\.com|smartr\.me/i.test(cand.jobUrl);
+              if (isWd && workdayInChunk >= Math.max(12, Math.floor(targetChunkSize * 0.6))) continue;
+              if (isSr && srInChunk >= Math.max(10, Math.floor(targetChunkSize * 0.5))) continue;
+              if (isWd) workdayInChunk++;
+              if (isSr) srInChunk++;
+              preflightCacheById.set(cand.id, pf);
+              verifiedChunkJobs.push(cand);
+            } catch {
+              // Fall back to processSingleJob preflight on transient probe error
+              if (verifiedChunkJobs.length < targetChunkSize) {
+                verifiedChunkJobs.push(cand);
+              }
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(8, preSweepPool.length) }, () => sweepWorker()));
+        if (preSkipped > 0 || verifiedChunkJobs.length > 0) {
+          console.log(`[DRAIN] Concurrent pre-flight swept ${sweepCursor} queued URL(s): ${verifiedChunkJobs.length} live & eligible, ${preSkipped} skipped (0 browser RAM).`);
+        }
       }
 
       if (verifiedChunkJobs.length === 0) {
-        if ((!isContinuousSubmit && maxCycles === Infinity) || batchNumber >= maxCycles) break;
-        await waitForDaemonWake(stateDir, idleWaitMs, stopping);
+        if ((!isContinuousSubmit && maxCycles === Infinity) || batchNumber >= maxCycles || stopping()) break;
+        await waitForDaemonWake(stateDir, getCycleSleepMs(idleWaitMs), stopping);
         continue;
       }
       const candidatePool = verifiedChunkJobs;
@@ -1059,7 +1274,6 @@ async function main(): Promise<void> {
     // Reset per-cycle counters (declared at cycle scope above)
     processedCount = 0; startedJobs = 0; appliedCount = 0;
     const laneSlots = new FairLaneSlots(() => Math.min(targetLanes, ramWatchdog.getRecommendedLanes()));
-    const workdayEgressGate = new AtsEgressGate('workday');
     loggedDeferredHosts.clear();
     // Hoist applied-list snapshot once per cycle (not per job) — O(N) SQLite scan amortized
     const cycleAppliedList = queue.list('applied');
@@ -1103,27 +1317,40 @@ async function main(): Promise<void> {
         return;
       }
 
-      const isWorkdayJob = /myworkdayjobs\.com|myworkdaysite\.com/i.test(job.jobUrl);
+      const jobAts = detectAtsForUrl(job.jobUrl);
+      const isWorkdayJob = jobAts === 'workday';
+      const activeAtsGate = atsEgressGates[jobAts];
       let heldWorkdayEgressLock = false;
-      if (isWorkdayJob) {
-        const egressCheck = workdayEgressGate.checkAllowed();
+      if (activeAtsGate) {
+        let egressCheck = activeAtsGate.checkAllowed();
+        if (!egressCheck.allowed && egressCheck.reason === 'min_interval_pacing' && egressCheck.waitMs <= 15_000) {
+          const paceWaitMs = Math.min(18_000, activeAtsGate.computeJitteredWaitMs(egressCheck.waitMs));
+          await waitForDaemonWake(stateDir, paceWaitMs, stopping);
+          if (stopping() || isFatalRecovering || Date.now() >= cycleDeadline) {
+            activeAttempts.delete(job.id);
+            return;
+          }
+          egressCheck = activeAtsGate.checkAllowed();
+        }
         if (!egressCheck.allowed) {
-          const deferKey = `workday-egress:${egressCheck.reason}`;
+          const deferKey = `${jobAts}-egress:${egressCheck.reason}`;
           if (!loggedDeferredHosts.has(deferKey)) {
             loggedDeferredHosts.add(deferKey);
             const wakeAt = new Date(Date.now() + egressCheck.waitMs).toISOString();
-            console.warn(`[DRAIN] Workday egress gated (${egressCheck.reason}); deferring Workday jobs until ${wakeAt}`);
+            console.warn(`[DRAIN] ${jobAts} egress gated (${egressCheck.reason}); deferring ${jobAts} jobs until ${wakeAt}`);
           }
           activeAttempts.delete(job.id);
           return;
         }
-        const egressLock = workdayEgressGate.acquireExclusiveLock('submission-daemon');
-        if (!egressLock.acquired) {
-          console.warn(`[DRAIN] Workday egress lock held by ${egressLock.holder}; deferring Workday turn.`);
-          activeAttempts.delete(job.id);
-          return;
+        if (isWorkdayJob) {
+          const egressLock = activeAtsGate.acquireExclusiveLock('submission-daemon');
+          if (!egressLock.acquired) {
+            console.warn(`[DRAIN] Workday egress lock held by ${egressLock.holder}; deferring Workday turn.`);
+            activeAttempts.delete(job.id);
+            return;
+          }
+          heldWorkdayEgressLock = true;
         }
-        heldWorkdayEgressLock = true;
       }
 
       try {
@@ -1148,31 +1375,32 @@ async function main(): Promise<void> {
         activeAttempts.delete(job.id);
         return;
       }
-      if (isWorkdayJob) {
-        workdayEgressGate.recordRunStart();
-      }
       markHostOutcome(job.jobUrl, 'request', hostHealthPath);
 
-      // Fast JSON API Preflight Check (GEN-29: Greenhouse / Lever fast check before browser launch)
-      const fastApi = await runStepWithDeadline(deadline, 'API Preflight', () => fastApiPreflightCheck(job.jobUrl)).catch(error => {
+      // Zero-browser HTTP Liveness & Fast JSON API Preflight Check
+      const liveness = await runStepWithDeadline(deadline, 'API Preflight', () => checkJobUrlLiveness(jobAts, job.jobUrl)).catch(error => {
         if (error instanceof AttemptTimeoutError) throw error;
-        return { status: 'eligible' as const };
+        return { live: true as const, retry: false, reason: undefined };
       });
-      if (fastApi.status === 'retry' && fastApi.reason === 'service_temporarily_unavailable') {
+      if (liveness.retry && liveness.reason === 'service_temporarily_unavailable') {
         recordClusterOutcome(job.jobUrl, '503', hostHealthPath);
         console.log(`[DRAIN] Fast API preflight deferred 503 maintenance on ${job.company}`);
         activeAttempts.delete(job.id);
         return;
       }
-      if (fastApi.status === 'skipped') {
-        queue.skip(job.id, fastApi.reason || 'fast_api_preflight_skipped');
-        console.log(`[DRAIN] Fast API preflight skipped ${job.company}: ${fastApi.reason}`);
+      if (!liveness.live) {
+        if (/job_closed|http_404|http_410|closed_posting_marker/i.test(liveness.reason || '')) {
+          overnightTracker.preFlightClosedPruned++;
+        }
+        queue.skip(job.id, liveness.reason || 'job_closed');
+        console.log(`[DRAIN] Liveness preflight skipped ${job.company}: ${liveness.reason || 'job_closed'}`);
         activeAttempts.delete(job.id);
         return;
       }
 
-      // Preflight validation with budget-aware deadline
-      let preflight: PreflightResult = { status: 'eligible', reason: '', checkedAt: new Date().toISOString() };
+      // Preflight validation with budget-aware deadline (reuse concurrent preflight cache when available)
+      let preflight: PreflightResult = preflightCacheById.get(job.id) ?? { status: 'eligible', reason: '', checkedAt: new Date().toISOString() };
+      if (!preflightCacheById.has(job.id)) {
       try {
         preflight = await runStepWithDeadline(
           deadline,
@@ -1200,11 +1428,17 @@ async function main(): Promise<void> {
         }
         preflight = { status: 'eligible', reason: '', description: undefined, checkedAt: new Date().toISOString() };
       }
+      }
 
       if (preflight.status === 'skipped') {
         queue.skip(job.id, preflight.reason || 'preflight_ineligible');
+        console.log(`[DRAIN] Preflight skipped ${job.company} (${jobAts}): ${preflight.reason || 'preflight_ineligible'}`);
         activeAttempts.delete(job.id);
         return;
+      }
+
+      if (activeAtsGate) {
+        activeAtsGate.recordRunStart();
       }
 
       if (deadline.isExpired()) {
@@ -1347,8 +1581,13 @@ async function main(): Promise<void> {
       }
 
       // ADAPTIVE_WATCHDOG_CEILING_V2: actively filling forms earn full 15m runway (idle stall still exits in 90s/120s)
-      const adaptiveCeilingMs = Math.max(remainingBudgetMs, Math.max(12 * 60_000, MAX_ADAPTIVE_ATTEMPT_MS) - deadline.elapsedMs());
-      const activityWatchdog = new JobActivityWatchdog(remainingBudgetMs, timeoutConfig.maxIdleMs, adaptiveCeilingMs);
+      const baseAdaptiveCeilingMs = Math.max(remainingBudgetMs, Math.max(12 * 60_000, MAX_ADAPTIVE_ATTEMPT_MS) - deadline.elapsedMs());
+      const overnightJobCapMs = isWorkdayJob
+        ? Number(process.env.OVERNIGHT_WORKDAY_TIMEOUT_MS || 240_000)
+        : Number(process.env.OVERNIGHT_JOB_TIMEOUT_MS || 180_000);
+      const adaptiveCeilingMs = isOvernight ? Math.min(baseAdaptiveCeilingMs, overnightJobCapMs) : baseAdaptiveCeilingMs;
+      const watchdogRunwayMs = isOvernight ? Math.min(remainingBudgetMs, overnightJobCapMs) : remainingBudgetMs;
+      const activityWatchdog = new JobActivityWatchdog(watchdogRunwayMs, timeoutConfig.maxIdleMs, adaptiveCeilingMs);
       const options: AutoApplyOptions = {
         url: job.jobUrl,
         jobId: job.id,
@@ -1443,6 +1682,10 @@ async function main(): Promise<void> {
             // Synchronously freeze runner on deadline expiration
             childRunner.abort();
             void childRunner.close().catch(() => {});
+            if (isOvernight) {
+              console.warn(`[OVERNIGHT] Hard timeout (${Math.round(adaptiveCeilingMs / 1000)}s) killed ${job.company} (${jobAts})`);
+              reapOrphanedAutomationBrowsers();
+            }
           },
           () => activityWatchdog.remainingMs(),
           () => (childRunner as any).getLastVerifiedProgress?.(),
@@ -1531,6 +1774,7 @@ async function main(): Promise<void> {
         activeAttempts.delete(job.id);
         if (/timed out|runner closed|browser page closed/i.test(report?.reason || '')) {
           await laneRunner.close().catch(() => {});
+          if (isOvernight) reapOrphanedAutomationBrowsers();
           for (const lockFile of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
             try { fs.unlinkSync(path.join(laneProfileDir, lockFile)); } catch {}
           }
@@ -1562,9 +1806,12 @@ async function main(): Promise<void> {
       if (isRateLimited) {
         markHostOutcome(job.jobUrl, 'rate_limited', hostHealthPath);
       } else if (isChallenge) {
-        markHostOutcome(job.jobUrl, 'challenge', hostHealthPath);
+        const isVisualCaptcha = /visual_grid|captcha_deferred/i.test(report.reason || '');
+        markHostOutcome(job.jobUrl, isVisualCaptcha ? 'visual_captcha' : 'challenge', hostHealthPath);
+        activeAtsGate?.recordCaptchaChallenge();
       } else if (report.status === 'submitted') {
         markHostOutcome(job.jobUrl, 'success', hostHealthPath);
+        activeAtsGate?.recordCleanRun();
       } else if (report.status === 'failed') {
         markHostOutcome(job.jobUrl, 'error', hostHealthPath);
       }
@@ -1624,6 +1871,57 @@ async function main(): Promise<void> {
       };
       const finalStatus = statusMap[report.status] || 'failed';
       const provider = (job as any).provider || canonicalRequisition(job.jobUrl, job.externalJobId)?.provider || report.ats || 'ats';
+
+      overnightTracker.minAvailableRamMb = Math.min(overnightTracker.minAvailableRamMb, getAvailableRamMb());
+      overnightTracker.llmCalls += report.llmCalls ?? 0;
+      overnightTracker.llmCacheHits += report.llmCacheHits ?? 0;
+      if (report.llmProvider) {
+        overnightTracker.llmProvider = report.llmProvider;
+      }
+      if (finalStatus !== 'skipped' && finalStatus !== 'queued') {
+        overnightTracker.attempted++;
+      }
+      if (finalStatus === 'applied') {
+        overnightTracker.applied++;
+        overnightTracker.appliedJobs.push({
+          ats: provider,
+          company: job.company,
+          title: job.title,
+          elapsedSec: Number((durationMs / 1000).toFixed(1)),
+        });
+      } else if (isChallenge) {
+        overnightTracker.deferredCaptcha++;
+      } else if (/validation|required|unmapped/i.test(report.reason || '')) {
+        overnightTracker.failedValidation++;
+      } else if (/timeout|timed out|step_timeout|wallclock/i.test(report.reason || '')) {
+        overnightTracker.failedTimeout++;
+      } else if (/needs_human_input/i.test(report.reason || '')) {
+        overnightTracker.pausedHumanOnly++;
+      }
+      if (finalStatus !== 'applied' && finalStatus !== 'skipped' && finalStatus !== 'queued') {
+        const errKey = (report.reason || finalStatus).slice(0, 120);
+        overnightTracker.errorCounts.set(errKey, (overnightTracker.errorCounts.get(errKey) || 0) + 1);
+      }
+      for (const act of report.actions || []) {
+        if (act.error === 'needs_human_input' && act.question) {
+          overnightTracker.humanQuestions.set(act.question, (overnightTracker.humanQuestions.get(act.question) || 0) + 1);
+        }
+      }
+      if (isOvernight) {
+        const guardOutcome = overnightGuard.recordAttemptOutcome(provider, finalStatus, report.reason || finalStatus);
+        if (guardOutcome.shedAts) {
+          console.warn(`[OVERNIGHT] Shedding ${guardOutcome.shedAts} for remainder of shift after repeated zero-apply runs.`);
+        }
+        if (guardOutcome.haltShiftReason) {
+          overnightHaltedReason = guardOutcome.haltShiftReason;
+          console.error(`[OVERNIGHT] ${overnightHaltedReason}`);
+        }
+        overnightTracker.completedSinceFlush++;
+        if (overnightTracker.completedSinceFlush >= overnightFlushEveryN || overnightHaltedReason) {
+          overnightTracker.completedSinceFlush = 0;
+          flushOvernightReport();
+        }
+      }
 
       // Always write run-history; deduplicated by canonical attemptId
       report.attemptId ||= attemptId;
@@ -1718,8 +2016,8 @@ async function main(): Promise<void> {
         `[DRAIN ${processedCount}/${maxJobs}] ${report.status === 'submitted' ? 'Applied' : 'Processed'}: ${job.company} (${report.status}${report.reason ? ': ' + report.reason : ''}) | Duration: ${(durationMs / 1000).toFixed(1)}s | Remaining Backfill: ${remainingBackfill}`
       );
       } finally {
-        if (heldWorkdayEgressLock) {
-          workdayEgressGate.releaseExclusiveLock();
+        if (heldWorkdayEgressLock && activeAtsGate) {
+          activeAtsGate.releaseExclusiveLock();
         }
       }
     };
@@ -1731,6 +2029,7 @@ async function main(): Promise<void> {
       const laneRunner = new AutoApplyRunner();
       try {
         fs.mkdirSync(laneProfileDir, { recursive: true });
+        let laneJobsProcessed = 0;
         for (const job of jobs) {
           if (stopping() || isFatalRecovering || startedJobs >= targetChunkSize || Date.now() >= cycleDeadline) break;
           // A rebuild should not wait for the whole cycle. Stop starting jobs as
@@ -1757,10 +2056,19 @@ async function main(): Promise<void> {
             await laneRunner.close().catch(() => {});
           } finally {
             // Idle browser roots still consume RAM. Close before giving their
-            // slot to a waiting provider or honoring a smaller RAM budget.
-            if (laneSlots.shouldCloseBeforeRelease(String(laneKey))) await laneRunner.close().catch(() => {});
+            // slot to a waiting provider, honoring a smaller RAM budget, or recycling every 8 jobs.
+            laneJobsProcessed++;
+            if (
+              laneSlots.shouldCloseBeforeRelease(String(laneKey)) ||
+              laneJobsProcessed % DEFAULT_OVERNIGHT_CONFIG.recycleBrowserEveryNJobs === 0
+            ) {
+              await laneRunner.close().catch(() => {});
+            }
             laneSlots.release(String(laneKey));
             ActiveJobRegistry.delete(`drain-lane:${laneKey}`);
+            if (isOvernight && !stopping() && detectAtsForUrl(job.jobUrl) !== 'workday') {
+              await waitForDaemonWake(stateDir, 1_500, stopping);
+            }
           }
         }
       } catch (err: any) {
@@ -1837,17 +2145,22 @@ async function main(): Promise<void> {
 
       // Preflight-skipped jobs never increment processedCount, so gate the idle
       // sleep on whether a browser actually launched.
-      if (startedJobs === 0) await waitForDaemonWake(stateDir, idleWaitMs, stopping);
+      if (startedJobs === 0) await waitForDaemonWake(stateDir, getCycleSleepMs(idleWaitMs), stopping);
       if (stopping() || batchNumber >= maxCycles) break;
 
       // Step 421 (GEN-421): Inter-chunk cleanup between batches
       console.log(`[DRAIN] Performing inter-batch full cleanup and checking hot-respawn...`);
       ramWatchdog.performInterChunkFullCleanup();
+      flushOvernightReport();
       const freed = scrubBrowserProfileCaches(stateDir);
       if (freed > 0) {
         console.log(`[DRAIN] [RAM DIET] Scrubbed ${freed} cache directories across browser profiles.`);
       }
       reapOrphanedAutomationBrowsers();
+      const postBatchDisk = checkAndPruneDiskSpace();
+      if (postBatchDisk.prunedPaths.length > 0) {
+        console.log(`[DRAIN] [DISK GUARD] Post-batch pruned ${postBatchDisk.prunedPaths.length} stale temp/failure artifact(s).`);
+      }
       // Refresh the park scoreboard every cycle; writing it only on exit left the
       // dashboard showing counts from the previous worker's shutdown.
       try {
@@ -1901,8 +2214,8 @@ async function main(): Promise<void> {
         }
       }
 
-      // Ticket GEN-528: Run background discovery between 20-job batches with 45s hard cap
-      if (!stopping() && !skipSync && !pendingDiscovery && (forceSync || ramWatchdog.getSnapshot().healthStatus !== 'CRITICAL_RAM_RECOVERY') && batchNumber < maxCycles && !hotReload.hasBuildChangedOnDisk().changed) {
+      // Ticket GEN-528: Run inter-cycle discovery only when backlog is low (< 200 eligible) or explicitly forced
+      if (!stopping() && !skipSync && !pendingDiscovery && (forceSync || (cycleEligibleCount < 200 && ramWatchdog.getSnapshot().healthStatus !== 'CRITICAL_RAM_RECOVERY')) && batchNumber < maxCycles && !hotReload.hasBuildChangedOnDisk().changed) {
         console.log(`[DRAIN] Running inter-cycle background discovery (45s hard cap)...`);
         try {
           const discovery = syncDiscovery().finally(() => { if (pendingDiscovery === discovery) pendingDiscovery = null; });
@@ -1917,7 +2230,7 @@ async function main(): Promise<void> {
       }
 
       // Breather between cycles to flush OS sockets and GC
-      const breatherMs = maxCycles < Infinity ? 200 : 8000;
+      const breatherMs = maxCycles < Infinity ? 200 : getCycleSleepMs(8000);
       console.log(`[INFINITE-DAEMON] Breather ${breatherMs}ms before Cycle #${batchNumber + 1}...`);
       await new Promise(r => setTimeout(r, breatherMs));
     }
@@ -1937,6 +2250,7 @@ async function main(): Promise<void> {
     }
     queue.close();
     ramWatchdog.performInterChunkFullCleanup();
+    flushOvernightReport();
     const freed = scrubBrowserProfileCaches(stateDir);
     if (freed > 0) {
       console.log(`[DRAIN] [RAM DIET] Scrubbed ${freed} cache directories across browser profiles.`);

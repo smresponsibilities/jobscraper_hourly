@@ -13,6 +13,9 @@ import { findAdaptiveLocator } from './adaptive-relocator.js';
 import { saveHostSessionState } from './session-pool.js';
 import { completeInPageEmailVerificationIfPrompted } from './imap-verifier.js';
 import { getActiveFormFrame } from './widgets.js';
+import { safeOp } from './workday/safe-op.js';
+
+const warnAuth = (reason: string, detail: string) => console.warn(`[auth] (${reason}): ${detail}`);
 
 const PASSWORD_RESET_SUCCESS = /^(?:(?:your )?password (?:(?:has been|was) (?:successfully )?(?:reset|changed|updated)(?: successfully)?|successfully (?:reset|changed|updated)|(?:changed|updated)(?: successfully)?)|you have successfully reset your password)(?:[.!]|$)/i;
 
@@ -38,16 +41,22 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   let currentHost = '';
   try {
     currentHost = new URL(page.url()).hostname;
-  } catch {}
+  } catch (err) {
+    console.warn('[auth] Page URL host parse skipped:', err instanceof Error ? err.message : String(err));
+  }
   if (!currentHost && options.tenant) {
     try {
       currentHost = options.tenant.includes('://') ? new URL(options.tenant).hostname : options.tenant;
-    } catch {}
+    } catch (err) {
+      console.warn('[auth] Tenant URL host parse skipped:', err instanceof Error ? err.message : String(err));
+    }
   }
   if (!currentHost && options.verification?.applicationUrl) {
     try {
       currentHost = new URL(options.verification.applicationUrl).hostname;
-    } catch {}
+    } catch (err) {
+      console.warn('[auth] Verification URL host parse skipped:', err instanceof Error ? err.message : String(err));
+    }
   }
   const envCreds = resolveEnvPortalCredentials(options.email);
   const hasEnvCreds = !!(envCreds && (envCreds.email.toLowerCase() === (options.email || '').toLowerCase() || !options.email));
@@ -59,7 +68,9 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     let hostHint = '';
     try {
       hostHint = new URL(options.verification?.applicationUrl || '').hostname;
-    } catch {}
+    } catch (err) {
+      console.warn('[auth] Application URL hint parse skipped:', err instanceof Error ? err.message : String(err));
+    }
     const legacy = readLegacyWorkdayAccount(hostHint) || (/[.:]/.test(options.tenant) ? readLegacyWorkdayAccount(options.tenant) : undefined);
     // The pre-vault flow created most of these accounts under a plus-addressed
     // email (name+wd_mdlz@gmail.com). That still delivers to the candidate, and
@@ -75,7 +86,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   // Dismiss cookie consent if present on Workday / portal screens
   const cookieConsent = page.locator('button:has-text("Accept Cookies")').filter({ visible: true }).first();
   if (await cookieConsent.isVisible().catch(() => false)) {
-    await cookieConsent.click().catch(() => {});
+    await safeOp(() => cookieConsent.click(), warnAuth);
     await page.waitForTimeout(500);
   }
 
@@ -84,7 +95,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   if (!hasModalOrAuth) {
     const utilitySignIn = page.locator('button[data-automation-id="utilityButtonSignIn"]').filter({ visible: true }).first();
     if (await utilitySignIn.isVisible().catch(() => false)) {
-      await utilitySignIn.click().catch(() => {});
+      await safeOp(() => utilitySignIn.click(), warnAuth);
       await page.waitForTimeout(1000);
     }
   }
@@ -99,14 +110,22 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     .first();
   if (await signInWithEmail.isVisible().catch(() => false)) {
     options.onDiagnostic?.('signin_with_email_clicked');
-    await signInWithEmail.scrollIntoViewIfNeeded().catch(() => {});
-    await signInWithEmail.click({ force: true }).catch(async () => {
-      await signInWithEmail.dispatchEvent('click').catch(() => {});
-      await signInWithEmail.focus().catch(() => {});
-      await page.keyboard.press('Enter').catch(() => {});
+    await safeOp(() => signInWithEmail.scrollIntoViewIfNeeded(), warnAuth);
+    await signInWithEmail.click({ force: true }).catch(async (clickErr) => {
+      warnAuth('exception', `SignInWithEmailButton click failed: ${clickErr instanceof Error ? clickErr.message : String(clickErr)}`);
+      await safeOp(() => signInWithEmail.dispatchEvent('click'), warnAuth);
+      await safeOp(() => signInWithEmail.focus(), warnAuth);
+      await safeOp(() => page.keyboard.press('Enter'), warnAuth);
     });
     // Wait for the sign-in form (email or password) to mount
-    await page.locator('input[type="password"]:not([data-automation-id="beecatcher"]), [data-automation-id="formField-email"] input, [data-automation-id="email"] input, input[type="email"]').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    await safeOp(
+      () =>
+        page
+          .locator('input[type="password"]:not([data-automation-id="beecatcher"]), [data-automation-id="formField-email"] input, [data-automation-id="email"] input, input[type="email"]')
+          .first()
+          .waitFor({ state: 'visible', timeout: 5000 }),
+      warnAuth
+    );
     await page.waitForTimeout(1000);
   }
 
@@ -154,11 +173,14 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     if (await signInLink.isVisible().catch(() => false)) {
       await page.locator('html').evaluate(element => element.setAttribute('data-autoapply-signin-switch', 'true'));
       await click(signInLink);
-      await page
-        .locator('[data-automation-id="signInSubmitButton"], form[data-automation-id="signInForm"]')
-        .first()
-        .waitFor({ state: 'visible', timeout: 8_000 })
-        .catch(() => {});
+      await safeOp(
+        () =>
+          page
+            .locator('[data-automation-id="signInSubmitButton"], form[data-automation-id="signInForm"]')
+            .first()
+            .waitFor({ state: 'visible', timeout: 8_000 }),
+        warnAuth
+      );
       options.onDiagnostic?.('switched_to_signin');
       return 'progress';
     }
@@ -169,16 +191,20 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     const activation = await page.context().newPage();
     try {
       await activation.goto(url, { waitUntil: 'domcontentloaded' });
-      await activation.locator('h1, h2, h3, [role="heading"], [role="status"], [role="alert"], p, div')
-        .filter({ hasText: /account (?:is )?(?:verified|activated)|email (?:is )?verified|successfully (?:verified|activated)|verification (?:is )?complete|thank you for verifying/i })
-        .first()
-        .waitFor({ state: 'visible', timeout: 15_000 })
-        .catch(() => {});
+      await safeOp(
+        () =>
+          activation
+            .locator('h1, h2, h3, [role="heading"], [role="status"], [role="alert"], p, div')
+            .filter({ hasText: /account (?:is )?(?:verified|activated)|email (?:is )?verified|successfully (?:verified|activated)|verification (?:is )?complete|thank you for verifying/i })
+            .first()
+            .waitFor({ state: 'visible', timeout: 15_000 }),
+        warnAuth
+      );
     } finally { await activation.close(); }
     if (currentHost) markWorkdayHostVerified(currentHost);
     const targetUrl = options.verification.applicationUrl || page.url();
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
-    await saveHostSessionState(page.context(), page.url()).catch(() => {});
+    await safeOp(() => saveHostSessionState(page.context(), page.url()), warnAuth);
     options.submittedCredentials?.delete('signin');
     options.submittedCredentials?.delete('signup');
     return 'progress';
@@ -199,7 +225,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
       if (isAuthorizedConsentCheckbox(label)) {
         // A consent box that detaches mid-click must not abort the sign-in; the
         // required-consent check below still reports an unresolved gate.
-        try { await click(checkbox); } catch {}
+        await safeOp(() => click(checkbox), warnAuth);
       }
     }
   };
@@ -258,7 +284,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
       .filter({ visible: true });
     if (await verifyControl.count() >= 1) await click(verifyControl.first());
     await page.waitForTimeout(2_500);
-    await saveHostSessionState(page.context(), page.url()).catch(() => {});
+    await safeOp(() => saveHostSessionState(page.context(), page.url()), warnAuth);
     return 'progress';
   }
 
@@ -268,6 +294,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   const isEmailGate = hasStrictGate || (passwordCount === 0 && /check (?:your )?email|verify (?:your )?account|activation link/i.test(await page.locator('body').innerText().catch(() => '')));
   if (isEmailGate) {
     options.onDiagnostic?.('email_gate_detected');
+    options.onDiagnostic?.('email_verification');
     if (!options.mailbox) {
       options.onDiagnostic?.('email_gate_needs_mailbox');
       return 'review';
@@ -295,7 +322,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     options.vault?.confirmRecovery?.(options.tenant);
     options.submittedCredentials?.delete('signin');
     await page.goto(options.verification.applicationUrl, { waitUntil: 'domcontentloaded' });
-    await saveHostSessionState(page.context(), page.url()).catch(() => {});
+    await safeOp(() => saveHostSessionState(page.context(), page.url()), warnAuth);
     return 'progress';
   }
   if (resetForm && await passwords.count() >= 2 && recovery?.recovery && !recovery.recovery.confirmed) {
@@ -348,7 +375,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     }
     const otp = await completeEmailVerification(page, options.mailbox, options.verification, options.interaction);
     if (otp.status === 'completed') {
-      await saveHostSessionState(page.context(), page.url()).catch(() => {});
+      await safeOp(() => saveHostSessionState(page.context(), page.url()), warnAuth);
       return 'progress';
     }
     const text = await page.locator('body').innerText();
@@ -374,16 +401,22 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
   if (!currentHost) {
     try {
       currentHost = new URL(page.url()).hostname;
-    } catch {}
+    } catch (err) {
+      console.warn('[auth] Late page URL parse skipped:', err instanceof Error ? err.message : String(err));
+    }
     if (!currentHost && options.tenant) {
       try {
         currentHost = options.tenant.includes('://') ? new URL(options.tenant).hostname : options.tenant;
-      } catch {}
+      } catch (err) {
+        console.warn('[auth] Late tenant URL parse skipped:', err instanceof Error ? err.message : String(err));
+      }
     }
     if (!currentHost && options.verification?.applicationUrl) {
       try {
         currentHost = new URL(options.verification.applicationUrl).hostname;
-      } catch {}
+      } catch (err) {
+        console.warn('[auth] Late verification URL parse skipped:', err instanceof Error ? err.message : String(err));
+      }
     }
   }
   const errors = (await page.locator('[role=alert],.error,.error-message,[data-automation-id=errorMessage]').allTextContents()).join(' ');
@@ -479,7 +512,9 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
           await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
           clicked = true;
           options.onDiagnostic?.('signup_submit_via_pointer');
-        } catch {}
+        } catch (err) {
+          warnAuth('exception', `Signup pointer submit failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
       if (!clicked) {
         const dispatched = await page
@@ -513,9 +548,13 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
           return false;
         }
       }
-      await page.evaluate(() => {
-        document.documentElement.setAttribute('data-autoapply-auth-dispatched', 'true');
-      }).catch(() => {});
+      await safeOp(
+        () =>
+          page.evaluate(() => {
+            document.documentElement.setAttribute('data-autoapply-auth-dispatched', 'true');
+          }),
+        warnAuth
+      );
       options.onDiagnostic?.('signup_submitted');
       await page.waitForTimeout(2000);
 
@@ -530,7 +569,10 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
         /account already exists|email.*already (?:registered|in use)|already have an account/i.test(joinedError) ||
         /an account (?:already exists|with this email)|account already exists|email address is already in use|you already have an account/i.test(bodyText);
       if (hasAccountExistsError) {
-        await page.locator('html').evaluate(el => el.setAttribute('data-autoapply-account-exists', 'true')).catch(() => {});
+        await safeOp(
+          () => page.locator('html').evaluate(el => el.setAttribute('data-autoapply-account-exists', 'true')),
+          warnAuth
+        );
         const signInLink = page
           .locator('[data-automation-id="signInLink"], [data-automation-id="signInLinkButton"]')
           .or(page.getByRole('link', { name: /^sign in$/i }))
@@ -542,11 +584,14 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
           options.onDiagnostic?.('account_exists_switched_to_signin');
           options.onDiagnostic?.('signup_already_exists_switched_to_signin');
           await click(signInLink.first());
-          await page
-            .locator('[data-automation-id="signInSubmitButton"], [data-automation-id="signInContent"], form[data-automation-id="signInForm"]')
-            .first()
-            .waitFor({ state: 'visible', timeout: 5_000 })
-            .catch(() => {});
+          await safeOp(
+            () =>
+              page
+                .locator('[data-automation-id="signInSubmitButton"], [data-automation-id="signInContent"], form[data-automation-id="signInForm"]')
+                .first()
+                .waitFor({ state: 'visible', timeout: 5_000 }),
+            warnAuth
+          );
           return 'progress';
         }
       }
@@ -568,14 +613,16 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
     }
 
     // Call completeInPageEmailVerificationIfPrompted if Workday asks to verify email
-    try {
-      await completeInPageEmailVerificationIfPrompted(page, getActiveFormFrame(page), undefined, {
-        sinceMs: options.since.getTime() - 10_000,
-        companyHint: options.tenant || currentHost,
-      });
-    } catch {}
+    await safeOp(
+      () =>
+        completeInPageEmailVerificationIfPrompted(page, getActiveFormFrame(page), undefined, {
+          sinceMs: options.since.getTime() - 10_000,
+          companyHint: options.tenant || currentHost,
+        }),
+      warnAuth
+    );
 
-    await saveHostSessionState(page.context(), page.url()).catch(() => {});
+    await safeOp(() => saveHostSessionState(page.context(), page.url()), warnAuth);
     return 'progress';
   };
 
@@ -680,7 +727,10 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
         /account already exists|email.*already (?:registered|in use)|already have an account/i.test(joinedError) ||
         /an account (?:already exists|with this email)|account already exists|email address is already in use|you already have an account/i.test(bodyText);
       if (hasAccountExistsError) {
-        await page.locator('html').evaluate(el => el.setAttribute('data-autoapply-account-exists', 'true')).catch(() => {});
+        await safeOp(
+          () => page.locator('html').evaluate(el => el.setAttribute('data-autoapply-account-exists', 'true')),
+          warnAuth
+        );
         const signInLink = page
           .locator('[data-automation-id="signInLink"], [data-automation-id="signInLinkButton"]')
           .or(page.getByRole('link', { name: /^sign in$/i }))
@@ -692,11 +742,14 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
           options.onDiagnostic?.('account_exists_switched_to_signin');
           options.onDiagnostic?.('signup_already_exists_switched_to_signin');
           await click(signInLink.first());
-          await page
-            .locator('[data-automation-id="signInSubmitButton"], [data-automation-id="signInContent"], form[data-automation-id="signInForm"]')
-            .first()
-            .waitFor({ state: 'visible', timeout: 5_000 })
-            .catch(() => {});
+          await safeOp(
+            () =>
+              page
+                .locator('[data-automation-id="signInSubmitButton"], [data-automation-id="signInContent"], form[data-automation-id="signInForm"]')
+                .first()
+                .waitFor({ state: 'visible', timeout: 5_000 }),
+            warnAuth
+          );
           return 'progress';
         }
       }
@@ -853,14 +906,18 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
           try {
             await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
             clicked = true;
-          } catch {}
+          } catch (err) {
+            warnAuth('exception', `Signin pointer click failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
         }
         if (!clicked) {
           try {
             if (options.interaction) await options.interaction.click(submitBtn);
             else await submitBtn.click({ timeout: 3000 });
             clicked = true;
-          } catch {}
+          } catch (err) {
+            warnAuth('exception', `Signin locator click failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
         }
         return clicked;
       };
@@ -872,7 +929,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
           if (await authDispatched()) submitPath = 'mouse';
         }
         if (submitPath === 'none' && !await authDispatched()) {
-          await password.press('Enter').catch(() => {});
+          await safeOp(() => password.press('Enter'), warnAuth);
           await page.waitForTimeout(1_500);
           if (await authDispatched()) submitPath = 'enter';
         }
@@ -911,6 +968,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
           const create = (await findAdaptiveLocator(page, rawCreate, 'auth_create_account_trigger')).first();
           if (await create.isVisible().catch(() => false)) {
             options.submittedCredentials?.delete('signin');
+            options.onDiagnostic?.('needs_create_account');
             options.onDiagnostic?.('signin_rejected_switched_to_create_account');
             await click(create);
             return 'progress';
@@ -925,6 +983,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
             return 'progress';
           }
         }
+        options.onDiagnostic?.('bad_password');
         options.onDiagnostic?.('signin_rejected_unresolved');
         return 'review';
       }
@@ -936,16 +995,16 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
 
       options.onDiagnostic?.('signin_submitted');
       await Promise.race([
-        authScope.locator('input[type="password"]:not([data-automation-id="beecatcher"])').first().waitFor({ state: 'hidden', timeout: 4500 }).catch(() => {}),
-        page.locator('[role="alert"], [data-automation-id="errorMessage"], .error-message').filter({ hasText: /invalid|incorrect|recognize|password|credentials|no\s+account/i }).first().waitFor({ state: 'visible', timeout: 4500 }).catch(() => {}),
-        page.locator('[data-automation-id="bottom-navigation-next-button"], [data-automation-id="pageFooterNextButton"], [data-automation-id="applyManually"], [data-automation-id="autofillWithResume"]').first().waitFor({ state: 'visible', timeout: 4500 }).catch(() => {}),
+        safeOp(() => authScope.locator('input[type="password"]:not([data-automation-id="beecatcher"])').first().waitFor({ state: 'hidden', timeout: 4500 }), warnAuth),
+        safeOp(() => page.locator('[role="alert"], [data-automation-id="errorMessage"], .error-message').filter({ hasText: /invalid|incorrect|recognize|password|credentials|no\s+account/i }).first().waitFor({ state: 'visible', timeout: 4500 }), warnAuth),
+        safeOp(() => page.locator('[data-automation-id="bottom-navigation-next-button"], [data-automation-id="pageFooterNextButton"], [data-automation-id="applyManually"], [data-automation-id="autofillWithResume"]').first().waitFor({ state: 'visible', timeout: 4500 }), warnAuth),
       ]);
-      await page.waitForTimeout(400).catch(() => {});
+      await safeOp(() => page.waitForTimeout(400), warnAuth);
 
       const stillSignIn = await passwordVisible();
       if (!stillSignIn) {
         if (currentHost) markWorkdayHostVerified(currentHost);
-        await saveHostSessionState(page.context(), page.url()).catch(() => {});
+        await safeOp(() => saveHostSessionState(page.context(), page.url()), warnAuth);
         return 'progress';
       }
 
@@ -1003,7 +1062,9 @@ export function readLegacyWorkdayAccount(host: string): { email: string; passwor
     if (entry && typeof entry.email === 'string' && typeof entry.password === 'string' && entry.password.length > 0) {
       return { email: entry.email, password: entry.password };
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[auth] Failed reading legacy workday-accounts.json:', err instanceof Error ? err.message : String(err));
+  }
   return undefined;
 }
 export const VERIFIED_WORKDAY_HOSTS_FILE = path.resolve('state/autoapply/portal-review/verified-workday-hosts.json');
@@ -1018,7 +1079,9 @@ export function isWorkdayHostVerified(host: string): boolean {
       const accounts = JSON.parse(fs.readFileSync(WORKDAY_ACCOUNTS_FILE, 'utf8'));
       if (accounts && accounts[host]) return true;
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[auth] Failed checking verified Workday hosts:', err instanceof Error ? err.message : String(err));
+  }
   return false;
 }
 
@@ -1033,7 +1096,9 @@ export function markWorkdayHostVerified(host: string): void {
       fs.mkdirSync(path.dirname(VERIFIED_WORKDAY_HOSTS_FILE), { recursive: true });
       fs.writeFileSync(VERIFIED_WORKDAY_HOSTS_FILE, JSON.stringify(list, null, 2), 'utf8');
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[auth] Failed persisting verified Workday host:', err instanceof Error ? err.message : String(err));
+  }
 }
 
 /** Legacy entry point cannot safely checkpoint credential submissions. */
@@ -1067,12 +1132,15 @@ export async function healWorkdayAuthErrorBanner(page: Page): Promise<'switched_
         .first();
       if (await createLink.isVisible().catch(() => false)) {
         await page.locator('html').evaluate((el) => el.setAttribute('data-autoapply-signup-attempted', 'true'));
-        await createLink.click({ timeout: 4000 }).catch(() => {});
-        await page
-          .locator('[data-automation-id="createAccountSubmitButton"], [data-automation-id="createAccountContent"]')
-          .first()
-          .waitFor({ state: 'visible', timeout: 6000 })
-          .catch(() => {});
+        await safeOp(() => createLink.click({ timeout: 4000 }), warnAuth);
+        await safeOp(
+          () =>
+            page
+              .locator('[data-automation-id="createAccountSubmitButton"], [data-automation-id="createAccountContent"]')
+              .first()
+              .waitFor({ state: 'visible', timeout: 6000 }),
+          warnAuth
+        );
         return 'switched_to_signup';
       }
     }
@@ -1085,12 +1153,15 @@ export async function healWorkdayAuthErrorBanner(page: Page): Promise<'switched_
       .filter({ visible: true })
       .first();
     if (await signInLink.isVisible().catch(() => false)) {
-      await signInLink.click({ timeout: 4000 }).catch(() => {});
-      await page
-        .locator('[data-automation-id="signInSubmitButton"], [data-automation-id="signInContent"]')
-        .first()
-        .waitFor({ state: 'visible', timeout: 6000 })
-        .catch(() => {});
+      await safeOp(() => signInLink.click({ timeout: 4000 }), warnAuth);
+      await safeOp(
+        () =>
+          page
+            .locator('[data-automation-id="signInSubmitButton"], [data-automation-id="signInContent"]')
+            .first()
+            .waitFor({ state: 'visible', timeout: 6000 }),
+        warnAuth
+      );
       return 'switched_to_signin';
     }
   }
@@ -1138,8 +1209,8 @@ export async function runWorkdayForgotPasswordFlow(
     await forgotLink.first().click({ timeout: 4000 });
     const emailSel = '[data-automation-id="formField-email"] input:not([data-automation-id=beecatcher]), input[data-automation-id=email]:not([data-automation-id=beecatcher]), input[type=email]:not([data-automation-id=beecatcher]), input[autocomplete=email]:not([data-automation-id=beecatcher]), input[aria-label*="Email" i]:not([data-automation-id=beecatcher])';
     await Promise.race([
-      page.locator('[role="dialog"], [data-automation-id="forgotPasswordSubmitButton"]').filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 1500 }).catch(() => {}),
-      page.waitForTimeout(400).catch(() => {}),
+      safeOp(() => page.locator('[role="dialog"], [data-automation-id="forgotPasswordSubmitButton"]').filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 1500 }), warnAuth),
+      safeOp(() => page.waitForTimeout(400), warnAuth),
     ]);
     const visibleDialog = page.locator('[role="dialog"]').filter({ visible: true }).last();
     const dialogHasEmail = (await visibleDialog.count().catch(() => 0)) > 0 && (await visibleDialog.locator(emailSel).filter({ visible: true }).count().catch(() => 0)) > 0;
@@ -1217,7 +1288,7 @@ export async function runWorkdayForgotPasswordFlow(
     }
     options.vault.confirmRecovery(options.tenant);
     await page.goto(options.verification.applicationUrl, { waitUntil: 'domcontentloaded', timeout: 25_000 });
-    await saveHostSessionState(page.context(), page.url()).catch(() => {});
+    await safeOp(() => saveHostSessionState(page.context(), page.url()), warnAuth);
     options.onDiagnostic?.('forgot_password_completed');
     return true;
   }

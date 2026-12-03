@@ -7,27 +7,43 @@ import type { BrowserContext, Page } from 'patchright';
 const BLOCKED_TRACKER_DOMAINS =
   /(?:google-analytics\.com|googletagmanager\.com|doubleclick\.net|doubleclick|hotjar\.com|fullstory\.com|clarity\.ms|segment\.io|segment|connect\.facebook\.net|bat\.bing\.com|tiktok\.com|muse\.ai|vimeo\.com|youtube\.com\/embed|secure\.indeed\.com|px\.ads\.linkedin\.com|licdn\.com|sentry\.io|sentry|datadoghq\.com|datadoghq-browser-agent|browser-intake-datadoghq\.com|datadog|mouseflow\.com|logrocket\.io|bugsnag\.com|optimizely\.com|newrelic\.com|nr-data\.net)/i;
 
+const CAPTCHA_SECURITY_DOMAINS =
+  /(?:hcaptcha\.com|cloudflare\.com|recaptcha\.net|gstatic\.com|arkoselabs\.com|arkose)/i;
+
 const PROTECTED_ATS_AND_SECURITY_DOMAINS =
   /(?:greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|workday\.com|smartrecruiters\.com|smartr\.me|hcaptcha\.com|cloudflare\.com|recaptcha\.net|gstatic\.com|arkoselabs\.com|arkose)/i;
+
+const WORKDAY_HOSTS_RE = /(?:myworkdayjobs\.com|myworkdaysite\.com|workday\.com)/i;
 
 /**
  * 1. Blocks heavy images, fonts, media, and 3rd-party marketing trackers (sentry, datadog, doubleclick)
  * while strictly allowing all core ATS scripts, styles, and CAPTCHA/security challenges.
  */
 export async function installRamDietRouteFilter(context: BrowserContext): Promise<void> {
+  const aggressiveAssetBlock = process.env.ATS_BLOCK_RESOURCES === '1';
   await context.route('**/*', route => {
     const req = route.request();
     const type = req.resourceType();
     const url = req.url();
 
-    // Never block core ATS or security/CAPTCHA domains
-    if (PROTECTED_ATS_AND_SECURITY_DOMAINS.test(url)) {
+    // Always allow security & CAPTCHA endpoints verbatim.
+    if (CAPTCHA_SECURITY_DOMAINS.test(url)) {
       return route.continue();
     }
 
-    // Block third-party trackers (sentry, datadog, doubleclick, etc.)
+    // Block third-party trackers everywhere.
     if (BLOCKED_TRACKER_DOMAINS.test(url)) {
       return route.abort();
+    }
+
+    // In aggressive resource-block mode, strip non-Workday images, media, and fonts (keeps scripts/XHR/CSS).
+    if (aggressiveAssetBlock && !WORKDAY_HOSTS_RE.test(url) && (type === 'image' || type === 'media' || type === 'font')) {
+      return route.abort();
+    }
+
+    // Never block core ATS or security/CAPTCHA domains
+    if (PROTECTED_ATS_AND_SECURITY_DOMAINS.test(url)) {
+      return route.continue();
     }
 
     // Block media streams and custom web fonts on corporate marketing/wrapper pages

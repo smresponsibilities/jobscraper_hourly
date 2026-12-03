@@ -151,6 +151,12 @@ function main(): void {
     'src/autoapply/workday/',
     'src/autoapply/answers/',
     'src/autoapply/workday-wizard.ts',
+    'src/autoapply/workday-entry.ts',
+    'src/autoapply/widgets.ts',
+    'src/autoapply/authentication.ts',
+    'src/autoapply/imap-verifier.ts',
+    'src/autoapply/validation-healer.ts',
+    'src/autoapply/health-and-ram-watchdog.ts',
   ];
 
   const strictViolations = allViolations.filter((v) =>

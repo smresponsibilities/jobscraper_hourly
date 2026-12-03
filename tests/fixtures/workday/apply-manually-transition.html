@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <main data-automation-id="applyAdventurePage">
+    <h1>Start Your Application</h1>
+    <button id="apply-manually" data-automation-id="applyManually" type="button">Apply Manually</button>
+  </main>
+  <script>
+    const btn = document.getElementById('apply-manually');
+    btn.addEventListener('click', () => {
+      // Simulate Workday SPA unmounting the Apply Manually button and mounting form fields asynchronously
+      setTimeout(() => {
+        document.querySelector('main').innerHTML = `
+          <h2 data-automation-id="pageHeader">My Information</h2>
+          <div data-automation-id="formField-legalName--firstName">
+            <label for="fn">First Name *</label>
+            <input id="fn" name="legalName--firstName" type="text" required />
+          </div>
+          <button data-automation-id="bottom-navigation-next-button" type="button">Save and Continue</button>
+        `;
+      }, 150);
+    });
+  </script>
+</body>
+</html>

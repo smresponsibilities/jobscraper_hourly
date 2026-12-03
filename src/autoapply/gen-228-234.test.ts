@@ -80,19 +80,21 @@ test('GEN-229 & GEN-230: answers.ts resolves Education (2022-2026) vs Work Exper
   assert.equal(workTo, '08/2026', 'Work Experience to must be 08/2026');
 });
 
-test('GEN-230: workday-wizard.ts contains currentlyWorkHere handling and scoped spinbutton dates', () => {
-  const wizardContent = fs.readFileSync('src/autoapply/workday-wizard.ts', 'utf8');
+test('GEN-230: Workday modular step router & distiller handle workExperienceSection and spinbutton dates', () => {
+  const distillerContent = fs.readFileSync('src/autoapply/distiller.ts', 'utf8');
+  const additiveContent = fs.readFileSync('src/autoapply/workday/additive-guard.ts', 'utf8');
+  const controlsContent = fs.readFileSync('src/autoapply/workday/controls.ts', 'utf8');
   assert.ok(
-    wizardContent.includes('currentlyWorkHere'),
-    'workday-wizard.ts must handle currentlyWorkHere checkbox'
+    distillerContent.includes('workExperienceSection'),
+    'distiller.ts must scope to workExperienceSection'
   );
   assert.ok(
-    wizardContent.includes('workExperienceSection'),
-    'workday-wizard.ts must scope to workExperienceSection'
+    additiveContent.includes('reconcileWorkExperienceRows') && additiveContent.includes('workExperience'),
+    'workday/additive-guard.ts must reconcile Workday workExperience rows'
   );
   assert.ok(
-    wizardContent.includes('educationSection'),
-    'workday-wizard.ts must scope to educationSection'
+    controlsContent.includes('setWorkdaySpinbuttonValue'),
+    'workday/controls.ts must expose setWorkdaySpinbuttonValue'
   );
 });
 

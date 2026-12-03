@@ -270,7 +270,7 @@ export function isHostReadyForRequest(
 
 export function markHostOutcome(
   urlStr: string,
-  outcome: 'success' | 'rate_limited' | 'challenge' | 'error' | 'request',
+  outcome: 'success' | 'rate_limited' | 'challenge' | 'visual_captcha' | 'error' | 'request',
   stateFilePath?: string
 ): void {
   const hostKey = getRateLimitKey(urlStr);
@@ -294,6 +294,12 @@ export function markHostOutcome(
     const backoffMs = Math.floor(cap / 2 + Math.random() * cap / 2);
     entry.backoffUntil = Math.max(entry.backoffUntil || 0, now + backoffMs);
     entry.lastOutcome = 'rate_limited';
+  } else if (outcome === 'visual_captcha') {
+    entry.lastRequestAt = now;
+    entry.consecutiveFailures = (entry.consecutiveFailures || 0) + 1;
+    // 24h quarantine for hosts blocking headless runs with visual grid CAPTCHAs
+    entry.backoffUntil = Math.max(entry.backoffUntil || 0, now + 24 * 60 * 60 * 1000);
+    entry.lastOutcome = 'challenge';
   } else if (outcome === 'challenge') {
     entry.lastRequestAt = now;
     const failures = (entry.consecutiveFailures || 0) + 1;

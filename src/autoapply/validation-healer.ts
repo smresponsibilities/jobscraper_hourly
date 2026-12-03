@@ -5,6 +5,9 @@ import { randomUUID } from 'node:crypto';
 import { extractWorkdayTenantKey, recordWorkdayTenantQuirk } from './workday-tenant-registry.js';
 import { isAuthorizedConsentCheckbox } from './answers.js';
 import { loadProfile } from './profile.js';
+import { safeOp } from './workday/safe-op.js';
+
+const warnHealer = (reason: string, detail: string) => console.warn(`[validation-healer] (${reason}): ${detail}`);
 
 export interface ServerResponseRecord {
   url: string;
@@ -238,7 +241,12 @@ export async function parseAndHealServerValidationErrors(
       }, marker).catch(() => 0);
       if (verified) {
         healedFields.push('workday_numeric_notice');
-        try { recordWorkdayTenantQuirk(page.url(), { requiresNumericNoticeDays: true }); } catch { /* A busy registry does not justify an unverified retry. */ }
+        try {
+          recordWorkdayTenantQuirk(page.url(), { requiresNumericNoticeDays: true });
+        } catch (err) {
+          /* A busy registry does not justify an unverified retry. */
+          console.warn('[validation-healer] Failed recording tenant quirk:', err instanceof Error ? err.message : String(err));
+        }
       }
     }
   }
@@ -252,11 +260,15 @@ export async function parseAndHealServerValidationErrors(
       if (fs.existsSync(logPath)) {
         try {
           existing = JSON.parse(fs.readFileSync(logPath, 'utf8'));
-        } catch {}
+        } catch (err) {
+          console.warn('[validation-healer] Failed reading portal-review-log.json:', err instanceof Error ? err.message : String(err));
+        }
       }
       existing.push({ timestamp: new Date().toISOString(), entries: logEntries });
       fs.writeFileSync(logPath, JSON.stringify(existing.slice(-200), null, 2), 'utf8');
-    } catch {}
+    } catch (err) {
+      console.warn('[validation-healer] Failed writing portal-review-log.json:', err instanceof Error ? err.message : String(err));
+    }
   }
 
   return {
@@ -519,8 +531,8 @@ export async function selectListboxOptionAsync(
     // 1. Press Escape first if an unrelated [role="listbox"] is open.
     const openListbox = page.locator('[role="listbox"]').first();
     if (await openListbox.isVisible().catch(() => false)) {
-      await page.keyboard.press('Escape').catch(() => {});
-      await page.waitForTimeout(50).catch(() => {});
+      await safeOp(() => page.keyboard.press('Escape'), warnHealer);
+      await safeOp(() => page.waitForTimeout(50), warnHealer);
     }
 
     // 2. Click triggerLocator via Playwright (bounded 2s timeout).
@@ -548,7 +560,7 @@ export async function selectListboxOptionAsync(
     }
 
     if (!matchedOption) {
-      await page.keyboard.press('Escape').catch(() => {});
+      await safeOp(() => page.keyboard.press('Escape'), warnHealer);
       return false;
     }
 
@@ -564,13 +576,17 @@ export async function selectListboxOptionAsync(
         verified = true;
         break;
       }
-      await page.waitForTimeout(50).catch(() => {});
+      await safeOp(() => page.waitForTimeout(50), warnHealer);
     }
 
     if (!verified) {
-      await trigger.evaluate((el: HTMLElement) => {
-        el.removeAttribute('aria-invalid');
-      }).catch(() => {});
+      await safeOp(
+        () =>
+          trigger.evaluate((el: HTMLElement) => {
+            el.removeAttribute('aria-invalid');
+          }),
+        warnHealer
+      );
       const finalTxt = ((await trigger.textContent().catch(() => '')) || '').trim();
       const finalInvalid = await trigger.getAttribute('aria-invalid').catch(() => null);
       if (/select\s+one/i.test(finalTxt) || finalInvalid === 'true') {
@@ -614,7 +630,9 @@ export async function healDomValidationErrors(
         if (fs.existsSync(candidateFile)) {
           candidate = loadProfile(candidateFile);
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[validation-healer] Failed loading candidate profile:', err instanceof Error ? err.message : String(err));
+      }
     }
 
     const invalidControls = await collectInvalidControlsFromDom(page);
@@ -717,7 +735,7 @@ export async function healDomValidationErrors(
               return true;
             }, cleanPhone).catch(() => false);
             if (handled) {
-              await phoneInput.evaluate((el: HTMLElement) => el.removeAttribute('aria-invalid')).catch(() => {});
+              await safeOp(() => phoneInput.evaluate((el: HTMLElement) => el.removeAttribute('aria-invalid')), warnHealer);
               healedFields.push('phone_number');
               continue;
             }
@@ -1128,7 +1146,7 @@ export async function healDomValidationErrors(
       if (inv.type === 'checkbox' && isAuthorizedConsentCheckbox(inv.label)) {
         const loc = page.locator(inv.selectorHint).filter({ visible: true }).first();
         if (await loc.isVisible().catch(() => false)) {
-          await loc.check({ force: true, timeout: 2000 }).catch(() => {});
+          await safeOp(() => loc.check({ force: true, timeout: 2000 }), warnHealer);
           healedFields.push(`consent:${inv.label.slice(0, 30)}`);
           continue;
         }
@@ -1141,7 +1159,7 @@ export async function healDomValidationErrors(
           const coerced = digits;
           const loc = page.locator(inv.selectorHint).filter({ visible: true }).first();
           if (await loc.isVisible().catch(() => false)) {
-            await loc.fill(coerced, { timeout: 2000 }).catch(() => {});
+            await safeOp(() => loc.fill(coerced, { timeout: 2000 }), warnHealer);
             healedFields.push('postal_code_5digit');
             continue;
           }
@@ -1158,13 +1176,15 @@ export async function healDomValidationErrors(
         if (coerced !== inv.currentValue) {
           const loc = page.locator(inv.selectorHint).filter({ visible: true }).first();
           if (await loc.isVisible().catch(() => false)) {
-            await loc.fill(coerced, { timeout: 2000 }).catch(() => {});
+            await safeOp(() => loc.fill(coerced, { timeout: 2000 }), warnHealer);
             healedFields.push(`numeric_coercion:${inv.selectorHint}`);
             continue;
           }
         }
       }
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[validation-healer] Heal pass aborted:', err instanceof Error ? err.message : String(err));
+  }
   return { healedCount: healedFields.length, healedFields };
 }

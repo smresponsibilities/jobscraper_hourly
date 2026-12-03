@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Greenhouse Month Combobox Fixture</title></head>
+<body>
+  <form id="gh-edu-form">
+    <div class="field">
+      <label for="end-month--0">End date month</label>
+      <div class="select__control">
+        <div class="select__value-container">
+          <div id="month-val" class="select__single-value">Select...</div>
+          <input id="end-month--0" role="combobox" aria-label="End date month" aria-controls="month-menu" aria-expanded="false" type="text" value="" />
+        </div>
+      </div>
+      <div id="month-menu" role="listbox" class="select__menu" style="display:none;">
+        <div role="option" class="select__option">January</div>
+        <div role="option" class="select__option">June</div>
+        <div role="option" class="select__option">August</div>
+        <div role="option" class="select__option">December</div>
+      </div>
+    </div>
+  </form>
+  <script>
+    const input = document.getElementById('end-month--0');
+    const menu = document.getElementById('month-menu');
+    const single = document.getElementById('month-val');
+    input.addEventListener('click', () => {
+      menu.style.display = 'block';
+      input.setAttribute('aria-expanded', 'true');
+    });
+    for (const opt of menu.querySelectorAll('[role="option"]')) {
+      opt.addEventListener('click', () => {
+        single.textContent = opt.textContent;
+        input.value = opt.textContent;
+        menu.style.display = 'none';
+        input.setAttribute('aria-expanded', 'false');
+      });
+    }
+  </script>
+</body>
+</html>

@@ -19,8 +19,9 @@ jobs:
       - run: npm run lint:hardened
       - run: npm run lint:invariants
       - run: npm test
+      - run: npm run test:autoapply:unit
       - run: npm run test:fixtures
-      - run: npm run bench:gaps -- --min-rate=65
+      - run: npm run bench:gaps -- --min-rate=91
       - name: Upload Playwright & Failure Bundles
         if: always()
         uses: actions/upload-artifact@v4

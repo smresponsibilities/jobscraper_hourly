@@ -6,7 +6,7 @@ import { CredentialVault } from '../src/autoapply/vault.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
 import { canonicalRequisition } from '../src/autoapply/identity.js';
 import { AtsEgressGate } from '../src/autoapply/guardrails/ats-rate-limiter.js';
-import { shouldUseCamoufoxForUrl } from '../src/autoapply/browser-launcher.js';
+import { shouldUseCamoufoxForUrl, resolveCamoufoxProfileDir } from '../src/autoapply/browser-launcher.js';
 import type { BotRunReport } from '../src/autoapply/types.js';
 
 try {
@@ -104,7 +104,9 @@ async function runSingleCanary(
   const reportOut = path.resolve(process.cwd(), `out/canary-${tenant.name}.json`);
   const sessionDir = path.resolve(process.cwd(), `out/canary-sessions/${tenant.name}`);
   const useCamoufox = shouldUseCamoufoxForUrl(tenant.url);
-  const browserProfileDir = path.join(sessionDir, useCamoufox ? 'browser-profile-camoufox' : 'browser-profile');
+  const browserProfileDir = useCamoufox
+    ? resolveCamoufoxProfileDir('workday', STATE_ROOT)
+    : path.join(sessionDir, 'browser-profile');
   fs.mkdirSync(path.dirname(reportOut), { recursive: true });
   fs.mkdirSync(browserProfileDir, { recursive: true });
   if (tenant.ats === 'workday' && !useCamoufox) {

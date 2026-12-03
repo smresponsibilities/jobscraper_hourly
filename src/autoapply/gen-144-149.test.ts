@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { selectHarvestedOption } from './widgets.js';
 import { AutoApplyRunner } from './runner.js';
 import { runWorkdayStepFastPass } from './workday-wizard.js';
+import { resolveWorkdayControl } from './workday/controls.js';
+import { runWorkdayStepRouted } from './workday/step-router.js';
 
 test('GEN-144: runner.ts distinguishes Next/Continue and footer-next from final Submit', () => {
   const runnerSrc = fs.readFileSync('src/autoapply/runner.ts', 'utf8');
@@ -36,9 +38,12 @@ test('GEN-147: runner.ts includes performHumanPreSubmitTelemetry', () => {
   assert.ok(runnerSrc.includes('mouse.move'));
 });
 
-test('GEN-148: workday-wizard.ts auto-fills Chitkara University and selects formField-degree on Workday Step 2', () => {
+test('GEN-148: workday-wizard.ts delegates Workday Step 2 controls through modular step router', () => {
   assert.equal(typeof runWorkdayStepFastPass, 'function');
+  assert.equal(typeof runWorkdayStepRouted, 'function');
+  assert.equal(typeof resolveWorkdayControl, 'function');
   const wizardSrc = fs.readFileSync('src/autoapply/workday-wizard.ts', 'utf8');
-  assert.ok(wizardSrc.includes('Chitkara University'), 'Must auto-fill Chitkara University for school');
-  assert.ok(wizardSrc.includes('formField-degree'), 'Must target formField-degree listbox');
+  assert.ok(wizardSrc.includes('runWorkdayStepRouted'), 'workday-wizard must delegate unconditionally to runWorkdayStepRouted');
+  const controlsSrc = fs.readFileSync('src/autoapply/workday/controls.ts', 'utf8');
+  assert.ok(controlsSrc.includes('formField-'), 'workday/controls.ts must unwrap formField-* wrappers safely');
 });

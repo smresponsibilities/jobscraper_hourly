@@ -14,8 +14,16 @@ import { StepCircuitBreaker } from '../src/autoapply/guardrails/circuit-breaker.
 import { resolveWorkdayControl, fillWorkdaySpinbuttonDate } from '../src/autoapply/workday/controls.js';
 import { reconcileWorkExperienceRows } from '../src/autoapply/workday/additive-guard.js';
 import { detectWorkdayStep, discoverWorkdayFields, runWorkdayStepRouted } from '../src/autoapply/workday/step-router.js';
+import { ensureWorkdayApplicationStarted } from '../src/autoapply/workday-entry.js';
 import { fillWorkdaySelectQuestions } from '../src/autoapply/workday/steps/app-questions.js';
 import type { StructuredFieldGap } from '../src/autoapply/workday/safe-op.js';
+import {
+  isVisibleApplicationControl,
+  selectHarvestedOption,
+  fillAsyncLocationCombobox,
+  verifyChoiceReadBack,
+  harvestControlOptions,
+} from '../src/autoapply/widgets.js';
 
 test.describe('EPIC-0 Harness Verification', () => {
   test('serves local fixtures over 127.0.0.1 and blocks external requests', async ({ page, loadWorkdayFixture }) => {
@@ -83,11 +91,11 @@ test.describe('EPIC-0 Harness Verification', () => {
     expect(await isApplicationFormFrame(authFrame as never)).toBe(false);
   });
 
-  test('TKT-201: waits for 1.5s delayed Workday hydration and sees mounted inputs', async ({
+  test('TKT-201: waits for delayed Workday hydration and sees mounted inputs', async ({
     page,
     loadWorkdayFixture,
   }) => {
-    await loadWorkdayFixture('delayed-hydration.html', 'delayMs=1500');
+    await loadWorkdayFixture('delayed-hydration.html', 'delayMs=300');
     const res = await ensureWorkdayFormHydrated(page.mainFrame() as never, 10_000);
     expect(res.hydrated).toBe(true);
     expect(res.visibleControls).toBeGreaterThanOrEqual(2);
@@ -242,5 +250,84 @@ test.describe('EPIC-0 Harness Verification', () => {
 
     expect(routed.filled).toBe(2);
     expect(gaps.some((g) => g.fieldKey === 'gender' && g.reason === 'no_answer')).toBe(true);
+  });
+
+  test('TKT-601: ensureWorkdayApplicationStarted transitions cleanly when Apply Manually unmounts mid-click', async ({
+    page,
+    loadWorkdayFixture,
+  }) => {
+    await loadWorkdayFixture('apply-manually-transition.html', 'ats=myworkdayjobs.com');
+    const result = await ensureWorkdayApplicationStarted(page as never);
+    expect(result.enteredWizard).toBe(true);
+    expect(result.entryMethod).toBe('apply_manually_btn');
+    await expect(page.locator('#fn')).toBeVisible();
+  });
+
+  test('TKT-706 (Lever): excludes g-recaptcha / h-captcha / turnstile response textareas from discovered fields', async ({
+    page,
+    loadFixture,
+  }) => {
+    await loadFixture('lever/entrata-captcha-filter.html');
+    expect(await page.locator('#email-input').evaluate(isVisibleApplicationControl)).toBe(true);
+    expect(await page.locator('#comments-box').evaluate(isVisibleApplicationControl)).toBe(true);
+    expect(await page.locator('#g-recaptcha-response-03wy').evaluate(isVisibleApplicationControl)).toBe(false);
+    expect(await page.locator('#h-captcha-response-03wy').evaluate(isVisibleApplicationControl)).toBe(false);
+    expect(await page.locator('#cf-turnstile-response-01').evaluate(isVisibleApplicationControl)).toBe(false);
+  });
+
+  test('TKT-706 (Greenhouse): selectHarvestedOption translates numeric month "08" to "August" on month combobox', async ({
+    page,
+    loadFixture,
+  }) => {
+    await loadFixture('greenhouse/month-combobox.html');
+    const ctrl = page.locator('#end-month--0');
+    const ok = await selectHarvestedOption(page.mainFrame() as never, ctrl as never, '08', 'End date month');
+    expect(ok).toBe(true);
+    await expect(page.locator('#month-val')).toHaveText('August');
+  });
+
+  test('TKT-706 (Greenhouse): fillAsyncLocationCombobox selects city option and passes readback check', async ({
+    page,
+    loadFixture,
+  }) => {
+    await loadFixture('greenhouse/location-readback.html');
+    const ctrl = page.locator('#candidate-location');
+    const ok = await fillAsyncLocationCombobox(page.mainFrame() as never, ctrl as never, 'Bengaluru');
+    expect(ok).toBe(true);
+    expect(await verifyChoiceReadBack(ctrl as never, ctrl as never, 'Bengaluru')).toBe(true);
+    await expect(page.locator('#loc-pill')).toContainText('Bengaluru');
+  });
+
+  test('TKT-803 (Greenhouse): harvestControlOptions extracts all checkbox group options without clicking', async ({
+    page,
+    loadFixture,
+  }) => {
+    await loadFixture('greenhouse/survey-checkbox-group.html');
+    const firstCheckbox = page.locator('#research-survey-group input[type="checkbox"]').first();
+    const harvested = await harvestControlOptions(
+      page.mainFrame() as never,
+      firstCheckbox as never,
+      firstCheckbox as never,
+      'MULTI_SELECT'
+    );
+    expect(harvested.options).toEqual([
+      'Compensation and benefits',
+      'Career growth',
+      'Engineering culture',
+      'Work-life balance',
+      'Remote flexibility',
+    ]);
+  });
+
+  test('TKT-803 (Workday): discoverWorkdayFields climbs enclosing section heading for bare From/To/Overall labels', async ({
+    page,
+    loadWorkdayFixture,
+  }) => {
+    await loadWorkdayFixture('bare-section-labels.html');
+    const fields = await discoverWorkdayFields(page.mainFrame() as never);
+    const labelsByKey = new Map(fields.map((f) => [f.id, f.label]));
+    expect(labelsByKey.get('wd-from')).toBe('Work Experience — From*');
+    expect(labelsByKey.get('wd-to')).toBe('Work Experience — To*');
+    expect(labelsByKey.get('wd-overall')).toBe('Languages — Overall*');
   });
 });

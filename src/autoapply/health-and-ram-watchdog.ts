@@ -177,7 +177,9 @@ export async function reapZombieChromeProcessesAsync(
       try {
         await execFileAsync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, timeout: 6000 });
         reaped.add(pid);
-      } catch {}
+      } catch (err) {
+        console.warn(`[RAM] taskkill failed for pid ${pid}:`, err instanceof Error ? err.message : String(err));
+      }
     }
     totalZombiesReaped += reaped.size;
     const remaining = processes.filter(proc => !reaped.has(proc.pid));
@@ -201,52 +203,103 @@ export function reapZombieChromeProcesses(maxAgeSeconds = 180, forceKillAll = fa
     return { ...lastChromeSample, reapedCount: 0 };
   }
   // Schedule async sweep without blocking the event loop
-  void reapZombieChromeProcessesAsync(maxAgeSeconds, forceKillAll).catch(() => {});
+  void reapZombieChromeProcessesAsync(maxAgeSeconds, forceKillAll).catch((err) => {
+    console.warn('[RAM] Async chrome reaper error:', err instanceof Error ? err.message : String(err));
+  });
   if (lastChromeSample.remainingChromeCount === 0) {
     sampleChromeProcessesSync();
   }
   return { ...lastChromeSample, reapedCount: 0 };
 }
 
+export interface DeadParentBrowserCandidate {
+  pid: number;
+  parentPid: number;
+  name: string;
+  commandLine: string;
+}
+
 /**
- * Asynchronously kills automation Chrome trees whose owning runner is gone.
+ * TKT-801: Pure selector for orphaned automation browsers (chrome.exe, firefox.exe,
+ * camoufox.exe) whose parent PID no longer exists. Never touches live-parent trees
+ * or personal Chrome windows.
+ */
+export function selectDeadParentAutomationPids(
+  processes: DeadParentBrowserCandidate[],
+  livePids: Set<number>,
+  protectedPids: Set<number> = ActiveBrowserRegistry
+): number[] {
+  const automationMetaRe = /playwright|ms-playwright|camoufox|rust_mozprofile|autoapply-tmp|browser-profile-|autoapply-owner|--headless=new|jobscraper-next/i;
+  return processes
+    .filter((proc) => {
+      if (protectedPids.has(proc.pid)) return false;
+      const name = proc.name.toLowerCase();
+      if (!['chrome.exe', 'firefox.exe', 'camoufox.exe'].includes(name)) return false;
+      if (livePids.has(proc.parentPid)) return false;
+      if (name === 'chrome.exe') {
+        return automationMetaRe.test(proc.commandLine) && isAutomationChromeCommandLine(proc.commandLine);
+      }
+      return automationMetaRe.test(proc.commandLine) || name === 'camoufox.exe';
+    })
+    .map((proc) => proc.pid);
+}
+
+/**
+ * Asynchronously kills automation Chrome/Firefox/Camoufox trees whose owning parent is gone.
  */
 export async function reapOrphanedAutomationBrowsersAsync(repoRoot = process.cwd()): Promise<number> {
-  if (process.platform !== 'win32' || hasJobsInFlight()) return 0;
+  if (process.platform !== 'win32') return 0;
   try {
-    const script = `$now = Get-Date; @(Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | ForEach-Object { $parent = $null; try { $parent = Get-Process -Id $_.ParentProcessId -ErrorAction Stop } catch {}; [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; parentName=[string]($parent.ProcessName); commandLine=[string]$_.CommandLine; ageSeconds=($now - $_.CreationDate).TotalSeconds } }) | ConvertTo-Json -Compress`;
+    const script = `$all = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine); $liveIds = @($all | ForEach-Object { [int]$_.ProcessId }); $targets = @($all | Where-Object { $_.Name -in @('chrome.exe','firefox.exe','camoufox.exe') } | ForEach-Object { [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; name=[string]$_.Name; commandLine=[string]$_.CommandLine } }); [pscustomobject]@{ liveIds = $liveIds; targets = $targets } | ConvertTo-Json -Compress -Depth 4`;
     const wrapped = `$ProgressPreference = 'SilentlyContinue'; ${script}`;
     const { stdout: raw } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(wrapped, 'utf16le').toString('base64')], {
       encoding: 'utf8',
       timeout: 8000,
       windowsHide: true,
     });
-    const data = raw.trim() ? JSON.parse(raw) : [];
-    const processes = (Array.isArray(data) ? data : [data]) as Array<{ pid: number; parentName?: string; commandLine?: string; ageSeconds?: number }>;
+    const parsed = raw.trim() ? JSON.parse(raw) as { liveIds?: number[]; targets?: DeadParentBrowserCandidate[] } : {};
+    const livePids = new Set<number>(Array.isArray(parsed.liveIds) ? parsed.liveIds : []);
+    const candidates = Array.isArray(parsed.targets) ? parsed.targets : [];
+    const deadParentPids = selectDeadParentAutomationPids(candidates, livePids);
+
+    // Also include older unowned repo-profile chrome processes when no jobs are in flight
     const normalize = (value: string) => value.replace(/\\/g, '/').toLowerCase();
     const root = normalize(repoRoot);
-    let reaped = 0;
-    for (const proc of processes) {
-      const commandLine = normalize(proc.commandLine || '');
-      if (!commandLine.includes('--user-data-dir=')) continue;
-      const ownedProfile = commandLine.includes(`${root}/out/test-temp/`) || commandLine.includes(`${root}/state/autoapply/`);
-      if (!ownedProfile) continue;
-      // A live runner keeps its own browser; anything else is a leftover tree.
-      if ((proc.parentName || '').toLowerCase() === 'node') continue;
-      if ((proc.ageSeconds ?? 0) < 120) continue;
-      try {
-        await execFileAsync('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { windowsHide: true, timeout: 6000 });
-        reaped++;
-      } catch {}
+    const toKill = new Set<number>(deadParentPids);
+    if (!hasJobsInFlight()) {
+      for (const proc of candidates) {
+        if (proc.name.toLowerCase() !== 'chrome.exe') continue;
+        const commandLine = normalize(proc.commandLine || '');
+        if (!commandLine.includes('--user-data-dir=')) continue;
+        const ownedProfile = commandLine.includes(`${root}/out/test-temp/`) || commandLine.includes(`${root}/state/autoapply/`);
+        if (ownedProfile && !ActiveBrowserRegistry.has(proc.pid)) {
+          toKill.add(proc.pid);
+        }
+      }
     }
-    if (reaped > 0) console.warn(`[WATCHDOG] Reaped ${reaped} orphaned automation browser process(es) left by killed runners`);
+
+    let reaped = 0;
+    for (const pid of toKill) {
+      try {
+        await execFileAsync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, timeout: 6000 });
+        reaped++;
+      } catch (err) {
+        console.warn(`[WATCHDOG] taskkill failed for pid=${pid}:`, err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (reaped > 0) console.warn(`[WATCHDOG] Reaped ${reaped} orphaned automation browser process(es)`);
     return reaped;
-  } catch { return 0; }
+  } catch (err) {
+    console.warn('[WATCHDOG] reapOrphanedAutomationBrowsersAsync error:', err instanceof Error ? err.message : String(err));
+    return 0;
+  }
 }
 
 export function reapOrphanedAutomationBrowsers(repoRoot = process.cwd()): number {
-  if (process.platform !== 'win32' || hasJobsInFlight()) return 0;
-  void reapOrphanedAutomationBrowsersAsync(repoRoot).catch(() => {});
+  if (process.platform !== 'win32') return 0;
+  void reapOrphanedAutomationBrowsersAsync(repoRoot).catch((err) => {
+    console.warn('[WATCHDOG] reapOrphanedAutomationBrowsers failed:', err instanceof Error ? err.message : String(err));
+  });
   return 0;
 }
 
@@ -271,18 +324,26 @@ export function scrubBrowserCachesAndTempDirs(): number {
               if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
               fs.rmSync(target, { recursive: true, force: true });
               cleaned++;
-            } catch {}
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+                console.warn(`[RAM] Cache clean failed for ${target}:`, err instanceof Error ? err.message : String(err));
+              }
+            }
           }
         }
       }
-    } catch {}
+    } catch (err) {
+      console.warn(`[RAM] Cache directory scan failed for ${base}:`, err instanceof Error ? err.message : String(err));
+    }
   }
 
   try {
     if (typeof (global as any).gc === 'function') {
       (global as any).gc();
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[RAM] GC invocation failed:', err instanceof Error ? err.message : String(err));
+  }
 
   return cleaned;
 }
@@ -294,7 +355,9 @@ export function isSleepModeEnabled(repoRoot = process.cwd()): boolean {
       const data = JSON.parse(fs.readFileSync(sleepModePath, 'utf8'));
       return data?.enabled === true;
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[RAM] Failed reading sleep-mode.json:', err instanceof Error ? err.message : String(err));
+  }
   return false;
 }
 
@@ -314,7 +377,11 @@ export function computeRecommendedLanes(
   // Free RAM < 0.8 GB: Clamp to 1 lane, invoke GC
   if (freeRamGb < 0.8) {
     if (typeof (global as any).gc === 'function') {
-      try { (global as any).gc(); } catch {}
+      try {
+        (global as any).gc();
+      } catch (err) {
+        console.warn('[RAM] Low-RAM GC invocation failed:', err instanceof Error ? err.message : String(err));
+      }
     }
   }
 
@@ -368,9 +435,16 @@ export function evaluateSystemHealthAndAdaptiveLanes(runReaper = true): SystemRa
   let usedRamPct = Number((((totalBytes - freeBytes) / totalBytes) * 100).toFixed(1));
 
   const critical = freeRamGb < 0.8 || usedRamPct >= 95;
+  if (runReaper && freeRamGb < 1.2) {
+    reapOrphanedAutomationBrowsers();
+  }
   if (critical) {
     if (typeof (global as any).gc === 'function') {
-      try { (global as any).gc(); } catch {}
+      try {
+        (global as any).gc();
+      } catch (err) {
+        console.warn('[RAM] Critical async GC failed:', err instanceof Error ? err.message : String(err));
+      }
     }
   }
 
@@ -415,7 +489,9 @@ export function evaluateSystemHealthAndAdaptiveLanes(runReaper = true): SystemRa
     const outPath = path.resolve('state/autoapply/ram-health.json');
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, JSON.stringify(snapshot, null, 2));
-  } catch {}
+  } catch (err) {
+    console.warn('[RAM] Failed writing ram-health.json:', err instanceof Error ? err.message : String(err));
+  }
 
   return snapshot;
 }
@@ -431,9 +507,16 @@ export async function evaluateSystemHealthAndAdaptiveLanesAsync(runReaper = true
   let usedRamPct = Number((((totalBytes - freeBytes) / totalBytes) * 100).toFixed(1));
 
   const critical = freeRamGb < 0.8 || usedRamPct >= 95;
+  if (runReaper && freeRamGb < 1.2) {
+    reapOrphanedAutomationBrowsers();
+  }
   if (critical) {
     if (typeof (global as any).gc === 'function') {
-      try { (global as any).gc(); } catch {}
+      try {
+        (global as any).gc();
+      } catch (err) {
+        console.warn('[RAM] Critical async GC failed:', err instanceof Error ? err.message : String(err));
+      }
     }
   }
 
@@ -481,7 +564,9 @@ export async function evaluateSystemHealthAndAdaptiveLanesAsync(runReaper = true
     const outPath = path.resolve('state/autoapply/ram-health.json');
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, JSON.stringify(snapshot, null, 2));
-  } catch {}
+  } catch (err) {
+    console.warn('[RAM] Failed writing ram-health.json:', err instanceof Error ? err.message : String(err));
+  }
 
   return snapshot;
 }
@@ -535,7 +620,9 @@ export class ContinuousRamAndHealthWatchdog {
             return Math.min(fileLanes, 3, this.latestSnapshot.recommendedLaneCount);
           }
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[RAM] Failed reading lanes.json:', err instanceof Error ? err.message : String(err));
+      }
     }
     return Math.min(this.latestSnapshot.recommendedLaneCount, 3);
   }

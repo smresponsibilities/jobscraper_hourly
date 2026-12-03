@@ -125,7 +125,20 @@ export async function discoverWorkdayFields(frame: Frame): Promise<DiscoveredWor
             (id ? document.querySelector(`label[for="${CSS.escape(id)}"]`) : null) ||
             wrapper?.querySelector('label') ||
             el.closest('label');
-          const label = (labelEl?.textContent || el.getAttribute('aria-label') || name || '').replace(/\s+/g, ' ').trim();
+          let label = (labelEl?.textContent || el.getAttribute('aria-label') || name || '').replace(/\s+/g, ' ').trim();
+          const bareLabel = label.replace(/[\s*?✱]+$/g, '').trim();
+          if (bareLabel.length < 10 && (/^(?:field|attach|from|to|overall|answer|value|input)$/i.test(bareLabel) || bareLabel.length < 4)) {
+            const container = el.closest(
+              'fieldset, [role="group"], section, [data-automation-id*="Section"], [data-automation-id*="workExperience"], [data-automation-id*="education"], [data-automation-id*="language"]'
+            );
+            const headingEl = container?.querySelector(
+              'legend, h2, h3, h4, [data-automation-id="richText"], [data-automation-id*="Header"], [data-automation-id*="sectionTitle"]'
+            );
+            const heading = (headingEl?.textContent || '').replace(/\s+/g, ' ').trim();
+            if (heading && heading.length >= 3 && heading.length <= 140 && heading.toLowerCase() !== label.toLowerCase()) {
+              label = label ? `${heading} — ${label}` : heading;
+            }
+          }
 
           acc.push({
             fieldKey,

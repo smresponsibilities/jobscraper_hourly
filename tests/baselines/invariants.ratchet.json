@@ -1,7 +1,7 @@
 {
-  "updatedAt": "2026-12-01T17:59:38.060Z",
+  "updatedAt": "2026-12-02T00:20:13.481Z",
   "maxAllowedByRule": {
-    "NO_SILENT_CATCH": 618,
+    "NO_SILENT_CATCH": 398,
     "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
     "NO_UNGUARDED_ADD_WORK_CLICK": 0,
     "NO_DEFAULT_STEP_FALLBACK": 0
@@ -27,12 +27,6 @@
     },
     "src/autoapply/attempted-registry.ts": {
       "NO_SILENT_CATCH": 4,
-      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
-      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
-      "NO_DEFAULT_STEP_FALLBACK": 0
-    },
-    "src/autoapply/authentication.ts": {
-      "NO_SILENT_CATCH": 47,
       "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
       "NO_UNGUARDED_ADD_WORK_CLICK": 0,
       "NO_DEFAULT_STEP_FALLBACK": 0
@@ -73,12 +67,6 @@
       "NO_UNGUARDED_ADD_WORK_CLICK": 0,
       "NO_DEFAULT_STEP_FALLBACK": 0
     },
-    "src/autoapply/health-and-ram-watchdog.ts": {
-      "NO_SILENT_CATCH": 14,
-      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
-      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
-      "NO_DEFAULT_STEP_FALLBACK": 0
-    },
     "src/autoapply/hitl-popup.ts": {
       "NO_SILENT_CATCH": 5,
       "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
@@ -87,12 +75,6 @@
     },
     "src/autoapply/imap-multiplexer.ts": {
       "NO_SILENT_CATCH": 1,
-      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
-      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
-      "NO_DEFAULT_STEP_FALLBACK": 0
-    },
-    "src/autoapply/imap-verifier.ts": {
-      "NO_SILENT_CATCH": 21,
       "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
       "NO_UNGUARDED_ADD_WORK_CLICK": 0,
       "NO_DEFAULT_STEP_FALLBACK": 0
@@ -241,32 +223,14 @@
       "NO_UNGUARDED_ADD_WORK_CLICK": 0,
       "NO_DEFAULT_STEP_FALLBACK": 0
     },
-    "src/autoapply/validation-healer.ts": {
-      "NO_SILENT_CATCH": 14,
-      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
-      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
-      "NO_DEFAULT_STEP_FALLBACK": 0
-    },
     "src/autoapply/watchdog-timer.ts": {
       "NO_SILENT_CATCH": 2,
       "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
       "NO_UNGUARDED_ADD_WORK_CLICK": 0,
       "NO_DEFAULT_STEP_FALLBACK": 0
     },
-    "src/autoapply/widgets.ts": {
-      "NO_SILENT_CATCH": 99,
-      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
-      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
-      "NO_DEFAULT_STEP_FALLBACK": 0
-    },
     "src/autoapply/wizard.ts": {
       "NO_SILENT_CATCH": 2,
-      "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
-      "NO_UNGUARDED_ADD_WORK_CLICK": 0,
-      "NO_DEFAULT_STEP_FALLBACK": 0
-    },
-    "src/autoapply/workday-entry.ts": {
-      "NO_SILENT_CATCH": 25,
       "NO_DIRECT_AUTOMATION_ID_INPUT_ACTION": 0,
       "NO_UNGUARDED_ADD_WORK_CLICK": 0,
       "NO_DEFAULT_STEP_FALLBACK": 0

@@ -16,7 +16,31 @@ export interface MinimalProfileShape {
     currentSalary?: number;
     expectedSalary?: number;
     salaryCurrency?: string;
+    workPreference?: 'remote' | 'hybrid' | 'onsite';
   };
+  compensation?: {
+    expectedSalaryINR?: number;
+    currentSalaryINR?: number;
+    variablePayINR?: number;
+    expectedSalaryUSD?: number;
+    hourlyRateUSD?: number;
+    monthlySalaryINR?: number;
+    currency?: string;
+    salaryRange?: string;
+  };
+  applicationPreferences?: {
+    spokenLanguages?: string[];
+    annualSalaryRangeINR?: { minimum: number; maximum: number };
+    workCountries?: string[];
+    relocationCountries?: string[];
+    demographicDisclosure?: string;
+  };
+  eeo?: {
+    gender?: string;
+    raceOrEthnicity?: string;
+  };
+  referralSources?: string[];
+  unlistedSkillYears?: number;
   education?: Array<{
     school?: string;
     degree?: string;

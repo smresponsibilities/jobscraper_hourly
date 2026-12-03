@@ -1,10 +1,17 @@
 {
   "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": ".cache/tsbuildinfo.typecheck"
+  },
   "include": [
     "src/**/*.ts",
     "scripts/replay-field-gaps.ts",
     "scripts/check-invariants.ts",
+    "scripts/drain-backfill-and-hourly.ts",
+    "scripts/test-fast.ts",
     "tests/**/*.ts"
   ],
-  "exclude": ["**/*.test.ts", "node_modules", "out"]
+  "exclude": ["**/*.test.ts", "node_modules", "out", "scripts/canary-cloakbrowser.ts"]
 }

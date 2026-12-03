@@ -28413,7 +28413,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "platacard"
+    "token": "platacard",
+    "lastIndiaAt": "2026-12-02T03:29:37.448Z"
   },
   {
     "name": "EZ Health",
@@ -36380,7 +36381,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "joblogic"
+    "token": "joblogic",
+    "lastIndiaAt": "2026-12-02T04:35:05.538Z"
   },
   {
     "name": "jobposts",
@@ -46212,7 +46214,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "canonical"
+    "token": "canonical",
+    "lastIndiaAt": "2026-12-02T06:35:31.111Z"
   },
   {
     "name": "Canopy",
@@ -94574,7 +94577,8 @@
     "ats": "smartrecruiters",
     "industry": "tech",
     "source": "discovered",
-    "token": "stackone"
+    "token": "stackone",
+    "lastIndiaAt": "2026-12-02T01:02:27.281Z"
   },
   {
     "name": "Stacks",

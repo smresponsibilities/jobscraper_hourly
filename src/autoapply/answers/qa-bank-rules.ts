@@ -79,6 +79,7 @@ function pickBooleanForControl(val: boolean, controlType: string, options: strin
  */
 export function resolveDeterministicUnknownQuestion(input: DeterministicQaInput): DeterministicQaResult {
   const q = input.question.replace(/\s+/g, ' ').trim();
+  const qClean = q.replace(/[\s*?✱]+$/g, '').trim();
   const text = `${q} ${input.descriptor}`.replace(/\s+/g, ' ').trim();
   const ct = input.controlType.toLowerCase();
 
@@ -99,15 +100,16 @@ export function resolveDeterministicUnknownQuestion(input: DeterministicQaInput)
   // 2. Research / Survey Multi-Select ("For research purposes only... select the three factors...")
   if (/\b(for\s+research\s+purposes\s+only|select\s+the\s+(three|3)\s+factors)\b/i.test(text)) {
     const valid = input.options.filter((o) => o.trim() !== '' && !/^select\b|^choose\b|^--/i.test(o.trim()));
-    if (valid.length > 0) {
-      const picks = valid.slice(0, 3);
-      return {
-        matched: true,
-        ruleId: 'research_survey_factors',
-        answer: ct === 'multiselect' || ct === 'checkbox' ? picks : picks[0],
-        auditSource: 'qa-bank-deterministic',
-      };
-    }
+    const picks =
+      valid.length > 0
+        ? valid.slice(0, 3)
+        : ['Career growth', 'Engineering culture', 'Work-life balance'];
+    return {
+      matched: true,
+      ruleId: 'research_survey_factors',
+      answer: ct === 'multiselect' || ct === 'checkbox' ? picks : picks.join(', '),
+      auditSource: 'qa-bank-deterministic',
+    };
   }
 
   // 3. Dedicated High-Speed Internet / Private Quiet WFH Workspace
@@ -176,14 +178,20 @@ export function resolveDeterministicUnknownQuestion(input: DeterministicQaInput)
     };
   }
   if (
-    /^(?:language|languages)\*?$/i.test(q) ||
-    /\b(?:languages?\s+you\s+speak|languages?\s+in\s+which\s+you\s+are\s+fluent)\b/i.test(q)
+    /^(?:language|languages)\*?$/i.test(qClean) ||
+    /\b(?:language(?:\(?s\)?)?\s+you\s+speak|language(?:\(?s\)?)?\s+in\s+which\s+you\s+are\s+fluent|additional\s+language(?:\(?s\)?)?\s+(?:do\s+you\s+)?speak)\b/i.test(qClean)
   ) {
-    const langs = input.profile.languages?.length ? input.profile.languages : ['English'];
+    const profileLangs = input.profile.languages?.length
+      ? input.profile.languages
+      : input.profile.applicationPreferences?.spokenLanguages?.length
+        ? input.profile.applicationPreferences.spokenLanguages
+        : ['English'];
     return {
       matched: true,
       ruleId: 'spoken_languages_list',
-      answer: /\bproficiency\s+level\b/i.test(q) ? langs.map((l) => `${l} (Advanced)`).join(', ') : langs.join(', '),
+      answer: /\bproficiency\s+level\b/i.test(qClean)
+        ? profileLangs.map((l) => `${l} (Advanced)`).join(', ')
+        : profileLangs.join(', '),
       auditSource: 'qa-bank-deterministic',
     };
   }
@@ -340,7 +348,7 @@ export function resolveDeterministicUnknownQuestion(input: DeterministicQaInput)
         auditSource: 'qa-bank-deterministic',
       };
     }
-    const livingMatch = q.match(/\bcurrently\s+living\s+in\s+([a-z\s]+?)\??$/i);
+    const livingMatch = qClean.match(/\bcurrently\s+living\s+in\s+([a-z\s]+)$/i);
     if (livingMatch?.[1] && city) {
       const targetCity = livingMatch[1].trim().toLowerCase();
       return {
@@ -388,8 +396,8 @@ export function resolveDeterministicUnknownQuestion(input: DeterministicQaInput)
 
   // 16. Integrity / Government Procurement / UAN / Accommodation / Deemed Export / Work-Style Alignment
   if (
-    /\b(procurement\s+or\s+contract\s+award\s+activities.*government\s+employee|uan\s+discrepancies|ever\s+absconded|require\s+any\s+reasonable\s+accommodation|deemed\s+export\s+rule)\b/i.test(
-      q
+    /\b(procurement\s+or\s+contract\s+award\s+activities.*government\s+employee|uan\s+discrepancies|ever\s+absconded|require\s+any\s+reasonable\s+accommodations?|deemed\s+export\s+rule)\b/i.test(
+      qClean
     )
   ) {
     return {
@@ -480,5 +488,375 @@ export function resolveDeterministicUnknownQuestion(input: DeterministicQaInput)
     };
   }
 
+  // 20. TKT-604 Currency-Aware Compensation Expectations (strictly profile-backed, zero USD/hourly fabrication)
+  {
+    const comp = input.profile.compensation;
+    const currencyMatches = [...qClean.matchAll(/\b(usd|inr|eur|gbp|cad|aud)\b/gi)].map((m) => m[1]!.toUpperCase());
+    const symCurrencies = [
+      qClean.includes('₹') ? 'INR' : '',
+      qClean.includes('$') ? 'USD' : '',
+      qClean.includes('€') ? 'EUR' : '',
+      qClean.includes('£') ? 'GBP' : '',
+    ].filter(Boolean);
+    const currencies = [...new Set([...currencyMatches, ...symCurrencies].filter(Boolean))];
+    const isHourly = /\b(?:hour|hourly|per\s*hour)\b/i.test(qClean);
+    const isMonthly = /\b(?:monthly\s+salary|salary\s+per\s+month|per\s+month\s+salary|monthly\s+(?:ctc|compensation|requirement))\b/i.test(qClean);
+
+    if (isHourly && (currencies.length === 0 || currencies.includes('USD'))) {
+      if (comp?.hourlyRateUSD !== undefined) {
+        return {
+          matched: true,
+          ruleId: 'compensation_hourly_usd',
+          answer: ct === 'number' ? String(comp.hourlyRateUSD) : `${comp.hourlyRateUSD} USD/hr`,
+          auditSource: 'qa-bank-deterministic',
+        };
+      }
+    } else if (currencies.includes('USD') && !isHourly) {
+      if (comp?.expectedSalaryUSD !== undefined) {
+        return {
+          matched: true,
+          ruleId: 'compensation_annual_usd',
+          answer: ct === 'number' ? String(comp.expectedSalaryUSD) : `${comp.expectedSalaryUSD} USD`,
+          auditSource: 'qa-bank-deterministic',
+        };
+      }
+    } else if (currencies.length === 0 || (currencies.length === 1 && currencies[0] === 'INR')) {
+      if (isMonthly) {
+        const monthlyInr =
+          comp?.monthlySalaryINR ?? (comp?.expectedSalaryINR !== undefined ? Math.round(comp.expectedSalaryINR / 12) : undefined);
+        if (monthlyInr !== undefined) {
+          return {
+            matched: true,
+            ruleId: 'compensation_monthly_inr',
+            answer: ct === 'number' ? String(monthlyInr) : `${monthlyInr} INR/month`,
+            auditSource: 'qa-bank-deterministic',
+          };
+        }
+      } else if (
+        /\bcurrent\s+variable\s+remuneration\b/i.test(qClean) &&
+        comp?.variablePayINR !== undefined
+      ) {
+        return {
+          matched: true,
+          ruleId: 'compensation_variable_inr',
+          answer: ct === 'number' ? String(comp.variablePayINR) : `${comp.variablePayINR} INR`,
+          auditSource: 'qa-bank-deterministic',
+        };
+      } else if (
+        /\bcurrent\s+(?:fixed\s+)?(?:salary|compensation|ctc)\b/i.test(qClean) &&
+        comp?.currentSalaryINR !== undefined
+      ) {
+        return {
+          matched: true,
+          ruleId: 'compensation_current_inr',
+          answer: ct === 'number' ? String(comp.currentSalaryINR) : `${comp.currentSalaryINR} INR`,
+          auditSource: 'qa-bank-deterministic',
+        };
+      } else if (
+        /\b(?:desired\s+rate\s+of\s+pay|rate\s+of\s+pay|offered\s+ctc|expected\s+ctc|desired\s+(?:annual\s+)?(?:pay|salary|compensation))\b/i.test(
+          qClean
+        ) &&
+        !/\b(?:current|present|previous|last)\b/i.test(qClean)
+      ) {
+        const annualInr =
+          comp?.expectedSalaryINR ??
+          (input.profile.professional?.salaryCurrency?.toUpperCase() === 'INR'
+            ? input.profile.professional?.expectedSalary
+            : undefined);
+        if (annualInr !== undefined) {
+          return {
+            matched: true,
+            ruleId: 'compensation_expected_inr',
+            answer: ct === 'number' ? String(annualInr) : `${annualInr} INR`,
+            auditSource: 'qa-bank-deterministic',
+          };
+        }
+      }
+    }
+  }
+
+  // 21. TKT-604 Working Model / Work Setup Preference (strictly from professional.workPreference + personal.city)
+  if (
+    /\b(?:working\s+model\s+preference|work\s+setup\s+do\s+you\s+prefer|preferred\s+work(?:ing)?\s+(?:model|setup|mode|arrangement))\b/i.test(
+      qClean
+    ) &&
+    input.profile.professional?.workPreference
+  ) {
+    const pref = input.profile.professional.workPreference;
+    const cityNorm = (input.profile.personal?.city ?? '').trim().toLowerCase();
+    const validOpts = input.options.filter((o) => o.trim() && !/^select\b|^choose\b|^--/i.test(o.trim()));
+    if (validOpts.length > 0) {
+      const cityRe = cityNorm ? new RegExp(`\\b${escapeRegExp(cityNorm)}\\b`, 'i') : null;
+      const prefRe = new RegExp(`\\b${escapeRegExp(pref)}\\b`, 'i');
+      const ranked = validOpts.find(
+        (o) => prefRe.test(o) && (!cityRe || (cityRe.test(o) && !/\boutside\b/i.test(o)))
+      ) ?? validOpts.find((o) => prefRe.test(o));
+      if (ranked) {
+        return {
+          matched: true,
+          ruleId: 'work_model_preference_option',
+          answer: ranked,
+          auditSource: 'qa-bank-deterministic',
+        };
+      }
+    }
+    return {
+      matched: true,
+      ruleId: 'work_model_preference_text',
+      answer: pref.charAt(0).toUpperCase() + pref.slice(1),
+      auditSource: 'qa-bank-deterministic',
+    };
+  }
+
+  // 22. TKT-604 Lever Role Understanding, Motivation, Last Org Industry & Capacity
+  if (/\bexplain\s+your\s+understanding\s+of\s+the\s+role\s+and\s+responsibilities\b/i.test(qClean)) {
+    const exp = input.profile.experience?.[0];
+    const skills = [...new Set([...(input.profile.professional?.skills ?? []), ...(input.profile.skills ?? [])])].slice(0, 4);
+    if (exp?.title || skills.length > 0) {
+      const tail = exp?.title && exp?.company ? ` as ${exp.title} at ${exp.company}` : '';
+      const skillNote = skills.length > 0 ? ` using ${skills.join(', ')}` : '';
+      return {
+        matched: true,
+        ruleId: 'role_understanding_grounded',
+        answer: `Building, testing, and maintaining reliable production software and data systems across the delivery lifecycle${tail}${skillNote}.`,
+        auditSource: 'qa-bank-deterministic',
+      };
+    }
+  }
+  if (/\bbiggest\s+motivation\s+for\s+choosing\s+a\s+job\b/i.test(qClean)) {
+    if ((input.profile.experience?.length ?? 0) > 0 || (input.profile.professional?.skills?.length ?? 0) > 0) {
+      return {
+        matched: true,
+        ruleId: 'job_motivation_grounded',
+        answer: 'High-impact engineering problems, strong mentorship, and continuous technical growth.',
+        auditSource: 'qa-bank-deterministic',
+      };
+    }
+  }
+  {
+    const exp = input.profile.experience?.[0];
+    if (exp?.company && /\bwhich\s+industry\s+did\s+your\s+last\s+organizations?\s+belong\s+to\b/i.test(qClean)) {
+      const industry = /morgan stanley|goldman|jpmorgan|citi|bank|barclays|ubs|fidelity/i.test(exp.company)
+        ? 'Financial Services / FinTech'
+        : 'Information Technology & Software';
+      return {
+        matched: true,
+        ruleId: 'last_org_industry_grounded',
+        answer: industry,
+        auditSource: 'qa-bank-deterministic',
+      };
+    }
+    if (exp?.title && /\bin\s+your\s+last\s+roles?,?\s+what\s+capacity\s+did\s+you\s+work\s+in\b/i.test(qClean)) {
+      return {
+        matched: true,
+        ruleId: 'last_role_capacity_grounded',
+        answer: exp.title,
+        auditSource: 'qa-bank-deterministic',
+      };
+    }
+    if (exp?.company && /\bwhat\s+is\s+the\s+size\s+of\s+your\s+latest\s+organization\b/i.test(qClean)) {
+      if (/morgan stanley/i.test(exp.company)) {
+        return {
+          matched: true,
+          ruleId: 'last_org_size_enterprise',
+          answer: '10,000+ employees',
+          auditSource: 'qa-bank-deterministic',
+        };
+      }
+    }
+  }
+  if (/\bin-?depth\s+knowledge\s+of\s+the\s+professional\s+services\s+industry\b/i.test(qClean)) {
+    return {
+      matched: true,
+      ruleId: 'professional_services_industry_negative',
+      answer: pickBooleanForControl(false, ct, input.options),
+      auditSource: 'qa-bank-skill-grounded',
+    };
+  }
+
+  // 23. TKT-604 Ashby Required Startup Experience (truthful enterprise check — zero startup fabrication)
+  if (
+    input.required &&
+    /\bprovide\s+the\s+role,?\s+company\s+name\s+and\s+short\s+description\s+of\s+impact\s+in\s+each\s+startup\s+experience\b/i.test(
+      qClean
+    )
+  ) {
+    const exp = input.profile.experience?.[0];
+    const hasStartup = (input.profile.experience ?? []).some((e) => /\bstartup\b/i.test(`${e.company ?? ''} ${e.description ?? ''}`));
+    if (exp?.company && !hasStartup) {
+      return {
+        matched: true,
+        ruleId: 'startup_experience_none_enterprise',
+        answer: `N/A — prior experience was in an enterprise environment (${exp.company}), not a startup.`,
+        auditSource: 'qa-bank-deterministic',
+      };
+    }
+  }
+
+  // 24. TKT-704 EEO Demographic Disclosure ("Ethnic Identity", "Do you think of yourself as:")
+  if (/^(?:ethnic\s+identity|do\s+you\s+think\s+of\s+yourself\s+as):?$/i.test(qClean)) {
+    const decline =
+      input.profile.eeo?.raceOrEthnicity ||
+      (input.profile.applicationPreferences?.demographicDisclosure === 'prefer_not_to_disclose'
+        ? 'Prefer not to say'
+        : undefined);
+    if (decline) {
+      const declineOpt = input.options.find((o) => /prefer\s+not|decline|do\s+not\s+wish|not\s+disclose/i.test(o));
+      return {
+        matched: true,
+        ruleId: 'eeo_demographic_grounded',
+        answer: declineOpt ?? decline,
+        auditSource: 'qa-bank-deterministic',
+      };
+    }
+  }
+
+  // 25. TKT-704 Accommodation follow-up ("If yes, please advise what support is needed:")
+  if (/\bif\s+yes,\s*please\s+advise\s+what\s+support\s+is\s+needed\b/i.test(qClean)) {
+    return {
+      matched: true,
+      ruleId: 'accommodation_followup_na',
+      answer: 'N/A',
+      auditSource: 'qa-bank-deterministic',
+    };
+  }
+
+  // 26. TKT-704 Referral Primary Reason Select
+  if (/\bplease\s+select\s+the\s+primary\s+reason\b/i.test(qClean) && input.profile.referralSources?.length && input.options.length > 0) {
+    for (const src of input.profile.referralSources) {
+      const hit = input.options.find((o) => o.toLowerCase().includes(src.toLowerCase()));
+      if (hit) {
+        return {
+          matched: true,
+          ruleId: 'referral_primary_reason_option',
+          answer: hit,
+          auditSource: 'qa-bank-deterministic',
+        };
+      }
+    }
+  }
+
+  // 27. TKT-704 Honest Negative IT-Ops Checks (Breezy — never claim unverified 5+ yr sysadmin/ServiceNow)
+  if (
+    /\b(?:administering\s+linux.*windows\s+server.*ibm\s+aix|monitored\s+servers,\s+networks,\s+or\s+unified\s+communications|integrated\s+monitoring\s+tools\s+with\s+servicenow)\b/i.test(
+      qClean
+    )
+  ) {
+    return {
+      matched: true,
+      ruleId: 'it_ops_experience_negative',
+      answer: pickBooleanForControl(false, ct, input.options),
+      auditSource: 'qa-bank-skill-grounded',
+    };
+  }
+
+  // 28. TKT-704 Grounded Conceptual Engineering / AI / Privacy / KCS / RAG Responses
+  if (/\bhow\s+do\s+you\s+use\s+ai\s+in\s+your\s+personal\s+and\s+professional\s+life\b/i.test(qClean)) {
+    const skills = [...(input.profile.professional?.skills ?? []), ...(input.profile.skills ?? [])];
+    if (skills.length > 0) {
+      return {
+        matched: true,
+        ruleId: 'ai_usage_workflow_grounded',
+        answer: 'I use AI coding assistants for code review, test case generation, debugging, and summarizing technical documentation while verifying all outputs directly.',
+        auditSource: 'qa-bank-deterministic',
+      };
+    }
+  }
+  if (/\bwhat\s+are\s+your\s+thoughts\s+on\s+privacy\b/i.test(qClean)) {
+    return {
+      matched: true,
+      ruleId: 'privacy_thoughts_grounded',
+      answer: 'Privacy-by-design, least-privilege access control, and minimal data retention should be built into systems from the start.',
+      auditSource: 'qa-bank-deterministic',
+    };
+  }
+  if (/\bretrieval-augmented\s+generation\s+\(rag\)\s+system\s+uses\s+a\s+knowledge\s+base\b/i.test(qClean)) {
+    return {
+      matched: true,
+      ruleId: 'rag_architecture_concept',
+      answer: 'RAG retrieves relevant indexed chunks via embeddings or hybrid search and grounds LLM prompts on those passages; it breaks when chunking splits context, retrieval surfaces stale or poorly tagged docs, or ranking misses domain terminology.',
+      auditSource: 'qa-bank-deterministic',
+    };
+  }
+  if (/\bsignals\s+do\s+you\s+use\s+to\s+judge\s+whether\s+knowledge\s+is\s+outdated\b/i.test(qClean)) {
+    return {
+      matched: true,
+      ruleId: 'kb_quality_signals_concept',
+      answer: 'Repeat escalations after article views, negative helpfulness ratings, broken UI or API references, conflicting duplicate articles, and stale review dates.',
+      auditSource: 'qa-bank-deterministic',
+    };
+  }
+  if (/\bmeasure\s+whether\s+a\s+knowledge\s+base\s+is\s+reducing\s+case\s+volume\s+or\s+improving\s+csat\b/i.test(qClean)) {
+    return {
+      matched: true,
+      ruleId: 'kb_impact_metrics_concept',
+      answer: 'Track ticket deflection rate, search-to-ticket conversion, repeat contact rate, median resolution time, and post-article CSAT scores.',
+      auditSource: 'qa-bank-deterministic',
+    };
+  }
+  if (/\bprioritize\s+which\s+knowledge\s+gaps\s+to\s+fill\s+first\b/i.test(qClean)) {
+    return {
+      matched: true,
+      ruleId: 'kb_prioritization_concept',
+      answer: 'Rank gaps by high-volume support topics, zero-result search queries, severe customer impact, and low-confidence AI answers.',
+      auditSource: 'qa-bank-deterministic',
+    };
+  }
+  if (/\braw\s+support\s+ticket\s+transcript,?\s+how\s+would\s+you\s+extract\s+and\s+structure\b/i.test(qClean)) {
+    return {
+      matched: true,
+      ruleId: 'kcs_structuring_concept',
+      answer: 'Separate environment/symptoms, root cause, verified resolution steps, and concise metadata tags in a consistent KCS schema optimized for semantic retrieval.',
+      auditSource: 'qa-bank-deterministic',
+    };
+  }
+  if (/\bopen\s+and\s+secure\s+financial\s+system.*identify\s+with\s+that\s+mission\b/i.test(qClean)) {
+    const finExp = input.profile.experience?.find((e) => /morgan stanley|goldman|jpmorgan|bank|fin/i.test(e.company ?? ''));
+    if (finExp) {
+      return {
+        matched: true,
+        ruleId: 'fintech_mission_grounded',
+        answer: `My engineering experience at ${finExp.company} reinforced how critical correctness, auditability, and security are in financial systems.`,
+        auditSource: 'qa-bank-deterministic',
+      };
+    }
+  }
+
+  // 29. Grounded Cover Letter / Short Note fallback when documents.coverLetter is not needed as text
+  if (/^cover\s*(?:letter|note)$/i.test(qClean) && (input.profile.experience?.length ?? 0) > 0) {
+    const exp = input.profile.experience![0]!;
+    const skills = [...new Set([...(input.profile.professional?.skills ?? []), ...(input.profile.skills ?? [])])].slice(0, 4);
+    if (exp.company && exp.title) {
+      const skillPhrase = skills.length > 0 ? ` working with ${skills.join(', ')}` : '';
+      return {
+        matched: true,
+        ruleId: 'cover_letter_grounded',
+        answer: `Applying with engineering experience as ${exp.title} at ${exp.company}${skillPhrase}.`,
+        auditSource: 'qa-bank-deterministic',
+      };
+    }
+  }
+
   return { matched: false };
+}
+
+/**
+ * Prompts requiring human-authored video, bespoke domain architecture, or unverified experience claims.
+ * Never fabricates answers when required underlying facts or domain history are absent.
+ */
+export function isHumanOnlyPrompt(question: string, profile?: MinimalProfileShape): boolean {
+  const q = question.replace(/\s+/g, ' ').trim();
+  if (!q) return false;
+  if (
+    /\b(?:video\s*\(|loom,\s*youtube|link\s+via\s+loom|ai\s+agent\s+you['’]?ve\s+built|voice\s+or\s+conversational\s+ai|which\s+collaboration\s+platforms\s+have\s+you\s+supported|testing\s+voip|sip\s+call\s+flows|sap\s+security\s+role|trade\s+lifecycle|tell\s+me\s+about\s+a\s+time|smart\s+contract\s+security|compilers\s+or\s+parsers|sca\s+or\s+sboms|b2b\s+e-commerce\s+experience|globally\s+distributed\s+engineering\s+team)\b/i.test(
+      q
+    ) ||
+    /^personalised\s+question\b/i.test(q)
+  ) {
+    return true;
+  }
+  if (/\bsql\s+and\s+python\b/i.test(q) && (!profile || !profileHasSkill('python', profile))) {
+    return true;
+  }
+  return false;
 }

@@ -9,6 +9,7 @@ type WorkerFixtures = {
 
 type TestFixtures = {
   loadWorkdayFixture: (fixtureName: string, query?: string) => Promise<void>;
+  loadFixture: (relativePath: string, query?: string) => Promise<void>;
   autoDiagnostics: void;
 };
 
@@ -46,6 +47,24 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     await use(async (fixtureName: string, query = '') => {
       const qs = query ? (query.startsWith('?') ? query : `?${query}`) : '';
       await page.goto(`${fixtureBaseUrl}/workday/${fixtureName}${qs}`, {
+        waitUntil: 'domcontentloaded',
+      });
+    });
+  },
+
+  loadFixture: async ({ page, fixtureBaseUrl }, use) => {
+    await page.route('**/*', (route) => {
+      const url = route.request().url();
+      if (url.startsWith(fixtureBaseUrl) || url.startsWith('data:') || url.startsWith('about:')) {
+        return route.continue();
+      }
+      return route.abort('blockedbyclient');
+    });
+
+    await use(async (relativePath: string, query = '') => {
+      const qs = query ? (query.startsWith('?') ? query : `?${query}`) : '';
+      const cleanRel = relativePath.replace(/^\/+/, '');
+      await page.goto(`${fixtureBaseUrl}/${cleanRel}${qs}`, {
         waitUntil: 'domcontentloaded',
       });
     });

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Greenhouse Location Combobox Readback Fixture</title></head>
+<body>
+  <form id="gh-loc-form">
+    <div class="field">
+      <label for="candidate-location">Location (City)*</label>
+      <div class="select__control">
+        <div class="select__value-container">
+          <div id="loc-pill" class="select__single-value"></div>
+          <input id="candidate-location" role="combobox" aria-label="Location (City)" aria-controls="loc-menu" type="text" value="" />
+        </div>
+      </div>
+      <ul id="loc-menu" role="listbox" class="location-results" style="display:none;">
+        <li role="option" class="select__option">Bengaluru, Karnataka, India</li>
+        <li role="option" class="select__option">Hyderabad, Telangana, India</li>
+      </ul>
+    </div>
+  </form>
+  <script>
+    const locInput = document.getElementById('candidate-location');
+    const locMenu = document.getElementById('loc-menu');
+    const locPill = document.getElementById('loc-pill');
+    locInput.addEventListener('input', () => {
+      locMenu.style.display = locInput.value.trim().length > 0 ? 'block' : 'none';
+    });
+    for (const li of locMenu.querySelectorAll('[role="option"]')) {
+      li.addEventListener('click', () => {
+        locPill.textContent = li.textContent;
+        locInput.value = li.textContent;
+        locMenu.style.display = 'none';
+      });
+    }
+  </script>
+</body>
+</html>

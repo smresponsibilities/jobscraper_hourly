@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Lever Entrata Captcha Filter Fixture</title></head>
+<body>
+  <form id="lever-form">
+    <div class="application-question">
+      <label for="email-input">Email *</label>
+      <input id="email-input" name="email" type="email" required />
+    </div>
+    <div class="application-question">
+      <label for="comments-box">Additional Notes</label>
+      <textarea id="comments-box" name="comments"></textarea>
+    </div>
+    <!-- Real Lever DOM injects visible/sized g-recaptcha-response & h-captcha-response textareas -->
+    <div style="width: 300px; height: 80px;">
+      <textarea id="g-recaptcha-response-03wy" name="g-recaptcha-response" style="width:250px;height:40px;display:block;"></textarea>
+      <textarea id="h-captcha-response-03wy" name="h-captcha-response" style="width:250px;height:40px;display:block;"></textarea>
+      <textarea id="cf-turnstile-response-01" name="cf-turnstile-response" style="width:250px;height:40px;display:block;"></textarea>
+    </div>
+  </form>
+</body>
+</html>

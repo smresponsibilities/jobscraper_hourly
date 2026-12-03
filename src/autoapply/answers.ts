@@ -15,7 +15,7 @@ import {
   matchRegionStateOption,
   type MinimalProfileShape,
 } from './answers/profile-defaults.js';
-import { resolveDeterministicUnknownQuestion } from './answers/qa-bank-rules.js';
+import { resolveDeterministicUnknownQuestion, isHumanOnlyPrompt } from './answers/qa-bank-rules.js';
 
 export interface AnswerContext {
   url: string;
@@ -1138,9 +1138,25 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   if (/\b(?:current\s*user\s*of|used\s+in\s+the\s+past\s+\d+\s+months|prior\s*user\s*of)\b/i.test(q) && /\bsuite|products?|platform|software\b/i.test(q)) {
     return result(false, 'explicit_profile', ['skills'], 'product_user_history', true);
   }
-  if ((category as string) === 'former_employee' || /\b(?:worked\s*(?:at|for)|(?:directly\s+)?employed(?:\s*(?:at|by|with))?|contracted\s*(?:at|by|for|with)|consulted\s*for|employee\s*of)\b/i.test(q)) {
+  const NAMED_COMPANY_EMPLOYMENT_RE = /(?:provided\s+services\s+to|prior\s+employee\s+(?:or\s+contractor\s+)?of|previously\s+(?:worked|employed)\s+(?:for|at|by)|employee\s+or\s+contractor\s+of|employed\s+by)\s+([A-Z][A-Za-z0-9&.'-]+(?:\s+[A-Z][A-Za-z0-9&.'-]+){0,3})(?=\s*(?:[,?(]|$|\s+(?:or|in|as|through)\b))/;
+  if ((category as string) === 'former_employee' || /\b(?:worked\s*(?:at|for)|(?:directly\s+)?employed(?:\s*(?:at|by|with))?|contracted\s*(?:at|by|for|with)|consulted\s*for|employee\s*(?:or\s+contractor\s+)?of|provided\s+services\s+to)\b/i.test(q)) {
     const company = context.company ? normalizeQuestion(context.company) : '';
     const employer = profile.experience?.[0]?.company ? normalizeQuestion(profile.experience[0]!.company) : '';
+    if (!/\b(?:not|never|neither|no prior)\b/i.test(q) && profile.completeEmploymentHistory !== false && (profile.experience?.length ?? 0) > 0) {
+      const namedMatch = NAMED_COMPANY_EMPLOYMENT_RE.exec(context.question || '');
+      const namedCompany = namedMatch?.[1]?.trim();
+      if (namedCompany && !/^(?:Company\s+[A-Z]|Client|Parent|Affiliate|This\s+Company|Our\s+Company)$/i.test(namedCompany)) {
+        const normNamed = normalizeQuestion(namedCompany);
+        const workedAtNamed = profile.experience.some(exp => {
+          const e = normalizeQuestion(exp.company || '');
+          return Boolean(e && (normNamed.includes(e) || e.includes(normNamed)));
+        });
+        const matchedVal: string | boolean = context.options?.length
+          ? (context.options.find(o => (workedAtNamed ? /^yes\b/i : /^no\b/i).test(o.trim())) ?? (workedAtNamed ? 'Yes' : 'No'))
+          : (context.fieldType === 'text' || context.fieldType === 'textarea' ? (workedAtNamed ? 'Yes' : 'No') : workedAtNamed);
+        return result(matchedVal, 'explicit_employment_history', ['experience'], 'former_employee', true);
+      }
+    }
     const hasUnscopedSubsidiary = /\b(?:subsidiary|subsidiaries)\b/.test(q) && profile.workAuthorization?.formerEmployee !== false;
     const isKnownCompanyGroup = /\b(?:economist|natwest)\s+group\b/.test(q) || (company.includes('group') && q.includes(company));
     if (/\b(?:not|never|neither|no prior|affiliate|affiliates|parent|client)\b/.test(q) || hasUnscopedSubsidiary || (/\bgroup\b/.test(q) && !isKnownCompanyGroup)) return result(undefined, 'employer_scoped_answer_required');
@@ -1255,30 +1271,70 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   }
   if (['expected_salary', 'current_salary'].includes(category)) {
     const key = category === 'expected_salary' ? 'expectedSalary' : 'currentSalary';
-    const amount = profile.professional[key];
-    if (amount === undefined) return result(undefined, 'underlying_fact_missing');
     const text = `${context.question} ${context.placeholder || ''}`;
     const textNoExamples = text.replace(/\(\s*(?:e\.?\s*g\.?|for\s+example|example)\b[^)]*\)/gi, ' ');
     const currencyMatches = [...textNoExamples.matchAll(/\b(usd|inr|eur|gbp|cad|aud)\b/gi)].map(m => m[1]!.toUpperCase());
     const symbolCurrencies = [textNoExamples.includes('₹') ? 'INR' : '', textNoExamples.includes('$') ? 'USD' : '', textNoExamples.includes('€') ? 'EUR' : '', textNoExamples.includes('£') ? 'GBP' : ''].filter(Boolean);
     const currencies = [...new Set([...currencyMatches, ...symbolCurrencies].filter(Boolean))];
-    const profileCurrency = profile.professional.salaryCurrency?.toUpperCase();
+    const isHourly = /\b(?:hour|hourly|per hour)\b/i.test(textNoExamples);
+    const isMonthly = /\b(?:month(?:ly)?|per month)\b/i.test(textNoExamples);
+
+    let amount = profile.professional[key];
+    let profileCurrency = profile.professional.salaryCurrency?.toUpperCase();
+    let factSource = `professional.${key}`;
+
+    if (category === 'expected_salary' && amount === undefined && profile.compensation) {
+      if (currencies.includes('USD') || isHourly) {
+        if (isHourly && profile.compensation.hourlyRateUSD !== undefined && (currencies.length === 0 || currencies.includes('USD'))) {
+          return result(profile.compensation.hourlyRateUSD, 'explicit_profile', ['compensation.hourlyRateUSD'], 'expected_hourly_rate');
+        }
+        if (!isHourly && currencies.includes('USD') && profile.compensation.expectedSalaryUSD !== undefined) {
+          amount = profile.compensation.expectedSalaryUSD;
+          profileCurrency = 'USD';
+          factSource = 'compensation.expectedSalaryUSD';
+        }
+      } else if (isMonthly && profile.compensation.monthlySalaryINR !== undefined) {
+        amount = profile.compensation.monthlySalaryINR * 12;
+        profileCurrency = profile.compensation.currency?.toUpperCase() || 'INR';
+        factSource = 'compensation.monthlySalaryINR';
+      } else if (profile.compensation.expectedSalaryINR !== undefined) {
+        amount = profile.compensation.expectedSalaryINR;
+        profileCurrency = profile.compensation.currency?.toUpperCase() || 'INR';
+        factSource = 'compensation.expectedSalaryINR';
+      }
+    }
+
+    if (category === 'current_salary' && amount === undefined && profile.compensation?.currentSalaryINR !== undefined && !isHourly && (currencies.length === 0 || currencies.includes('INR'))) {
+      if (/\bexpected\b/i.test(textNoExamples) && profile.compensation.expectedSalaryINR !== undefined && context.fieldType !== 'number') {
+        return result(
+          `Current: ${profile.compensation.currentSalaryINR} INR | Expected: ${profile.compensation.expectedSalaryINR} INR`,
+          'explicit_profile',
+          ['compensation.currentSalaryINR', 'compensation.expectedSalaryINR']
+        );
+      }
+      amount = profile.compensation.currentSalaryINR;
+      profileCurrency = profile.compensation.currency?.toUpperCase() || 'INR';
+      factSource = 'compensation.currentSalaryINR';
+    }
+
+    if (amount === undefined) return result(undefined, 'underlying_fact_missing');
     if (!profileCurrency || currencies.length > 1 || currencies.some(currency => currency !== profileCurrency)) return result(undefined, 'currency_conversion_not_authorized');
     if (!currencies.length && context.country && normalizeQuestion(context.country) !== 'india' && profileCurrency === 'INR') return result(undefined, 'currency_conversion_not_authorized');
-    if (/\b(?:hour|hourly|per hour)\b/i.test(textNoExamples)) {
-      if (profile.confirmedFacts?.expectedHourlyUSD !== undefined) {
-        return result(profile.confirmedFacts.expectedHourlyUSD, 'explicit_profile', ['confirmedFacts.expectedHourlyUSD'], 'expected_hourly_rate');
+    if (isHourly) {
+      const hourlyUsd = profile.compensation?.hourlyRateUSD ?? profile.confirmedFacts?.expectedHourlyUSD;
+      if (hourlyUsd !== undefined && (currencies.length === 0 || currencies.includes('USD'))) {
+        return result(hourlyUsd, 'explicit_profile', [profile.compensation?.hourlyRateUSD !== undefined ? 'compensation.hourlyRateUSD' : 'confirmedFacts.expectedHourlyUSD'], 'expected_hourly_rate');
       }
       return result(undefined, 'hourly_rate_not_provided');
     }
-    const factor = /\b(?:lpa|lakhs?)\b/i.test(textNoExamples) ? 100000 : /\bcrores?\b/i.test(textNoExamples) ? 10000000 : /\bthousands?\b/i.test(textNoExamples) ? 1000 : /\b(?:month(?:ly)?|per month)\b/i.test(textNoExamples) ? 12 : 1;
+    const factor = /\b(?:lpa|lakhs?)\b/i.test(textNoExamples) ? 100000 : /\bcrores?\b/i.test(textNoExamples) ? 10000000 : /\bthousands?\b/i.test(textNoExamples) ? 1000 : isMonthly ? 12 : 1;
     if (factor >= 100000 && profileCurrency !== 'INR') return result(undefined, 'currency_conversion_not_authorized');
     const formatted = amount / factor;
     if ((context.min !== undefined && formatted < context.min) || (context.max !== undefined && formatted > context.max)) return result(undefined, 'compensation_outside_widget_bounds');
     if (context.fieldType === 'textarea' && /\bcurrency\b/i.test(textNoExamples) && !/\b(?:lpa|lakhs?|crores?|thousands?|month(?:ly)?)\b/i.test(textNoExamples)) {
-      return result(`${formatted} ${profileCurrency}`, 'explicit_profile', [`professional.${key}`, 'professional.salaryCurrency']);
+      return result(`${formatted} ${profileCurrency}`, 'explicit_profile', [factSource, 'compensation.currency']);
     }
-    return result(formatted, 'explicit_profile', [`professional.${key}`, 'professional.salaryCurrency']);
+    return result(formatted, 'explicit_profile', [factSource, profile.compensation?.currency ? 'compensation.currency' : 'professional.salaryCurrency']);
   }
   if (category === 'notice_period' || /\b(join|joining|start date|earliest\s+start|how soon|notice|lead time)\b/i.test(q)) {
     const days = profile.professional?.noticePeriodDays;
@@ -1338,9 +1394,12 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
       }
       return result(false, 'explicit_profile', ['professional.willingToRelocate'], 'relocation_support');
     }
-    if (context.options?.length) {
-      const yesOpt = context.options.find(o => /^(?:yes|true|willing)\b/i.test(o.trim()));
-      if (yesOpt) return result(yesOpt, 'explicit_profile', ['professional.willingToRelocate'], 'willing_to_relocate');
+    if (context.options?.length && profile.professional.willingToRelocate !== undefined) {
+      const willing = Boolean(profile.professional.willingToRelocate);
+      const opt = context.options.find(o =>
+        willing ? /^(?:yes|true|willing)\b/i.test(o.trim()) : /^(?:no|false|not willing|unwilling)\b/i.test(o.trim())
+      );
+      if (opt) return result(opt, 'explicit_profile', ['professional.willingToRelocate'], 'willing_to_relocate');
     }
     return result(profile.professional.willingToRelocate, 'explicit_profile', ['professional.willingToRelocate'], 'willing_to_relocate');
   }
@@ -1422,6 +1481,9 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
         url: context.url || '',
       }, ledgerPath);
     } catch {}
+    if (isHumanOnlyPrompt(context.question || '', profile as MinimalProfileShape)) {
+      return result(undefined, 'needs_human_input');
+    }
     return result(undefined, 'unbacked_mandatory_field');
   }
   let resolvedVal: string | number | boolean | undefined = value;

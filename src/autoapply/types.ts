@@ -126,6 +126,16 @@ export interface CandidateExtendedProfile {
   skills?: string[];
   coverLetterText?: string;
   documents?: { resume?: string; coverLetter?: string };
+  compensation?: {
+    expectedSalaryINR?: number;
+    currentSalaryINR?: number;
+    variablePayINR?: number;
+    expectedSalaryUSD?: number;
+    hourlyRateUSD?: number;
+    monthlySalaryINR?: number;
+    currency?: string;
+    salaryRange?: string;
+  };
   personal: {
     firstName: string;
     lastName: string;
@@ -274,6 +284,10 @@ export interface BotRunReport {
   validationErrors?: number;
   reachesReviewStep?: boolean;
   isFullyCompleted?: boolean;
+  llmCalls?: number;
+  llmCacheHits?: number;
+  llmProvider?: string | null;
+  llmFieldsResolved?: number;
 }
 
 export type AutoaplyJobBoard =

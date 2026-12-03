@@ -1,4 +1,28 @@
 import type { Frame, Locator, Page } from 'patchright';
+import { classifyPlaywrightError, safeOp, type FieldOpErrorReason } from './workday/safe-op.js';
+
+export interface WidgetOpError {
+  action: string;
+  reason: FieldOpErrorReason;
+  detail: string;
+  timestampMs: number;
+}
+
+let lastWidgetOpError: WidgetOpError | undefined;
+
+export function recordWidgetOpError(action: string, reason: FieldOpErrorReason, detail: string): void {
+  lastWidgetOpError = { action, reason, detail, timestampMs: Date.now() };
+}
+
+export function consumeLastWidgetOpError(): WidgetOpError | undefined {
+  const err = lastWidgetOpError;
+  lastWidgetOpError = undefined;
+  return err;
+}
+
+const onWidgetErr = (action: string) => (reason: FieldOpErrorReason, detail: string) => {
+  recordWidgetOpError(action, reason, detail);
+};
 
 export interface HarvestedChoiceResult { options: string[]; popupContainer: Locator | null }
 
@@ -35,9 +59,9 @@ export async function countInteractiveControlsNative(pageOrFrame: Page | Frame):
 export function findByRefDeep(root: Document | ShadowRoot | Element, targetRef: string): HTMLElement | null {
   try {
     const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(targetRef) : targetRef.replace(/"/g, '\\"');
-    const direct = (root as Element).querySelector?.(`[data-autoapply-ref="${escaped}"], [data-autoapply-target="${escaped}"], [data-autoapply-control="${escaped}"]`) as HTMLElement | null;
+    const direct = root.querySelector<HTMLElement>(`[data-autoapply-ref="${escaped}"], [data-autoapply-target="${escaped}"], [data-autoapply-control="${escaped}"]`);
     if (direct) return direct;
-    const all = (root as Element).querySelectorAll?.('*') || [];
+    const all = root.querySelectorAll('*');
     for (const node of Array.from(all)) {
       const sr = (node as HTMLElement).shadowRoot;
       if (sr) {
@@ -45,7 +69,9 @@ export function findByRefDeep(root: Document | ShadowRoot | Element, targetRef: 
         if (found) return found;
       }
     }
-  } catch {}
+  } catch (err) {
+    recordWidgetOpError('find_by_ref_deep', classifyPlaywrightError(err), err instanceof Error ? err.message : String(err));
+  }
   return null;
 }
 
@@ -153,6 +179,37 @@ export async function harvestControlOptions(
     return { options, popupContainer: null };
   }
 
+  // Physics 1: Checkbox group (harvest peer option labels ONLY for multi-checkbox groups >= 2 peers)
+  if (await control.evaluate(el => (el as HTMLInputElement).type === 'checkbox')) {
+    const options = await control.evaluate(el => {
+      const input = el as HTMLInputElement;
+      const root = el.getRootNode() as Document | ShadowRoot;
+      const group = el.closest('fieldset, [role="group"], .field, [class*="question" i]');
+      const peers = Array.from((group || root).querySelectorAll('input[type="checkbox"]')).filter(peer =>
+        group
+          ? !input.name || !(peer as HTMLInputElement).name || (peer as HTMLInputElement).name === input.name
+          : Boolean(input.name && (peer as HTMLInputElement).name === input.name && (peer as HTMLInputElement).form === input.form)
+      );
+      if (peers.length < 2) return [];
+      return peers
+        .map(peer => {
+          const cb = peer as HTMLInputElement;
+          const directLabel = Array.from(cb.labels || [])
+            .map(l => l.textContent || '')
+            .join(' ')
+            .trim();
+          const wrappedLabel = cb.closest('label')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+          const sibLabel = cb.nextElementSibling?.tagName === 'LABEL' ? (cb.nextElementSibling.textContent || '').trim() : '';
+          return (directLabel || wrappedLabel || sibLabel || cb.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        })
+        .filter(Boolean);
+    });
+    return {
+      options: options.length >= 2 ? [...new Set(options)] : [],
+      popupContainer: null,
+    };
+  }
+
   // If control already has selected items/pills, preserve without opening menu
   const existingSelection = await control.evaluate(comboboxSelection).catch(() => ({ values: [], multiple: false }));
   if (existingSelection.values.length > 0) {
@@ -162,13 +219,13 @@ export async function harvestControlOptions(
   // Physics 2: Click trigger / overlay (close any already-open dropdown first so popups never collide)
   const preOpenListbox = frame.locator('[role="listbox"], [data-automation-id="activeListContainer"]').filter({ visible: true });
   if ((await preOpenListbox.count().catch(() => 0)) > 0) {
-    await frame.page().keyboard.press('Escape').catch(() => {});
-    await frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 600 }).catch(() => {});
+    await safeOp(() => frame.page().keyboard.press('Escape'), onWidgetErr('harvest_close_escape'));
+    await safeOp(() => frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 600 }), onWidgetErr('harvest_close_blur'));
     await frame.page().waitForTimeout(80);
   }
   const overlay = control.locator('..').locator('[data-automation-id="click_filter"]').filter({ visible: true });
-  if (await overlay.count() === 1) await overlay.click({ timeout: 800 }).catch(() => {});
-  else await control.click({ timeout: 800 }).catch(() => {});
+  if (await overlay.count() === 1) await safeOp(() => overlay.click({ timeout: 800 }), onWidgetErr('harvest_overlay_click'));
+  else await safeOp(() => control.click({ timeout: 800 }), onWidgetErr('harvest_control_click'));
 
   const popupId = await control.getAttribute('aria-controls') || await control.getAttribute('aria-owns');
   let popup = popupId ? frame.locator(`[id=${JSON.stringify(popupId)}]`) : frame.locator('[role=listbox],[data-automation-id="activeListContainer"],[data-automation-id="responsiveMonikerPrompt"],[data-radix-popper-content-wrapper],.MuiAutocomplete-popper,.ant-select-dropdown:not(.ant-select-dropdown-hidden),.select2-dropdown,.chosen-drop').filter({ visible: true });
@@ -179,7 +236,7 @@ export async function harvestControlOptions(
   }
 
   let choices = popup.locator('[role=option],[data-automation-id="promptOption"],.select__option,._option_1svni_32,.itta-item,[data-radix-collection-item],.MuiAutocomplete-option,.MuiMenuItem-root,.ant-select-item-option,[id^="headlessui-listbox-option"],[id*="downshift-"][role="option"],.select2-results__option,.chosen-results li.active-result,.pac-item').filter({ visible: true });
-  await choices.first().waitFor({ state: 'visible', timeout: 500 }).catch(() => {});
+  await safeOp(() => choices.first().waitFor({ state: 'visible', timeout: 500 }), onWidgetErr('harvest_wait_choices'));
   let rawChoices = (await choices.allTextContents()).map(text => text.trim()).filter(Boolean);
 
   // GEN-274: Wait for async options if "Loading..." / "Searching..." is visible
@@ -197,10 +254,10 @@ export async function harvestControlOptions(
   if (options.length === 0 && tag === 'input' && !isWorkdaySelectInput && (Date.now() - harvestStart < HARVEST_TIMEOUT_MS)) {
     const seed = inferTypeaheadSeed(questionText);
     if (isReadOnly) {
-      await control.click({ timeout: 600 }).catch(() => {});
-      await frame.page().keyboard.type(seed, { delay: 20 }).catch(() => {});
+      await safeOp(() => control.click({ timeout: 600 }), onWidgetErr('harvest_seed_click'));
+      await safeOp(() => frame.page().keyboard.type(seed, { delay: 20 }), onWidgetErr('harvest_seed_type'));
     } else {
-      await control.fill(seed).catch(() => {});
+      await safeOp(() => control.fill(seed), onWidgetErr('harvest_seed_fill'));
     }
     await new Promise(resolve => setTimeout(resolve, 250));
     choices = popup.locator('[role=option],[data-automation-id="promptOption"],.select__option,._option_1svni_32,.itta-item,[data-radix-collection-item],.MuiAutocomplete-option,.MuiMenuItem-root,.ant-select-item-option,[id^="headlessui-listbox-option"],[id*="downshift-"][role="option"],.select2-results__option,.chosen-results li.active-result,.pac-item').filter({ visible: true });
@@ -213,26 +270,26 @@ export async function harvestControlOptions(
 
     // CRITICAL FIX (GEN-625): Only clear temporary seed if NO options appeared!
     if (options.length === 0 && !isReadOnly) {
-      await control.fill('').catch(() => {});
+      await safeOp(() => control.fill(''), onWidgetErr('harvest_seed_clear'));
     }
   }
 
   // Ticket GEN-159: Close button[aria-haspopup="listbox"] after harvesting so another control never collides with its open menu.
   const isBtnListboxHarvest = await control.evaluate(el => el.tagName.toLowerCase() === 'button' && el.getAttribute('aria-haspopup') === 'listbox').catch(() => false);
   if (isBtnListboxHarvest || options.length === 0) {
-    await control.press('Escape').catch(() => {});
-    await frame.page().keyboard.press('Escape').catch(() => {});
+    await safeOp(() => control.press('Escape'), onWidgetErr('harvest_ctrl_escape'));
+    await safeOp(() => frame.page().keyboard.press('Escape'), onWidgetErr('harvest_page_escape'));
     const openMenu = frame.locator('.select__menu, [role="listbox"], [data-automation-id="activeListContainer"]').filter({ visible: true });
     if (await openMenu.count().catch(() => 0) > 0) {
-      await frame.page().keyboard.press('Escape').catch(() => {});
-      await frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 800 }).catch(() => {});
+      await safeOp(() => frame.page().keyboard.press('Escape'), onWidgetErr('harvest_menu_escape'));
+      await safeOp(() => frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 800 }), onWidgetErr('harvest_menu_blur'));
     }
     if (isBtnListboxHarvest && (await control.getAttribute('aria-expanded').catch(() => null)) === 'true') {
-      await control.click({ force: true, timeout: 800 }).catch(() => {});
+      await safeOp(() => control.click({ force: true, timeout: 800 }), onWidgetErr('harvest_toggle_close'));
     }
     const popper = frame.locator('[data-popper-placement],[data-behavior-click-outside-close="topmost"]').filter({ visible: true });
     if (await popper.count() > 0) {
-      await frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 800 }).catch(() => {});
+      await safeOp(() => frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 800 }), onWidgetErr('harvest_popper_blur'));
     }
   }
   return { options, popupContainer: popup };
@@ -256,6 +313,28 @@ export function translateCanonicalAnswerToOption(
   // 1. Exact case/diacritic-insensitive match
   const exact = opts.find((o) => o.norm === ans);
   if (exact) return exact.raw;
+
+  // 1b. Numeric month ("08" / "8") <-> Month Name ("August" / "Aug")
+  const monthNames = [
+    ['january', 'jan'],
+    ['february', 'feb'],
+    ['march', 'mar'],
+    ['april', 'apr'],
+    ['may', 'may'],
+    ['june', 'jun'],
+    ['july', 'jul'],
+    ['august', 'aug'],
+    ['september', 'sep', 'sept'],
+    ['october', 'oct'],
+    ['november', 'nov'],
+    ['december', 'dec'],
+  ];
+  const monthNumMatch = ans.match(/^(0?[1-9]|1[0-2])$/);
+  if (monthNumMatch && (/\bmonth\b/i.test(q) || opts.some((o) => /^(?:january|february|march|april|august|september|october|november|december)$/i.test(o.norm)))) {
+    const names = monthNames[Number(monthNumMatch[1]) - 1] ?? [];
+    const hit = opts.find((o) => names.some((n) => o.norm === n || o.norm.startsWith(`${n} `)));
+    if (hit) return hit.raw;
+  }
 
   // 2. Gender guard ("male" is a substring of "female")
   if (/\bgender\b/i.test(q) || /^(?:male|female|man|woman)$/i.test(ans)) {
@@ -448,21 +527,21 @@ export async function selectHarvestedOption(
     return await frame.locator('[role="option"], spl-option, spl-select-option, .select__option, [data-automation-id="promptOption"], [class*="_option_"], [data-radix-collection-item], .MuiAutocomplete-option, .MuiMenuItem-root, .ant-select-item-option, [id^="headlessui-listbox-option"], [id*="downshift-"][role="option"], .select2-results__option, .chosen-results li.active-result, .pac-item, .itta-item').filter({ visible: true }).count().catch(() => 0);
   };
 
-  let visibleCount = await countVisibleOpts();
+  const visibleCount = await countVisibleOpts();
   if (isButtonListbox) {
     // Only reuse an open listbox if THIS control itself owns the expanded menu; otherwise close any stale menu and open THIS control.
     const selfExpanded = (await control.getAttribute('aria-expanded').catch(() => null)) === 'true';
     if (!selfExpanded) {
       if (visibleCount > 0) {
-        await frame.page().keyboard.press('Escape').catch(() => {});
-        await frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 800 }).catch(() => {});
+        await safeOp(() => frame.page().keyboard.press('Escape'), onWidgetErr('select_close_escape'));
+        await safeOp(() => frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 800 }), onWidgetErr('select_close_blur'));
         await frame.page().waitForTimeout(80);
       }
       const clickFilter = control.locator('..').locator('[data-automation-id="click_filter"]').filter({ visible: true }).first();
       if ((await clickFilter.count().catch(() => 0)) > 0) {
-        await clickFilter.click({ timeout: 1500 }).catch(() => {});
+        await safeOp(() => clickFilter.click({ timeout: 1500 }), onWidgetErr('select_click_filter'));
       } else {
-        await control.click({ force: true, timeout: 3000 }).catch(() => {});
+        await safeOp(() => control.click({ force: true, timeout: 3000 }), onWidgetErr('select_button_click'));
       }
       await frame.page().waitForTimeout(200);
     }
@@ -487,8 +566,8 @@ export async function selectHarvestedOption(
       const txtNorm = foldLb(txt);
       if (INVALID_OPTION_PLACEHOLDER_REGEX.test(txt)) continue;
       if (txtNorm === matchedNorm || (matchedNorm.length >= 3 && txtNorm.includes(matchedNorm))) {
-        await opt.scrollIntoViewIfNeeded().catch(() => {});
-        await opt.click({ timeout: 1500 }).catch(() => {});
+        await safeOp(() => opt.scrollIntoViewIfNeeded(), onWidgetErr('select_listbox_scroll'));
+        await safeOp(() => opt.click({ timeout: 1500 }), onWidgetErr('select_listbox_click'));
         await frame.page().waitForTimeout(150);
         const committed = ((await control.innerText().catch(() => '')) || '').trim();
         const committedNorm = foldLb(committed);
@@ -506,22 +585,18 @@ export async function selectHarvestedOption(
       }
     }
     if ((await control.getAttribute('aria-expanded').catch(() => null)) === 'true') {
-      await frame.page().keyboard.press('Escape').catch(() => {});
-      await frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 600 }).catch(() => {});
+      await safeOp(() => frame.page().keyboard.press('Escape'), onWidgetErr('select_listbox_escape'));
+      await safeOp(() => frame.locator('body').click({ position: { x: 5, y: 5 }, timeout: 600 }), onWidgetErr('select_listbox_blur'));
     }
     return false;
   }
   if (visibleCount === 0) {
-    if (false) {
-      // handled above
-    } else {
-      const overlay = control.locator('..').locator('[data-automation-id="click_filter"]').filter({ visible: true });
-      if (await overlay.count() === 1) await overlay.click({ force: true, timeout: 3000 }).catch(() => {});
-      else await control.click({ force: true, timeout: 3000 }).catch(() => {});
+    const overlay = control.locator('..').locator('[data-automation-id="click_filter"]').filter({ visible: true });
+    if (await overlay.count() === 1) await safeOp(() => overlay.click({ force: true, timeout: 3000 }), onWidgetErr('select_overlay_click'));
+    else await safeOp(() => control.click({ force: true, timeout: 3000 }), onWidgetErr('select_open_click'));
 
-      await control.press('ArrowDown').catch(() => {});
-      await frame.page().waitForTimeout(350);
-    }
+    await safeOp(() => control.press('ArrowDown'), onWidgetErr('select_open_arrowdown'));
+    await frame.page().waitForTimeout(350);
   }
 
   const popupId = await control.getAttribute('aria-controls') || await control.getAttribute('aria-owns');
@@ -588,7 +663,7 @@ export async function selectHarvestedOption(
       const hasIntended = firstWord.length >= 2 && curSel.values.some(v => foldS(v).includes(firstWord));
       if (!hasIntended) {
         for (let d = staleCnt - 1; d >= 0; d--) {
-          await staleRemoveBtns.nth(d).click({ force: true, timeout: 1000 }).catch(() => {});
+          await safeOp(() => staleRemoveBtns.nth(d).click({ force: true, timeout: 1000 }), onWidgetErr('workday_clear_pill'));
         }
         await frame.page().waitForTimeout(100);
       }
@@ -600,13 +675,14 @@ export async function selectHarvestedOption(
     else if (targetOption.split(/\s+/).length >= 3) searchTerms.push(targetOption.split(/\s+/).slice(0, 2).join(' '));
     if (/school|university|college|institution/i.test(questionText)) searchTerms.push('Other');
     for (const term of searchTerms) {
-      await control.click({ force: true, timeout: 1500 }).catch(() => {});
-      await control.fill('').catch(() => {});
-      await control.fill(term).catch(async () => {
-        await control.pressSequentially(term, { delay: 20 }).catch(() => {});
-      });
-      await control.press('Enter').catch(() => {});
-      await waitForReactiveQuiescence(frame, { quietWindowMs: 120, maxWaitMs: 1200 }).catch(() => {});
+      await safeOp(() => control.click({ force: true, timeout: 1500 }), onWidgetErr('workday_select_click'));
+      await safeOp(() => control.fill(''), onWidgetErr('workday_select_clear'));
+      const fillOp = await safeOp(() => control.fill(term), onWidgetErr('workday_select_fill'));
+      if (!fillOp.ok) {
+        await safeOp(() => control.pressSequentially(term, { delay: 20 }), onWidgetErr('workday_select_type'));
+      }
+      await safeOp(() => control.press('Enter'), onWidgetErr('workday_select_enter'));
+      await safeOp(() => waitForReactiveQuiescence(frame, { quietWindowMs: 120, maxWaitMs: 1200 }), onWidgetErr('workday_quiescence'));
       await frame.page().waitForTimeout(350);
       const visibleLabels = (await matchOptions.allInnerTexts().catch(() => [])).map(t => t.trim()).filter(t => t && !INVALID_OPTION_PLACEHOLDER_REGEX.test(t));
       if (visibleLabels.length === 0) continue;
@@ -620,12 +696,13 @@ export async function selectHarvestedOption(
     }
   }
   if (matchCount === 0) {
-    const filterSeed = targetOption.replace(/\s*\(\+?\d+\).*$/, '').split(/[\/,]/)[0]!.trim().slice(0, 18);
+    const filterSeed = targetOption.replace(/\s*\(\+?\d+\).*$/, '').split(/[/,]/)[0]!.trim().slice(0, 18);
     if (filterSeed.length > 0) {
-      await control.click({ timeout: 1500 }).catch(() => {});
-      await control.fill(filterSeed).catch(async () => {
-        await control.pressSequentially(filterSeed, { delay: 25 }).catch(() => {});
-      });
+      await safeOp(() => control.click({ timeout: 1500 }), onWidgetErr('select_filter_click'));
+      const seedFillOp = await safeOp(() => control.fill(filterSeed), onWidgetErr('select_filter_fill'));
+      if (!seedFillOp.ok) {
+        await safeOp(() => control.pressSequentially(filterSeed, { delay: 25 }), onWidgetErr('select_filter_type'));
+      }
       await frame.page().waitForTimeout(350);
 
       choice = popup.getByRole('option', { name: targetOption, exact: true }).or(
@@ -658,15 +735,19 @@ export async function selectHarvestedOption(
 
   if (matchCount > 0) {
     const opt = choice.first();
-    await opt.scrollIntoViewIfNeeded().catch(() => {});
-    await opt.evaluate((el) => {
-      if (typeof (el as HTMLElement).scrollIntoView === 'function') {
-        (el as HTMLElement).scrollIntoView({ block: 'nearest' });
-      }
-    }).catch(() => {});
-    await opt.dispatchEvent('mousedown').catch(() => {});
-    await opt.click({ force: true, timeout: 3000 }).catch(() => {});
-    await opt.dispatchEvent('mouseup').catch(() => {});
+    await safeOp(() => opt.scrollIntoViewIfNeeded(), onWidgetErr('option_scroll'));
+    await safeOp(
+      () =>
+        opt.evaluate((el) => {
+          if (typeof (el as HTMLElement).scrollIntoView === 'function') {
+            (el as HTMLElement).scrollIntoView({ block: 'nearest' });
+          }
+        }),
+      onWidgetErr('option_scroll_eval')
+    );
+    await safeOp(() => opt.dispatchEvent('mousedown'), onWidgetErr('option_mousedown'));
+    await safeOp(() => opt.click({ force: true, timeout: 3000 }), onWidgetErr('option_click'));
+    await safeOp(() => opt.dispatchEvent('mouseup'), onWidgetErr('option_mouseup'));
 
     // Ticket GEN-291: Guard Enter key so closed combobox doesn't trigger premature HTML5 <form onSubmit>
     const menuStillOpen = await frame
@@ -675,7 +756,7 @@ export async function selectHarvestedOption(
       .count()
       .catch(() => 0) > 0;
     if (menuStillOpen) {
-      await frame.page().keyboard.press('Enter').catch(() => {});
+      await safeOp(() => frame.page().keyboard.press('Enter'), onWidgetErr('option_commit_enter'));
     }
 
     // Ticket GEN-428: For custom select comboboxes (.select2-container, .chosen-container), ensure options are chosen via keyboard navigation
@@ -683,10 +764,10 @@ export async function selectHarvestedOption(
       return Boolean(el.closest('.select2-container, .chosen-container, [class*="select2"], [class*="chosen"]'));
     }).catch(() => false);
     if (isCustomContainer) {
-      await control.focus().catch(() => {});
-      await frame.page().keyboard.press('ArrowDown').catch(() => {});
+      await safeOp(() => control.focus(), onWidgetErr('custom_container_focus'));
+      await safeOp(() => frame.page().keyboard.press('ArrowDown'), onWidgetErr('custom_container_arrowdown'));
       await frame.page().waitForTimeout(50);
-      await frame.page().keyboard.press('Enter').catch(() => {});
+      await safeOp(() => frame.page().keyboard.press('Enter'), onWidgetErr('custom_container_enter'));
     }
   }
 
@@ -698,13 +779,13 @@ export async function selectHarvestedOption(
     const childOpts = frame.locator('[data-automation-id="promptOption"]').filter({ visible: true });
     const matchingChild = childOpts.filter({ hasText: option });
     if (await matchingChild.count() > 0) {
-      await matchingChild.first().click({ timeout: 2500 }).catch(() => {});
+      await safeOp(() => matchingChild.first().click({ timeout: 2500 }), onWidgetErr('workday_leaf_click'));
     } else {
       const childCount = await childOpts.count().catch(() => 0);
       for (let i = 0; i < childCount; i++) {
         const cTxt = ((await childOpts.nth(i).textContent().catch(() => '')) || '').trim();
         if (cTxt && !INVALID_OPTION_PLACEHOLDER_REGEX.test(cTxt)) {
-          await childOpts.nth(i).click({ timeout: 2500 }).catch(() => {});
+          await safeOp(() => childOpts.nth(i).click({ timeout: 2500 }), onWidgetErr('workday_leaf_fallback_click'));
           break;
         }
       }
@@ -714,14 +795,14 @@ export async function selectHarvestedOption(
   // GEN-235: Ensure no floating multi-select or combobox menu remains open covering subsequent fields
   const menuStillOpen = await frame
     .evaluate(() => {
-      const openMenu = document.querySelector(
+      const openMenu = document.querySelector<HTMLElement>(
         '[role="listbox"], .select__menu, .select__menu-list, [class*="_listbox_" i]'
-      ) as HTMLElement | null;
+      );
       return Boolean(openMenu && openMenu.offsetParent !== null);
     })
     .catch(() => false);
   if (menuStillOpen) {
-    await frame.page().keyboard.press('Escape').catch(() => {});
+    await safeOp(() => frame.page().keyboard.press('Escape'), onWidgetErr('menu_close_escape'));
   }
 
   const sel = await control.evaluate(comboboxSelection).catch(() => ({ values: [] as string[] }));
@@ -746,19 +827,18 @@ export async function selectCustomComboboxWithKeyboardFallback(
       .first();
     if (await opt.isVisible().catch(() => false)) {
       await opt.click({ force: true, timeout: 1500 });
-      return true;
+      return await verifyChoiceReadBack(control, control, targetText);
     }
-  } catch {}
-
-  try {
-    await control.focus().catch(() => {});
-    await frame.page().keyboard.press('ArrowDown').catch(() => {});
-    await frame.page().waitForTimeout(100);
-    await frame.page().keyboard.press('Enter').catch(() => {});
-    return true;
-  } catch {
-    return false;
+  } catch (err) {
+    recordWidgetOpError('custom_combobox_click', classifyPlaywrightError(err), err instanceof Error ? err.message : String(err));
   }
+
+  const focusOp = await safeOp(() => control.focus(), onWidgetErr('custom_combobox_focus'));
+  const downOp = await safeOp(() => frame.page().keyboard.press('ArrowDown'), onWidgetErr('custom_combobox_arrowdown'));
+  await frame.page().waitForTimeout(100);
+  const enterOp = await safeOp(() => frame.page().keyboard.press('Enter'), onWidgetErr('custom_combobox_enter'));
+  if (!focusOp.ok && !downOp.ok && !enterOp.ok) return false;
+  return await verifyChoiceReadBack(control, control, targetText);
 }
 
 /** Runs in the browser and preserves visible fixed-position and below-fold controls. */
@@ -770,12 +850,24 @@ export function isVisibleApplicationControl(element: Element): boolean {
     element.getAttribute('data-automation-id'),
     element.getAttribute('autocomplete'),
   ].filter(Boolean).join(' ');
-  if (/beecatcher|honey-?pot|bot[-_]?trap|website_url_confirm|fax_number|b_name/i.test(meta)) return false;
+  if (/beecatcher|honey-?pot|bot[-_]?trap|website_url_confirm|fax_number|b_name|g-recaptcha-response|h-captcha-response|cf-turnstile-response/i.test(meta)) return false;
   if (element.getAttribute('aria-hidden') === 'true' || element.closest('[aria-hidden="true"], [hidden]')) return false;
   const input = element as HTMLInputElement;
   if (input.disabled === true || element.getAttribute('aria-disabled') === 'true' || element.closest('fieldset[disabled]')) return false;
   const isCombobox = element.getAttribute('role') === 'combobox' || element.getAttribute('data-uxi-widget-type') === 'selectinput';
   if (input.tabIndex === -1 && !isCombobox && (input.type === 'text' || input.type === 'email' || input.type === 'url')) return false;
+  // React-Select mounts a 1px sentinel <input required> alongside its [role="combobox"]; skip the dummy node.
+  if (
+    element.tagName === 'INPUT' &&
+    !element.id &&
+    !element.getAttribute('name') &&
+    !element.getAttribute('role') &&
+    !element.getAttribute('aria-label') &&
+    !element.getAttribute('placeholder') &&
+    element.closest('[class*="select__" i], [class*="-container" i]')?.querySelector('[role="combobox"]')
+  ) {
+    return false;
+  }
   if (!element.isConnected || !element.getClientRects().length) return false;
   const labels = Array.from(input.labels || []);
   const visibleLabel = labels.some(label => {
@@ -847,7 +939,7 @@ export async function batchFillStandardTextInputs(
 
       for (const patch of patchList) {
         try {
-          const el = document.querySelector(patch.selector) as HTMLElement | null;
+          const el = document.querySelector<HTMLElement>(patch.selector);
           if (!el) {
             failed.push(patch.fieldId);
             continue;
@@ -889,7 +981,7 @@ export async function batchFillStandardTextInputs(
             continue;
           }
 
-          const targetInput = el as HTMLInputElement | HTMLTextAreaElement;
+          const targetInput = el;
           const proto = isTextarea ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
           const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
 
@@ -900,9 +992,9 @@ export async function batchFillStandardTextInputs(
           }
 
           // React 16+ _valueTracker update
-          const tracker = (targetInput as any)._valueTracker;
-          if (tracker && typeof tracker.setValue === 'function') {
-            tracker.setValue('');
+          const trackedInput = targetInput as unknown as { _valueTracker?: { setValue?: (v: string) => void } };
+          if (trackedInput._valueTracker && typeof trackedInput._valueTracker.setValue === 'function') {
+            trackedInput._valueTracker.setValue('');
           }
 
           targetInput.dispatchEvent(new Event('focus', { bubbles: true }));
@@ -931,7 +1023,7 @@ export async function batchFillStandardTextInputs(
 
 export async function stealthClick(locator: Locator, timeout = 4000): Promise<void> {
   try {
-    await locator.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
+    await safeOp(() => locator.scrollIntoViewIfNeeded({ timeout: 2000 }), onWidgetErr('stealth_scroll'));
     const page = locator.page?.();
     const box = await locator.boundingBox().catch(() => null);
 
@@ -948,16 +1040,18 @@ export async function stealthClick(locator: Locator, timeout = 4000): Promise<vo
 
       const trajectory = generateMinimumJerkTrajectory(startX, startY, targetX, targetY, steps);
       for (const pt of trajectory) {
-        await page.mouse.move(pt.x, pt.y).catch(() => {});
+        await safeOp(() => page.mouse.move(pt.x, pt.y), onWidgetErr('stealth_mouse_move'));
       }
 
       await new Promise(r => setTimeout(r, 40 + Math.floor(Math.random() * 45)));
       await page.mouse.click(targetX, targetY).catch(() => locator.click({ timeout }));
       return;
     }
-  } catch {}
+  } catch (err) {
+    recordWidgetOpError('stealth_click', classifyPlaywrightError(err), err instanceof Error ? err.message : String(err));
+  }
 
-  await locator.hover({ timeout: 2000 }).catch(() => {});
+  await safeOp(() => locator.hover({ timeout: 2000 }), onWidgetErr('stealth_hover'));
   await new Promise(r => setTimeout(r, 65 + Math.floor(Math.random() * 85)));
   await locator.click({ timeout });
 }
@@ -971,24 +1065,39 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
     ? ['Bangalore', 'Bengaluru, Karnataka, India', 'Bangalore, Karnataka, India', 'Bengaluru']
     : [city, city.split(',')[0]!.trim()];
 
+  const clickLocationItem = async (item: Locator): Promise<boolean> => {
+    await safeOp(() => item.dispatchEvent('mousedown'), onWidgetErr('location_item_mousedown'));
+    const clickOp = await safeOp(() => item.click({ force: true, timeout: 1500 }), onWidgetErr('location_item_click'));
+    await safeOp(() => item.dispatchEvent('mouseup'), onWidgetErr('location_item_mouseup'));
+    if ((await optionLocatorCount()) > 0) {
+      await safeOp(() => frame.page().keyboard.press('Enter'), onWidgetErr('location_item_enter'));
+    }
+    await safeOp(() => frame.page().keyboard.press('Escape'), onWidgetErr('location_item_escape'));
+    const readVal = (await safeOp(() => control.inputValue())).value ?? '';
+    const committed = Boolean(readVal.trim().length > 1) || await verifyChoiceReadBack(control, control);
+    return clickOp.ok && committed;
+  };
+
+  const optionLocator = frame
+    .locator(
+      '.select__menu .select__option, [role="listbox"] [role="option"], .ui-menu-item, .itta-results .itta-item, .location-results li, .pac-container .pac-item, .pac-item, spl-select-option, .spl-autocomplete-option, li[role="option"]'
+    )
+    .filter({ visible: true });
+  const optionLocatorCount = () => optionLocator.count().catch(() => 0);
+
   for (const seed of seeds) {
-    await control.click({ timeout: 2500 }).catch(() => {});
-    await control.press('Control+A').catch(() => {});
-    await control.press('Backspace').catch(() => {});
-    await control.fill('').catch(() => {});
-    await control.pressSequentially(seed, { delay: 35 }).catch(async () => {
-      await control.fill(seed).catch(() => {});
-    });
+    await safeOp(() => control.click({ timeout: 2500 }), onWidgetErr('location_click'));
+    await safeOp(() => control.press('Control+A'), onWidgetErr('location_select_all'));
+    await safeOp(() => control.press('Backspace'), onWidgetErr('location_backspace'));
+    await safeOp(() => control.fill(''), onWidgetErr('location_clear'));
+    const typeOp = await safeOp(() => control.pressSequentially(seed, { delay: 35 }), onWidgetErr('location_type'));
+    if (!typeOp.ok) {
+      await safeOp(() => control.fill(seed), onWidgetErr('location_fill'));
+    }
 
     // Wait up to 900ms for async location autocomplete options to mount
-    const optionLocator = frame
-      .locator(
-        '.select__menu .select__option, [role="listbox"] [role="option"], .ui-menu-item, .itta-results .itta-item, .location-results li, .pac-container .pac-item, .pac-item, spl-select-option, .spl-autocomplete-option, li[role="option"]'
-      )
-      .filter({ visible: true });
-
-    await optionLocator.first().waitFor({ state: 'visible', timeout: 900 }).catch(() => {});
-    const count = await optionLocator.count().catch(() => 0);
+    await safeOp(() => optionLocator.first().waitFor({ state: 'visible', timeout: 900 }), onWidgetErr('location_wait_options'));
+    const count = await optionLocatorCount();
     if (count > 0) {
       if (isCountrySearch) {
         // Ticket GEN-302: For India country prefix, ALWAYS select "India +91" / "India" and NEVER "British Indian Ocean Territory"
@@ -996,14 +1105,7 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
           const item = optionLocator.nth(i);
           const txt = (await item.innerText().catch(() => '')).toLowerCase().trim();
           if ((/^india\b|\bindia\s*\+91|\+91\b/.test(txt)) && !/british indian ocean/i.test(txt)) {
-            await item.dispatchEvent('mousedown').catch(() => {});
-            await item.click({ force: true, timeout: 1500 }).catch(() => {});
-            await item.dispatchEvent('mouseup').catch(() => {});
-            if ((await optionLocator.count().catch(() => 0)) > 0) {
-              await frame.page().keyboard.press('Enter').catch(() => {});
-            }
-            await frame.page().keyboard.press('Escape').catch(() => {});
-            return true;
+            if (await clickLocationItem(item)) return true;
           }
         }
       }
@@ -1012,34 +1114,21 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
         const item = optionLocator.nth(i);
         const txt = (await item.innerText().catch(() => '')).toLowerCase();
         if (!/british indian ocean/i.test(txt) && /bengaluru|bangalore|india|karnataka/.test(txt)) {
-          await item.dispatchEvent('mousedown').catch(() => {});
-          await item.click({ force: true, timeout: 1500 }).catch(() => {});
-          await item.dispatchEvent('mouseup').catch(() => {});
-          if ((await optionLocator.count().catch(() => 0)) > 0) {
-            await frame.page().keyboard.press('Enter').catch(() => {});
-          }
-          await frame.page().keyboard.press('Escape').catch(() => {});
-          return true;
+          if (await clickLocationItem(item)) return true;
         }
       }
-      const firstItem = optionLocator.first();
-      await firstItem.dispatchEvent('mousedown').catch(() => {});
-      await firstItem.click({ force: true, timeout: 1500 }).catch(() => {});
-      await firstItem.dispatchEvent('mouseup').catch(() => {});
-      if ((await optionLocator.count().catch(() => 0)) > 0) {
-        await frame.page().keyboard.press('Enter').catch(() => {});
-      }
-      await frame.page().keyboard.press('Escape').catch(() => {});
-      return true;
+      if (await clickLocationItem(optionLocator.first())) return true;
     }
   }
 
-  // Fallback keyboard selection if portal menu is in a detached layer
-  await control.press('ArrowDown').catch(() => {});
+  // Fallback keyboard selection if portal menu is in a detached layer — verify readback instead of returning true blindly
+  const downOp = await safeOp(() => control.press('ArrowDown'), onWidgetErr('location_fallback_down'));
   await frame.waitForTimeout(100);
-  await control.press('Enter').catch(() => {});
-  await frame.page().keyboard.press('Escape').catch(() => {});
-  return true;
+  const enterOp = await safeOp(() => control.press('Enter'), onWidgetErr('location_fallback_enter'));
+  await safeOp(() => frame.page().keyboard.press('Escape'), onWidgetErr('location_fallback_escape'));
+  if (!downOp.ok && !enterOp.ok) return false;
+  const fallbackVal = (await safeOp(() => control.inputValue())).value ?? '';
+  return Boolean(fallbackVal.trim().length > 1) || await verifyChoiceReadBack(control, control);
 }
 
 export async function selectAshbyYesNoOrCheckboxGroup(
@@ -1076,7 +1165,7 @@ export async function selectAshbyYesNoOrCheckboxGroup(
         (normalizedWanted && txt.includes(normalizedWanted)) ||
         (normalizedWanted && normalizedWanted.includes(txt) && txt.length > 2);
       if (match) {
-        await btn.scrollIntoViewIfNeeded().catch(() => {});
+        await safeOp(() => btn.scrollIntoViewIfNeeded(), onWidgetErr('ashby_btn_scroll'));
         await btn.click({ timeout: 2500 });
         return true;
       }
@@ -1135,11 +1224,12 @@ export async function fillSmartRecruitersCountryCombobox(
   control: Locator,
   country = 'India'
 ): Promise<boolean> {
-  await control.click({ timeout: 2500 }).catch(() => {});
-  await control.fill('').catch(() => {});
-  await control.pressSequentially(country, { delay: 45 }).catch(async () => {
-    await control.fill(country).catch(() => {});
-  });
+  await safeOp(() => control.click({ timeout: 2500 }), onWidgetErr('sr_country_click'));
+  await safeOp(() => control.fill(''), onWidgetErr('sr_country_clear'));
+  const typeOp = await safeOp(() => control.pressSequentially(country, { delay: 45 }), onWidgetErr('sr_country_type'));
+  if (!typeOp.ok) {
+    await safeOp(() => control.fill(country), onWidgetErr('sr_country_fill'));
+  }
   await frame.page().waitForTimeout(700);
 
   const optionLocator = frame
@@ -1151,8 +1241,8 @@ export async function fillSmartRecruitersCountryCombobox(
     const item = optionLocator.nth(i);
     const txt = (await item.innerText().catch(() => '')).trim();
     if (new RegExp(`^${country}$`, 'i').test(txt)) {
-      await item.click({ timeout: 2000 }).catch(() => {});
-      return true;
+      const clickOp = await safeOp(() => item.click({ timeout: 2000 }), onWidgetErr('sr_country_option_click'));
+      if (clickOp.ok) return true;
     }
   }
 
@@ -1185,11 +1275,13 @@ export async function fillSmartRecruitersCountryCombobox(
 
   if (clickedInShadow) return true;
 
-  // Fallback: ArrowDown + Enter
-  await control.press('ArrowDown').catch(() => {});
+  // Fallback: ArrowDown + Enter with readback verification
+  const downOp = await safeOp(() => control.press('ArrowDown'), onWidgetErr('sr_country_arrowdown'));
   await frame.page().waitForTimeout(100);
-  await control.press('Enter').catch(() => {});
-  return true;
+  const enterOp = await safeOp(() => control.press('Enter'), onWidgetErr('sr_country_enter'));
+  if (!downOp.ok && !enterOp.ok) return false;
+  const val = (await safeOp(() => control.inputValue())).value ?? '';
+  return Boolean(val.trim().length > 1) || await verifyChoiceReadBack(control, control, country);
 }
 
 /**
@@ -1203,12 +1295,13 @@ export async function fillLeverLocationInput(frame: Frame): Promise<boolean> {
   const control = frame.locator('input[name="location"], input#location-input').first();
   if (!(await control.isVisible().catch(() => false))) return false;
 
-  await control.click({ timeout: 2000 }).catch(() => {});
-  await control.press('Control+A').catch(() => {});
-  await control.fill('').catch(() => {});
-  await control.pressSequentially('Bengaluru, Karnataka, India', { delay: 35 }).catch(async () => {
-    await control.fill('Bengaluru, Karnataka, India').catch(() => {});
-  });
+  await safeOp(() => control.click({ timeout: 2000 }), onWidgetErr('lever_loc_click'));
+  await safeOp(() => control.press('Control+A'), onWidgetErr('lever_loc_select_all'));
+  await safeOp(() => control.fill(''), onWidgetErr('lever_loc_clear'));
+  const typeOp = await safeOp(() => control.pressSequentially('Bengaluru, Karnataka, India', { delay: 35 }), onWidgetErr('lever_loc_type'));
+  if (!typeOp.ok) {
+    await safeOp(() => control.fill('Bengaluru, Karnataka, India'), onWidgetErr('lever_loc_fill'));
+  }
   await frame.page().waitForTimeout(700);
 
   // Click first visible result in Lever's location dropdown
@@ -1217,14 +1310,20 @@ export async function fillLeverLocationInput(frame: Frame): Promise<boolean> {
   ).filter({ visible: true }).first();
 
   if (await resultLocator.isVisible().catch(() => false)) {
-    await resultLocator.click({ force: true, timeout: 1500 }).catch(() => {});
-    return true;
+    const resOp = await safeOp(() => resultLocator.click({ force: true, timeout: 1500 }), onWidgetErr('lever_loc_result_click'));
+    if (resOp.ok) return true;
   }
-  // Fallback: press ArrowDown + Enter
-  await control.press('ArrowDown').catch(() => {});
+  // Fallback: press ArrowDown + Enter and verify selectedLocation / input readback
+  const downOp = await safeOp(() => control.press('ArrowDown'), onWidgetErr('lever_loc_arrowdown'));
   await frame.page().waitForTimeout(100);
-  await control.press('Enter').catch(() => {});
-  return true;
+  const enterOp = await safeOp(() => control.press('Enter'), onWidgetErr('lever_loc_enter'));
+  if (!downOp.ok && !enterOp.ok) return false;
+  const selectedVal = await frame.evaluate(() => {
+    const hidden = document.querySelector<HTMLInputElement>('input[name="selectedLocation"]');
+    const visible = document.querySelector<HTMLInputElement>('input[name="location"], input#location-input');
+    return (hidden?.value || visible?.value || '').trim();
+  }).catch(() => '');
+  return selectedVal.length > 0;
 }
 
 /**
@@ -1259,8 +1358,8 @@ export async function fillEmptyRequiredSelects(frame: Frame): Promise<number> {
           !o.disabled && o.value && !/^(?:-+\s*)?(?:select|choose|please\s+select|select\s+an?\s+option|pick\s+one|--)/i.test(o.textContent.trim())
         );
         if (!option) continue;
-        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
-        if (setter) setter.call(el, option.value);
+        const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+        if (desc?.set) desc.set.call(el, option.value);
         else el.value = option.value;
         el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
         el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
@@ -1302,7 +1401,7 @@ export async function fillPhoneInputSmart(
   const e164 = `+91${tenDigitNational}`;
 
   if (tenDigitNational.length < 10) {
-    await target.fill(rawPhone).catch(() => {});
+    await safeOp(() => target.fill(rawPhone), onWidgetErr('phone_fill_short'));
     return rawPhone;
   }
 
@@ -1314,18 +1413,18 @@ export async function fillPhoneInputSmart(
   }).catch(() => false);
 
   if (hasSeparateCountryCodeField || isShortMaxLength) {
-    await target.fill(tenDigitNational).catch(() => {});
+    await safeOp(() => target.fill(tenDigitNational), onWidgetErr('phone_fill_national'));
     return tenDigitNational;
   }
 
-  await target.fill(e164).catch(() => {});
+  await safeOp(() => target.fill(e164), onWidgetErr('phone_fill_e164'));
   const readBack = typeof target.inputValue === 'function'
     ? await target.inputValue().catch(() => '')
-    : await target.evaluate((el: any) => el.value || '').catch(() => '');
+    : await target.evaluate((el) => (el as HTMLInputElement).value || '').catch(() => '');
   const readBackDigits = String(readBack || '').replace(/\D/g, '');
   const lastFour = tenDigitNational.slice(-4);
   if (!readBackDigits.endsWith(lastFour)) {
-    await target.fill(tenDigitNational).catch(() => {});
+    await safeOp(() => target.fill(tenDigitNational), onWidgetErr('phone_fill_fallback'));
     return tenDigitNational;
   }
   return e164;
@@ -1400,6 +1499,7 @@ export async function waitForReactiveQuiescence(
     return result as { elapsedMs: number; mutationsObserved: number };
   } catch (err) {
     // Frame detachment / navigation fallback
+    recordWidgetOpError('reactive_quiescence', classifyPlaywrightError(err), err instanceof Error ? err.message : String(err));
     await new Promise((r) => setTimeout(r, 250));
     return { elapsedMs: 250, mutationsObserved: 0 };
   }
@@ -1485,7 +1585,7 @@ export async function uploadFileWithCdpFallback(page: Page, input: Locator, file
     const marker = `autoapply-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     let cdp: Awaited<ReturnType<ReturnType<Page['context']>['newCDPSession']>> | undefined;
     try {
-      const { resolve } = await import('node:path');
+      const pathModule = await import('node:path');
       await input.evaluate((el, value) => el.setAttribute('data-autoapply-upload-marker', value), marker);
       cdp = await page.context().newCDPSession(page);
       const root = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
@@ -1497,11 +1597,17 @@ export async function uploadFileWithCdpFallback(page: Page, input: Locator, file
         return undefined;
       };
       const node = find(root.root);
-      if (!node) throw new Error('File input unavailable to CDP');
-      await cdp.send('DOM.setFileInputFiles', { files: [resolve(filePath)], backendNodeId: node.backendNodeId });
+      if (!node) throw new Error('File input unavailable to CDP', { cause: original });
+      await cdp.send('DOM.setFileInputFiles', { files: [pathModule.resolve(filePath)], backendNodeId: node.backendNodeId });
       await input.evaluate(el => { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
       return { uploaded: true, method: 'cdp_dom_set_file_input_files' };
     } catch { return { uploaded: false, method: 'cdp_dom_set_file_input_files', error: original instanceof Error ? original.message : 'Upload failed' }; }
-    finally { await input.evaluate(el => el.removeAttribute('data-autoapply-upload-marker')).catch(() => {}); await cdp?.detach().catch(() => {}); }
+    finally {
+      await safeOp(() => input.evaluate(el => el.removeAttribute('data-autoapply-upload-marker')), onWidgetErr('upload_cleanup_marker'));
+      if (cdp) {
+        const session = cdp;
+        await safeOp(() => session.detach(), onWidgetErr('upload_cleanup_cdp'));
+      }
+    }
   }
 }

@@ -541,22 +541,32 @@ export function getDashboardTelemetry() {
       const dbInstance = new DatabaseSync(SQLITE_DB_PATH, { readOnly: true });
       db = dbInstance;
       dbInstance.exec('PRAGMA busy_timeout = 15000;');
-      const countQ = (pattern: string) => {
-        const row = dbInstance.prepare("SELECT count(1) as c FROM applications WHERE status = 'queued' AND normalized_url LIKE ?").get(`%${pattern}%`) as any;
-        return row ? Number(row.c) : 0;
-      };
-      const countStatus = (st: string) => {
-        const row = dbInstance.prepare("SELECT count(1) as c FROM applications WHERE status = ?").get(st) as any;
-        return row ? Number(row.c) : 0;
-      };
+      const candRow = dbInstance.prepare("SELECT value FROM metadata WHERE key = 'candidate' LIMIT 1").get() as { value?: string } | undefined;
+      const candidateFilter = candRow?.value;
+      const statusRows = (candidateFilter
+        ? dbInstance.prepare('SELECT status, count(1) as c FROM applications WHERE candidate_id = ? GROUP BY status').all(candidateFilter)
+        : dbInstance.prepare('SELECT status, count(1) as c FROM applications GROUP BY status').all()) as Array<{ status: string; c: number }>;
+      const statusCounts = new Map<string, number>();
+      for (const row of statusRows) statusCounts.set(row.status, Number(row.c) || 0);
 
-      const gh = countQ('greenhouse.io');
-      const as = countQ('ashbyhq.com');
-      const lv = countQ('lever.co');
-      const sr = countQ('smartrecruiters.com');
-      const wd = countQ('myworkdayjobs.com');
-      const totalQueuedInDb = countStatus('queued');
-      const totalAppliedInDb = countStatus('applied');
+      const queuedUrls = (candidateFilter
+        ? dbInstance.prepare("SELECT normalized_url FROM applications WHERE candidate_id = ? AND status = 'queued'").all(candidateFilter)
+        : dbInstance.prepare("SELECT normalized_url FROM applications WHERE status = 'queued'").all()) as Array<{ normalized_url: string }>;
+      let gh = 0;
+      let as = 0;
+      let lv = 0;
+      let sr = 0;
+      let wd = 0;
+      for (const row of queuedUrls) {
+        const u = (row.normalized_url || '').toLowerCase();
+        if (u.includes('greenhouse.io')) gh++;
+        else if (u.includes('ashbyhq.com')) as++;
+        else if (u.includes('lever.co')) lv++;
+        else if (u.includes('smartrecruiters.com')) sr++;
+        else if (u.includes('myworkdayjobs.com')) wd++;
+      }
+      const totalQueuedInDb = statusCounts.get('queued') ?? queuedUrls.length;
+      const totalAppliedInDb = statusCounts.get('applied') ?? 0;
 
       const total = totalQueuedInDb > 0 ? totalQueuedInDb : (gh + as + lv + sr + wd);
       const other = Math.max(0, total - (gh + as + lv + sr + wd));
@@ -663,7 +673,15 @@ export function getDashboardTelemetry() {
   let logLines: string[] = [];
   if (fs.existsSync(LOG_PATH)) {
     try {
-      logLines = fs.readFileSync(LOG_PATH, 'utf8').split(/\r?\n/).slice(-250);
+      const stat = fs.statSync(LOG_PATH);
+      if (stat.size > 0) {
+        const bytesToRead = Math.min(stat.size, 64 * 1024);
+        const buf = Buffer.alloc(bytesToRead);
+        const fd = fs.openSync(LOG_PATH, 'r');
+        try { fs.readSync(fd, buf, 0, bytesToRead, stat.size - bytesToRead); }
+        finally { fs.closeSync(fd); }
+        logLines = buf.toString('utf8').split(/\r?\n/).slice(-250);
+      }
     } catch {}
   }
 
@@ -2457,24 +2475,22 @@ pollInboxLifecycle();
 }
 
 export function startDashboardServer(port = PORT): http.Server {
-  try {
-    cachedTelemetry = getDashboardTelemetry();
-    cachedErrorsData = getOvernightErrorsData();
-    cachedHourlyJobsData = getHourlyJobsData();
-    cachedAppliedJobsData = getAppliedJobsData();
-  } catch {}
-
+  // Never run 90MB SQLite scans on worker startup or unconditionally every 2s:
+  // refresh caches only while a dashboard client has recently polled HTTP/SSE.
+  let lastDashboardClientAt = 0;
   const cacheTimer = setInterval(() => {
+    if (Date.now() - lastDashboardClientAt > 60_000) return;
     try {
       cachedTelemetry = getDashboardTelemetry();
       cachedErrorsData = getOvernightErrorsData();
       cachedHourlyJobsData = getHourlyJobsData();
       cachedAppliedJobsData = getAppliedJobsData();
     } catch {}
-  }, 2000);
+  }, 15_000);
   cacheTimer.unref();
 
   const server = http.createServer((req, res) => {
+    lastDashboardClientAt = Date.now();
     const url = new URL(req.url || '/', 'http://localhost');
     if (!isTrustedDashboardRequest({ remoteAddress: req.socket.remoteAddress, host: req.headers.host, origin: req.headers.origin, authorization: req.headers.authorization, method: req.method, path: url.pathname })) {
       res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -2698,7 +2714,7 @@ export function startDashboardServer(port = PORT): http.Server {
 
     if (url.pathname === '/api/hourly-jobs') {
       try {
-        const data = cachedHourlyJobsData || getHourlyJobsData();
+        const data = getHourlyJobsData();
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -2714,7 +2730,7 @@ export function startDashboardServer(port = PORT): http.Server {
 
     if (url.pathname === '/api/overnight-errors') {
       try {
-        const data = cachedErrorsData || getOvernightErrorsData();
+        const data = getOvernightErrorsData();
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -2782,7 +2798,7 @@ export function startDashboardServer(port = PORT): http.Server {
 
     if (url.pathname === '/api/telemetry') {
       try {
-        const telemetry = cachedTelemetry || getDashboardTelemetry();
+        const telemetry = getDashboardTelemetry();
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -2898,10 +2914,10 @@ export function startDashboardServer(port = PORT): http.Server {
     }
 
     if (url.pathname === '/' || url.pathname === '/index.html') {
-      const telemetry = cachedTelemetry || getDashboardTelemetry();
-      const errors = cachedErrorsData || getOvernightErrorsData();
-      const hourly = cachedHourlyJobsData || getHourlyJobsData();
-      const applied = cachedAppliedJobsData || getAppliedJobsData();
+      const telemetry = getDashboardTelemetry();
+      const errors = getOvernightErrorsData();
+      const hourly = getHourlyJobsData();
+      const applied = getAppliedJobsData();
       const html = renderDashboardHtml(telemetry, errors, hourly, applied);
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
@@ -2913,6 +2929,10 @@ export function startDashboardServer(port = PORT): http.Server {
 
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Not Found');
+  });
+
+  server.on('close', () => {
+    clearInterval(cacheTimer);
   });
 
   server.on('error', (err: any) => {

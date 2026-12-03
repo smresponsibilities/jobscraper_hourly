@@ -1,19 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { AutoApplyRunner } from './runner.js';
+import { AutoApplyRunner, attachNetworkReceiptListener } from './runner.js';
 import { distillFormStep } from './distiller.js';
 import { selectHarvestedOption, selectAshbyYesNoOrCheckboxGroup } from './widgets.js';
 import { authenticateWorkdayPortal } from './authentication.js';
 
-test('GEN-123: runner.ts tracks HTTP POST network submission receipts and contains ApiSubmitApplicationForm', () => {
+test('GEN-123: runner.ts tracks HTTP POST network submission receipts', async () => {
   const runner = new AutoApplyRunner();
   assert.equal(typeof (runner as any).attachNetworkReceiptListener, 'function');
   assert.equal((runner as any).lastNetworkSubmissionReceipt, null);
+  assert.equal(typeof attachNetworkReceiptListener, 'function');
+
+  const handlers: Array<(res: any) => Promise<void>> = [];
+  const fakePage = { on: (ev: string, fn: (res: any) => Promise<void>) => { if (ev === 'response') handlers.push(fn); } };
+  const handle = attachNetworkReceiptListener(fakePage as any);
+  assert.equal(handle.getStatus(), false);
+  await handlers[0]!({
+    status: () => 201,
+    url: () => 'https://boards.greenhouse.io/embed/job_app',
+    request: () => ({ method: () => 'POST' }),
+    text: async () => JSON.stringify({ success: true }),
+  });
+  assert.equal(handle.getStatus(), true);
 
   const runnerSrc = fs.readFileSync('src/autoapply/runner.ts', 'utf8');
   assert.ok(runnerSrc.includes('attachNetworkReceiptListener'));
-  assert.ok(runnerSrc.includes('ApiSubmitApplicationForm'));
   assert.ok(runnerSrc.includes('network_receipt'));
 });
 

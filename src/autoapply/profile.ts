@@ -32,6 +32,20 @@ export function validateProfile(value: unknown): asserts value is CandidateExten
   if (value.declarations !== undefined && (!object(value.declarations) || Object.entries(value.declarations).some(([key, answer]) => key === 'relativeName' ? typeof answer !== 'string' : (!['termsAndAccuracyConsent', 'talentPoolConsent', 'backgroundCheckConsent', 'relativesAtCompany', 'governmentOfficial', 'big4Auditor'].includes(key) || typeof answer !== 'boolean')))) throw new Error('Invalid declarations');
   if (value.homeOffice !== undefined && (!object(value.homeOffice) || Object.entries(value.homeOffice).some(([key, val]) => !['hasInternet', 'hasPowerBackup'].includes(key) || (val !== undefined && typeof val !== 'boolean')))) throw new Error('Invalid homeOffice');
   if (value.languages !== undefined && (!Array.isArray(value.languages) || value.languages.some(l => typeof l !== 'string' || !l.trim()))) throw new Error('languages must be an array of nonempty text');
+  if (value.compensation !== undefined) {
+    const comp = value.compensation;
+    if (!object(comp)) throw new Error('compensation must be an object');
+    for (const [key, val] of Object.entries(comp)) {
+      if (val === undefined) continue;
+      if (['expectedSalaryINR', 'currentSalaryINR', 'variablePayINR', 'expectedSalaryUSD', 'hourlyRateUSD', 'monthlySalaryINR'].includes(key)) {
+        if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) throw new Error(`compensation.${key} must be a nonnegative number`);
+      } else if (['currency', 'salaryRange'].includes(key)) {
+        if (typeof val !== 'string' || !val.trim()) throw new Error(`compensation.${key} must be nonempty text`);
+      } else {
+        throw new Error(`Invalid compensation key: ${key}`);
+      }
+    }
+  }
   for (const key of ['personal', 'professional', 'workAuthorization', 'eeo']) {
     if (!object(value[key])) throw new Error(`Profile.${key} must be an object`);
   }

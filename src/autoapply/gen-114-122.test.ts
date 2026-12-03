@@ -69,18 +69,27 @@ test('GEN-120: answers.ts resolves confirmEmail to profile email and org to Morg
   assert.equal(orgRes.value, 'Morgan Stanley');
 });
 
-test('GEN-120: inferAnswerFromOptionSignature resolves notice period and salary band buckets', () => {
+test('GEN-120: inferAnswerFromOptionSignature refuses unbacked option-only guessing while resolveCandidateAnswer resolves profile-backed buckets', () => {
   const noticeOptions = ['15 days', 'Immediate / Serving Notice', '30 days', '60 days'];
-  const noticeMatch = inferAnswerFromOptionSignature('What is your notice period?', noticeOptions);
-  assert.ok(noticeMatch);
-  assert.equal(noticeMatch.category, 'notice_period');
-  assert.equal(noticeMatch.value, 'Immediate / Serving Notice');
+  assert.equal(inferAnswerFromOptionSignature('What is your notice period?', noticeOptions), null);
+
+  const mockProfile: any = {
+    personal: { firstName: 'Shivam', email: 'test@example.com', country: 'India' },
+    professional: { noticePeriodDays: 0, expectedSalary: 1200000, salaryCurrency: 'INR' },
+    workAuthorization: {},
+    eeo: {},
+    education: [],
+    experience: [],
+  };
+  const noticeRes = resolveCandidateAnswer('notice_period', mockProfile, {
+    url: 'https://jobs.lever.co/test',
+    question: 'What is your notice period?',
+    options: noticeOptions,
+  });
+  assert.equal(noticeRes.value, 'Immediate / Serving Notice');
 
   const salaryOptions = ['< 5 LPA', '5 - 10 LPA', '10 - 15 LPA', '15 - 20 LPA'];
-  const salaryMatch = inferAnswerFromOptionSignature('Expected CTC (LPA)', salaryOptions);
-  assert.ok(salaryMatch);
-  assert.equal(salaryMatch.category, 'expected_salary');
-  assert.equal(salaryMatch.value, '10 - 15 LPA');
+  assert.equal(inferAnswerFromOptionSignature('Expected CTC (LPA)', salaryOptions), null);
 });
 
 test('GEN-121/122: recoverPowerOffAndNetOffJobs is exported and handles recovery', () => {

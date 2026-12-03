@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { CircuitBreakError, StepCircuitBreaker } from './circuit-breaker.js';
+import { CircuitBreakError, FieldDeadlineError, StepCircuitBreaker, withFieldDeadline } from './circuit-breaker.js';
 import { FailureBundleRecorder } from './failure-bundle.js';
 
 void test('StepCircuitBreaker allows first Next click and blocks second click without verified heal', () => {
@@ -98,4 +98,18 @@ void test('FailureBundleRecorder dumps step-trace.json and dom-snapshot.json cle
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });
   }
+});
+
+void test('TKT-1002: withFieldDeadline resolves fast work and rejects hung field past deadline', async () => {
+  const okVal = await withFieldDeadline('fast_field', 200, () => Promise.resolve('done'));
+  assert.equal(okVal, 'done');
+
+  await assert.rejects(
+    () =>
+      withFieldDeadline('hung_combobox', 40, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return 'late';
+      }),
+    (err: unknown) => err instanceof FieldDeadlineError && err.fieldKey === 'hung_combobox' && err.timeoutMs === 40
+  );
 });
