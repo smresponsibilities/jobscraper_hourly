@@ -7911,11 +7911,21 @@ return true;
         // `clr` call and answer the submit POST with HTTP 428 Precondition
         // Required; headless cannot satisfy it. Naming that signature lets the
         // submission phase park immediately instead of grinding 200-285s.
+        // Live re-check (run H, 14:52): the 428 never lands in
+        // report.submission.requests (dispatchRequests=1 with no 428 row) —
+        // the interceptor only recorded the successful POST; the 428 is a
+        // failed resource load visible ONLY in the console capture. So the
+        // guard reads BOTH channels, and the recaptcha clr CSP refusal alone
+        // (10s elapsed) is enough to name the class.
         const isRecaptchaEnterprise428 = (): boolean => {
-          const has428now = (report.submission?.requests || []).some(r => r.status === 428);
-          if (!has428now) return false;
-          return (report.submission?.requests || []).some(r => /recaptcha/i.test(String(r.url || ''))) ||
+          const recaptchaSeen =
+            (report.submission?.requests || []).some(r => /recaptcha/i.test(String(r.url || ''))) ||
             submitCapture.some(r => /recaptcha/i.test(r));
+          if (!recaptchaSeen) return false;
+          const fourTwentyEight =
+            (report.submission?.requests || []).some(r => r.status === 428) ||
+            submitCapture.some(r => /status of 428|status 428/.test(r));
+          return fourTwentyEight || Date.now() - submitClickedTime >= 10_000;
         };
         this.log(`[SUBMIT-CAPTURE] click dispatched; prior dispatchRequests=${report.submission.requests.length}`);
         if (options.mode === 'stealth') await this.pacedClick(submit);

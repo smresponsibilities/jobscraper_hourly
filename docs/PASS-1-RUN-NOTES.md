@@ -144,6 +144,14 @@ explicit-code param on deferCaptcha; `isRecaptchaEnterprise428()` guard runs
 at the top of the post-click greenhouse block AND in the poll loop; parks as
 `captcha_deferred:recaptcha_enterprise_428` in seconds instead of grinding.
 Tests: captcha-deferral explicit-code case + gen-235-240 mirror marker.
+Batch C (run-H re-check, 14:52 IST): the first guard never fired — the 428
+does NOT land in report.submission.requests (interceptor records the
+successful POST only; dispatchRequests=1 with no 428 row; the 428 is a
+failed resource load visible ONLY in the console capture). lynxanalytics
+ground 206551ms again despite full console evidence. Guard now reads BOTH
+channels (requests OR submitCapture console for recaptcha and for 428), and
+the recaptcha clr CSP refusal alone defers once 10s have elapsed — the clr
+refusal by itself proves the enterprise class.
 
 ## Finding 15 — energyexemplarllc SUBMITTED 10/10 (FIRST Greenhouse win)
 Typeahead/plain-fill gating from Batch A works live: the "current location
