@@ -369,8 +369,10 @@ function groundedNumberPool(profileText: string): Set<string> {
     // Unparseable profile: pool stays empty; the substring check still applies.
   }
   for (const m of profileText.toLowerCase().matchAll(/(\d+(?:\.\d+)?)\s*(?:lpa|lakh|lac)\b/g)) {
-    add(parseFloat(m[1]) * 100000);
-    add(parseFloat(m[1]));
+    const raw = m[1];
+    if (raw === undefined) continue;
+    add(parseFloat(raw) * 100000);
+    add(parseFloat(raw));
   }
   return pool;
 }
