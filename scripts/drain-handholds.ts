@@ -28,10 +28,16 @@ interface StruckEntry {
 
 function pendingEntries(): StruckEntry[] {
   if (!fs.existsSync(STRUCK_JSONL)) return [];
-  return fs.readFileSync(STRUCK_JSONL, 'utf8')
+  const entries = fs.readFileSync(STRUCK_JSONL, 'utf8')
     .split('\n').filter(Boolean)
     .map(l => JSON.parse(l) as StruckEntry)
     .filter(e => !fs.existsSync(path.join(e.sessionDir, 'HANDHELD-OUTCOME.json')));
+  // PASS-3 cycle discipline: handhold receipt-class strikes FIRST — they are
+  // the entries that convert to counted submissions (verified receipt or
+  // previous-submit evidence). Validation-class reruns go after them.
+  const receiptClass = (e: StruckEntry): number =>
+    /no receipt|unconfirmed|verify manually|ambiguous|previous submit/i.test(String(e.reason || '')) ? 0 : 1;
+  return entries.sort((a, b) => receiptClass(a) - receiptClass(b));
 }
 
 function park(entry: StruckEntry, verdict: string, evidence: string): void {
