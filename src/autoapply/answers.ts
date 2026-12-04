@@ -468,12 +468,25 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   if (hasScopedMismatch && (category as string) === 'former_employee') {
     return result(undefined, 'scope_mismatch');
   }
+  if (!/^(?:are|do|have|will|can|were|did|is|would|who|when|where|how\s+many|how\s+much)\s+/i.test(q) &&
+    /\b(?:current|last|expected|annual|yearly|ctc|compensation|salary|gross|lakh|lpa|inr|per\s+annum|pay|remuneration|package)\b/i.test(q) &&
+    context.fieldType !== 'number' &&
+    !/\b(?:currency|conversion|exchange rate|tax|bank|account|withholding)\b/i.test(q)
+  ) {
+    const cur = Number(profile.professional?.currentSalary) || 0;
+    const exp = Number(profile.professional?.expectedSalary) || 0;
+    const parts: string[] = [];
+    if (cur > 0) parts.push(`Current annual compensation: INR ${cur.toLocaleString('en-IN')}`);
+    if (exp > 0) parts.push(`Expected annual compensation: INR ${exp.toLocaleString('en-IN')}`);
+    if (parts.length > 0) return result(parts.join('; '), 'explicit_profile', ['professional.currentSalary', 'professional.expectedSalary'], 'compensation_grounded');
+  }
   const isOpenEndedPrompt = /\b(?:in\s+(?:up\s+to\s+)?\d+\s+words|why\b|describe|explain|elaborate|motivation|cover\s*letter|additional|tell\s+us|share|fit\b|walk\s+(?:me|us)\s+through|statement|essay|provide\s+details)\b/i.test(context.question);
   const isNumericYearsCountPrompt = /\b(?:how\s+many|number\s+of\s+years|total\s+number\s+of\s+years|total\s+years\s+of\s+(?:work|professional|relevant|industry)?\s*experience)\b/i.test(q) || /^years?\s+of\s+(?:total\s+)?experience\b/i.test(q);
   // Narrative experience questions require grounded prose even when rendered as text inputs.
   const isNarrativeExperience = !isNumericYearsCountPrompt && !context.options?.length && context.fieldType !== 'number' &&
     (context.fieldType?.toLowerCase() === 'textarea' || category === 'cover_letter' || isOpenEndedPrompt);
-  if (isNarrativeExperience && /\b(?:experi[en]+ce|years?|used|using|hands\s*on|proficien\w*|worked\s*with)\b/i.test(q)) {
+  const isPortfolioOwnershipPrompt = /(?:mobile|android|ios|kotlin|swift|feature|productivity|caller|app\b|application\s+you|personally\s+(?:built|developed|own)|what\s+did\s+you\s+own|what\s+would\s+you\s+improve|rebuilt\s+it|built\s+it|technical\s+challenge|project\s+you\s+(?:worked|built))\b/i.test(q);
+  if (isNarrativeExperience && (/\b(?:experi[en]+ce|years?|used|using|hands\s*on|proficien\w*|worked\s*with)\b/i.test(q) || isPortfolioOwnershipPrompt)) {
     const project = composePortfolioProjectNarrative(context.question, profile);
     if (project) return result(project.text, 'verified_project_catalog', [project.factKey]);
     const narrative = composeGroundedNarrative(context.question, profile, context.company);
