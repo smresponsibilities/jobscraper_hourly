@@ -1,55 +1,76 @@
 # PASS-2 FIX LIST (from pass-1 live evidence, 4 Dec 2026)
 
 Ranked by jobs affected. Every item has live evidence in the linked finding.
+Status column updated after Batch A (2026-12-04).
 
 ## P0 — lever cards scan visibility (Metabase, Safe Security, HighLevel,
-## Onit, CLO, Hevo, Wing, ValGenesis... 8+ jobs)
+## Onit, CLO, Hevo, Wing, ValGenesis... 8+ jobs) — [DONE Batch A]
 Required `cards[uuid][fieldN]` controls are invisible to the fill scan; only
 identity/resume get actions; submit healer logs them invalid. Labels + options
-exist in the DOM. Suspects: annotate ancestor/aria-hidden filter or the
-`cards[...]`-question purge in distiller.ts:707. Fix: make lever cards
-controls scannable with label + sibling-option harvesting; treat
-placeholder-only labels ("Type your response") as soft-required. (Finding 8)
+exist in the DOM. Root cause found: lever renders each question label in a
+PRECEDING SIBLING `li.application-question` / `.application-label` while the
+control sits in the sibling `li.application-field`; the annotate walk only
+climbed ancestors, so labels resolved to placeholder ("Type your response") /
+name. A second variant: a multi-question box (ul) had its FIRST label stolen
+for every control via `box.querySelector('.application-label')`.
+Fix (Batch A): `findLeverSiblingQuestionLabel(el)` — walks previous siblings
+at up to 4 ancestor levels, stops at any sibling containing another control
+(checkbox option labels don't block the group label), mirrored verbatim in
+distiller.ts and the runner.ts inline annotate; multi-label boxes no longer
+use explicitTitle/candidateText (label-steal guard). Regression:
+portal-snapshots `leverCards` fixture + dedicated test (per-field question
+text + grounded referral select value). (Finding 8)
 
-## P1 — submission-phase residual hang (psg/prodigal repeated 200-285s)
+## P1 — submission-phase residual hang (psg/prodigal repeated 200-285s) —
+## [TELEMETRY LANDED Batch A; fix pending evidence]
 SUBMIT-RECEIPT-03 bounded the three OTP/mailbox probes but psg and prodigal
-STILL died at submission:submitting (229s/285s) on the fixed runner. Residual
-path unknown — need submit-phase telemetry: attach pageerror + console error
-capture + stage timestamps around click->receipt-wait->healer->finally.
+STILL died at submission:submitting (229s/285s on the fixed runner; psg again
+235838ms on run E lane 1). Batch A adds submit-phase telemetry: pageerror +
+console error capture with [SUBMIT-CAPTURE] stage markers around
+click -> receipt-watch settle -> healer, deduped, capped 300 chars, appended
+to the live log plus click/dispatch counts. Next step: read SUBMIT-CAPTURE
+lines on the next psg/prodigal-class death to identify the residual wait.
 (Finding 9, Finding 7)
 
-## P1 — Greenhouse board-POST receipts (rzr)
+## P1 — Greenhouse board-POST receipts (rzr) — [OPEN]
 Successful `boards.greenhouse.io/<tenant>/jobs/<id>` POST (phase dispatched)
 with form unmount never verifies as receipt (matchesAtsEndpoint misses it);
 rzr additionally carries a recaptcha enterprise reload. Fix: accept
 job-URL POST 2xx + form-unmounted as receipt when no challenge mounted;
 expand matchesAtsEndpoint. (rzr outcome record)
 
-## P2 — city/typeahead timeout (supplyhouse Location (City)*)
-`field_timeout_quarantined` persists even at 20s FIELD_DEADLINE; the
-Greenhouse location typeahead needs suggestion-click semantics, not text fill.
-Fix: city-class inputs -> type -> wait suggestion -> Enter/blur flow; verify.
+## P2 — city/typeahead timeout (supplyhouse Location (City)*) — [PARTIAL Batch A]
+`field_timeout_quarantined` persists even at 20s FIELD_DEADLINE. Batch A:
+option-wait 900ms -> 2500ms; page-scope option retry when the frame-scoped
+locator sees nothing (Greenhouse embeds mount menus in the top document);
+plain-text fill+blur fallback for non-combobox inputs ("current location
+(example: pune/bangalore)" class — free-text hint fields must not burn the
+typeahead path). True combobox typeaheads (Location (City)*) still need
+suggestion-click semantics verified on the next run.
 
-## P2 — compensation phrasing (Rwazi fixed live; generalise)
+## P2 — compensation phrasing (Rwazi fixed live; generalise) — [OPEN]
 minimum-annual-base + easy-'yes' rules added (answers.ts compensation_minimum_grounded).
 Add regression test; also map "minimum base" select-option forms.
 
-## P2 — anti-bot console-code questions (Metabase)
+## P2 — anti-bot console-code questions (Metabase) — [DONE Batch A]
 "application code found in the browser console" -> isHumanOnlyPrompt; no
-headless code emitted. (Finding 6)
+headless code emitted. Regex: `code ... browser console` / `browser console
+... code` / `filter out robots` / `anti-bot code`. Tests in epic4-answers.
+(Finding 6)
 
-## P2 — Breezy anonymous required select (Inallmedia)
+## P2 — Breezy anonymous required select (Inallmedia) — [OPEN]
 Section-heading+ordinal label fallback; mounted-DOM evidence bundle. (Finding 4)
 
 ## P2 — form-state divergence (schrdinger: whole form marked invalid at heal)
+— [OPEN]
 >2 controls invalid at heal time => page state diverged (SPA reset); re-scan +
 re-fill from checkpoint instead of one-shot heal. (Finding 7 follow-up)
 
 ## P2 — LLM batch latency (Finding 1): bound per-call 12s, batch-parallel,
-deterministic-first ordering for eligibility/sponsorship-class questions.
+deterministic-first ordering for eligibility/sponsorship-class questions. — [OPEN]
 
 ## P2 — receipt matcher for Ashby `data.application`/`result` shapes
-(Findings 5/7) + stale-checkpoint resume classification (keep guard).
+(Findings 5/7) + stale-checkpoint resume classification (keep guard). — [OPEN]
 
 ## Gate hygiene — sum scorecards across restarted runs; dedupe gate re-visits
-of rows with prior submissionAttempted checkpoints (Smallest/Hyde re-eval).
+of rows with prior submissionAttempted checkpoints (Smallest/Hyde re-eval). — [OPEN]

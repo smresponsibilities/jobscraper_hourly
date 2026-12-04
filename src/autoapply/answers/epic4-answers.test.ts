@@ -417,4 +417,9 @@ void test('TKT-803: named-company affiliation resolves grounded Yes/No, fails cl
   assert.equal(videoRes.reason, 'needs_human_input');
   assert.equal(isHumanOnlyPrompt('Tell me about a time you balanced speed vs. accuracy?*', SPARSE_PROFILE), true);
   assert.equal(isHumanOnlyPrompt('Have you worked with SQL and Python pipelines?', { ...SPARSE_PROFILE, professional: { skills: ['SQL'] } }), true);
+  // PASS-2 (2026-12-04): anti-bot console-code prompts never emit a code
+  // headless; they must park human-only instead of burning fill budget.
+  assert.equal(isHumanOnlyPrompt('What is the application code found in the browser console at https://metabase.com/jobs (to help us filter out robots)?*', SPARSE_PROFILE), true);
+  assert.equal(isHumanOnlyPrompt('Enter the code shown in your browser console to continue*', SPARSE_PROFILE), true);
+  assert.equal(isHumanOnlyPrompt('How often do you use your browser console for debugging?*', SPARSE_PROFILE), false);
 });

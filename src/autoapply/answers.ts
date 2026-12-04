@@ -556,7 +556,15 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
       .map(l => ({ l, y: Object.entries(years).find(([k]) => k.toLowerCase().replace(/[^a-z0-9+#]/g, '') === l.replace(/[^a-z0-9+#]/g, ''))?.[1] }))
       .filter((x): x is { l: string; y: number } => typeof x.y === 'number')
       .sort((a, b) => b.y - a.y)[0];
-    if (best) return result(String(best.y), 'explicit_profile', ['skillYears', 'professional.totalYearsExperience'], 'language_years_skillyears');
+    if (best) {
+      if (context.options?.length) {
+        const optHit = matchBestOption(best.y, context.options.map(label => ({ value: label, label })));
+        const rangeHit = context.options.find(o => /^0[-–]\d+|less\s+than\s+1|under\s+1|fresh/i.test(o));
+        const chosen = optHit?.label || rangeHit;
+        if (chosen) return result(chosen, 'explicit_profile', ['skillYears', 'professional.totalYearsExperience'], 'language_years_skillyears');
+      }
+      return result(String(best.y), 'explicit_profile', ['skillYears', 'professional.totalYearsExperience'], 'language_years_skillyears');
+    }
   }
   // Multithreaded / production debugging questions ground on the stored
   // experience description when it names concurrent/distributed systems.

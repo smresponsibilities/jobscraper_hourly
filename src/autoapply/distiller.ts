@@ -680,6 +680,36 @@ export function annotateQuestionClusters(elements: Element[]): void {
       }
       return '';
     };
+    // PASS-2 (2026-12-04) P0: lever cards render the question label in a
+    // PRECEDING SIBLING container (`li.application-question` / `.application-label`)
+    // while the `cards[uuid][fieldN]` control lives in a sibling
+    // `li.application-field`; the ancestor-only walk above never sees that
+    // label, so required card fields resolved to placeholder/name text and
+    // were never filled (Metabase/Safe Security/HighLevel/Wing/CLO/Hevo...).
+    const findLeverSiblingQuestionLabel = (start: Element): string => {
+      const labelSel = '.application-label .text, .application-label, .question-text, .application-question .text, .question-title';
+      let node: Element | null = start;
+      for (let depth = 0; depth < 4 && node; depth++) {
+        let prev: Element | null = node.previousElementSibling;
+        for (let hops = 0; prev && hops < 4; hops++) {
+          if (prev.matches('li.application-question, .application-question, li.question, .question, .custom-question, [class*="application-question"], .application-label, [class*="application-label"]')) {
+            const lbl = prev.querySelector(labelSel);
+            const txt = lbl ? (lbl.textContent || '') : (prev.textContent || '');
+            const clean = txt.replace(/\s+/g, ' ').trim();
+            if (clean.length >= 3 && !/^(?:select|choose)\b|\.{3}$/i.test(clean)) return clean;
+          }
+          // A control between the question and the field ends this level: stop
+          // scanning further previous siblings here and keep climbing ancestors
+          // (a checkbox group's option labels must not block the group label
+          // above them).
+          if (prev.querySelector('input, select, textarea, [contenteditable="true"]')) break;
+          prev = prev.previousElementSibling;
+        }
+        node = node.parentElement;
+        if (!node || node.matches('form, body, html')) break;
+      }
+      return '';
+    };
     const groupPrompt = isRadioOrCheckbox
       ? el.closest('.application-question')?.querySelector('.text, .application-label, legend')?.textContent?.trim() ||
         el.closest('fieldset')?.querySelector('legend')?.textContent?.trim() ||
@@ -687,7 +717,11 @@ export function annotateQuestionClusters(elements: Element[]): void {
         findNonOptionLabel(el.closest('.ashby-application-form-field-entry, [class*="_fieldEntry_"], li.question, .question, .c-field')) ||
         ''
       : '';
-    const explicitTitle = box.querySelector('legend,.ashby-application-form-question-title,[data-automation-id$="-legend"],.application-label,.field-label,.question-title,h3,h4')?.textContent?.trim();
+    const boxLabelCount = box.querySelectorAll('.application-label').length;
+    // PASS-2 (2026-12-04): a multi-question box (lever cards ul) must never
+    // steal its FIRST label for every control; per-field resolution happens in
+    // the sibling-label ladder below.
+    const explicitTitle = boxLabelCount === 1 ? box.querySelector('legend,.ashby-application-form-question-title,[data-automation-id$="-legend"],.application-label,.field-label,.question-title,h3,h4')?.textContent?.trim() : '';
     const rawLabels = isRadioOrCheckbox ? '' : Array.from((el as HTMLInputElement).labels || []).map(label => label.textContent || '').join(' ').trim();
     const isGenericDropzoneLabel = input.type === 'file' && /^(?:choose\s+a\s+file|or\s+drop\s+it\s+here|drop\s+files?|drag\s+and\s+drop|browse\s+files?|upload\s+file)/i.test(rawLabels);
     const fileContainerLabel = input.type === 'file'
@@ -702,7 +736,7 @@ export function annotateQuestionClusters(elements: Element[]): void {
       clone.querySelectorAll('label').forEach(label => label.remove());
     }
     let candidateText = clone.textContent?.replace(/\s+/g, ' ').trim() || '';
-    if (/^(?:select|choose)\b|\.{3}/i.test(candidateText)) candidateText = '';
+    if (/^(?:select|choose)\b|\.{3}/i.test(candidateText) || boxLabelCount > 1) candidateText = '';
     let question = groupPrompt || linked || explicitTitle || fileContainerLabel || labels || candidateText;
     if (!question || question === 'Field' || /^cards\[[0-9a-f-]+\]\[[^\]]+\]$/i.test(question)) {
       if (el.id && !isRadioOrCheckbox) {
@@ -723,10 +757,11 @@ export function annotateQuestionClusters(elements: Element[]): void {
         }
       }
       if (!question || question === 'Field') {
+        const siblingQuestionLabel = findLeverSiblingQuestionLabel(el);
         const parentLabel = el.closest('.application-question,.custom-question,[class*="application-question"],li.question,.question,.c-field')?.querySelector('.application-label,.field-label,.question-title,.question-text,.text,legend,h3,h4')?.textContent?.trim();
         const leverQuestionLabel = el.closest('.application-question, li.application-question')?.querySelector('.application-label, .text, .question-text')?.textContent?.trim() || '';
         const rawFallbackId = !el.id || /^question_[a-f0-9-]{10,}$/i.test(el.id) || /^spl-form-element/i.test(el.id) ? '' : el.id;
-        const fallback = parentLabel || labels || leverQuestionLabel || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || rawFallbackId || 'Field';
+        const fallback = siblingQuestionLabel || parentLabel || labels || leverQuestionLabel || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || rawFallbackId || 'Field';
         question = fallback.replace(/\s+/g, ' ').trim();
       }
     }

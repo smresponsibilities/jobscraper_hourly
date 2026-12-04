@@ -1096,7 +1096,7 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
     }
 
     // Wait up to 900ms for async location autocomplete options to mount
-    await safeOp(() => optionLocator.first().waitFor({ state: 'visible', timeout: 900 }), onWidgetErr('location_wait_options'));
+    await safeOp(() => optionLocator.first().waitFor({ state: 'visible', timeout: 2500 }), onWidgetErr('location_wait_options'));
     const count = await optionLocatorCount();
     if (count > 0) {
       if (isCountrySearch) {
@@ -1118,6 +1118,53 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
         }
       }
       if (await clickLocationItem(optionLocator.first())) return true;
+    }
+  }
+
+  // PASS-2 (2026-12-04): Greenhouse embeds mount autocomplete menus in the
+  // top document while the field lives in the job_app iframe; the frame-scoped
+  // locator above sees nothing. Retry against the page scope once.
+  const pageOption = frame.page().locator('.select__menu .select__option, [role="listbox"] [role="option"], .ui-menu-item, .itta-results .itta-item, .pac-container .pac-item, spl-select-option, li[role="option"]').filter({ visible: true });
+  const pageOptionCount = await pageOption.count().catch(() => 0);
+  if (pageOptionCount > 0) {
+    const wantPageItem = (txt: string): boolean => {
+      if (isCountrySearch) return /^india\b|\bindia\s*\+91|\+91\b/.test(txt) && !/british indian ocean/i.test(txt);
+      return !/british indian ocean/i.test(txt) && /bengaluru|bangalore|india|karnataka/.test(txt);
+    };
+    for (let i = 0; i < Math.min(pageOptionCount, 8); i++) {
+      const item = pageOption.nth(i);
+      const txt = (await item.innerText().catch(() => '')).toLowerCase().trim();
+      if (wantPageItem(txt)) {
+        const chosen = await safeOp(() => item.click({ force: true, timeout: 1500 }), onWidgetErr('location_page_item_click'));
+        if (chosen.ok) {
+          await safeOp(() => frame.page().keyboard.press('Escape'), onWidgetErr('location_page_escape'));
+          const readVal = (await safeOp(() => control.inputValue())).value ?? '';
+          if (readVal.trim().length > 1) return true;
+        }
+      }
+    }
+  }
+
+  // PASS-2 (2026-12-04): hint-style plain inputs ("current location (example:
+  // pune/bangalore)") accept free text; only comboboxes require the menu.
+  // Without this fallback each such field burns its whole field deadline and
+  // gets quarantined.
+  const plainAttrs = await control.evaluate((el) => ({
+    role: el.getAttribute('role') || '',
+    haspopup: el.getAttribute('aria-haspopup') || '',
+    controls: el.getAttribute('aria-controls') || '',
+  })).catch(() => null);
+  const isPlainInput = !!plainAttrs && !plainAttrs.role && !plainAttrs.haspopup && !plainAttrs.controls && seeds.length > 0;
+  if (isPlainInput) {
+    for (const seed of seeds) {
+      const fillOp = await safeOp(() => control.fill(seed), onWidgetErr('location_plain_fill'));
+      if (!fillOp.ok) continue;
+      await safeOp(() => frame.page().waitForTimeout(200), onWidgetErr('location_plain_wait'));
+      const val = (await safeOp(() => control.inputValue())).value ?? '';
+      if (val.trim().length > 0) {
+        await safeOp(() => control.blur(), onWidgetErr('location_plain_blur'));
+        return true;
+      }
     }
   }
 

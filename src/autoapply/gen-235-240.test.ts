@@ -17,6 +17,14 @@ test('GEN-235: selectHarvestedOption in widgets.ts checks menuStillOpen and pres
     widgetsCode.includes('[role="listbox"], .select__menu'),
     'widgets.ts must query floating listbox selectors'
   );
+  assert.ok(
+    widgetsCode.includes('location_plain_fill'),
+    'widgets.ts must fall back to plain text fill for hint-style location inputs (PASS-2 P2)'
+  );
+  assert.ok(
+    widgetsCode.includes('location_page_item_click'),
+    'widgets.ts must retry autocomplete options against the top-document scope (PASS-2 P2)'
+  );
 });
 
 test('GEN-236: humanType in runner.ts handles isContentEditable & distiller.ts classifies rich-text', () => {
@@ -39,6 +47,18 @@ test('GEN-236: humanType in runner.ts handles isContentEditable & distiller.ts c
   assert.ok(
     distillerCode.includes('isRichText'),
     'distiller.ts must detect rich text controls and classify them'
+  );
+  assert.ok(
+    distillerCode.split('findLeverSiblingQuestionLabel').length === 3,
+    'distiller.ts must define and call findLeverSiblingQuestionLabel exactly once each (PASS-2 P0)'
+  );
+  assert.ok(
+    runnerCode.split('findLeverSiblingQuestionLabel').length === 3,
+    'runner.ts inline annotate must mirror findLeverSiblingQuestionLabel exactly once each (PASS-2 P0)'
+  );
+  assert.ok(
+    runnerCode.includes('SUBMIT-CAPTURE'),
+    'runner.ts must capture pageerror/console errors in the submit phase (PASS-2 P1)'
   );
 });
 

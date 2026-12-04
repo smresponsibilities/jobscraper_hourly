@@ -3774,6 +3774,38 @@ export class AutoApplyRunner {
                       }
                       return '';
                     };
+                    // PASS-2 (2026-12-04) P0: lever cards render the question label
+                    // in a PRECEDING SIBLING container (`li.application-question` /
+                    // `.application-label`) while the `cards[uuid][fieldN]` control
+                    // lives in a sibling `li.application-field`; the ancestor-only
+                    // walk above never sees that label, so required card fields
+                    // resolved to placeholder/name text and were never filled
+                    // (Metabase/Safe Security/HighLevel/Wing/CLO/Hevo...). This
+                    // helper is mirrored verbatim in distiller.ts.
+                    const findLeverSiblingQuestionLabel = (start: Element): string => {
+                      const labelSel = '.application-label .text, .application-label, .question-text, .application-question .text, .question-title';
+                      let node: Element | null = start;
+                      for (let depth = 0; depth < 4 && node; depth++) {
+                        let prev: Element | null = node.previousElementSibling;
+                        for (let hops = 0; prev && hops < 4; hops++) {
+                          if (prev.matches('li.application-question, .application-question, li.question, .question, .custom-question, [class*="application-question"], .application-label, [class*="application-label"]')) {
+                            const lbl = prev.querySelector(labelSel);
+                            const txt = lbl ? (lbl.textContent || '') : (prev.textContent || '');
+                            const clean = txt.replace(/\s+/g, ' ').trim();
+                            if (clean.length >= 3 && !/^(?:select|choose)\b|\.{3}$/i.test(clean)) return clean;
+                          }
+                          // A control between the question and the field ends this
+                          // level: stop scanning further previous siblings here and
+                          // keep climbing ancestors (a checkbox group's option
+                          // labels must not block the group label above them).
+                          if (prev.querySelector('input, select, textarea, [contenteditable="true"]')) break;
+                          prev = prev.previousElementSibling;
+                        }
+                        node = node.parentElement;
+                        if (!node || node.matches('form, body, html')) break;
+                      }
+                      return '';
+                    };
                     const groupPrompt = isRadioOrCheckbox
                       ? el.closest('.application-question')?.querySelector('.text, .application-label, legend')?.textContent?.trim() ||
                         el.closest('fieldset')?.querySelector('legend')?.textContent?.trim() ||
@@ -3781,7 +3813,11 @@ export class AutoApplyRunner {
                         findNonOptionLabel(el.closest('.ashby-application-form-field-entry, [class*="_fieldEntry_"], li.question, .question, .c-field')) ||
                         ''
                       : '';
-                    const explicitTitle = box.querySelector('legend,.ashby-application-form-question-title,[data-automation-id$="-legend"],.application-label,.field-label,.question-title,h3,h4')?.textContent?.trim();
+                    const boxLabelCount = box.querySelectorAll('.application-label').length;
+                    // PASS-2 (2026-12-04): a multi-question box (lever cards ul) must
+                    // never steal its FIRST label for every control; per-field
+                    // resolution happens in the sibling-label ladder below.
+                    const explicitTitle = boxLabelCount === 1 ? box.querySelector('legend,.ashby-application-form-question-title,[data-automation-id$="-legend"],.application-label,.field-label,.question-title,h3,h4')?.textContent?.trim() : '';
                     const rawLabels = isRadioOrCheckbox ? '' : Array.from((el as HTMLInputElement).labels || []).map(label => label.textContent || '').join(' ').trim();
                     const isGenericDropzoneLabel = input.type === 'file' && /^(?:choose\s+a\s+file|or\s+drop\s+it\s+here|drop\s+files?|drag\s+and\s+drop|browse\s+files?|upload\s+file)/i.test(rawLabels);
                     const fileContainerLabel = input.type === 'file'
@@ -3796,7 +3832,7 @@ export class AutoApplyRunner {
                       clone.querySelectorAll('label').forEach(label => label.remove());
                     }
                     let candidateText = clone.textContent?.replace(/\s+/g, ' ').trim() || '';
-                    if (/^(?:select|choose)\b|\.{3}/i.test(candidateText)) candidateText = '';
+                    if (/^(?:select|choose)\b|\.{3}/i.test(candidateText) || boxLabelCount > 1) candidateText = '';
                     let question = groupPrompt || linked || explicitTitle || fileContainerLabel || labels || candidateText;
                     if (!question || question === 'Field' || /^cards\[[0-9a-f-]+\]\[[^\]]+\]$/i.test(question)) {
                       if (el.id && !isRadioOrCheckbox) {
@@ -3817,10 +3853,11 @@ export class AutoApplyRunner {
                         }
                       }
                       if (!question || question === 'Field') {
+                        const siblingQuestionLabel = findLeverSiblingQuestionLabel(el);
                         const parentLabel = el.closest('.application-question,.custom-question,[class*="application-question"],li.question,.question,.c-field')?.querySelector('.application-label,.field-label,.question-title,.question-text,.text,legend,h3,h4')?.textContent?.trim();
                         const leverQuestionLabel = el.closest('.application-question, li.application-question')?.querySelector('.application-label, .text, .question-text')?.textContent?.trim() || '';
                         const rawFallbackId = !el.id || /^question_[a-f0-9-]{10,}$/i.test(el.id) || /^spl-form-element/i.test(el.id) ? '' : el.id;
-                        const fallback = parentLabel || labels || leverQuestionLabel || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || rawFallbackId || 'Field';
+                        const fallback = siblingQuestionLabel || parentLabel || labels || leverQuestionLabel || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || rawFallbackId || 'Field';
                         question = fallback.replace(/\s+/g, ' ').trim();
                       }
                     }
@@ -5795,8 +5832,30 @@ return true;
               .evaluate((el) => (el as HTMLInputElement).getAttribute('aria-invalid') === 'true')
               .catch(() => false);
             if (comboStillInvalid) {
-              await input.press('Enter').catch(() => {});
-              await this.page!.waitForTimeout(350);
+              // Only Enter-heal when the field does not already hold the
+              // intended value: Greenhouse embed leaves aria-invalid stale on
+              // filled combos, and pressing ArrowDown+Enter on a correctly
+              // filled field would overwrite it with the first suggestion.
+              const comboValue = await input
+                .evaluate((el) => String((el as HTMLInputElement).value ?? '').trim())
+                .catch(() => '');
+              const expected = String(value ?? '').trim();
+              if (comboValue && (!expected || comboValue.toLowerCase() === expected.toLowerCase())) {
+                // Value already present and equal to the target: leave it.
+              } else {
+                // React-Select accepts ArrowDown + Enter, or a direct click on
+                // the first [role=option].
+                await input.press('ArrowDown').catch(() => {});
+                await input.press('Enter').catch(() => {});
+                await this.page!.waitForTimeout(350);
+                await input
+                  .evaluate(() => {
+                    const opt = window.document.querySelector('[role="option"]');
+                    if (opt) { (opt as HTMLElement).click(); return true; }
+                    return false;
+                  })
+                  .catch(() => false);
+              }
               await input.blur().catch(() => {});
             }
           }
@@ -7826,6 +7885,25 @@ return true;
         // it watches network POSTs, DOM confirmations and URL redirects and
         // guarantees a bounded post-submit wait.
         submitReceiptWatch = attachSubmitReceiptInterceptor(this.page!, report.ats);
+        // PASS-2 P1 (2026-12-04): submit-phase telemetry. DeepIntent class
+        // shipped ZERO network requests with a client error flag; psg/prodigal
+        // died at submission:submitting after 200-285s with no receipt. Capture
+        // pageerror + console errors with stage markers so the residual hang
+        // path becomes visible in the live log instead of a bare timeout.
+        const submitCapture: string[] = [];
+        const captureSubmitError = (kind: string, text: string): void => {
+          const rec = `[SUBMIT-CAPTURE] ${kind}: ${text.slice(0, 300)}`;
+          if (submitCapture.length && submitCapture[submitCapture.length - 1] === rec) return;
+          submitCapture.push(rec);
+          this.log(rec);
+        };
+        const onSubmittedPageError = (err: Error): void => captureSubmitError('pageerror', err.message);
+        const onSubmittedConsole = (msg: { type(): string; text(): string }): void => {
+          if (msg.type() === 'error' || msg.type() === 'warning') captureSubmitError(`console.${msg.type()}`, msg.text());
+        };
+        this.page!.on('pageerror', onSubmittedPageError);
+        this.page!.on('console', onSubmittedConsole);
+        this.log(`[SUBMIT-CAPTURE] click dispatched; prior dispatchRequests=${report.submission.requests.length}`);
         if (options.mode === 'stealth') await this.pacedClick(submit);
         else await submit.click();
 
@@ -7891,6 +7969,7 @@ return true;
           report.status = 'submitted';
           report.reason = 'Submission confirmation observed';
         }
+        this.log(`[SUBMIT-CAPTURE] receipt watch settled: verified=${Boolean(receiptResult?.verified)} dispatchRequests=${report.submission.requests.length} elapsedMs=${Math.round(Date.now() - submitClickedTime)}`);
         const deadline = Date.now() + (isSinglePageAts ? (dispatchedSubmit ? 20_000 : 12_000) : 25_000);
         let lastMailPoll = 0;
         let captchaCheckedAfterSubmit = false;

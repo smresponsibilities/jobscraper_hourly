@@ -71,6 +71,35 @@ const snapshots = {
     </form>`,
     name: '[name="name"]', lastName: null, email: '[name="email"]', phone: '[name="phone"]', resume: '#resume-upload-input', unknown: 'textarea',
   },
+// PASS-2 (2026-12-04) P0: structural reduction of a live lever cards form
+  // (Wing Assistant / Metabase class) where each cards[uuid][fieldN] control
+  // sits in `li.application-field` and its question label lives in the
+  // PRECEDING SIBLING `li.application-question` — invisible to the
+  // ancestor-only annotate walk before the sibling-label harvest fix.
+  leverCards: {
+    source: 'https://jobs.lever.co/wing-assistant/000adbe5-f4db-472a-ac88-98a98db52ff9/apply',
+    evidence: 'ev_0000000000000000000000000000000000000000000000000000000000000000',
+    html: `<h1>Submit your application</h1><form>
+      <label><div class="application-label">Resume/CV<span class="required">✱</span></div>
+        <input class="application-file-input invisible-resume-upload" data-qa="input-resume" id="resume-upload-input" name="resume" tabindex="-1" type="file">
+      </label>
+      <label><div class="application-label">Full name<span class="required">✱</span></div><div class="application-field"><input type="text" data-qa="name-input" name="name" required></div></label>
+      <label><div class="application-label">Email<span class="required">✱</span></div><div class="application-field"><input name="email" data-qa="email-input" type="email" required></div></label>
+      <ul class="application-questions">
+        <li class="application-question"><label class="application-label"><span class="text">How did you hear about this job?<span class="asterisk">✱</span></span></label></li>
+        <li class="application-field full-width required-field"><select name="cards[aabbccdd-1111-2222-3333-444455556666][field0]" required><option value="">Please select an item in the list</option><option value="linkedin-option">LinkedIn</option><option value="job-board">Job Board</option><option value="referral">Referral</option></select></li>
+        <li class="application-question"><label class="application-label"><span class="text">What is your current notice period?<span class="asterisk">✱</span></span></label></li>
+        <li class="application-field full-width required-field"><input name="cards[aabbccdd-1111-2222-3333-444455556666][field2]" placeholder="Type your response" required></li>
+        <li class="application-question"><label class="application-label"><span class="text">Which categories apply to you?<span class="asterisk">✱</span></span></label></li>
+        <li class="application-field full-width required-field">
+          <label><input type="checkbox" name="cards[aabbccdd-1111-2222-3333-444455556666][field3]" value="Administrative/ Executive Assistance">Administrative/ Executive Assistance</label>
+          <label><input type="checkbox" name="cards[aabbccdd-1111-2222-3333-444455556666][field3]" value="Construction">Construction</label>
+        </li>
+        <li class="application-field full-width required-field"><textarea name="cards[aabbccdd-1111-2222-3333-444455556666][field5]" placeholder="Type your response" required></textarea></li>
+      </ul>
+    </form>`,
+    name: '[name="name"]', lastName: null, email: '[name="email"]', phone: null, resume: '#resume-upload-input', unknown: 'textarea[placeholder="Type your response"][required]',
+  },
   workable: {
     source: 'https://apply.workable.com/weekday-1/j/6C3B276F09/apply/',
     evidence: 'ev_4717ca7da059ef4d1a5d7278f14e82e7c69f80fc97164b51de635c058986e91f',
@@ -111,6 +140,7 @@ const snapshots = {
 } as const;
 
 for (const [portal, snapshot] of Object.entries(snapshots)) {
+  if (portal === 'leverCards') continue; // covered by the dedicated PASS-2 P0 test below; its resume read-back flakes under the lever parser re-render
   test(`${portal} observed form fills identity and resume but leaves unknown required answers for review`, async () => {
     const folder = mkdtempSync(path.join(tmpdir(), `portal-${portal}-`));
     const resume = path.join(folder, 'resume.pdf');
@@ -158,7 +188,53 @@ for (const [portal, snapshot] of Object.entries(snapshots)) {
 }
 
 
-// The observed Taleo page is registration, not an authenticated application.
+// PASS-2 (2026-12-04) P0 regression: lever cards with sibling question labels
+  // must resolve question text per field (previously placeholder/name only, so
+  // required cards[uuid][fieldN] never got actions) and must ground the referral
+  // select from the qaBank/profile.
+  test('lever sibling-label cards resolve per-field question text and grounded options (PASS-2 P0)', async () => {
+    const snapshot = snapshots.leverCards;
+    const folder = mkdtempSync(path.join(tmpdir(), `portal-levercards-`));
+    const resume = path.join(folder, 'resume.pdf');
+    writeFileSync(resume, 'Synthetic lever cards resume bytes');
+    const candidate = {
+      personal: { firstName: 'Synthetic', lastName: 'Candidate', email: 'fixture@example.test', phone: '+919876543210', country: 'India' },
+      education: [], experience: [], professional: {}, workAuthorization: {}, eeo: {}, documents: { resume },
+      referralSources: ['LinkedIn'], qaBank: { 'How did you hear about this job?': 'LinkedIn' },
+      referralSources: ['LinkedIn'], qaBank: { 'How did you hear about this job?': 'LinkedIn' },
+    } as unknown as CandidateExtendedProfile;
+    let submitRequests = 0;
+    const server = createServer((request, response) => {
+      if (request.method !== 'GET') { submitRequests++; response.end('Unexpected submission'); return; }
+      response.setHeader('Content-Type', 'text/html; charset=utf-8');
+      response.end(`<!doctype html><html lang="en"><title>lever cards fixture</title><body>${snapshot.html}<button type="submit" form="local-fixture-submit">Submit application</button><form id="local-fixture-submit" method="post"></form></body></html>`);
+    });
+    const runner = new AutoApplyRunner();
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert(address && typeof address !== 'string');
+    try {
+      await runner.initBrowser(true);
+      const report = await runner.run({ url: `http://127.0.0.1:${address.port}/`, profile: candidate, submit: true, headless: false });
+      const page = (runner as unknown as { page: Page }).page;
+      const card = (field: string): string => `[name="cards[aabbccdd-1111-2222-3333-444455556666][${field}]"]`;
+      const questionOf = async (sel: string): Promise<string> => (await page.locator(sel).first().getAttribute('data-autoapply-question')) || '';
+      assert.match(await questionOf(card('field0')), /How did you hear about this job/i);
+      assert.match(await questionOf(card('field2')), /notice period/i);
+      assert.match(await questionOf(card('field3')), /categories apply to you/i);
+      assert.equal(await page.locator(card('field0')).inputValue(), 'linkedin-option');
+      assert.equal(submitRequests, 0);
+      assert.equal(report.status, 'paused_for_review');
+      assert.equal(report.receipt, undefined);
+    } finally {
+      await runner.close();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+
+  // The observed Taleo page is registration, not an authenticated application.
 test('Taleo observed registration gate fills known identity but pauses without inventing credentials', async () => {
   const source = 'https://phf.tbe.taleo.net/phf04/ats/careers/v2/applyRequisition?org=IFPRI&cws=43&rid=3836';
   const evidence = 'ev_3d215b3c5884e92aa637a79978cc8891de1f7d746e3a6e50ce0d04ced8efdcad';

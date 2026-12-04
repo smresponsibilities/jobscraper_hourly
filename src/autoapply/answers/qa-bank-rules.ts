@@ -851,7 +851,13 @@ export function isHumanOnlyPrompt(question: string, profile?: MinimalProfileShap
     /\b(?:video\s*\(|loom,\s*youtube|link\s+via\s+loom|ai\s+agent\s+you['’]?ve\s+built|voice\s+or\s+conversational\s+ai|which\s+collaboration\s+platforms\s+have\s+you\s+supported|testing\s+voip|sip\s+call\s+flows|sap\s+security\s+role|trade\s+lifecycle|tell\s+me\s+about\s+a\s+time|smart\s+contract\s+security|compilers\s+or\s+parsers|sca\s+or\s+sboms|b2b\s+e-commerce\s+experience|globally\s+distributed\s+engineering\s+team)\b/i.test(
       q
     ) ||
-    /^personalised\s+question\b/i.test(q)
+    /^personalised\s+question\b/i.test(q) ||
+    // PASS-2 (2026-12-04): anti-bot console-code prompts (Metabase class) never
+    // emit a code headless; treat them as human-only so they never burn fill
+    // budget and surface in review instead of looping.
+    /(?:application|verification|unique|security)?\s*(?:code|key)\b[^.]{0,80}\bbrowser\s+console\b|\bbrowser\s+console\b[^.]{0,80}\bcode\b|filter\s+out\s+robots|anti-?bot(?:s)?\s+code/i.test(
+      q
+    )
   ) {
     return true;
   }

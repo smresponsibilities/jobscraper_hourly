@@ -93,7 +93,38 @@ call sites wrapped in withFieldDeadline(20s) — applied in runner.ts
 (SUBMIT-RECEIPT-03), typecheck clean. Verify on the next greenhouse submits
 (should end in <45s post-click max, receipt or parked with evidence).
 
-## Finding 5 — Smallest + Bjak now SUBMIT with receipts
+## Finding 10 — prodigal/psg repeat the 200-285s submission:submitting death (run E)
+psg died at 235838ms (lane 1, 13:05-13:08 IST) with `last progress:
+submission:submitting` on the SUBMIT-RECEIPT-03 fixed runner — the residual
+path is real and NOT one of the three bounded mailbox probes. prodigal also
+re-appeared on the lanes 13:17 IST. Batch A (PASS 2) now attaches pageerror +
+console listener pairs during the submit phase: every error/warning streams
+`[SUBMIT-CAPTURE]` lines (deduped consecutive, 300-char cap) next to the
+existing stage logs, so the next death of this class names its killer.
+
+## Finding 11 — Wing Assistant live: lever cards + referral select value-stick
+Live 13:08 IST: `SELECT cards[000adbe5...][field0]` flagged invalid after a
+semantic-memory attempt ("How did you hear about this job?"), `INPUT[field2]`
+"Type your response" never got an action (no penalize line), `INPUT[field3]`
+option-text labels ("Administrative/ Executive Assistance", "Construction")
+prove per-option label boxes with the group question elsewhere. Root-caused in
+Batch A: label is the PRECEDING SIBLING of the field container, invisible to
+the ancestor-only walk; plus multi-label boxes steal their first label.
+Fix landed (findLeverSiblingQuestionLabel in distiller.ts + runner.ts inline,
+mirror-checked by gen-235-240): re-run Wing/Metabase class jobs after the
+gate restart to confirm the select value sticks (it may ALSO need the
+change-event path if the self-learned value was rejected for a reason other
+than label resolution — watch for repeat "Please select an item in the list"
+invalid lines with a CORRECT question text).
+
+## Finding 12 — energyexemplarllc: typeahead path burns plain-text hint fields
+13:10 IST: `current location (example: pune/bangalore)*` quarantined at 5s by
+the combobox fill (FIELD_TIMEOUT + Escape). The question text itself says the
+field accepts free text; the typeahead path never finds options and the
+keyboard fallback leaves no readback. Batch A: option wait 900->2500ms,
+page-scope menu retry (Greenhouse portals mount in the top document), and a
+plain-text fill+blur fallback gated to inputs WITHOUT combobox roles. True
+typeaheads (Location (City)* class) remain on the fix list until confirmed.
 Post-restart runs: Bjak 17/17 submitted (Ashby receipt observed), Smallest 6/6
 submitted — SUBMIT-RECEIPT-02 createApplication matching works on fresh
 submissions. The "no receipt" class that remains is the stale-checkpoint
