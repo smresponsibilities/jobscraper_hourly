@@ -21393,13 +21393,6 @@
     "token": "ridezum"
   },
   {
-    "name": "Zuma",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "getzuma"
-  },
-  {
     "name": "Zup Innovation",
     "ats": "greenhouse",
     "industry": "tech",
@@ -47076,7 +47069,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "10alabs",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
     "name": "12twenty",
@@ -56578,7 +56571,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "ent-security",
-    "lastIndiaAt": "2026-12-03T10:02:06.165Z"
+    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
     "name": "Entain",
@@ -60532,7 +60525,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "hawthorne-health",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
     "name": "Haystack News",
@@ -67088,7 +67081,7 @@
     "token": "navapbc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-02T23:49:23.319Z"
+    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
     "name": "Navi",
@@ -71683,7 +71676,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "redhorsecorp",
-    "lastIndiaAt": "2026-12-01T16:02:00.140Z"
+    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
     "name": "REDICA Systems",
@@ -74041,7 +74034,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "skyslope",
-    "lastIndiaAt": "2026-12-02T11:02:01.776Z"
+    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
     "name": "Slangai",
@@ -74305,7 +74298,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "softdocs",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
     "name": "Soho House & Co.",
@@ -89765,7 +89758,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.vestas.com",
-    "lastIndiaAt": "2026-12-01T09:01:57.678Z"
+    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
     "name": "Vitesco Technologies - Careers",
@@ -93382,7 +93375,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "asgjobs",
-    "lastIndiaAt": "2026-11-20T13:01:51.720Z"
+    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
     "name": "1-800 Contacts",
@@ -116899,7 +116892,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "ChabezTech",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
     "name": "Blackstone",
