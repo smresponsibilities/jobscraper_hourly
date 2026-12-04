@@ -33,4 +33,16 @@ lever-cards sibling-label fix (P0; live-verified on Wing's cards[field9] radios)
 
 **VERIFICATION:** npx tsc -p tsconfig.typecheck.json --noEmit; npm run test:fast (quiet window; 44s under 3-lane load); npm run lint:invariants (<=398 ratchet).
 
+**ONE-LINE HANDHOLD CONTRACT:** every receipt-class strike gets verified to SUCCESS-counted evidence within one cycle; every validation-bounce strike gets ONE grounded probe -> scoped answer -> rerun, then a parked gap line with the exact question; only sanctioned classes (captcha / recaptcha-enterprise / console-code / job_closed) park without a rerun.
+
+**WHY NET WAS 1 (honest autopsy, 2026-12-05):** filling works (90.9% field fill rate) — CONVERSION to verified submission fails: (1) 75/102 validation-bounce — Greenhouse embed keeps filled inputs aria-invalid, healers loop, pause; (2) receipt matcher misses valid receipts -> 18 ambiguous + 9.1% verified rate, so real submits count as nothing; (3) fab=1 fabrication flagged; (4) MY cadence failed: 5.5h dead-air (schedule proven non-firing, no in-chat turns) with drain6 dead -> 95 strikes backlogged. The "1" is verified clicks, not fills.
+
+**PROVEN: CLINE SCHEDULES DO NOT FIRE.** Enabled */30 for 6h produced ZERO artifacts (state file untouched, no drain successor, lastRunAt frozen). The active loop must be in-chat + machine-side timers. Treat schedule ticks as bonus, never as the driver.
+
+**DON'T (never-do list):** trust the schedule to run the loop; leave a drain gap >30 min (each turn: compare struck count vs handheld count, gap = backlog); re-run sanctioned classes; fabricate anything; count recaptcha-gated as submitted; run two drains at once; kill cline or gate chrome (autoapply-owner); sleep >10s after Start-Process in the same call; re-baseline the struck ledger without checking the gate-run boundary; run test:fast under 3-lane load; restart a live gate without a fix batch.
+
+**PREFILTER (admission-time, saves 100-300s each):** skip boards with recaptcha-enterprise sitekey in HTML (pre-browser); skip lever boards with PARKED_LEVER_CARDS_SCAN_GAP history; skip GH embeds with >2 aria-invalid BEFORE any interaction (divergence class); console-code boards via question-text regex (isHumanOnly); tier-0 backfill rows; forms with 0 labels at first scan.
+
+**TIME CUTS:** receipt-class verify-only mode (~30s vs 120s cap); 25s->5s receipt wait when recaptcha detected (post-Batch-C); drain ordering = receipt-class first, walls last; resweep runs in parallel with lanes; 20s field deadline ONLY for typeahead class, 5s elsewhere.
+
 **NEXT STEPS:** confirm run J is sweeping (3 lanes); read prove-100-report.md's fab + slowest-10; handhold receipt-class strikes first; keep drain cycles + 30-min schedule; update this doc + state file every session end. Paste this into the next chat to continue cold.
