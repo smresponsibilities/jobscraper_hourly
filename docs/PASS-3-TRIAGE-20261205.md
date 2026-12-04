@@ -120,10 +120,23 @@ means between runs; (2) struck-vs-handheld ledger diff is the backlog,
 re-baseline only at a gate-run boundary; (3) tsc before commit uses
 tsconfig.build.json --noEmit.**
 
-## Batch E landed this session (2026-12-05, commit after gates)
+## Batch E landed this session (2026-12-05, commits 9aa44bc/97071d4/7548d2e/c38a758)
 - runner.ts: native-setter commit on the main fill path (1b); divergence
-  prefilter park (5c).
+  prefilter park (5c); no-receipt handler no longer overwrites a
+  `captcha_deferred` reason set by the poll-loop 428 defer (Bjak run-L
+  evidence: submit challenged — was about to be mis-bucketed AMBIGUOUS).
 - submit-receipt.ts: Ashby submitApplicationFormAction / nested shapes (2a).
-- prove-100-jobs.ts: recaptcha-enterprise HTML prefilter (5a); lever-gap
-  ledger skip (5b); fabrication-detector grounded-number pool (3).
-- drain-handholds.ts: PARKED_FORM_STATE_DIVERGENCE sanctioned park (5c).
+- prove-100-jobs.ts: recaptcha-enterprise HTML prefilter (5a) — **first run
+  excluded 40 live boards before any browser spawned**; lever-gap ledger
+  skip (5b); fabrication-detector grounded-number pool (3); markApplied
+  writes receipt-verified rows back as applied so verified submits are never
+  re-selected (Bjak verified in run K was re-burned in run L before this).
+- drain-handholds.ts: PARKED_FORM_STATE_DIVERGENCE sanctioned park (5c);
+  pending entries sorted receipt-class first (cycle discipline).
+- Lesson: the 2026-12-05 chrome-kill during a gate restart used the
+  autoapply-owner marker and killed the drain's in-flight handhold browser
+  too — kill gate chromes only when their parent chain is dead, or expect a
+  silently dead drain (log showed no error).
+- Watch-item: lever visual-grid replacements cluster (6+ in run L's first
+  minutes). Sanctioned parks, but if they dominate the stringent-first pool,
+  consider a host-level cooldown like the captcha quarantine file.
