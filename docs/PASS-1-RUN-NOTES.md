@@ -125,6 +125,16 @@ keyboard fallback leaves no readback. Batch A: option wait 900->2500ms,
 page-scope menu retry (Greenhouse portals mount in the top document), and a
 plain-text fill+blur fallback gated to inputs WITHOUT combobox roles. True
 typeaheads (Location (City)* class) remain on the fix list until confirmed.
+
+## Finding 13 — pre-existing: lever loop test resume read-back flake (not Batch A)
+`lever observed form fills...` in portal-snapshots.test.ts fails at the resume
+bytes assertion (`files[0]` undefined) IDENTICALLY on the stashed pre-Batch-A
+baseline and on the Batch-A tree. The lever resume parser flow re-renders the
+`.invisible-resume-upload` input in this synthetic fixture (HITL popup + async
+parser wait interact with the file handle). Do not treat this as a regression;
+the dedicated PASS-2 P0 leverCards test is the authoritative lever-cards
+contract. If it matters later, assert the upload via the runner report action
+instead of a DOM re-read.
 Post-restart runs: Bjak 17/17 submitted (Ashby receipt observed), Smallest 6/6
 submitted — SUBMIT-RECEIPT-02 createApplication matching works on fresh
 submissions. The "no receipt" class that remains is the stale-checkpoint
