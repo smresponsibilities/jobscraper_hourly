@@ -22,15 +22,23 @@ portal-snapshots `leverCards` fixture + dedicated test (per-field question
 text + grounded referral select value). (Finding 8)
 
 ## P1 — submission-phase residual hang (psg/prodigal repeated 200-285s) —
-## [TELEMETRY LANDED Batch A; fix pending evidence]
+## [RESOLVED Batch B — recaptcha-enterprise 428 immediate defer]
 SUBMIT-RECEIPT-03 bounded the three OTP/mailbox probes but psg and prodigal
 STILL died at submission:submitting (229s/285s on the fixed runner; psg again
-235838ms on run E lane 1). Batch A adds submit-phase telemetry: pageerror +
-console error capture with [SUBMIT-CAPTURE] stage markers around
-click -> receipt-watch settle -> healer, deduped, capped 300 chars, appended
-to the live log plus click/dispatch counts. Next step: read SUBMIT-CAPTURE
-lines on the next psg/prodigal-class death to identify the residual wait.
-(Finding 9, Finding 7)
+235838ms on run E lane 1). Batch A added submit-phase telemetry ([SUBMIT-CAPTURE]
+pageerror + console capture with stage markers). Batch B (Finding 14): the
+class is NAMED — lynxanalytics console shows recaptcha-enterprise `clr` being
+CSP-refused + HTTP 428 on the submit POST; headless cannot satisfy it.
+Fix: `deferCaptcha(report, 'recaptcha_enterprise_428')` (new explicit-code
+param) + `isRecaptchaEnterprise428()` guards at the top of the post-click
+greenhouse block AND in the poll loop; parks in seconds as
+`captcha_deferred:recaptcha_enterprise_428` instead of grinding. Careful not
+to over-defer: energyexemplarllc logged a bare 428 console error yet
+SUBMITTED 10/10 — the rule requires 428 AND recaptcha evidence (request URL
+or console capture). Tests: captcha-deferral explicit-code + gen-235-240
+marker. Remaining watch: psg/prodigal may be the SAME class; confirm their
+SUBMIT-CAPTURE lines show recaptcha on the next occurrence.
+(Finding 9, Finding 7, Finding 14)
 
 ## P1 — Greenhouse board-POST receipts (rzr) — [OPEN]
 Successful `boards.greenhouse.io/<tenant>/jobs/<id>` POST (phase dispatched)

@@ -13,3 +13,11 @@ test('captcha parks the application and preserves ambiguous submission review', 
   assert.equal(after.status, 'paused_for_review');
   assert.equal(after.reviewKind, 'receipt');
 });
+
+test('PASS-2 Finding 14: deferCaptcha accepts an explicit recaptcha-enterprise 428 code', () => {
+  const report = { status: 'failed', submissionAttempted: true } as BotRunReport;
+  deferCaptcha(report, 'recaptcha_enterprise_428');
+  assert.equal(report.status, 'paused_for_review');
+  assert.equal(report.reviewKind, 'receipt');
+  assert.equal(report.reason, 'captcha_deferred:recaptcha_enterprise_428');
+});

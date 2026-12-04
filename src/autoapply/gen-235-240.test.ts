@@ -60,6 +60,10 @@ test('GEN-236: humanType in runner.ts handles isContentEditable & distiller.ts c
     runnerCode.includes('SUBMIT-CAPTURE'),
     'runner.ts must capture pageerror/console errors in the submit phase (PASS-2 P1)'
   );
+  assert.ok(
+    runnerCode.split('recaptcha_enterprise_428').length === 3,
+    'runner.ts must defer recaptcha-enterprise 428 immediately in both submit-phase guards (PASS-2 Finding 14)'
+  );
 });
 
 test('GEN-237: run-overnight-marathon.ts resets orphaned status = running rows on startup', () => {

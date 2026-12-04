@@ -213,12 +213,15 @@ export const LOW_RAM_CHROMIUM_ARGS = [
   '--aggressive-cache-discard',
 ];
 
-export function deferCaptcha(report: BotRunReport): void {
+export function deferCaptcha(report: BotRunReport, deferralCode?: string): void {
   report.status = 'paused_for_review';
   report.reviewKind = report.submissionAttempted ? 'receipt' : 'challenge';
   // Keep the leading code stable for every caller that matches on it, and carry
   // the precise cause so the parked row says which challenge it actually hit.
-  const gap = lastCaptchaDeferralCode();
+  // PASS-2 (2026-12-04): an explicit deferralCode wins over the ambient
+  // lastCaptchaDeferralCode() so callers (e.g. the recaptcha-enterprise 428
+  // immediate defer) can name their own captcha class deterministically.
+  const gap = deferralCode || lastCaptchaDeferralCode();
   report.reason = gap ? `captcha_deferred:${gap}` : 'captcha_deferred';
 }
 
@@ -7903,6 +7906,17 @@ return true;
         };
         this.page!.on('pageerror', onSubmittedPageError);
         this.page!.on('console', onSubmittedConsole);
+        // PASS-2 (2026-12-04) Finding 14: Greenhouse boards behind
+        // recaptcha-enterprise (lynxanalytics class) CSP-refuse the enterprise
+        // `clr` call and answer the submit POST with HTTP 428 Precondition
+        // Required; headless cannot satisfy it. Naming that signature lets the
+        // submission phase park immediately instead of grinding 200-285s.
+        const isRecaptchaEnterprise428 = (): boolean => {
+          const has428now = (report.submission?.requests || []).some(r => r.status === 428);
+          if (!has428now) return false;
+          return (report.submission?.requests || []).some(r => /recaptcha/i.test(String(r.url || ''))) ||
+            submitCapture.some(r => /recaptcha/i.test(r));
+        };
         this.log(`[SUBMIT-CAPTURE] click dispatched; prior dispatchRequests=${report.submission.requests.length}`);
         if (options.mode === 'stealth') await this.pacedClick(submit);
         else await submit.click();
@@ -7915,6 +7929,14 @@ return true;
           (options.url && (options.url.includes('greenhouse.io') || options.url.includes('gh_jid=')))
         ) {
           await this.page!.waitForTimeout(3000);
+          if (isRecaptchaEnterprise428()) {
+            // PASS-2 (2026-12-04) Finding 14: do not probe OTP/mailbox or loop
+            // the healer for a challenge headless cannot satisfy; the console
+            // evidence (recaptcha clr CSP refusal + 428) already names it.
+            this.log('[SUBMIT-CAPTURE] recaptcha-enterprise + HTTP 428 detected; immediate captcha defer (Finding 14)');
+            deferCaptcha(report, 'recaptcha_enterprise_428');
+            break;
+          }
           for (const f of this.getPrioritizedFormFrames()) {
             // SUBMIT-RECEIPT-03: the in-page OTP flow polls the mailbox and can
             // hang the whole submission phase for minutes (observed 200-270s
@@ -8018,6 +8040,13 @@ return true;
 
           // Ticket GEN-302 / GEN-304: Check for HTTP 428 Precondition Required or in-page security code prompt on OTP-supported ATS
           const has428 = (report.submission?.requests || []).some(r => r.status === 428);
+          if (isRecaptchaEnterprise428()) {
+            // PASS-2 (2026-12-04) Finding 14: same immediate defer in the poll
+            // loop (the pre-loop probe may have run before the 428 landed).
+            this.log('[SUBMIT-CAPTURE] recaptcha-enterprise + HTTP 428 seen in poll loop; immediate captcha defer (Finding 14)');
+            deferCaptcha(report, 'recaptcha_enterprise_428');
+            break;
+          }
           if (!report.receipt && !this.page!.isClosed() && ['greenhouse', 'workday', 'smartrecruiters', 'unknown'].includes(report.ats) && (has428 || (!inpageOtpAttempted && Date.now() - submitClickedTime >= 3500))) {
             inpageOtpAttempted = true;
             for (const f of this.getPrioritizedFormFrames()) {

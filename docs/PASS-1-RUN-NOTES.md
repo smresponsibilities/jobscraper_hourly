@@ -126,6 +126,31 @@ page-scope menu retry (Greenhouse portals mount in the top document), and a
 plain-text fill+blur fallback gated to inputs WITHOUT combobox roles. True
 typeaheads (Location (City)* class) remain on the fix list until confirmed.
 
+## Finding 14 — the 200-285s submit hang class is NAMED: recaptcha-enterprise 428
+[SUBMIT-CAPTURE] on lynxanalytics (13:59 IST, run F): click dispatched with
+`prior dispatchRequests=0`, then console.error spam "Connecting to
+'https://www.recaptcha.net/recaptcha/enterprise/clr?k=6Lfmcbcp...' violates the
+Content Security Policy directive: connect-src 'self'..." (repeated), then
+"Failed to load resource: the server responded with a status of 428 ()", then
+`receipt watch settled: verified=false dispatchRequests=1 elapsedMs=41055` —
+and the run ground on through mailbox/healer/deadline (the legacy 200-285s
+submission:submitting deaths). Headless cannot satisfy recaptcha-enterprise;
+the console evidence names the class. energyexemplarllc ALSO logged a bare 428
+console error at 13:56:55 but SUBMITTED 10/10 — its 428 was not preceded by
+recaptcha clr refusals, so the defer rule requires BOTH has428 AND recaptcha
+evidence (request URL or console capture).
+FIX (Batch B): `deferCaptcha(report, 'recaptcha_enterprise_428')` — new
+explicit-code param on deferCaptcha; `isRecaptchaEnterprise428()` guard runs
+at the top of the post-click greenhouse block AND in the poll loop; parks as
+`captcha_deferred:recaptcha_enterprise_428` in seconds instead of grinding.
+Tests: captcha-deferral explicit-code case + gen-235-240 mirror marker.
+
+## Finding 15 — energyexemplarllc SUBMITTED 10/10 (FIRST Greenhouse win)
+Typeahead/plain-fill gating from Batch A works live: the "current location
+(example: pune/bangalore)" plain-input fallback filled, the form went through
+submit with a receipt, 10/10 fields. Keep the gating; watch for a repeat to
+confirm it wasn't a one-off.
+
 ## Finding 13 — pre-existing: lever loop test resume read-back flake (not Batch A)
 `lever observed form fills...` in portal-snapshots.test.ts fails at the resume
 bytes assertion (`files[0]` undefined) IDENTICALLY on the stashed pre-Batch-A
