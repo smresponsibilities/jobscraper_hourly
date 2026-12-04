@@ -184,6 +184,10 @@ test('salary and notice answers retain exact units and reject unsupported curren
   assert.equal(answer('Expected CTC in LPA?'), 15);
   assert.equal(answer('Expected annual compensation in INR?'), 1500000);
   assert.equal(answer('Expected monthly compensation in INR?'), 125000);
+  // PASS-2 Finding 16: "Desired salary per month (in your local currency)"
+  // (Wing live form) must resolve to the grounded monthly figure, not an
+  // annual phrase the field's validation bounces.
+  assert.equal(answer('Desired salary per month (in your local currency):*'), 125000);
   assert.equal(answer('Expected compensation in annual USD?'), undefined);
   assert.equal(answer('Expected hourly rate?'), undefined);
   assert.equal(resolveCandidateAnswer('notice_period', profile, { ...context, question: 'Notice period in days?', fieldType: 'number' }).value, 14);
@@ -235,6 +239,7 @@ test('experience essays in text inputs never use skill-year numbers', () => {
 test('Altera, Intel, Labcorp, and Mico deterministic answer resolution', () => {
   const candidate = {
     ...profile,
+    skillYears: { ...profile.skillYears, TypeScript: 4, Node: 4, React: 3, AWS: 3, Terraform: 2, 'CI/CD': 3 },
     personal: { ...profile.personal, phoneDeviceType: 'Mobile' },
     education: [{ school: 'Chitkara University', degree: "Bachelor's Degree" }],
     professional: {
@@ -265,6 +270,7 @@ test('Altera, Intel, Labcorp, and Mico deterministic answer resolution', () => {
   const micoOffice = resolveCandidateAnswer('unknown', candidate, { ...context, question: 'Ready to work from our Bangalore office 3 days a week (Yes or No)*', fieldType: 'text' });
   assert.equal(micoOffice.value, 'Yes');
 
+  assert.equal(resolveCandidateAnswer('skill_experience', { ...candidate, skillYears: {} }, { ...context, question: 'Total years of experience in TypeScript*' }).value, undefined);
   const micoTs = resolveCandidateAnswer('skill_experience', candidate, { ...context, question: 'Total years of experience in TypeScript*', fieldType: 'text' });
   assert.equal(micoTs.value, '4');
 

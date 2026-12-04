@@ -159,6 +159,26 @@ Typeahead/plain-fill gating from Batch A works live: the "current location
 submit with a receipt, 10/10 fields. Keep the gating; watch for a repeat to
 confirm it wasn't a one-off.
 
+## Finding 16 — Wing Assistant live web capture (2026-12-05, posting OPEN)
+Fetched https://jobs.lever.co/getwingapp/934adc4e-6f13-4e6b-ae22-526502280c32/apply
+live: posting open, full form rendered, NO visible captcha in the static HTML
+(any submit gating is JS-driven — check drain7 [SUBMIT-CAPTURE] on Wing for
+recaptcha-enterprise reload = PARK class like NETGEAR/rzr). Question set
+names the live blockers:
+- "Desired salary per month (in your local currency) ✱" — NUMBER-style monthly
+  field; annual-phrase answers get validation-bounced. FIX LANDED: answers.ts
+  `salary_monthly_grounded` (expected CTC / 12, pure arithmetic).
+- "Are you available to work during the US timezone required for this
+  position? ✱ Yes/No" — NO grounded fact -> park (never fabricate).
+- "Wing Assistants are enrolled in a screen monitoring program for QA
+  purposes. Are you okay with this arrangement? ✱ Yes/No" — no profile fact
+  -> park.
+- "Are you open to helping clients with standard virtual assistant/admin
+  tasks in addition to the specialized tasks? ✱ Yes/No" — no fact -> park.
+- "How did you hear about this job?" select + "If you were referred, enter
+  their full name" conditional + "Which industries have you worked in?"
+  checkboxes — all covered by existing rules/labels.
+
 ## Finding 13 — pre-existing: lever loop test resume read-back flake (not Batch A)
 `lever observed form fills...` in portal-snapshots.test.ts fails at the resume
 bytes assertion (`files[0]` undefined) IDENTICALLY on the stashed pre-Batch-A

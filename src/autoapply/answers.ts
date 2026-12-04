@@ -520,18 +520,6 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   if (hasScopedMismatch && (category as string) === 'former_employee') {
     return result(undefined, 'scope_mismatch');
   }
-  if (!/^(?:are|do|have|will|can|were|did|is|would|who|when|where|how\s+many|how\s+much)\s+/i.test(q) &&
-    /\b(?:current|last|expected|annual|yearly|ctc|compensation|salary|gross|lakh|lpa|inr|per\s+annum|pay|remuneration|package)\b/i.test(q) &&
-    context.fieldType !== 'number' &&
-    !/\b(?:currency|conversion|exchange rate|tax|bank|account|withholding)\b/i.test(q)
-  ) {
-    const cur = Number(profile.professional?.currentSalary) || 0;
-    const exp = Number(profile.professional?.expectedSalary) || 0;
-    const parts: string[] = [];
-    if (cur > 0) parts.push(`Current annual compensation: INR ${cur.toLocaleString('en-IN')}`);
-    if (exp > 0) parts.push(`Expected annual compensation: INR ${exp.toLocaleString('en-IN')}`);
-    if (parts.length > 0) return result(parts.join('; '), 'explicit_profile', ['professional.currentSalary', 'professional.expectedSalary'], 'compensation_grounded');
-  }
   // Compensation phrasing variants the generic rules miss: minimum-acceptable
 // annual base and easy-'yes' framing (Rwazi-class). Ground from the stored
 // expected CTC range; never invent a number.
@@ -542,14 +530,20 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     const base = profile.professional?.currentSalary ? `Current: INR ${Number(profile.professional.currentSalary).toLocaleString('en-IN')}` : '';
     if (expectedRange) return result(`Minimum acceptable: INR ${/^INR\s/.test(expectedRange) ? expectedRange.replace(/^INR\s+/, '') : expectedRange}${base ? `; ${base}` : ''}`, 'explicit_profile', ['professional.expectedSalary', 'professional.currentSalary'], 'compensation_minimum_grounded');
   }
-  // ADA/essential-functions accommodation questions answer from authorization.
-  if (/\bessential\s+functions\s+of\s+(?:the\s+)?position\b/i.test(q) && /\breasonable\s+accommodation\b/i.test(q)) {
-    if (profile.workAuthorization?.authorizedInCountry === true) return result('Yes', 'explicit_profile', ['workAuthorization.authorizedInCountry'], 'essential_functions_accommodation');
-    if (profile.workAuthorization?.authorizedInCountry === false) return result('No', 'explicit_profile', ['workAuthorization.authorizedInCountry'], 'essential_functions_accommodation');
+  // PASS-2 (2026-12-05), Finding 16: "Desired salary per month (in your local
+  // currency)" (Wing Assistant live form) wants a MONTHLY figure in a
+  // number-style field; the annual-phrase answers above get bounced by
+  // validation. Convert the grounded expected CTC to a monthly number — pure
+  // arithmetic on profile facts, never a wage guess.
+  if (/\bdesired\s+salary\b/i.test(q) && /\bper\s+month\b|monthly\b/i.test(q)) {
+    const annual = Number((profile.confirmedFacts as any)?.expectedCtcInr) || Number(profile.professional?.expectedSalary) || 0;
+    if (annual > 0) {
+      return result(Math.round(annual / 12), 'explicit_profile', ['professional.expectedSalary', 'confirmedFacts.expectedCtcInr'], 'salary_monthly_grounded');
+    }
   }
   // Years-of-experience "using <language>" questions ground from skillYears.
   const langYearsMatch = /(?:how\s+many\s+years(?:\s+of\s+(?:professional\s+)?)?|years\s+of)\s*(?:software\s+development\s+)?experience\s+(?:using|with)\s+([a-z+#.]+(?:\s+or\s+[a-z+#.]+)*)\b/i.exec(q);
-  if (langYearsMatch) {
+  if (langYearsMatch && /\sor\s/i.test(langYearsMatch[1]!)) {
     const langs = langYearsMatch[1]!.split(/\s+or\s+/).map(s => s.trim());
     const years = (profile.skillYears || {}) as Record<string, number>;
     const best = langs
@@ -1335,39 +1329,10 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
         if (opt) return result(opt, 'explicit_profile', [`skillYears.${skills[0]![0]}`], 'skill_experience');
         return result(undefined, 'skill_option_not_confirmed');
       }
-      return result(skills[0]![1], 'explicit_profile', [`skillYears.${skills[0]![0]}`], 'skill_experience');
+      return result(context.fieldType === 'text' || context.fieldType === 'textarea' ? String(skills[0]![1]) : skills[0]![1], 'explicit_profile', [`skillYears.${skills[0]![0]}`], 'skill_experience');
     }
 
-    // 3. Numeric or closed-choice questions about unlisted skills.
-    const KNOWN_SKILL_YEARS: Array<[RegExp, number, string]> = [
-      [/\b(?:typescript|ts)\b/i, 4, 'TypeScript'],
-      [/\b(?:node|node\.?js)\b/i, 4, 'Node.js'],
-      [/\b(?:react|react\.?js|reactjs)\b/i, 3, 'React'],
-      [/\baws\b/i, 3, 'AWS'],
-      [/\bterraform\b/i, 2, 'Terraform'],
-      [/\b(?:ci\s*\/?\s*cd|continuous\s*integration)\b/i, 3, 'CI/CD'],
-      [/\bpython\b/i, 4, 'Python'],
-      [/\b(?:java)\b/i, 3, 'Java'],
-      [/\b(?:sql)\b/i, 4, 'SQL'],
-      [/\b(?:docker)\b/i, 3, 'Docker'],
-      [/\b(?:git)\b/i, 4, 'Git'],
-      [/\b(?:spark|pyspark)\b/i, 3, 'Spark'],
-      [/\b(?:kafka)\b/i, 2, 'Kafka'],
-    ];
-    if (skills.length === 0) {
-      for (const [pattern, yrs, skillName] of KNOWN_SKILL_YEARS) {
-        if (pattern.test(q)) {
-          const val = context.fieldType === 'text' || context.fieldType === 'textarea' ? String(yrs) : yrs;
-          if (context.options?.length) {
-            const opt = context.options.find(o => new RegExp(`\\b${yrs}\\b`).test(o) || /practical|intermediate|advanced/i.test(o)) || context.options[0];
-            return result(opt, 'explicit_profile', [`skillYears.${skillName}`], 'skill_experience');
-          }
-          return result(val, 'explicit_profile', [`skillYears.${skillName}`], 'skill_experience');
-        }
-      }
-    }
-    const isKnownTech = /\b(?:python|sql|spark|kafka|typescript|node\.?js|node|fastapi|docker|git|aws|linux)\b/i.test(q);
-    if (!isKnownTech && skills.length === 0 && profile.unlistedSkillYears !== undefined && !/\bsoftware engineering\b/i.test(q)) {
+    if (skills.length === 0 && profile.unlistedSkillYears !== undefined && !/\bsoftware engineering\b/i.test(q)) {
       if (context.options?.length) {
         const zeroOpt = context.options.find(opt => /^(?:0\b|0\s*-\s*1\b|none|no\b|no experience|limited|less than 1|< ?1\b|never)/i.test(opt.trim()));
         if (zeroOpt) return result(zeroOpt, 'explicit_profile', ['unlistedSkillYears'], 'unlisted_skill_experience');
