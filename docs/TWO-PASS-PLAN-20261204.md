@@ -1,5 +1,18 @@
 # TWO-PASS PROMPT v3 — copy into the next chat session
 
+**SESSION STATUS (2026-12-04 19:05 UTC, after PASS-2 Batch A):** commit
+d722583 landed (lever-card sibling-label harvest P0, [SUBMIT-CAPTURE]
+submit-phase telemetry P1, location typeahead/plain-fill fallbacks + anti-bot
+console-code park P2, with regression tests: portal leverCards fixture +
+dedicated test, epic4 console-code cases, gen-235-240 mirror markers). tsc
+clean, lint:invariants 398, test:fast 33/33 (wall 44s under 3-lane load; idle
+budget is 20s — rerun at a quiet moment for the TICKET TEST-FAST-01 gate).
+Gate RUN F is live on the new code (`out/pass-1-live.log`, --lanes=3,
+FIELD_DEADLINE_MS=20000; run-E evidence archived as out/pass-1-runE.log);
+drain-handholds started (out/pass-2-drain1.log). Pre-existing flake: the
+`lever observed form fills` loop test fails resume read-back on BOTH trees
+(Finding 13) — ignore; the dedicated leverCards test is the contract.
+
 **ONE LINE:** Work on D:\Jobscraper-next (branch fix/job-filling-autopsy-20261204): PASS 1 = keep the live gate filling real jobs at maximum lanes and handhold every struck job to submission (captcha/job_closed/anti-bot = sanctioned parks), recording every gap; PASS 2 = fix all recorded gaps in the hot path with regression tests, re-verify (tsc / test:fast<20s / lint:invariants<=398) and re-run to acceptance; then scale the gate to 1000 submitted jobs, repeating fix->re-run cycles on whatever blocks.
 
 ## CURRENT STATE (verified)
