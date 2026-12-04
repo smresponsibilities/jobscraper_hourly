@@ -445,13 +445,28 @@ export async function collectInvalidControlsFromDom(
         if (control.getAttribute('data-automation-id') === 'beecatcher') continue;
         seen.add(control);
 
-        const labelEl =
-          container?.querySelector('label, legend, [data-automation-id="formLabel"]') ||
-          (control.id ? document.querySelector(`label[for=${JSON.stringify(control.id)}]`) : null);
         const errEl = container?.querySelector(
           '[data-automation-id="errorMessage"], [data-automation-id="errorBanner"], .field-error, .error-message, [role="alert"]'
         );
+        // PASS-2 (2026-12-05), Finding 17: Greenhouse embed (sonicwall/
+        // schrdinger class) leaves aria-invalid="true" STALE on filled
+        // question_* inputs after React adopts the value; the healer then
+        // re-fills and re-bounces the same fields, burning the whole submit
+        // phase (75 of 102 run-I strikes were validation class). A control
+        // whose value is non-empty / selected / checked with NO visible error
+        // element in its container is not genuinely invalid — skip it.
+        const isTextValued = control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement
+          ? (control as HTMLInputElement | HTMLTextAreaElement).value.trim().length > 0
+          : control instanceof HTMLSelectElement
+            ? (control as HTMLSelectElement).selectedIndex > 0
+            : (control instanceof HTMLInputElement && (control.type === 'checkbox' || control.type === 'radio'))
+              ? (control as HTMLInputElement).checked
+              : false;
+        if (isTextValued && !errEl && !isErrorBanner) continue;
 
+        const labelEl =
+          container?.querySelector('label, legend, [data-automation-id="formLabel"]') ||
+          (control.id ? document.querySelector(`label[for=${JSON.stringify(control.id)}]`) : null);
         const id = control.id ? `#${CSS.escape(control.id)}` : '';
         const name = control.getAttribute('name') ? `[name=${JSON.stringify(control.getAttribute('name'))}]` : '';
         const autoId = container?.getAttribute('data-automation-id')
