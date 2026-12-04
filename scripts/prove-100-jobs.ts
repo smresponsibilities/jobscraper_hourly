@@ -893,14 +893,29 @@ async function main(): Promise<void> {
   let nextJobIndex = 0;
   const laneCount = args.lanes;
   console.log(`[PROVE-100] lanes=${laneCount} (open-lane mode, RAM-aware cap 4)`);
+  // PASS-3 watch-item fix: lever visual-grid deferrals cluster (6+ in run L's
+  // first minutes because stringent-first ordering pulls lever boards to the
+  // front). After 2 captcha strikes on the same HOST this run, stop selecting
+  // it — the deferrals are sanctioned parks that never count, so re-picking
+  // the host only burns lane minutes.
+  const hostCaptchaStrikes = new Map<string, number>();
+  const hostOf = (url: string): string => { try { return new URL(url).hostname.toLowerCase(); } catch { return url; } };
   const laneWorker = async (lane: number): Promise<void> => {
     while (acc.eligibleEvaluated < args.target) {
       const idx = nextJobIndex++;
       if (idx >= pool.length) return;
       const job = pool[idx]!;
+      if ((hostCaptchaStrikes.get(hostOf(job.url)) ?? 0) >= 2) {
+        console.log(`[PROVE-100] in-run captcha cooldown: skip ${job.company} (${hostOf(job.url)})`);
+        continue;
+      }
       const result = await runJob(job, args, 0, profileText);
       if (result.replaced) {
         acc.replaced++;
+        if (/CAPTCHA/i.test(result.bucket)) {
+          const h = hostOf(job.url);
+          hostCaptchaStrikes.set(h, (hostCaptchaStrikes.get(h) ?? 0) + 1);
+        }
         console.log(`[PROVE-100][lane ${lane}] ${result.job.company} REPLACED (${result.bucket}): ${result.reason.slice(0, 120)}`);
       } else {
         applyMetrics(acc, result);

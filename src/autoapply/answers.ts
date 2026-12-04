@@ -649,6 +649,25 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
       return result('N/A', 'explicit_profile', ['professional.currentCompany'], 'current_company');
     }
   }
+  // PASS-3 (handhold evidence 2026-12-05, Bjak 24/24 bounce): "Do you have at
+  // least 3 years of professional software engineering experience?" — yes/no
+  // experience thresholds answer truthfully from totalYearsExperience. Never
+  // inflate to pass a screen; leaving the control unanswered is what caused
+  // the validation bounce.
+  if (/\bat\s+least\s+(\d+)\s+years?\b/i.test(q) && /\bexperience\b/i.test(q) && /\b(?:do\s+you\s+have|have\s+you)\b/i.test(q)) {
+    const m = q.match(/\bat\s+least\s+(\d+)\s+years?/i);
+    const threshold = m && m[1] !== undefined ? Number(m[1]) : NaN;
+    const years = Number(profile.professional?.totalYearsExperience);
+    if (Number.isFinite(threshold) && Number.isFinite(years)) {
+      const answer = years >= threshold;
+      if (context.options?.length) {
+        const want = answer ? /^yes/i : /^no/i;
+        const opt = context.options.find(o => want.test(o.trim()));
+        if (opt) return result(opt, 'explicit_profile', ['professional.totalYearsExperience'], 'experience_threshold');
+      }
+      return result(answer, 'explicit_profile', ['professional.totalYearsExperience'], 'experience_threshold');
+    }
+  }
   if (/\b(?:other|competing)\s+offers?\b.*\b(?:in\s+hand|holding|active)\b/i.test(q)) {
     if (context.options?.length) {
       const noOpt = context.options.find(o => /^no\b/i.test(o.trim()));
