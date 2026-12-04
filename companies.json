@@ -5545,13 +5545,6 @@
     "token": "krew"
   },
   {
-    "name": "Kronos Research",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "kronosresearch"
-  },
-  {
     "name": "Kronospan",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -31889,13 +31882,6 @@
     "token": "goodinside"
   },
   {
-    "name": "Good Job Games",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "goodjobgames"
-  },
-  {
     "name": "Good Maven",
     "ats": "ashby",
     "industry": "tech",
@@ -48136,7 +48122,7 @@
     "token": "fa-extu-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-02T15:02:21.076Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Akasa Air",
@@ -48648,7 +48634,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-04T11:02:09.702Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Ambi Robotics",
@@ -51398,7 +51384,7 @@
     "token": "BoschGroup",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-04T10:01:55.447Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "bottomlinetechnologies",
@@ -51450,7 +51436,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "bpmcpa",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Braeburn",
@@ -56360,7 +56346,7 @@
     "token": "hdjq",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-04T08:01:59.508Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Emi Labs",
@@ -57133,7 +57119,7 @@
     "token": "Eurofins",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-04T10:01:55.447Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Euronext",
@@ -57585,7 +57571,7 @@
     "token": "fa-etvl-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-04T09:01:49.681Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Fa Eugx Saasfaprod1",
@@ -60142,7 +60128,7 @@
     "token": "jobs.gsk.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-04T08:01:59.508Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "gsknch",
@@ -60740,7 +60726,7 @@
     "token": "hearcomin",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Heartbeat Health",
@@ -61315,7 +61301,7 @@
     "host": "career2.successfactors.eu",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-04T11:02:09.702Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Huawei Technologies",
@@ -63927,7 +63913,7 @@
     "token": "larsentoubrocareers",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-04T11:02:09.702Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "LAT Aerospace Private",
@@ -65108,7 +65094,7 @@
     "token": "jobs.mahindracareers.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-04T09:01:49.681Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Main Street Health",
@@ -68907,7 +68893,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "orioninnovation",
-    "lastIndiaAt": "2026-12-02T11:02:01.776Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Orthoclinical",
@@ -70927,7 +70913,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "protolabs",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Provable",
@@ -71030,7 +71016,7 @@
     "site": "purplle",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-01T15:02:23.646Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "pushpay",
@@ -72587,7 +72573,7 @@
     "token": "rubrik",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-04T09:01:49.681Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Ruder Finn",
@@ -78614,7 +78600,7 @@
     "token": "egup",
     "host": "fa.us2",
     "siteNumber": "CX",
-    "lastIndiaAt": "2026-12-04T11:02:09.702Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "verto",
@@ -89795,7 +89781,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "opportunities.vodafone.com",
-    "lastIndiaAt": "2026-12-04T11:02:09.702Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Vodafoneidea",
@@ -89835,7 +89821,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.westpharma.com",
-    "lastIndiaAt": "2026-12-02T16:01:56.027Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Witglobal",
@@ -109364,7 +109350,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "indiacareers-symplr.icims.com",
-    "lastIndiaAt": "2026-12-02T12:02:00.342Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Synchronoss Technologies",
@@ -109526,7 +109512,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.usbank.com",
-    "lastIndiaAt": "2026-12-02T13:06:04.206Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Umicore",
@@ -118856,7 +118842,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.quest-global.com",
-    "lastIndiaAt": "2026-12-04T11:02:09.702Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Hempel",
@@ -120556,7 +120542,7 @@
     "token": "eeho",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-04T11:02:09.702Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "MicroPyramid Informatics Pvt Ltd",
@@ -122064,7 +122050,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "SAPITBusinessSysteme",
-    "lastIndiaAt": "2026-12-04T09:01:49.681Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Premierinc",
@@ -124391,7 +124377,7 @@
     "token": "alight",
     "host": "wd504",
     "site": "careers",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Kinetic Systems",
@@ -126286,7 +126272,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.bechtel.com",
-    "lastIndiaAt": "2026-12-04T07:01:55.534Z"
+    "lastIndiaAt": "2026-12-04T12:01:53.270Z"
   },
   {
     "name": "Trinzic",
