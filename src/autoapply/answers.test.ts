@@ -411,3 +411,52 @@ test('Step-6 / Rockwell triage: application notification / SMS consent, salary, 
   });
   assert.equal(hourlyAnswer.value, 45);
 });
+
+test('lever cards referral-source select grounds from qaBank and referralSources only', () => {
+  const withReferral = { ...profile, referralSources: ['LinkedIn', 'Company Website'] } as unknown as CandidateExtendedProfile;
+  const options = ['LinkedIn', 'Company Website', 'Job Board', 'Referral', 'Other'];
+  // Label rides on the prompt alongside the opaque cards id.
+  const hit = resolveCandidateAnswer('unknown', withReferral, {
+    ...context,
+    question: 'How did you hear about this job? select-one|cards[72b5e19c-7ab0-4a9f-8e1d-0f6eb3d87f28][field5]',
+    options,
+  });
+  assert.equal(hit.value, 'LinkedIn');
+  assert.equal(hit.reason, 'explicit_profile');
+  // qaBank "How did you hear about this job?" wins over referralSources.
+  const banked = { ...withReferral, qaBank: { 'How did you hear about this job?': 'Job Board' } } as unknown as CandidateExtendedProfile;
+  const hit2 = resolveCandidateAnswer('unknown', banked, {
+    ...context,
+    question: 'select-one|cards[72b5e19c-7ab0-4a9f-8e1d-0f6eb3d87f28][field5]',
+    options,
+  });
+  assert.equal(hit2.value, 'Job Board');
+  assert.equal(hit2.reason, 'qa_bank_match');
+  // A cards field with non-referral vocabulary stays unresolved (never invent).
+  const unrelated = resolveCandidateAnswer('unknown', withReferral, {
+    ...context,
+    question: 'select-one|cards[72b5e19c-7ab0-4a9f-8e1d-0f6eb3d87f28][field5]',
+    options: ['North America', 'EMEA', 'APAC'],
+  });
+  assert.equal(unrelated.value, undefined);
+});
+
+test('eeo prompts fill exactly from profile.eeo and park custom essays', () => {
+  const withEeo = { ...profile, eeo: { gender: 'Male', raceOrEthnicity: 'Prefer not to disclose' } } as unknown as CandidateExtendedProfile;
+  // Exact option selection for the stored identity value.
+  const gender = resolveCandidateAnswer('gender', withEeo, { ...context, question: 'Gender', options: ['Male', 'Female', 'Non-binary', 'Prefer not to say'] });
+  assert.equal(gender.value, 'Male');
+  // A declined stored value maps to the matching decline option.
+  const race = resolveCandidateAnswer('race', withEeo, { ...context, question: 'Race/Ethnicity', options: ['Asian', 'Black', 'Hispanic', 'White', 'Prefer not to answer'] });
+  assert.equal(race.value, 'Prefer not to answer');
+  // Question-driven EEO detection when the classifier says unknown.
+  const doorDashGender = resolveCandidateAnswer('unknown', withEeo, { ...context, question: 'How would you describe your gender?' });
+  assert.equal(doorDashGender.value, undefined); // custom essay without options parks
+  assert.equal(doorDashGender.reason, 'needs_human_input');
+  // A neutral declined answer still fills an essay-style field (grounded).
+  const doorDashRace = resolveCandidateAnswer('unknown', withEeo, { ...context, question: 'How would you describe your race/ethnicity?' });
+  assert.equal(doorDashRace.value, 'Prefer not to disclose');
+  // Identity values never compose a narrative; missing eeo facts park.
+  const withNoEeo = { ...profile, eeo: {} } as unknown as CandidateExtendedProfile;
+  assert.equal(resolveCandidateAnswer('unknown', withNoEeo, { ...context, question: 'How would you describe your gender?' }).value, undefined);
+});

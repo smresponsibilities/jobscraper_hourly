@@ -64,27 +64,53 @@ export function attachSubmitReceiptInterceptor(page: Page, ats: string): SubmitR
       if (![200, 201, 202, 302, 303].includes(status)) return;
 
       if (ats === 'ashby' && /\/api\/non-user-graphql\b/i.test(response.url())) {
-        // Ashby GraphQL: a response body carrying `errors` or `validationErrors`
-        // is a rejection, not a receipt. Read the body once, best effort.
+        // Ashby GraphQL: only the `createApplication` mutation result carrying
+        // an application id is a verified receipt. Queries, candidate upserts
+        // and prefetch mutations return bodies without errors too, so
+        // body-without-errors alone over-counted non-submission calls and
+        // mis-fired on `errors: []` responses that DO create the application.
         void response
           .text()
           .then((raw: string) => {
             if (verified) return;
             try {
-              const body = JSON.parse(raw) as { errors?: unknown; data?: { [k: string]: { validationErrors?: unknown } } };
-              const hasErrors = Boolean(body.errors) || Object.values(body.data ?? {}).some(v => Boolean(v?.validationErrors));
-              if (hasErrors) return;
+              const body = JSON.parse(raw) as {
+                errors?: unknown;
+                data?: Record<string, any>;
+              };
+              const nonEmpty = (x: unknown): boolean => (Array.isArray(x) ? x.length > 0 : Boolean(x));
+              if (nonEmpty(body.errors) || Object.values(body.data ?? {}).some(v => nonEmpty(v?.validationErrors))) return;
+              const created = (body.data ?? {})?.createApplication;
+              const applicationId = created?.applicationId || created?.id || created?.application?.id;
+              if (!applicationId) return;
               verified = true;
               source = 'network_post';
               networkUrl = response.url();
               networkStatus = status;
-              networkDetail = `ashby graphql ${status}`;
-            } catch {
+              networkDetail = `ashby createApplication ${status} applicationId:${String(applicationId).slice(0, 16)}`;
+            } catch (err) {
+              // Unparseable body is never a receipt; the DOM/URL guards decide.
+              void err;
+            }
+          })
+          .catch(() => 0);
+        return;
+      }
+      if (ats === 'greenhouse' && /\/applications\b/i.test(response.url())) {
+        // Greenhouse: the applications POST resolves with an
+        // `application_submission` payload (JSON endpoint) or a redirect to
+        // /confirmation (form post). Read the body once, best effort — the
+        // surviving DOM/URL guards confirm the other shapes.
+        void response
+          .text()
+          .then((raw: string) => {
+            if (verified) return;
+            if (/application_submission|"status"\s*:\s*"submitted"|successfully submitted/i.test(raw.slice(0, 4000))) {
               verified = true;
               source = 'network_post';
               networkUrl = response.url();
               networkStatus = status;
-              networkDetail = `ashby graphql ${status}`;
+              networkDetail = `greenhouse applications ${status}`;
             }
           })
           .catch(() => 0);

@@ -12,7 +12,7 @@ import type { BotRunReport } from '../src/autoapply/types.js';
 import { GroundedModel } from '../src/autoapply/grounded-model.js';
 import { runWithHardTimeout } from '../src/autoapply/attempt-deadline.js';
 import { checkJobUrlLiveness, sweepBatchLiveness } from '../src/autoapply/guardrails/liveness-sweeper.js';
-import { canonicalRequisition } from '../src/autoapply/identity.js';
+import { canonicalRequisition, canonicalEmployerKey } from '../src/autoapply/identity.js';
 import { JobActivityWatchdog } from '../src/autoapply/watchdog-timer.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { hasObservedApplicationReceipt } from '../src/autoapply/daemon-control.js';
@@ -47,11 +47,22 @@ interface ParsedArgs {
   target: number;
   mode: 'dry-run' | 'live';
   ats: Set<string>;
+  lanes: number;
 }
 
 function parseArgs(): ParsedArgs {
   const args = process.argv.slice(2);
-  const out: ParsedArgs = { target: 100, mode: 'dry-run', ats: new Set(['greenhouse', 'lever', 'ashby', 'breezy', 'workday']) };
+  const freeGb = () => {
+    try {
+      const os = require('node:os');
+      return os.freemem() / 1024 / 1024 / 1024;
+    } catch {
+      return 4;
+    }
+  };
+  // RAM-aware default: ~700MB per browser lane, capped at 4 (machine has 7.4GB).
+  const ramLanes = Math.max(1, Math.min(4, Math.floor(freeGb() / 0.7)));
+  const out: ParsedArgs = { target: 100, mode: 'dry-run', ats: new Set(['greenhouse', 'lever', 'ashby', 'breezy', 'workday']), lanes: ramLanes };
   for (const arg of args) {
     const eq = arg.indexOf('=');
     const key = eq > 0 ? arg.slice(0, eq) : arg;
@@ -59,6 +70,7 @@ function parseArgs(): ParsedArgs {
     if (key === '--target' && value) out.target = Math.max(1, parseInt(value, 10) || 100);
     else if (key === '--mode' && value) out.mode = value === 'live' ? 'live' : 'dry-run';
     else if (key === '--ats' && value) out.ats = new Set(value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+    else if (key === '--lanes' && value) out.lanes = Math.max(1, Math.min(4, parseInt(value, 10) || 1));
   }
   return out;
 }
@@ -152,6 +164,24 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
   } finally {
     db.close();
   }
+  // Fix 5: one candidate per canonical employer key within ONE gate run.
+  // Repeat-employer rows (particle41llc x8, Zimperium x7, Safe Security x5,
+  // Bjak x6) polluted the cohort with the same tenant's forms; dedupe by the
+  // canonical provider:tenant key so the 100 jobs span 100 distinct employers.
+  const gateEmployers = new Set<string>();
+  const dedupedJobs: CandidateJob[] = [];
+  for (const job of jobs) {
+    let key = '';
+    try {
+      key = canonicalEmployerKey(job.url, job.externalJobId);
+    } catch {
+      key = job.url;
+    }
+    if (key && gateEmployers.has(key)) continue;
+    if (key) gateEmployers.add(key);
+    dedupedJobs.push(job);
+  }
+  jobs.splice(0, jobs.length, ...dedupedJobs);
   // Prioritize multi-field stringent jobs: previous live attempts recorded a
   // discovered-field count in their session partial-report, if any.
   // Bound the scan: 7k dirs with per-file reads stalls the gate for minutes.
@@ -520,6 +550,31 @@ function writeReport(data: ReturnType<typeof buildReportData>): void {
   fs.writeFileSync(REPORT_MD, md, 'utf8');
 }
 
+/** Pass-1 gap ledger: every failed/needs_review action the hot path did not
+ *  have a grounded answer for, appended to out/pass-1-gaps.jsonl. Pass 2 is
+ *  the fix list builder for exactly these. */
+const GAPS_JSONL = path.resolve('out/pass-1-gaps.jsonl');
+function recordPassGaps(job: CandidateJob, report: BotRunReport): void {
+  const gaps = (report.actions || [])
+    .filter(a => a.status === 'failed' || a.status === 'needs_review' || Boolean(a.error))
+    .map(a => ({ question: String(a.question || '').slice(0, 200), status: a.status, error: String(a.error || '').slice(0, 200) }));
+  if (!gaps.length) return;
+  const row = {
+    at: new Date().toISOString(),
+    attemptId: report.attemptId,
+    company: job.company,
+    url: job.url,
+    ats: job.ats,
+    reason: String(report.reason || report.status || '').slice(0, 300),
+    gaps,
+  };
+  try {
+    fs.appendFileSync(GAPS_JSONL, JSON.stringify(row) + '\n', 'utf8');
+  } catch (err) {
+    console.warn(`[PROVE-100] gap ledger append warning: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, profileText: string): Promise<JobResult> {
   const capMs = hardCapMs(job.url);
   const gapMs = prevEndMs > 0 ? Date.now() - prevEndMs : 0;
@@ -613,6 +668,7 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
     }
   }
   const replaced = /captcha|challenge|cloudflare|job_closed|no longer accepting|position.*closed|page.*doesn'?t exist/i.test(`${report.status} ${report.reason}`);
+  recordPassGaps(job, report);
   return toJobResult(job, report, gapMs, replaced, profileText);
 }
 
@@ -627,7 +683,10 @@ async function main(): Promise<void> {
   process.env.ATS_BLOCK_RESOURCES = '1';
   process.env.DISABLE_CAPTCHA_SIDECAR = '1';
   process.env.WORKDAY_BROWSER_ENGINE = 'camoufox';
-  process.env.AUTOAPPLY_DISABLE_HITL_POPUP = '1';
+  // Fix 3: keep the HITL popup disabled only in dry-run. In live mode,
+  // runOnDemandHumanPopup handles submit-time visual grids so a fully filled
+  // form reaches its receipt instead of being deferred as captcha replacement.
+  if (args.mode === 'dry-run') process.env.AUTOAPPLY_DISABLE_HITL_POPUP = '1';
 
   if (!fs.existsSync(PROFILE_PATH)) {
     console.error(`[PROVE-100] Missing profile ${PROFILE_PATH}`);
@@ -653,27 +712,32 @@ async function main(): Promise<void> {
 
   const acc = freshAccumulator();
   const results: JobResult[] = [];
-  let prevEndMs = 0;
-
-  while (acc.eligibleEvaluated < args.target && pool.length > 0) {
-    const job = pool.shift()!;
-    const result = await runJob(job, args, prevEndMs, profileText);
-    prevEndMs = Date.now();
-    if (result.replaced) {
-      acc.replaced++;
-      console.log(`[PROVE-100] ${result.job.company} REPLACED (${result.bucket}): ${result.reason.slice(0, 120)}`);
-    } else {
-      applyMetrics(acc, result);
-      results.push(result);
-      console.log(
-        `[PROVE-100] ${acc.eligibleEvaluated}/${args.target} ${job.ats} ${job.company} ${result.status} fields=${result.fieldsFilled}/${result.fieldsFound} ${result.reason.slice(0, 110)}`
-      );
+  let nextJobIndex = 0;
+  const laneCount = args.lanes;
+  console.log(`[PROVE-100] lanes=${laneCount} (open-lane mode, RAM-aware cap 4)`);
+  const laneWorker = async (lane: number): Promise<void> => {
+    while (acc.eligibleEvaluated < args.target) {
+      const idx = nextJobIndex++;
+      if (idx >= pool.length) return;
+      const job = pool[idx]!;
+      const result = await runJob(job, args, 0, profileText);
+      if (result.replaced) {
+        acc.replaced++;
+        console.log(`[PROVE-100][lane ${lane}] ${result.job.company} REPLACED (${result.bucket}): ${result.reason.slice(0, 120)}`);
+      } else {
+        applyMetrics(acc, result);
+        results.push(result);
+        console.log(
+          `[PROVE-100][lane ${lane}] ${acc.eligibleEvaluated}/${args.target} ${job.ats} ${job.company} ${result.status} fields=${result.fieldsFilled}/${result.fieldsFound} ${result.reason.slice(0, 110)}`
+        );
+      }
+      // Crash-safe flush every 5 eligible evaluations.
+      if (acc.eligibleEvaluated > 0 && acc.eligibleEvaluated % 5 === 0) {
+        writeReport(buildReportData(args, results, acc, startedAtIso));
+      }
     }
-    // Crash-safe flush every 5 eligible evaluations.
-    if (acc.eligibleEvaluated > 0 && acc.eligibleEvaluated % 5 === 0) {
-      writeReport(buildReportData(args, results, acc, startedAtIso));
-    }
-  }
+  };
+  await Promise.all(Array.from({ length: laneCount }, (_, lane) => laneWorker(lane)));
 
   if (acc.eligibleEvaluated < args.target) {
     console.error(`[PROVE-100] Ran out of live jobs after ${acc.eligibleEvaluated} eligible evaluations`);

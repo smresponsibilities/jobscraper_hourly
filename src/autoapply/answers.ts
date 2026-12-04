@@ -458,6 +458,34 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     if (ranked.some(entry => specificity(entry.answer) === specificity(best.answer) && entry.answer.value !== best.answer.value)) return result(undefined, 'conflicting_saved_answers');
     return result(best.answer.value, 'qa_bank_match', [`answers.${best.index}.value`], category, best.answer.scope === 'EMPLOYER_SCOPED' || best.answer.scope === 'REQUISITION_OVERRIDE');
   }
+  // Lever card questions carry opaque ids (cards[<uuid>][fieldN]) and the
+  // readable prompt can be lost when the option list is harvested separately.
+  // A cards-shaped field whose option vocabulary is referral-source values is
+  // the standard "How did you hear about this job?" question: ground from
+  // qaBank first, then referralSources; never invent a source (ValGenesis
+  // referral select parked 13/14).
+  const rawPrompt = [context.question, ...(context.aliases || [])].join(' ');
+  if (/cards\[[^\]]+\]\[[^\]]+\]/.test(rawPrompt) && context.options?.length) {
+    const qaBankRecord = (profile.qaBank || {}) as Record<string, unknown>;
+    const heardBank = qaBankRecord['How did you hear about this job?'] ?? qaBankRecord['How did you hear about us?'] ?? qaBankRecord['How did you find this job?'];
+    const sources = [String(heardBank ?? ''), ...(profile.referralSources || [])].map(s => String(s)).filter(s => s.trim().length > 0);
+    const referralVocabHits = context.options.filter(o => /linkedin|job\s*board|referral|career\s*website|company\s*website|website|online|internet|indeed|naukri|social|other/i.test(o)).length;
+    const readsLikeReferral = /\b(?:hear|heard|find|found|source|referr)\b/i.test(rawPrompt) || referralVocabHits >= 2;
+    if (sources.length > 0 && readsLikeReferral) {
+      const groundedFromBank = heardBank !== undefined && String(heardBank).trim().length > 0;
+      for (const src of sources) {
+        const hit = context.options.find(o =>
+          new RegExp(`\\b${escapeRegExpSafe(src)}\\b`, 'i').test(o) ||
+          (/linkedin/i.test(src) && /linkedin/i.test(o)) ||
+          (/website/i.test(src) && /company|career|website/i.test(o)) ||
+          (/job\s*board/i.test(src) && /job\s*board|portal|indeed|naukri/i.test(o))
+        );
+        if (hit) return result(hit, groundedFromBank ? 'qa_bank_match' : 'explicit_profile', groundedFromBank ? ['qaBank.How did you hear about this job?', 'referralSources'] : ['referralSources'], 'hear_about_us');
+      }
+      const generic = context.options.find(o => /internet|online|social|web|other/i.test(o)) || context.options[0];
+      if (generic) return result(generic, 'explicit_profile', ['referralSources'], 'hear_about_us');
+    }
+  }
   if (context.fieldType === 'checkbox' && (labels.includes('i have a preferred name') || labels.includes('preferredcheck'))) {
     return profile.personal.preferredName?.trim()
       ? result(true, 'explicit_profile', ['personal.preferredName'], 'preferred_name')
@@ -1416,19 +1444,50 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     }
     return result(profile.professional.willingToRelocate, 'explicit_profile', ['professional.willingToRelocate'], 'willing_to_relocate');
   }
-  if (['gender', 'race', 'hispanic_latino', 'veteran', 'disability'].includes(category)) {
+  const isEeoCategory = ['gender', 'race', 'hispanic_latino', 'veteran', 'disability'].includes(category as string);
+  const eeoCategoryByQuestion = isEeoCategory
+    ? (category as string)
+    : /\b(?:gender|sex)\b/i.test(q)
+      ? 'gender'
+      : /\b(?:race|ethnicit\w*)\b/i.test(q)
+        ? 'race'
+        : /\b(?:hispanic|latino)\b/i.test(q)
+          ? 'hispanic_latino'
+          : /\bveteran\b/i.test(q)
+            ? 'veteran'
+            : /\bdisabilit\w*\b/i.test(q)
+              ? 'disability'
+              : undefined;
+  // EEO prompts resolve from profile.eeo EXACTLY: the stored value maps to the
+  // matching option when one exists, a prefer-not/decline stored value is the
+  // safe neutral answer, and everything else exists only if an option states
+  // it. DoorDash-style custom gender/race essays (no options) park for the
+  // human — never fabricate and never compose from work experience here.
+  if (eeoCategoryByQuestion) {
+    const factKey = `eeo.${eeoCategoryByQuestion === 'race' ? 'raceOrEthnicity' : eeoCategoryByQuestion === 'hispanic_latino' ? 'isHispanicLatino' : eeoCategoryByQuestion === 'veteran' ? 'veteranStatus' : eeoCategoryByQuestion === 'disability' ? 'disabilityStatus' : 'gender'}`;
     if (!profile.eeo) return result(undefined, 'underlying_fact_missing');
-    const rawVal = resolveExtendedProfileValue(category as ExtendedFieldCategory, profile);
-    const factKey = `eeo.${category === 'race' ? 'raceOrEthnicity' : category === 'hispanic_latino' ? 'isHispanicLatino' : category === 'veteran' ? 'veteranStatus' : category === 'disability' ? 'disabilityStatus' : 'gender'}`;
-    if (context.options?.length && rawVal !== undefined) {
-      const best = matchBestOption(rawVal, context.options.map(label => ({ value: label, label })));
-      if (best) return result(best.label, 'explicit_profile', [factKey]);
-      if (/prefer not|decline|disclose|not wish/i.test(String(rawVal))) {
+    const rawVal = resolveExtendedProfileValue(eeoCategoryByQuestion as ExtendedFieldCategory, profile);
+    const rawStr = rawVal === undefined ? '' : String(rawVal);
+    const isNeutralDecline = /prefer not|decline|not wish|do not (?:wish to )?disclose/i.test(rawStr);
+    if (context.options?.length) {
+      if (rawVal === undefined) return result(undefined, 'underlying_fact_missing');
+      // Exact option match first: the owner's stored value, verbatim.
+      const exact = context.options.find(o => normalizeQuestion(String(o)) === normalizeQuestion(rawStr) || String(o).trim().toLowerCase() === rawStr.trim().toLowerCase());
+      if (exact) return result(exact, 'explicit_profile', [factKey]);
+      if (isNeutralDecline) {
         const declineOpt = context.options.find(o => /prefer not|do not wish|decline|not disclose|choose not/i.test(o.trim()));
         if (declineOpt) return result(declineOpt, 'explicit_profile', [factKey]);
       }
+      const best = matchBestOption(rawVal, context.options.map(label => ({ value: label, label })));
+      if (best) return result(best.label, 'explicit_profile', [factKey]);
+      // No option expresses the stored fact: park, never pick an unmatched option.
+      return result(undefined, 'needs_review');
     }
-    return result(rawVal, rawVal === undefined ? 'needs_review' : 'explicit_profile', rawVal === undefined ? [] : [factKey]);
+    // No options — custom essay-style EEO prompt. Only the grounded neutral
+    // decline answer fills; identity values park for the human (DoorDash).
+    if (rawVal === undefined) return result(undefined, 'underlying_fact_missing');
+    if (isNeutralDecline) return result(rawVal, 'explicit_profile', [factKey]);
+    return result(undefined, 'needs_human_input');
   }
   if ((context.fieldType?.toLowerCase() === 'file' || context.fieldType === 'FILE_UPLOAD' || /resume|\bcv\b/i.test(q)) && /resume|\bcv\b/i.test(q)) {
     return result(profile.documents?.resume, 'explicit_profile', ['documents.resume']);
@@ -1468,7 +1527,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     }
   }
   const isExplicitNarrativeField = context.fieldType?.toLowerCase() === 'textarea' || category === 'cover_letter';
-  const isClosedOrFactual = /\b(?:salutation|prefix|phone\s*(?:type|device)|device\s*type|receive\s*(?:sms|messages?)|sms\b|consent|terms|waive|relative|competitor|license|clearance|felon|convict|authorized|sponsorship|notice\s*period|salary|compensation|expected|current\s*company|supervisor|manager|start\s*date|graduation)\b/i.test(context.question || '') || !!(context.aliases && context.aliases.some(a => /sms|consent|phone|salutation/i.test(a)));
+  const isClosedOrFactual = /\b(?:salutation|prefix|phone\s*(?:type|device)|device\s*type|receive\s*(?:sms|messages?)|sms\b|consent|terms|waive|relative|competitor|license|clearance|felon|convict|authorized|sponsorship|notice\s*period|salary|compensation|expected|current\s*company|supervisor|manager|start\s*date|graduation|gender|sex\b|race\b|ethnicit\w*|hispanic|latino|veteran|disabilit\w*)\b/i.test(context.question || '') || !!(context.aliases && context.aliases.some(a => /sms|consent|phone|salutation/i.test(a)));
   const isNarrativeEligible = !isRestrictedIdField && !isClosedOrFactual && !(context.options?.length) && (
     isExplicitNarrativeField ||
     (category === 'unknown' && isOpenEndedPrompt) ||

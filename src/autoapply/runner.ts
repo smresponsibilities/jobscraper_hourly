@@ -32,7 +32,7 @@ import { comboboxSelection, consumeLastWidgetOpError, isVisibleApplicationContro
 import { unwrapDirectAtsApplicationUrl, isOfflineDinoPage, waitForInternetRecoveryIfOffline } from './url-unwrapper.js';
 import { installRamDietRouteFilter, enforceHumanSubmissionPacingFloor } from './ram-and-pacing.js';
 export { stealthClick, getActiveFormFrame } from './widgets.js';
-import { annotateQuestionClusters, isInteractiveChoiceReadOnly, distillFormStep } from './distiller.js';
+import { isInteractiveChoiceReadOnly, distillFormStep } from './distiller.js';
 import { reserveStateAction } from './state-guard.js';
 import { exceedsExperienceGate, isSupportedDirectAtsJobUrl } from './preflight.js';
 import { prepareText, type ApplicationBrief } from './prepare.js';
@@ -3630,6 +3630,17 @@ export class AutoApplyRunner {
     const loginAtStart = await frame.locator('input[type=password]').filter({ visible: true }).count() > 0;
     let serial = 0;
     let converged = false;
+    // CONVERGENCE-02: ONE evaluateAll per fill iteration (annotation + field
+    // map fused into a single round trip) with scan reuse and static-set
+    // convergence. The old two-pass scan cost a full second evaluateAll per
+    // iteration; on 25-58-field single-page forms (supplyhouse, Coinbase,
+    // GitLab, capco...) that never converged inside the 180s step budget and
+    // died on STEP_TIMEOUT_EXCEEDED.
+    let cachedScanFields: Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }> | null = null;
+    let cachedFieldsFilledAt = -1; // rescan the moment any fill bumps the counter
+    let lastStableKeySet = '';
+    let staticSetStreak = 0;
+    let staticStreakFillsBaseline = -Infinity;
     // Resolve one current control, let dependent controls mount, then rescan.
     // CONVERGENCE-01: cap total passes at ~2 scans per observed field so a
     // dynamic form that mounts new sections forever (capco, Coinbase, GitLab
@@ -3655,19 +3666,286 @@ export class AutoApplyRunner {
       }
       let fields: Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }> = [];
       try {
+      // CONVERGENCE-02: ONE evaluateAll per iteration (annotate inlined into
+      // the field map below). A no-touch iteration reuses the cached snapshot
+      // instead of re-scanning: dynamic sections only mount after a touch, and
+      // any successful fill bumps report.fieldsFilled, which rescans.
+      if (report.fieldsFilled !== cachedFieldsFilledAt || !cachedScanFields) {
         // STALL-05: evaluateAll must be called ON its locator (method extraction
       // loses `this` -> patchright reads _frame of undefined and crashes).
       const scanLocator = scope.locator(INPUTS);
-      const runScan = (fn: (els: Element[], arg: unknown) => unknown, arg: unknown) => scanLocator.evaluateAll(fn as never, arg as never);
-      let scanOk = true;
-      try {
-        await runScan(annotateQuestionClusters as unknown as (els: Element[], arg: unknown) => unknown, undefined);
-      } catch (scanErr: unknown) {
-        scanOk = false;
-        console.log(`[STALL-05] annotate scan skipped: ${scanErr instanceof Error ? scanErr.message : String(scanErr)}`);
-      }
-        fields = await runScan(
+        fields = await scanLocator.evaluateAll(
             (elements, args) => {
+                            // ══ ANNOTATE-INLINE ══
+              const __annotateQuestionClusters = (elements: Element[]): void => {
+                
+                
+                  const controls = elements.filter(el => {
+                    const name = (el.getAttribute('name') || '').toLowerCase();
+                    const id = (el.id || '').toLowerCase();
+                    const fieldPath = (el.getAttribute('data-field-path') || '').toLowerCase();
+                    const systemIdentifier = name.startsWith('_systemfield_') ? name : id.startsWith('_systemfield_') ? id : fieldPath.startsWith('_systemfield_') ? fieldPath : '';
+                    if (systemIdentifier && systemIdentifier !== '_systemfield_name' && systemIdentifier !== '_systemfield_email' && systemIdentifier !== '_systemfield_resume') {
+                      return false;
+                    }
+                    const meta = [
+                      el.id,
+                      el.getAttribute('name'),
+                      el.getAttribute('class'),
+                      el.getAttribute('data-automation-id'),
+                      el.getAttribute('autocomplete'),
+                    ].filter(Boolean).join(' ');
+                    if (/beecatcher|honey-?pot|bot[-_]?trap|website_url_confirm|fax_number|b_name/i.test(meta)) return false;
+                    if (el.getAttribute('aria-hidden') === 'true' || el.closest('[aria-hidden="true"], [hidden]')) return false;
+                    const input = el as HTMLInputElement;
+                    const isCombobox = el.getAttribute('role') === 'combobox' || el.getAttribute('data-uxi-widget-type') === 'selectinput';
+                    if (input.tabIndex === -1 && !isCombobox && (input.type === 'text' || input.type === 'email' || input.type === 'url')) {
+                      return false;
+                    }
+                    if (input.disabled === true || el.getAttribute('aria-disabled') === 'true') return false;
+                    if (el.closest('fieldset[disabled]')) return false;
+                    // Ticket GEN-93.3: Exclude elements inside navigation, header, footer, cookies
+                    if (el.closest('header, nav, footer, [role="navigation"], [role="banner"], [role="contentinfo"], [id*="cookie" i], [class*="cookie" i]')) {
+                      return false;
+                    }
+                    const isChoice = el.getAttribute('role') === 'combobox' || el.getAttribute('role') === 'listbox' || el.getAttribute('data-uxi-widget-type') === 'selectinput' || !!el.getAttribute('aria-haspopup') || !!el.getAttribute('aria-controls') || !!el.getAttribute('aria-owns');
+                    if (input.readOnly && !isChoice) return false;
+                    return true;
+                  });
+                
+                  for (const el of controls) {
+                    const input = el as HTMLInputElement;
+                    const structural = el.closest('[data-automation-id^="formField-"],[data-field-path],.ashby-application-form-field-entry,li.application-question,li.question,.question,.c-field,fieldset,[role="radiogroup"],spl-form-element,spl-radio-group,oc-form-element,oc-question');
+                    let box: Element = structural || el;
+                    if (!structural) {
+                      while (box.parentElement && !box.parentElement.matches('body,form')) {
+                        const parent: Element = box.parentElement;
+                        const peers = controls.filter(other => parent.contains(other));
+                        if (peers.some(other => other !== el && !(input.name && (other as HTMLInputElement).name === input.name && ['radio', 'checkbox'].includes(input.type)))) break;
+                        box = parent;
+                      }
+                    }
+                    const root = el.getRootNode() as Document | ShadowRoot;
+                    let elLinked = '';
+                    const elAttr = el.getAttribute('aria-labelledby');
+                    if (elAttr) {
+                      const parts = elAttr.split(/\s+/);
+                      const texts: string[] = [];
+                      for (const id of parts) {
+                        if (!id) continue;
+                        const n = (root as Document).getElementById ? (root as Document).getElementById(id) : root.querySelector(`[id="${id.replace(/"/g, '\\\"')}"]`);
+                        const txt = n?.textContent?.trim();
+                        if (txt) texts.push(txt);
+                      }
+                      elLinked = texts.join(' ').trim();
+                    }
+                    let boxLinked = '';
+                    const boxAttr = box.getAttribute('aria-labelledby');
+                    if (boxAttr) {
+                      const parts = boxAttr.split(/\s+/);
+                      const texts: string[] = [];
+                      for (const id of parts) {
+                        if (!id) continue;
+                        const n = (root as Document).getElementById ? (root as Document).getElementById(id) : root.querySelector(`[id="${id.replace(/"/g, '\\\"')}"]`);
+                        const txt = n?.textContent?.trim();
+                        if (txt) texts.push(txt);
+                      }
+                      boxLinked = texts.join(' ').trim();
+                    }
+                    const linked = elLinked || boxLinked;
+                    const isRadioOrCheckbox = ['radio', 'checkbox'].includes(input.type) || el.getAttribute('role') === 'radio';
+                    const findNonOptionLabel = (container: Element | null | undefined): string => {
+                      if (!container) return '';
+                      const directTitle = container.querySelector('.ashby-application-form-question-title, legend, .question-title, .application-label, label.main-label, .field-label, .text, h3, h4')?.textContent?.trim();
+                      if (directTitle) return directTitle;
+                      const lbls = Array.from(container.querySelectorAll('label'));
+                      for (const lbl of lbls) {
+                        if (lbl.querySelector('input[type="radio"], input[type="checkbox"]')) continue;
+                        const fid = lbl.getAttribute('for');
+                        if (fid) {
+                          const escFid = fid.replace(/["\\]/g, '\\$&');
+                          const tgt = (root as Document).getElementById ? (root as Document).getElementById(fid) : root.querySelector(`[id="${escFid}"]`);
+                          const tType = (tgt as HTMLInputElement | null)?.type?.toLowerCase();
+                          if (tType === 'radio' || tType === 'checkbox') continue;
+                        }
+                        const txt = lbl.textContent?.trim();
+                        if (txt) return txt;
+                      }
+                      return '';
+                    };
+                    const groupPrompt = isRadioOrCheckbox
+                      ? el.closest('.application-question')?.querySelector('.text, .application-label, legend')?.textContent?.trim() ||
+                        el.closest('fieldset')?.querySelector('legend')?.textContent?.trim() ||
+                        el.closest('[data-automation-id^="formField-"]')?.querySelector('label[data-automation-id*="formLabel"], legend')?.textContent?.trim() ||
+                        findNonOptionLabel(el.closest('.ashby-application-form-field-entry, [class*="_fieldEntry_"], li.question, .question, .c-field')) ||
+                        ''
+                      : '';
+                    const explicitTitle = box.querySelector('legend,.ashby-application-form-question-title,[data-automation-id$="-legend"],.application-label,.field-label,.question-title,h3,h4')?.textContent?.trim();
+                    const rawLabels = isRadioOrCheckbox ? '' : Array.from((el as HTMLInputElement).labels || []).map(label => label.textContent || '').join(' ').trim();
+                    const isGenericDropzoneLabel = input.type === 'file' && /^(?:choose\s+a\s+file|or\s+drop\s+it\s+here|drop\s+files?|drag\s+and\s+drop|browse\s+files?|upload\s+file)/i.test(rawLabels);
+                    const fileContainerLabel = input.type === 'file'
+                      ? (box.querySelector('label:not([for*="dropzone"]), spl-label, [class*="field__label" i], [class*="label" i], legend, h3, h4')?.textContent?.trim() ||
+                         el.closest('spl-form-element, oc-form-element, [class*="form-element" i], [class*="form-group" i], .field, [class*="fieldEntry" i], fieldset, [data-test*="upload" i], .c-field')?.querySelector('label:not([for*="dropzone"]), spl-label, [class*="field__label" i], [class*="label" i], legend')?.textContent?.trim() ||
+                         (el.closest('[data-test*="resume" i], [class*="resume" i], [id*="resume" i]') ? 'Resume' : ''))
+                      : '';
+                    const labels = isGenericDropzoneLabel ? '' : rawLabels;
+                    const clone = box.cloneNode(true) as Element;
+                    clone.querySelectorAll('select, option, textarea, input, button, [role="listbox"], [role="option"], .error, [role="alert"], [class*="placeholder"], script, style').forEach(node => node.remove());
+                    if (isRadioOrCheckbox) {
+                      clone.querySelectorAll('label').forEach(label => label.remove());
+                    }
+                    let candidateText = clone.textContent?.replace(/\s+/g, ' ').trim() || '';
+                    if (/^(?:select|choose)\b|\.{3}/i.test(candidateText)) candidateText = '';
+                    let question = groupPrompt || linked || explicitTitle || fileContainerLabel || labels || candidateText;
+                    if (!question || question === 'Field' || /^cards\[[0-9a-f-]+\]\[[^\]]+\]$/i.test(question)) {
+                      if (el.id && !isRadioOrCheckbox) {
+                        const explicitFor = (root as Document).querySelector?.(`label[for="${CSS.escape(el.id)}"]`);
+                        if (explicitFor?.textContent?.trim()) question = explicitFor.textContent.trim();
+                      }
+                      if (!question || question === 'Field') {
+                        const container = el.closest('spl-form-element, spl-radio-group, spl-select, spl-autocomplete, [class*="form-element" i]');
+                        if (container?.id) {
+                          const explicitFor = (root as Document).querySelector?.(`label[for="${CSS.escape(container.id)}"]`);
+                          if (explicitFor?.textContent?.trim()) question = explicitFor.textContent.trim();
+                        }
+                      }
+                      if (!question || question === 'Field') {
+                        const wrapperLabel = el.closest('.select-shell, .input-wrapper, .field, [class*="field"], .application-question, li.question, .question, .c-field')?.querySelector('label, h3, h4, .question-title, .label');
+                        if (wrapperLabel?.textContent?.trim() && !wrapperLabel.querySelector('input[type="radio"], input[type="checkbox"]')) {
+                          question = wrapperLabel.textContent.trim();
+                        }
+                      }
+                      if (!question || question === 'Field') {
+                        const parentLabel = el.closest('.application-question,.custom-question,[class*="application-question"],li.question,.question,.c-field')?.querySelector('.application-label,.field-label,.question-title,.question-text,.text,legend,h3,h4')?.textContent?.trim();
+                        const leverQuestionLabel = el.closest('.application-question, li.application-question')?.querySelector('.application-label, .text, .question-text')?.textContent?.trim() || '';
+                        const rawFallbackId = !el.id || /^question_[a-f0-9-]{10,}$/i.test(el.id) || /^spl-form-element/i.test(el.id) ? '' : el.id;
+                        const fallback = parentLabel || labels || leverQuestionLabel || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || rawFallbackId || 'Field';
+                        question = fallback.replace(/\s+/g, ' ').trim();
+                      }
+                    }
+                    const cleanQ = question.replace(/\s+/g, ' ').trim();
+                    if (/^(?:from|to|start\s*date|end\s*date|start\s*year|end\s*year|start\s*month|end\s*month|month|year|date|location|city|description|role\s*description)\s*\*?$/i.test(cleanQ)) {
+                      if (el.closest('[data-automation-id="educationSection"], [class*="education" i], [id*="education" i]')) {
+                        question = `${cleanQ} (Education)`;
+                      } else if (el.closest('[data-automation-id="workExperienceSection"], [class*="experience" i], [id*="experience" i], [class*="employment" i]')) {
+                        question = `${cleanQ} (Work Experience)`;
+                      }
+                    }
+                
+                    // GEN-438: Use Ashby schema title when DOM label is empty or ambiguous
+                    const ashbySchemaTitle = el.getAttribute('data-ashby-schema-title') ||
+                      el.closest('[data-field-path], .ashby-application-form-field-entry')?.getAttribute('data-ashby-schema-title');
+                    if (ashbySchemaTitle && (!question || question === 'Field' || question.length < 3)) {
+                      question = ashbySchemaTitle;
+                    }
+                
+                    // GEN-440: SmartRecruiters shadow-host label unwrapper — climb up to 3 shadow host levels
+                    if (!question || question === 'Field' || question.length < 3) {
+                      const elRoot = el.getRootNode();
+                      if (elRoot instanceof ShadowRoot) {
+                        let host: Element | null = elRoot.host;
+                        for (let level = 0; level < 3 && host; level++) {
+                          const hostLabel =
+                            host.getAttribute('label') ||
+                            host.getAttribute('aria-label') ||
+                            host.querySelector('oc-field-label, label, .label')?.textContent?.trim();
+                          if (hostLabel && hostLabel.length > 2) {
+                            question = hostLabel;
+                            break;
+                          }
+                          const parentRoot = host.getRootNode();
+                          host = parentRoot instanceof ShadowRoot ? parentRoot.host : null;
+                        }
+                      }
+                    }
+                
+                    // Ticket GEN-323, GEN-324, GEN-325: Cluster Sub-Control Disambiguation
+                    const siblingsInBox = controls.filter(other => box.contains(other));
+                    if (siblingsInBox.length > 1) {
+                      const boxText = (box.textContent || '').replace(/\s+/g, ' ').trim();
+                
+                      // 1. Composite Phone Splitter (GEN-323)
+                      const isPhoneCluster = /\b(?:phone|mobile|telephone|contact\s*number)\b/i.test(cleanQ) || /\b(?:phone|mobile|telephone|contact\s*number)\b/i.test(boxText);
+                      if (isPhoneCluster) {
+                        const hasDialSelect = siblingsInBox.some(s => s.tagName === 'SELECT' || s.getAttribute('role') === 'combobox' || /country[-_]?code|dial[-_]?code|calling[-_]?code|isd|prefix/i.test([s.id, (s as HTMLInputElement).name, s.getAttribute('aria-label') || ''].join(' ')));
+                        const hasPhoneInput = siblingsInBox.some(s => s.tagName === 'INPUT' && ['tel', 'text', 'number'].includes((s as HTMLInputElement).type) && !/country[-_]?code|dial[-_]?code|calling[-_]?code/i.test([s.id, (s as HTMLInputElement).name].join(' ')));
+                        if (hasDialSelect && hasPhoneInput) {
+                          const isDial = el.tagName === 'SELECT' || el.getAttribute('role') === 'combobox' || /country[-_]?code|dial[-_]?code|calling[-_]?code|isd|prefix/i.test([el.id, input.name, el.getAttribute('aria-label') || ''].join(' '));
+                          if (isDial) {
+                            question = 'Phone Country Code';
+                          } else {
+                            question = 'Mobile Phone Number';
+                          }
+                        }
+                      }
+                
+                      // 2. Compensation Currency + Amount Pair (GEN-324)
+                      const isCompCluster = /\b(?:salary|compensation|ctc|pay|remuneration)\b/i.test(cleanQ) || /\b(?:salary|compensation|ctc|pay|remuneration)\b/i.test(boxText);
+                      if (isCompCluster) {
+                        const hasCurrencySelect = siblingsInBox.some(s => s.tagName === 'SELECT' || s.getAttribute('role') === 'combobox' || /currency/i.test([s.id, (s as HTMLInputElement).name, s.getAttribute('aria-label') || ''].join(' ')));
+                        const hasAmountInput = siblingsInBox.some(s => s.tagName === 'INPUT' && ['text', 'number'].includes((s as HTMLInputElement).type) && !/currency/i.test([s.id, (s as HTMLInputElement).name].join(' ')));
+                        if (hasCurrencySelect && hasAmountInput) {
+                          const isCurrency = el.tagName === 'SELECT' || el.getAttribute('role') === 'combobox' || /currency/i.test([el.id, input.name, el.getAttribute('aria-label') || ''].join(' '));
+                          if (isCurrency) {
+                            question = 'Salary Currency';
+                          } else {
+                            question = 'Expected CTC';
+                          }
+                        }
+                      }
+                
+                      // 3. Split Date Field Grouping (GEN-325)
+                      const isDateCluster = /\b(?:date|graduation|completion|attendance|start|end|from|to|birth)\b/i.test(cleanQ) || /\b(?:graduation|attendance|start\s*date|end\s*date|date\s*of\s*birth)\b/i.test(boxText);
+                      if (isDateCluster) {
+                        const metaStr = [el.id, input.name, el.getAttribute('aria-label') || '', el.getAttribute('placeholder') || ''].join(' ');
+                        const hasMonthSibling = siblingsInBox.some(s => /month/i.test([s.id, (s as HTMLInputElement).name, s.getAttribute('aria-label') || '', s.getAttribute('placeholder') || ''].join(' ')));
+                        const hasYearSibling = siblingsInBox.some(s => /year/i.test([s.id, (s as HTMLInputElement).name, s.getAttribute('aria-label') || '', s.getAttribute('placeholder') || ''].join(' ')));
+                        if (hasMonthSibling || hasYearSibling) {
+                          const scope = el.closest('[data-automation-id="educationSection"], [class*="education" i], [id*="education" i]')
+                            ? ' (Education)'
+                            : el.closest('[data-automation-id="workExperienceSection"], [class*="experience" i], [id*="experience" i], [class*="employment" i]')
+                            ? ' (Work Experience)'
+                            : '';
+                          const isStart = /\b(?:start|from|begin)\b/i.test(cleanQ);
+                          const isEnd = /\b(?:end|to|graduation|completion)\b/i.test(cleanQ);
+                          if (/month/i.test(metaStr)) {
+                            question = (isStart ? 'Start Month' : isEnd ? 'End Month' : 'Month') + scope;
+                          } else if (/day/i.test(metaStr)) {
+                            question = (isStart ? 'Start Day' : isEnd ? 'End Day' : 'Day') + scope;
+                          } else if (/year/i.test(metaStr)) {
+                            question = (isStart ? 'Start Year' : isEnd ? 'End Year' : 'Year') + scope;
+                          }
+                        }
+                      }
+                    }
+                
+                    // GEN-263: aria-describedby format hint appender
+                    const describedBy = el.getAttribute('aria-describedby');
+                    if (describedBy) {
+                      for (const id of describedBy.split(/\s+/).filter(Boolean)) {
+                        const hintEl = (root as Document).getElementById ? (root as Document).getElementById(id) : root.querySelector(`[id="${id.replace(/"/g, '\\\"')}"]`);
+                        const hintText = hintEl?.textContent?.replace(/\s+/g, ' ').trim() || '';
+                        if (
+                          hintText.length > 0 &&
+                          hintText.length <= 90 &&
+                          !/required|invalid|error/i.test(hintText) &&
+                          /\b(?:lpa|lakhs?|inr|months|days|out\s+of\s+(?:10|4)|scale|yyyy-mm-dd|mm\/dd\/yyyy)\b/i.test(hintText)
+                        ) {
+                          if (!question.includes(hintText)) {
+                            question = `${question} (${hintText})`;
+                          }
+                          break;
+                        }
+                      }
+                    }
+                    el.setAttribute('data-autoapply-question', question.slice(0, 1500));
+                    el.setAttribute('data-autoapply-target', String(controls.indexOf(el)));
+                    box.setAttribute('data-autoapply-cluster', String(controls.indexOf(el)));
+                  }
+                
+              };
+              // ══════ end of inlined annotateQuestionClusters (lifted verbatim from distiller.ts) ══════
+              __annotateQuestionClusters(elements);
               const payload = (args ?? {}) as { scan: string; serial: number; workday: boolean; chromeBlocklist: string };
               const { scan, serial, workday, chromeBlocklist } = payload;
               return elements
@@ -3681,14 +3959,7 @@ export class AutoApplyRunner {
                   if (element instanceof HTMLInputElement && element.maxLength === 1) return false;
                   if (id.includes('security') || name.includes('security') || (name.includes('code') && !/postal|zip|country|dial|area|currency|phone/i.test(name)) || auto === 'one-time-code') return false;
                   if (element.closest('[class*="security-code"], [id*="security_code"], [class*="security_code"], [id*="security-code"]')) return false;
-                  if (workday && element.closest(chromeBlocklist)) return false;
-                  if (/^question_[a-f0-9-]{10,}$/i.test(element.id)) {
-                    const container = element.closest('spl-form-element, [class*="form-element" i]');
-                    if (container && container.querySelector('spl-radio-group, spl-radio, [role="radiogroup"]')) {
-                      return false;
-                    }
-                  }
-                  return true;
+return true;
                 })
                 .map((element, index) => {
                   let key = element.getAttribute('data-autoapply-control');
@@ -3719,6 +3990,15 @@ export class AutoApplyRunner {
             },
             { scan, serial, workday: report.ats === 'workday', chromeBlocklist: WORKDAY_CHROME_BLOCKLIST_SELECTOR }
           ) as Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }>;
+        cachedScanFields = fields;
+        cachedFieldsFilledAt = report.fieldsFilled;
+      } else {
+        // CONVERGENCE-02 scan reuse: nothing was filled since the cached scan,
+        // so the field set and per-control states are unchanged. Reuse the
+        // snapshot (zero protocol round trips); the next successful fill
+        // bumps report.fieldsFilled and flips the rescan condition.
+        fields = cachedScanFields;
+      }
       } catch (err: any) {
         const confirmedReceipt = await this.receipt().catch(() => undefined);
         if (confirmedReceipt) {
@@ -3760,6 +4040,28 @@ export class AutoApplyRunner {
         const sk = field.stableKey || field.key;
         return processed.get(field.key) !== field.state && (stableProcessCounts.get(sk) || 0) < 2 && !quarantinedInFill.has(sk);
       });
+      // CONVERGENCE-02: static-set convergence. Three consecutive iterations
+      // with an unchanged sorted stableKey set AND zero new fills means the
+      // form has stabilised and no new section is going to mount; converge
+      // instead of burning the 180s step budget on no-op iterations (the
+      // two-pass-rescan capco/Coinbase/GitLab deaths). Skipped while dependent
+      // requests are still in flight — STALL-01 owns that wait.
+      {
+        const inFlightPending = [...this.dependentRequests.values()].some(p => !p.status);
+        const keySet = fields.map(f => f.stableKey || f.key).sort().join('|');
+        if (!inFlightPending && keySet === lastStableKeySet && report.fieldsFilled === staticStreakFillsBaseline) {
+          staticSetStreak++;
+          if (staticSetStreak >= 3) {
+            converged = true;
+            this.log(`[CONVERGENCE-02] static field set converged after ${staticSetStreak} no-op iterations (${fields.length} fields).`);
+            break;
+          }
+        } else {
+          staticSetStreak = 0;
+          lastStableKeySet = keySet;
+          staticStreakFillsBaseline = report.fieldsFilled;
+        }
+      }
       if (!unprocessed.length) {
         const inFlight = [...this.dependentRequests.values()].filter(p => !p.status);
         if (inFlight.length) {
@@ -7517,10 +7819,14 @@ export class AutoApplyRunner {
             }
           }
         }
-        // SUBMIT-RECEIPT-01: bounded post-submit receipt wait — 12s on
-        // single-page fast ATS (was 53s+), 25s on multi-step portals. The
-        // interceptor returned at most `postSubmitWaitMs` later by design.
-        const postSubmitWaitMs = isSinglePageAts ? 12_000 : 25_000;
+        // SUBMIT-RECEIPT-02: bounded post-submit receipt wait — 12s on single-page
+        // fast ATS (was 53s+), 20s when a submit request was actually
+        // dispatched (`report.submission.requests.length > 0` — the 
+        // submission-timeout loses were pure budget starvation), 25s on
+        // multi-step portals. The interceptor returns at most
+        // `postSubmitWaitMs` later by design.
+        const dispatchedSubmit = report.submission.requests.length > 0;
+        const postSubmitWaitMs = isSinglePageAts ? (dispatchedSubmit ? 20_000 : 12_000) : 25_000;
         const receiptResult = submitReceiptWatch
           ? await submitReceiptWatch.waitForReceipt(postSubmitWaitMs).catch((err: unknown) => {
               this.log(`submit receipt watch warning: ${err instanceof Error ? err.message : String(err)}`);
@@ -7538,7 +7844,7 @@ export class AutoApplyRunner {
           report.status = 'submitted';
           report.reason = 'Submission confirmation observed';
         }
-        const deadline = Date.now() + (isSinglePageAts ? 12_000 : 25_000);
+        const deadline = Date.now() + (isSinglePageAts ? (dispatchedSubmit ? 20_000 : 12_000) : 25_000);
         let lastMailPoll = 0;
         let captchaCheckedAfterSubmit = false;
         let inpageOtpAttempted = false;
