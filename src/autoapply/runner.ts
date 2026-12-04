@@ -8204,6 +8204,11 @@ return true;
             report.humanInterventionRequired = true;
             report.reason = 'Submit clicked; validation or client error observed. Verify the outcome before retrying.';
             await this.recordUnknownFieldsFromErrors(options, report);
+          } else if (/^captcha_deferred/.test(report.reason || '')) {
+            // PASS-3: a post-submit captcha defer (e.g. recaptcha_enterprise_428
+            // in the poll loop) already named this park. The no-receipt wording
+            // here would mis-bucket a challenged submit as ambiguous dispatch.
+            report.reviewKind = report.submissionAttempted ? 'receipt' : 'challenge';
           } else {
             const remainingCount = await this.page
               ?.locator('input:not([type="hidden"]), select, textarea')

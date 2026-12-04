@@ -702,6 +702,23 @@ function recordPassGaps(job: CandidateJob, report: BotRunReport): void {
 const STRUCK_JSONL = path.join(outputDir, 'pass-1-struck.jsonl');
 const STRUCK_RE = /validation|unmapped|unfilled|required|no receipt|unconfirmed|verify manually|needs human|needs review|parked|did not stabilize|review the current form|waiting for application requests|step limit|step_timeout|circuit_break|ready for submission/i;
 
+/** PASS-3: a receipt-verified submit in live mode must never be re-selected by
+ *  a later gate run — the row is done (Bjak was verified in run K and re-burned
+ *  in run L because the gate never wrote the outcome back). Mirror the drain's
+ *  applied-marking with a short-lived write connection. */
+function markApplied(jobId: string): void {
+  try {
+    const db = new DatabaseSync(DB_PATH);
+    try {
+      db.prepare("UPDATE applications SET status = 'applied' WHERE id = ? AND status != 'applied'").run(jobId);
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    console.warn(`[PROVE-100] markApplied warning: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, profileText: string): Promise<JobResult> {
   const capMs = hardCapMs(job.url);
   const gapMs = prevEndMs > 0 ? Date.now() - prevEndMs : 0;
@@ -888,6 +905,7 @@ async function main(): Promise<void> {
       } else {
         applyMetrics(acc, result);
         results.push(result);
+        if (args.mode === 'live' && result.receiptVerified) markApplied(job.id);
         console.log(
           `[PROVE-100][lane ${lane}] ${acc.eligibleEvaluated}/${args.target} ${job.ats} ${job.company} ${result.status} fields=${result.fieldsFilled}/${result.fieldsFound} ${result.reason.slice(0, 110)}`
         );
