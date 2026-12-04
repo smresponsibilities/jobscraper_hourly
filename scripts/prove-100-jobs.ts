@@ -116,7 +116,7 @@ function hostIsQuarantined(url: string, blocked: Set<string>): boolean {
 
 function loadCandidates(args: ParsedArgs): CandidateJob[] {
   const blocked = loadQuarantinedHosts();
-  const jobs: CandidateJob[] = [];
+  let jobs: CandidateJob[] = [];
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
   try {
     // Supply fix: only ~31 fast-ATS rows sit in status 'queued'. Re-include
@@ -168,6 +168,27 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
   // Repeat-employer rows (particle41llc x8, Zimperium x7, Safe Security x5,
   // Bjak x6) polluted the cohort with the same tenant's forms; dedupe by the
   // canonical provider:tenant key so the 100 jobs span 100 distinct employers.
+  // HANDHOLD-ROUTING-01: rows already handed off to the drain (session has
+// HANDHOLD-ME.json) are drain-owned — the gate must not re-select them.
+// Without this, the stringent-first pool order re-struck the same jobs every
+// run (3-6 min each) instead of covering fresh rows.
+  const handedOff = new Set<string>();
+  try {
+    const root = path.resolve(SESSION_ROOT);
+    if (fs.existsSync(root)) {
+      for (const dir of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!dir.isDirectory()) continue;
+        if (fs.existsSync(path.join(root, dir.name, 'HANDHOLD-ME.json'))) handedOff.add(dir.name);
+      }
+    }
+  } catch (err) {
+    console.warn(`[PROVE-100] handed-off scan warning: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (handedOff.size > 0) {
+    const prior = jobs.length;
+    jobs = jobs.filter(j => !handedOff.has(j.id.replace(/[^a-z0-9_-]/gi, '_')));
+    console.log(`[PROVE-100] skip ${prior - jobs.length} drain-owned rows (${handedOff.size} handed-off sessions)`);
+  }
   const gateEmployers = new Set<string>();
   const dedupedJobs: CandidateJob[] = [];
   for (const job of jobs) {

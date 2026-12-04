@@ -54,7 +54,17 @@ async function main(): Promise<void> {
       // only after a probe run; otherwise the standard rerun decides.
       const code = await handholdOne(entry);
       runs++;
-      if (code === 2) { console.log(`[DRAIN] ${display}: wall (${entry.reason}); parked.`); park(entry, 'PARKED_WALL', String(entry.reason || '').slice(0, 240)); }
+      if (code === 0) {
+        // Handheld to a verified receipt (or previous-submit guard): record the
+        // win in the shared ledger with the session's own outcome text.
+        let evidence = 'receipt verified by handhold rerun';
+        try {
+          const oc = JSON.parse(fs.readFileSync(path.join(entry.sessionDir, 'HANDHELD-OUTCOME.json'), 'utf8'));
+          evidence = `submissionAttempted=${oc.submissionAttempted} phase=${oc.submissionPhase} requests=${oc.submissionRequests} reason=${String(oc.reason || '').slice(0, 120)}`;
+        } catch {}
+        park(entry, 'HANDHELD_SUBMITTED', evidence);
+      }
+      else if (code === 2) { console.log(`[DRAIN] ${display}: wall (${entry.reason}); parked.`); park(entry, 'PARKED_WALL', String(entry.reason || '').slice(0, 240)); }
       else if (code === 1) {
         // Still struck after a deterministic rerun: record the rerun's failures
         // (if any) as pass-2 evidence and park, so later drains do not loop.
