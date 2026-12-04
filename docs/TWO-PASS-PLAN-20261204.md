@@ -1,87 +1,36 @@
-# TWO-PASS PROMPT v4 — copy into the next chat session
+# TWO-PASS PROMPT v5 — copy into the next chat session
 
-**ONE LINE:** Work on D:\Jobscraper-next (branch fix/job-filling-autopsy-20261204): PASS 1 = keep the live gate filling real jobs at max lanes and handhold every struck job to submission (captcha / job_closed / anti-bot-console-code = sanctioned parks), recording every gap; PASS 2 = fix all recorded gaps in the hot path with regression tests, verify (tsc / test:fast<20s / lint:invariants<=398), re-run to acceptance; then scale to 1000 submitted via --target=N batches, repeating fix->re-run on whatever blocks.
+**ONE LINE:** Work on D:\Jobscraper-next (branch fix/job-filling-autopsy-20261204): PASS 1 = gate at 3 lanes + handhold EVERY struck job to submission until **100 REAL SUBMITS aggregate** (counted = receipt verified OR HANDHELD_SUBMITTED_ON_EVIDENCE; NOT counted = recaptcha-gated, captcha, job_closed, ambiguous-with-no-evidence). PASS 2 = fix gaps with regression tests, verify (tsc / test:fast<20s quiet-window / lint:invariants<=398). Scale to 1000 after 100.
 
-## STATE
-- 4 distinct SUBMITTED: Bjak 17/17, Smallest 6/6, Hyde 7/7 (evidence),
-  energyexemplarllc 10/10 (FIRST Greenhouse — typeahead fix worked).
-- Gate RUN H live with GATE-ROUTING-01 (skips drain-owned rows; log line
-  `skip N drain-owned rows`, fresh rows only, 582 candidates). Drain cycles
-  (out/pass-2-drain2.log, AUTOAPPLY_MAILBOX_OFF=1, DRAIN_MAX=14).
-- Runner logs IST; OS clock UTC. Liveness = `(Get-Item log).LastWriteTime`,
-  not log text. Lanes may sit quiet 1-2 min mid-fill — not a stall.
-- Ledgers: out/pass-1-struck.jsonl, out/pass-1-gaps.jsonl,
-  out/pass-1-handheld.jsonl, sessions out/prove-100-sessions/<jobid>/.
-- Docs: PASS-1-RUN-NOTES.md (Findings 1-15), PASS-2-FIX-LIST-20261204.md
-  (statuses: P1 submit-hang RESOLVED via 428-defer; P0 lever-cards landed
-  Batch A needs live confirm; P0 GH page-state divergence OPEN; P1 receipts
-  OPEN).
-## LANDED FIXES (keep; latest commits d722583 batchA, 31e6f87 batchB-428, d785350 routing)
-- CONVERGENCE-02 single-scan fill; SUBMIT-RECEIPT-02/03 receipt + OTP bounds;
-  STEP-BREAKER-06 budget env (live 120s+6s/field cap720s, FIELD_DEADLINE_MS=20000);
-  ~15 grounded answer rules (EEO, why-excel, compensation variants, ADA,
-  language-years option-aware, concurrency, city,country, cards-referral);
-  REACT-SELECT-02 value-guarded Enter-heal; typed typeahead 2500ms wait +
-  page-scope retry + plain-fill gated fallback; console-code prompts ->
-  isHumanOnlyPrompt; SUBMIT-CAPTURE diagnostics; lever-cards sibling-label
-  extraction (Batch A, P0); recaptcha-enterprise-428 immediate defer
-  (Batch B, Finding 14, commit 31e6f87); GATE-ROUTING-01 skip drain-owned
-  rows (d785350); handhold/drain tooling (file entries, mailbox-off knob,
-## REMAINING BLOCKERS (PASS-2, ranked; evidence in PASS-1-RUN-NOTES.md)
-- P0 Greenhouse embed page-state divergence: filled question_* inputs stay
-  aria-invalid; pre-submit bounce (submissionAttempted=false); sonicwall 20/20
-  x4 zero dispatch, schrdinger 16/16 same. Fix path: reproduce ONE live GH
-  form with pageerror+console+stage timestamps; skip stale aria-invalid when
-  input.value holds the expected value; verify React adopts values.
-- P1 lever cards: Batch A fix landed — confirm on the next NON-captcha lever
-  lane that cards get actions (watch [[lane N]] result lines; previously
-  HighLevel/CLO/Hevo/Wing class). If cards STILL skip, use the LEVER-CARDS-01
-  diagnostic lines.
-- P1 receipts flaky per attempt (Bjak/D small alternating): extend Ashby
-## OPERATING LOOPS + LESSONS (follow them)
-- ENGINE FIRST: the gate IS the product; never stop it for side quests;
-  restart ONLY after a fix batch, then let it run hours untouched.
-- EVENT-DRIVEN, not poll-spam: act on new result lines, new struck entries,
-  lane deaths, SUBMIT-CAPTURE lines, drain markers.
-- HANDHOLD = tooling: keep drain-handholds cycling (DRAIN_MAX=14,
-  AUTOAPPLY_MAILBOX_OFF=1); per-handhold only jobs needing a grounded answer:
-  probe the URL for the exact question, add scoped EMPLOYER_SCOPED answer
-  (never fabricate), rerun once, park with evidence if still stuck.
-- Ledger discipline: every decision writes HANDHELD-OUTCOME.json + ledger row
-  (drain records HANDHELD_SUBMITTED / PARKED_* since d785350).
-- GATE-ROUTING-01: struck rows are drain-owned; do NOT re-enable re-evaluation.
-- RELAUNCH RULE (cost 2 dead gates): a tool call that Start-Process-es the
-  gate/drain MUST return within seconds — NEVER Start-Sleep > ~10s after it in
-  the same call (harness kills the call's job tree at timeout, taking the
-  detached child). Launch, print, return; check next call.
-- RAM floor 1.3GB: kill strays (dead drains, stale probes, old tsx/tsc,
-## PASS-1 / PASS-2 CYCLE + THE 1000 TARGET
-PASS 1 (now): gate at max lanes + handhold queue to submission; only captcha /
-job_closed / anti-bot-console-code park. Every park = a gap line.
-PASS 2 (after each run): fix ALL gaps in the hot path (ranked list doc), add
-regression tests, verify tsc / test:fast<20s (quiet window — 3-lane load makes
-it 44s) / lint:invariants<=398, restart gate, handhold again. Acceptance for
-100: kills=0, meanSecondsPerField<=3.5, receiptVerifiedRate>=70%,
-ambiguousDispatchRate<=3%, every gap filled or explicitly parked.
-SCALE TO 1000: gate takes --target=N (pool ~580 fresh rows; pre-sweep cap
-1200; bump sweepBatchLiveness sample if needed). After 100-acceptance run
---target=1000 in batches (5x200, crash-safe report flushes every 5); keep
-P2-fixing each batch's gaps — parks convert, not accumulate. Report exact
-scorecard numbers per batch from out/prove-100-report.md.
-VERIFICATION: npx tsc -p tsconfig.typecheck.json --noEmit; npm run test:fast
-(<20s); npm run lint:invariants (NO_SILENT_CATCH <= 398). Commit per fix
-batch; git fetch origin && git merge origin/main before push (hourly bot).
-  orphaned gates) — verify by process CreationDate vs commit time (a running
-  process older than the code commit is the OLD code!). tsc under load 2-5min:
-  run detached, read log once, never kill mid-run.
-- COMMAND HABITS: PowerShell; entries via files (`out/<x>-entry.json`), never
-  inline JSON (cmd quote mangling); rebuild entries from HANDHOLD-ME.json
-  after ledger resets; filter companies by parsed `.company -eq` ("Hyde" is
-  also in "Hyderabad").
-- NEVER fabricate: JEE ranks, holding offers, USD salary numbers, personal
-  essays without profile grounding => park with exact question text.
-  matcher (data.application/result nested shapes) + GH board-URL POST 2xx +
-  form-unmount receipt. rzr = recaptcha-enterprise exception (defer).
-- Recheck psg/prodigal: next death must show SUBMIT-CAPTURE recaptcha/428
-  (Batch B defers instantly; if a non-428 hang reappears, capture wins).
-  HANDHELD_SUBMITTED ledger rows).
+**WHERE WE ARE (verified 2026-12-04 ~22:00 IST):**
+- Aggregate real submits: **5/100** (Bjak 17/17, Smallest 6/6, Hyde 7/7, energyexemplarllc 10/10 = first Greenhouse, + run I's single success). Run-I scorecard (out/prove-100-report.md, overwritten per run): 102 evaluated, hangs=32, meanSecondsPerField=9.69, receiptVerifiedRate=9.1%, **fab=1 (a fabrication was flagged — find and fix it first)**, VALIDATION_OR_UNFILLED=75, AMBIGUOUS_DISPATCH=18.
+- Gate: run J relaunched (out/pass-1-live.log; --lanes=3; field deadline 20s; log content is IST, file mtime is machine-local — liveness = mtime).
+- 30-MIN WATCHER: schedule `jobscraper-active-handhold-30m` (id sched_da8bad52-7578-4d79-8e7e-8f1de16327b2) runs the handhold loop every 30 min. HOW IT WAS MADE: via the `tasks` tool (kind: scheduled, cron `*/30 * * * *`, timezone Asia/Kolkata, mode act, max_iterations 50, timeout 900s) — its prompt is self-contained (absolute paths) because it runs in C:\Users\sm\.cline\schedules. Gotchas: `run_now` is NOT supported (operation fails); ticks update `lastRunAt` lazily — verify a tick by its ARTIFACTS (active-handhold-state.json mtime, newest drain log), not the metadata.
+- We run INSIDE Cline (cline-cli.exe processes). NEVER kill cline. When RAM < ~1.3GB free: kill extra apps (a java pair was eating 1.2GB; freeing it raised free RAM 0.3GB -> 1.9GB and un-throttled the lanes). Gate chrome = processes whose command line has autoapply-owner/prove-100 parent — never kill those.
+
+**HOW YOU KNOW A JOB NEEDS REVIEW (the signal loop — check in this order):**
+1. `[PROVE-100][lane N] X/100 <company> paused_for_review|failed <reason>` lines in out/pass-1-live.log (every non-submitted outcome).
+2. out/pass-1-struck.jsonl growth (LEDGER RESETS PER GATE RUN — re-baseline when count < state file's lastStruckCount).
+3. out/prove-100-sessions/<jobid>/HANDHOLD-ME.json at strike time (drain-owned; never parallel-run it with a drain).
+4. out/pass-2-drain*.log `HANDHOLD-RESULT submitted=false ...` + `HANDHOLD-FAIL <question>` lines — the named question is your next scoped answer or park.
+5. [SUBMIT-CAPTURE] lines — pageerror/console/428 evidence naming the submit-phase class.
+
+**LANDED (keep; commits d722583=BatchA, 31e6f87=BatchB, dc60add=BatchC, d785350=routing):**
+lever-cards sibling-label fix (P0; live-verified on Wing's cards[field9] radios); SUBMIT-CAPTURE telemetry; recaptcha-enterprise-428 instant defer (guard reads console channel + 10s clr fallback — Batch C; lynxanalytics re-grind was the proof); typeahead (2500ms wait + page-scope retry + plain-fill gated fallback); console-code -> isHumanOnlyPrompt; HANDHOLD-ROUTING-01 (gate skips drain-owned rows); drain records HANDHELD_SUBMITTED; receipt classes: Bjak-evidence (existing-submit guard + form unmount = submitted) vs PARKED_RECAPTCHA_GATED (sole request = recaptcha.enterprise reload — NETGEAR, rzr — NOT a count).
+
+**MISTAKES NOT TO REPEAT (this session's autopsy):**
+1. **Net 1 submit in a stretch = failure.** Parks convert, never accumulate: the loop's output metric is SUBMITS, not actions taken. Every gate run with 0 success is a PASS-2-fix trigger (75 validation-bounce jobs means the submit-time healers and answer coverage are the bottleneck — fix, not re-run).
+2. **No separate-agent delegation**: the agent IS you. The schedule is a checkpoint that mirrors your loop (same files), not the actor.
+3. **fab=1**: a fabrication got flagged in run I — locate it in state/autoapply/run-history data (company/question/value), remove/ground the answer rule, add the exact question text to the never-fabricate list.
+4. Ambiguous dispatch at 6.9% > 3% target: extend the Ashby matcher (data.application/result nested shapes) + GH board-URL POST 2xx + form-unmount receipt (rzr-class POSTs are real dispatches; recaptcha-involved ones are parks).
+5. meanSecondsPerField 9.69: per-field 5s deadlines + FILL-SLOW spikes; the typeahead throttling is fixed partially — re-check per company in the report's Slowest-10.
+6. Stale-metadata trap: "the cron didn't fire" was wrong — lastRunAt lags; verify artifacts.
+7. RAM: kill extra apps early (java case), not after lanes throttle.
+
+**OPERATING LOOPS:** engine-first (gate never stops; relaunch a FINISHED run immediately; restart mid-run ONLY after a fix batch); relaunch rule (Start-Process + return; NEVER sleep >10s in the same call — the harness kills children at call timeout); ledger discipline (HANDHELD-OUTCOME.json + jsonl row per decision; entry files for handhold-job, never inline JSON); scoped answers: probe live URL -> grounded EMPLOYER_SCOPED -> rerun once -> park with exact text; filter companies by parsed `.company -eq` (Hyde != Hyderabad); commit per batch; `git fetch origin && git merge origin/main` before push (hourly bot).
+
+**PASS-2 PRIORITIES (docs/PASS-2-FIX-LIST-20261204.md has statuses):** P0 GH page-state divergence (schrdinger/sonicwall filled-but-aria-invalid; reproduce live with telemetry; skip stale aria-invalid when value matches); P1 receipts (Ashby nested shapes, GH board-POST + unmount); P1 lever P0 live-confirm on a non-captcha lever lane; fab=1 root cause; validation-bounce 75: healers + missing grounded rules.
+
+**VERIFICATION:** npx tsc -p tsconfig.typecheck.json --noEmit; npm run test:fast (quiet window; 44s under 3-lane load); npm run lint:invariants (<=398 ratchet).
+
+**NEXT STEPS:** confirm run J is sweeping (3 lanes); read prove-100-report.md's fab + slowest-10; handhold receipt-class strikes first; keep drain cycles + 30-min schedule; update this doc + state file every session end. Paste this into the next chat to continue cold.
