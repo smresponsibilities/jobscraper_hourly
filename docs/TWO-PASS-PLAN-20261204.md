@@ -1,87 +1,96 @@
-# TWO-PASS PLAN — copy this into the next chat session
+# TWO-PASS PLAN v2 — copy into the next chat session
 
-You are working on D:\Jobscraper-next, branch fix/job-filling-autopsy-20261204.
-Machine is dedicated to Cline: no other user work. Open ALL lanes when running
-the gate. Run the long commands in the background, never poll; read the log
-once at the end. Code, comments, commits stay normal prose.
+You are working on D:\Jobscraper-next, branch fix/job-filling-autopsy-20261204
+(latest commit contains ALL pass-1 code fixes; tree may have uncommitted
+changes from the final minutes — run `git status` first). Machine is dedicated
+to the autoapply pass: NO other work. Keep the live gate running at all times.
+Code/comments/commits stay normal prose.
 
-## State of the tree (committed/edited before this plan)
+## WHY THIS PASS IS RUNNING
+The prove-100 gate (`scripts/prove-100-jobs.ts --mode=live`) fills real jobs
+from queue.sqlite through the REAL runner and submits them (mailbox+vault
+wired, HITL popups allowed). Pass 1 = fill+submit everything, record gaps.
+Pass 2 = fix the recorded gaps, re-run to acceptance.
+## CURRENT SCOREBOARD (verified, cumulative)
+- **Distinct jobs SUBMITTED**: 3 — Bjak 17/17 (Ashby), Smallest 6/6 (Ashby),
+  Hyde 7/7 (submitted-on-evidence; previous-submit guard fires on rerun).
+- **Gate run E** (restarted ~12:37 with all fixes below): 20-25/100 eligible at
+  handoff; every lane parks on ONE of the known last-mile classes below.
+- Captcha/job_closed replacements are sanctioned exceptions (user rule).
+- Struck jobs persist in `out/prove-100-struck.jsonl` + sessions under
+  `out/prove-100-sessions/<jobid>/` (HANDHOLD-ME.json + HANDHELD-OUTCOME.json).
+- Gap evidence: `out/pass-1-gaps.jsonl`, `docs/PASS-1-RUN-NOTES.md`,
+  `docs/PASS-2-FIX-LIST-20261204.md`.
+## FIXES ALREADY LANDED THIS PASS (all typechecked at the time; re-verify)
+1. CONVERGENCE-02: one evaluateAll per fill iteration (annotate inlined),
+   scan reuse on no-touch iterations, 3-iteration static-set convergence.
+2. SUBMIT-RECEIPT-02/03: Ashby createApplication+applicationId receipt; GH
+   /applications body; 20s budget when dispatched; OTP/mailbox probes bounded
+   (withFieldDeadline 20s at all 3 call sites).
+3. STEP-BREAKER-06: budget env knobs — live gate = base 120s + 6s/field, cap
+   720s; handhold adds FIELD_DEADLINE_MS=20000.
+4. Answers: EEO exact/decline + essay-park; lever-cards referral mapping;
+   city,country composite; why-excel grounded (summary->composer->profile
+   facts); minimum-base/easy-yes compensation; ADA essential-functions;
+   language-years from skillYears (option-aware); concurrency-production;
+   DoorDash essays park.
+5. REACT-SELECT-02: post-fill Enter-heal for greenhouse combos, guarded to NOT
+   overwrite correct values (ArrowDown+Enter only when value differs).
+## THE REMAINING BLOCKERS (pass-2 priorities, with evidence)
+### P0 — Greenhouse embed page-state divergence (blocks ALL GH submits)
+Filled custom inputs (question_*) stay `aria-invalid` in the page; submit-time
+scan sees 5-8 "invalid"-but-filled controls; often submissionAttempted=false;
+some 200-285s submission:submitting hangs remain even after OTP bounding
+(psg, prodigal, Acurus). Sonicwall ran 4 deterministic rounds at 20/20 with
+zero dispatch; schrdinger same class. Next: reproduce in ONE live GH form with
+`page.on('pageerror')` + console-error capture + per-stage timestamps around
+click->heal->submit; determine whether values never enter React state (native
+setter+events?) or stale aria-invalid should be ignored when `input.value`
+is non-empty (pre-submit invalid scan: skip controls holding the expected
+value).
+### P1 — lever cards scan invisibility (Metabase/Safe Security/HighLevel/CLO/
+Hevo/Wing/ValGenesis...)
+Required cards[uuid][fieldN] never reach resolution; submit healer logs them.
+Labels+options exist in DOM. Diagnostic LEVER-CARDS-01 logs invisible-skips.
+Fix annotate/filters so cards controls scan with labels; placeholder-only
+labels => soft-required.
+### P1 — receipts flaky per-attempt (Bjak 17/17 submitted in run D but
+"no receipt" in run E; Hyde/Smallest alternate)
+Extend Ashby matcher (`data.application`/`result` shapes, application id in
+nested objects), add GH board-URL POST 2xx + form-unmount receipt (rzr case:
+recaptcha enterprise involved = exception).
 
-Fix round 1 is APPLIED and typechecked (uncommitted working tree + edits):
-1. **CONVERGENCE-02 (runner.ts fillFrame)**: ONE `evaluateAll` per fill
-   iteration — `annotateQuestionClusters` inlined into the field map (lifted
-   verbatim from distiller.ts); scan reuse when the last iteration touched no
-   field (`report.fieldsFilled` unchanged ⇒ reuse cached snapshot); static-set
-   convergence after 3 consecutive no-fill iterations with an unchanged sorted
-   stableKey set. Kills the 180s STEP_TIMEOUT_EXCEEDED deaths on 25-58-field
-   single-page forms (supplyhouse, Coinbase, GitLab, capco...).
-2. **Receipts (submit-receipt.ts + runner.ts)**: Ashby GraphQL verified only on
-   the `createApplication` mutation result with an application id (`errors: []`
-   no longer false-rejects, non-submission mutations no longer false-accept);
-   Greenhouse `/applications` POST body read for `application_submission`;
-   20s post-submit budget when `report.submission.requests.length > 0`
-   (was 12s), 25s multi-step unchanged.
-3. **Captcha-HITL (prove-100-jobs.ts)**: `AUTOAPPLY_DISABLE_HITL_POPUP=1` set
-   ONLY in dry-run; live mode lets `runOnDemandHumanPopup` handle submit-time
-   visual grids so filled forms reach receipt instead of replacement.
-4. **Answers (answers.ts)**: Lever `select-one|cards[...][fieldN]` referral
-   source mapping grounded from qaBank "How did you hear about this job?" +
-   referralSources (never invent; vocab-guarded); EEO family prompts
-   (gender/sex/race/ethnicity/hispanic/veteran/disability) resolve from
-   profile.eeo EXACT option match; prefer-not/decline fills; custom essays with
-   no options park (`needs_human_input`) — DoorDash style, never composed.
-5. **Gate hygiene (prove-100-jobs.ts)**: candidates deduped by
-   `canonicalEmployerKey` within one gate run (was polluted by particle41llc x8,
-   Zimperium x7, Safe Security x5, Bjak x6); mailbox+vault live wiring kept.
-6. **Lanes + gap ledger (prove-100-jobs.ts)**: `--lanes=N` (RAM-aware default
-   `min(4, floor(freeGB/0.7))`); every failed/needs_review action appended to
-   `out/pass-1-gaps.jsonl` (the pass-2 fix list source).
-
-Verification so far: `npx tsc -p tsconfig.typecheck.json --noEmit` CLEAN;
-`npm run lint:invariants` PASS (NO_SILENT_CATCH 395 <= 398); `npm run test:fast`
-16.6s wall (<20s) with ONE pre-existing failure (grounded-model.test.ts:47
-"rate-limited providers..." — verified identical on HEAD with our changes
-stashed); answers.test.ts 21 pass / 4 fail where the same 4 fail identically on
-baseline (both pre-existing, caused by commit 64ad7c9 compensation rules vs old
-unit assertions).
-
-## PASS 1 (live, open lanes, handhold to submission, note gaps)
-
-Command (run detached, output to out/pass-1-live.log):
-
-    npx tsx scripts/prove-100-jobs.ts --target=100 --mode=live --lanes=4
-
-Rules:
-- EVERY eligible job is filled AND submitted. Handhold = HITL popups stay ON
-  (live mode), post-submit healers run, receipt wait is 20s when dispatched.
-- ONLY exceptions: captcha-deferred (`captcha_deferred:visual_grid_unsolved`
-  etc.), job_closed, host-quarantined — those are "replaced", not pass-2 work.
-- If a submission was attempted but no receipt observed, record it: it goes to
-  the pass-2 list as receipt/validation work, NOT silently by.
-- GAPS: out/pass-1-gaps.jsonl accumulates every failed/needs_review action;
-  out/prove-100-report.json/.md record scorecards every 5 eligibles.
-- 100 distinct employers are guaranteed by the canonicalKey dedupe; if the live
-  pool is < 100 distinct employers the gate exits — note it and rerun the sweep
-  with a relaxed target after re-verifying stale rows.
-
-## PASS 2 (after pass 1 finishes)
-
-1. Mine out/pass-1-gaps.jsonl + out/prove-100-report.json failed list +
-   state/autoapply/portal-review/semantic-memory.json (logUnknownFieldForLearning
-   ledger) into docs/GAPS-PASS-1-20261204.md: exact question texts, ATS,
-   company, error, reason. Group by bucket.
-2. Fix every gap group IN the hot path (runner.ts / answers.ts / classifier.ts /
-   widgets.ts / submit-receipt.ts). Never add helpers that are not wired into
-   the live hot path. Never fabricate: JEE ranks, holding offers, USD salaries,
-   personal essays not grounded in candidate.json stay parked (human-gap
-   bucket).
-3. Add regression unit tests for each new rule (answers.test.ts pattern).
-4. Verify: `npx tsc -p tsconfig.typecheck.json --noEmit` clean;
-   `npm run test:fast` < 20s (the 2 pre-existing failure groups may stay only if
-   unchanged from baseline); `npm run lint:invariants` NO_SILENT_CATCH <= 398.
-5. Re-run pass 1 command. Acceptance: kills=0, meanSecondsPerField <= 3.5,
-   receiptVerifiedRate >= 70%, ambiguousDispatchRate <= 3%, and every gap noted
-   in pass 1 that is not captcha/job_closed is either filled or explicitly
+## PASS-2 WORKFLOW
+1. `git status` — commit leftover changes, then:
+   `npx tsc -p tsconfig.typecheck.json --noEmit`,
+   `npm run test:fast` (<20s; IGNORE pre-existing fails: grounded-model
+   "rate-limited providers", answers.test 4 pre-existing),
+   `npm run lint:invariants` (NO_SILENT_CATCH <= 398).
+2. Fix P0/P1/P2 items in docs/PASS-2-FIX-LIST-20261204.md with regression
+   tests (src/autoapply/answers.test.ts pattern). Never fabricate: JEE ranks,
+   holding offers, USD salaries, personal essays without profile grounding
+   stay parked (human-gap bucket).
+3. Re-verify: tsc / test:fast / invariants, then re-run the gate:
+   `npx tsx scripts/prove-100-jobs.ts --target=100 --mode=live --lanes=3`
+   (background; log out/pass-1-live.log; read at end, never poll-loop).
+4. Handhold struck jobs via scripts/handhold-job.ts + drain-handholds.ts;
+   park cards/essays/console-code classes with evidence, never fabricate.
+5. Acceptance: kills=0, meanSecondsPerField <= 3.5, receiptVerifiedRate >= 70%,
+   ambiguousDispatchRate <= 3%, every pass-1 gap either filled or explicitly
    parked with a grounded reason.
-6. Commit per fix group (normal prose), then `git fetch origin && git merge
-   origin/main` before push (hourly bot commits to main).
+6. Commit per fix group; `git fetch origin && git merge origin/main` before
+   push (hourly bot commits to main).
+
+## MACHINE NOTES
+7.4GB RAM total; keep >= 1.3GB free — kill stray node/chrome (probes, drains,
+stale tsx/tsc) before they stall the gate. Runner log timestamps are IST
+(UTC+5:30); OS clock is UTC — a quiet log is NOT a stall; check
+`(Get-Item out/pass-1-live.log).LastWriteTime` freshness instead.
+Long commands: run detached (`Start-Process cmd /c ... 1> log 2>&1`), never
+poll-loop; read the log once at the end.
+6. prove-100: canonicalEmployerKey dedupe; --lanes (RAM-aware); gap ledger;
+   struck-session keeping; tooling: `npx tsx scripts/handhold-job.ts
+   out/<entry>.json` (exit 0=receipt, 1=struck again, 2=wall) and
+   scripts/drain-handholds.ts (serial drain, parks unresolved). Mailbox-off
+   knob AUTOAPPLY_MAILBOX_OFF=1 (mailbox flow caused submit-phase stalls;
+   mailbox-off probes ended normally).
