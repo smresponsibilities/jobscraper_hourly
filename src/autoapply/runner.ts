@@ -6016,7 +6016,14 @@ return true;
     const stepCircuitBreaker = new StepCircuitBreaker({
       stepBudgetBaseMs: 90_000,
       perFieldBudgetMs: 4_000,
-      stepBudgetCapMs: /(?:myworkdayjobs\.com|myworkdaysite\.com)/i.test(options.url) ? 240_000 : 180_000,
+      // STEP-BREAKER-06: the hard cap killed genuinely large single-page
+      // forms (supplyhouse 58 fields: 90+4×58 = 322s needed, capped 180s →
+      // died 1 field short, twice). `AUTOAPPLY_STEP_BUDGET_CAP_MS` lets the
+      // gate/handhold runs grant large forms their actual budget; the 90s+4s
+      // base still bounds idle steps and the watchdog bounds true hangs.
+      stepBudgetCapMs: Number(process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS || 0) > 0
+        ? Number(process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS)
+        : /(?:myworkdayjobs\.com|myworkdaysite\.com)/i.test(options.url) ? 240_000 : 180_000,
       idleStallMs: 45_000,
       maxNextClicksPerStep: 2,
       maxStaleFillIterations: 5,

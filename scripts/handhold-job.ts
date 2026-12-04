@@ -1,0 +1,209 @@
+// scripts/handhold-job.ts
+// Interactive unstick for pass-1 struck jobs. Reopens the kept session with
+// the REAL runner (resume + submit + preserved values), drives it to a receipt.
+// The operator runs this repeatedly after fixing whatever the previous run
+// could not answer, until the job submits.
+//
+// Usage: npx tsx scripts/handhold-job.ts <struck.jsonl-line> | (no args: newest
+//   unfinished struck entry)
+// Exit codes: 0 = submitted / receipt verified; 1 = struck again (printed
+//   failed actions are the next fix list); 2 = permanent wall (give up).
+import fs from 'node:fs';
+import path from 'node:path';
+import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.js';
+import type { BotRunReport } from '../src/autoapply/types.js';
+import { GroundedModel } from '../src/autoapply/grounded-model.js';
+import { runWithHardTimeout } from '../src/autoapply/attempt-deadline.js';
+import { JobActivityWatchdog } from '../src/autoapply/watchdog-timer.js';
+import { loadProfile } from '../src/autoapply/profile.js';
+import { canonicalRequisition } from '../src/autoapply/identity.js';
+import { hasObservedApplicationReceipt } from '../src/autoapply/daemon-control.js';
+import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
+import { CredentialVault } from '../src/autoapply/vault.js';
+
+interface StruckEntry {
+  at?: string;
+  attemptId?: string;
+  id?: string;
+  url: string;
+  company?: string;
+  title?: string;
+  location?: string;
+  externalJobId?: string;
+  ats?: string;
+  reason?: string;
+  sessionDir: string;
+}
+
+const STATE_DIR = path.resolve('state/autoapply/portal-review');
+const PROFILE_PATH = path.join(STATE_DIR, 'candidate.json');
+const STRUCK_JSONL = path.resolve('out/pass-1-struck.jsonl');
+const WORKDAY_URL_RE = /myworkdayjobs\.com|myworkdaysite\.com/i;
+
+function hardCapMs(url: string): number {
+  return WORKDAY_URL_RE.test(url) ? 180_000 : 120_000;
+}
+async function handholdOne(entry: StruckEntry): Promise<number> {
+  const capMs = hardCapMs(entry.url);
+  const sessionDir = entry.sessionDir;
+  const attemptId = `${entry.id || entry.url}:handhold:${Date.now()}`;
+  if (!fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true });
+
+  // Captcha is the one sanctioned exception (no human can solve visual grids
+  // headless), so disable both the sidecar and the HITL popup here: a
+  // captcha-struck rerun parks again and we classify it, not loop on it.
+  // LLM batch is disabled too: remote resolver calls cost 10-40s per field
+  // (that latency is exactly what timed Ivanti out at 29 fields); everything
+  // an LLM can answer deterministically is already rule-covered, and the rest
+  // must surface as a pass-2 gap instead of burning the step budget.
+  delete process.env.LLM_FIELD_RESOLVER;
+  for (const k of ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'ZAI_API_KEY']) delete process.env[k];
+  process.env.ATS_BLOCK_RESOURCES = '1';
+  process.env.DISABLE_CAPTCHA_SIDECAR = '1';
+  process.env.AUTOAPPLY_DISABLE_HITL_POPUP = '1';
+  // FIELD_DEADLINE-06: Greenhouse location/typeahead inputs regularly exceed
+  // the 5s field deadline and get quarantined (supplyhouse `Location (City)*`
+  // failed with field_timeout_quarantined); handholds grant 12s per field.
+  process.env.FIELD_DEADLINE_MS = '20000';
+  // STEP-BREAKER-06: handholds grant large forms their real budget (a 58-field
+  // Greenhouse form with stealth pacing measured 322s deterministic-only).
+  process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS = '720000';
+
+  const profile = loadProfile(PROFILE_PATH) as any;
+  if (profile?.documents?.resume && !path.isAbsolute(profile.documents.resume)) {
+    profile.documents.resume = path.resolve(path.dirname(PROFILE_PATH), profile.documents.resume);
+  }
+  const runner = new AutoApplyRunner();
+  const watchdog = new JobActivityWatchdog(capMs, 90_000);
+  const options: AutoApplyOptions = {
+    url: entry.url,
+    jobId: entry.id,
+    attemptId,
+    lane: entry.ats || 'handhold',
+    profile,
+    mode: 'stealth',
+    headless: true,
+    submit: true,
+    dryRun: false,
+    resume: true, // re-enter from the kept session / apply endpoint
+    preserveReviewedValues: true, // keep whatever survived from pass 1
+    safeCrashRecovery: true,
+    keepOpen: false,
+    recordHistory: false,
+    sessionDir,
+    company: entry.company,
+    applicationCountry: 'India',
+    applicationLocation: entry.location,
+    roleTitle: entry.title,
+    jobTitle: entry.title,
+    model: new GroundedModel(),
+    requisition: canonicalRequisition(entry.url, entry.externalJobId),
+    timeoutMs: capMs,
+    activityWatchdog: watchdog,
+    mailbox: mailboxFromEnvironment(),
+    vault: new CredentialVault(path.join(STATE_DIR, 'vault')),
+  };
+  let report: BotRunReport;
+  try {
+    report = await runWithHardTimeout(
+      runner.run(options),
+      capMs + 5_000,
+      `Handhold ${entry.company || entry.url}`,
+      () => {
+        runner.abort();
+        void runner.close().catch(() => 0);
+      },
+      () => watchdog.remainingMs(),
+      () => runner.getLastVerifiedProgress()
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    report = {
+      mode: 'stealth',
+      url: entry.url,
+      ats: entry.ats || 'unknown',
+      startTime: new Date(Date.now() - 1000).toISOString(),
+      endTime: new Date().toISOString(),
+      durationMs: Math.min(360_000, capMs + 5_000),
+      status: 'failed',
+      reason: message.slice(0, 300),
+      fieldsFound: 0,
+      fieldsFilled: 0,
+      unmappedFields: 0,
+      unmappedRequiredFields: 0,
+      validationErrors: 0,
+      reachesReviewStep: false,
+      isFullyCompleted: false,
+      stepsTraversed: 0,
+      submissionAttempted: false,
+      humanInterventionRequired: false,
+      actions: [],
+      logs: [],
+      attemptId,
+    };
+  } finally {
+    await runner.close().catch(() => 0);
+  }
+
+  const submitted = hasObservedApplicationReceipt(report);
+  const failures = (report.actions || []).filter(a => a.status === 'failed' || a.status === 'needs_review');
+  const outcome = {
+    at: new Date().toISOString(),
+    attemptId,
+    submitted,
+    status: report.status,
+    reason: String(report.reason || '').slice(0, 300),
+    fieldsFilled: report.fieldsFilled ?? 0,
+    fieldsFound: report.fieldsFound ?? 0,
+    submissionAttempted: report.submissionAttempted === true,
+    submissionPhase: report.submission?.phase || '',
+    submissionRequests: (report.submission?.requests || []).length,
+    submissionUrls: (report.submission?.requests || []).slice(0, 5).map(r => String(r.url || '').slice(0, 160)),
+    receiptObserved: !!report.receipt,
+    failures: failures.map(a => ({ question: String(a.question || '').slice(0, 200), category: String(a.category || ''), status: a.status, error: String(a.error || '').slice(0, 200) })),
+  };
+  try {
+    fs.writeFileSync(path.join(sessionDir, 'HANDHELD-OUTCOME.json'), JSON.stringify(outcome, null, 2), 'utf8');
+  } catch (err) {
+    console.warn(`[HANDHOLD] outcome write warning: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  for (const f of failures) {
+    console.log(`HANDHOLD-FAIL ${f.question} (${f.category || 'unknown'}) [${f.status}] ${f.error || ''}`);
+  }
+  console.log(`HANDHOLD-RESULT submitted=${submitted} status=${report.status} fields=${report.fieldsFilled}/${report.fieldsFound} reason=${String(report.reason || '').slice(0, 200)}`);
+  return submitted ? 0 : /captcha|challenge|cloudflare|login|sign.?in|mailbox|otp|account/i.test(`${report.status} ${report.reason || ''}`) ? 2 : 1;
+}
+async function main(): Promise<void> {
+  let entry: StruckEntry;
+  const inline = process.argv[2];
+  if (inline) {
+    // Accept either the raw JSON line or a path to a file holding it (avoids
+    // cmd.exe quote mangling on entries with backslashes).
+    if (inline.endsWith('.json') && fs.existsSync(inline)) {
+      entry = JSON.parse(fs.readFileSync(inline, 'utf8')) as StruckEntry;
+    } else {
+      entry = JSON.parse(inline) as StruckEntry;
+    }
+  } else {
+    if (!fs.existsSync(STRUCK_JSONL)) {
+      console.error('[HANDHOLD] no struck ledger yet');
+      process.exit(3);
+    }
+    const entries = fs.readFileSync(STRUCK_JSONL, 'utf8')
+      .split('\n').filter(Boolean)
+      .map(l => JSON.parse(l) as StruckEntry);
+    const unfinished = entries.filter(e => !fs.existsSync(path.join(e.sessionDir, 'HANDHELD-OUTCOME.json')));
+    if (!unfinished.length) {
+      console.error('[HANDHOLD] no unfinished struck jobs');
+      process.exit(3);
+    }
+    entry = unfinished[unfinished.length - 1]!;
+  }
+  const code = await handholdOne(entry);
+  process.exit(code);
+}
+
+main().catch((err) => {
+  console.error(`[HANDHOLD] fatal: ${err instanceof Error ? err.stack || err.message : String(err)}`);
+  process.exit(1);
+});

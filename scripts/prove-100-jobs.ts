@@ -575,6 +575,13 @@ function recordPassGaps(job: CandidateJob, report: BotRunReport): void {
   }
 }
 
+/** Handhold ledger: struck jobs keep their session dir and get an entry here
+ *  so the operator can drive each one to submission interactively
+ *  (scripts/handhold-job.ts). Captcha/job_closed rows are excluded — the
+ *  gate already replaces those. */
+const STRUCK_JSONL = path.resolve('out/pass-1-struck.jsonl');
+const STRUCK_RE = /validation|unmapped|unfilled|required|no receipt|unconfirmed|verify manually|needs human|needs review|parked|did not stabilize|review the current form|waiting for application requests|step limit|step_timeout|circuit_break|ready for submission/i;
+
 async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, profileText: string): Promise<JobResult> {
   const capMs = hardCapMs(job.url);
   const gapMs = prevEndMs > 0 ? Date.now() - prevEndMs : 0;
@@ -661,14 +668,34 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
     };
   } finally {
     await runner.close().catch(() => 0);
+  }
+  const replaced = /captcha|challenge|cloudflare|job_closed|no longer accepting|position.*closed|page.*doesn'?t exist/i.test(`${report.status} ${report.reason}`);
+  recordPassGaps(job, report);
+  const struck = !replaced && (report.fieldsFilled || 0) >= 1 && (report.status === 'paused_for_review' || report.status === 'failed' || report.status === 'blocked_circuit_break') && STRUCK_RE.test(`${report.status} ${report.reason || ''}`);
+  if (!struck) {
     try {
       fs.rmSync(sessionDir, { recursive: true, force: true });
     } catch (err) {
       console.warn(`[PROVE-100] session cleanup warning: ${err instanceof Error ? err.message : String(err)}`);
     }
+  } else {
+    // Handhold: keep the session (storage-state + partial-report) and record
+    // the entry so the operator drives this job to submission interactively.
+    try {
+      fs.writeFileSync(
+        path.join(sessionDir, 'HANDHOLD-ME.json'),
+        JSON.stringify({ job, attemptId, status: report.status, reason: String(report.reason || '').slice(0, 300), fieldsFilled: report.fieldsFilled, fieldsFound: report.fieldsFound, at: new Date().toISOString() }, null, 2),
+        'utf8'
+      );
+      fs.appendFileSync(
+        STRUCK_JSONL,
+        JSON.stringify({ at: new Date().toISOString(), attemptId, id: job.id, url: job.url, company: job.company, title: job.title, location: job.location, externalJobId: job.externalJobId, ats: job.ats, reason: String(report.reason || '').slice(0, 300), sessionDir }) + '\n',
+        'utf8'
+      );
+    } catch (err) {
+      console.warn(`[PROVE-100] struck ledger warning: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
-  const replaced = /captcha|challenge|cloudflare|job_closed|no longer accepting|position.*closed|page.*doesn'?t exist/i.test(`${report.status} ${report.reason}`);
-  recordPassGaps(job, report);
   return toJobResult(job, report, gapMs, replaced, profileText);
 }
 
@@ -683,6 +710,11 @@ async function main(): Promise<void> {
   process.env.ATS_BLOCK_RESOURCES = '1';
   process.env.DISABLE_CAPTCHA_SIDECAR = '1';
   process.env.WORKDAY_BROWSER_ENGINE = 'camoufox';
+  // STEP-BREAKER-06: genuine 40-58 field single-page forms need > 180s with
+  // stealth pacing (supplyhouse 58 fields: deterministic fill alone took
+  // 322s+). Grant live runs 600s per step; the 45s idle stall + watchdog still
+  // bound true hangs. Dry-run keeps 180s so stalls surface fast.
+  if (args.mode === 'live') process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS = '600000';
   // Fix 3: keep the HITL popup disabled only in dry-run. In live mode,
   // runOnDemandHumanPopup handles submit-time visual grids so a fully filled
   // form reaches its receipt instead of being deferred as captcha replacement.

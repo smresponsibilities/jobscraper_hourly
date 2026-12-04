@@ -1,0 +1,96 @@
+# PASS-1 RUN NOTES (live findings, pass-2 input)
+
+Append findings as pass 1 runs. Everything here is hot-path work for pass 2.
+
+## Finding 1 — LLM batch latency is the remaining 180s STEP_TIMEOUT killer
+CONVERGENCE-02 (single scan per iteration) is not sufficient: 25-58-field
+single-page Greenhouse forms STILL circuit-break at exactly 180s because a
+handful of custom text questions spend 16-43s EACH (FILL-SLOW probes) when the
+remote LLM field resolver is enabled (LLM_FIELD_RESOLVER=1 + API key set).
+Observed: Ivanti 29 fields (181.6s), ConnectWise 35 (180.6s), supplyhouse 58
+(180.4s) — all killed 1-2 fields short of fully filled.
+
+Fix direction (validate in pass 2):
+- Bound each LLM resolver call / batch (e.g. 12s hard cap; batch resolve once
+  with a deadline, never serialize per-field).
+- Prefer deterministic rules first (sponsorship/eligibility/referral/privacy/
+  outside-employment are all rule-covered) — LLM only as the last resort, not
+  the default for "are you eligible to work" class questions.
+- handhold-job.ts already reruns deterministic-only (deletes LLM_FIELD_RESOLVER
+  + API keys) and those fields fill in <2s each.
+
+## Finding 3 — large forms need their real step budget (STEP-BREAKER-06)
+A 58-field Greenhouse form (supplyhouse) measures 322s+ of deterministic-only
+fill with stealth pacing (uploads ~28s, per-field 1-3s, +fuzzy typeaheads).
+The breaker's `min(180s hard cap, 90s + 4s×fieldsFound)` killed it twice at
+180s/322s, one field short. Handle: `AUTOAPPLY_STEP_BUDGET_CAP_MS` env override
+wired into runner.ts stepBudgetCapMs; live gate + handhold set 600s. Idle stall
+(45s) + watchdog still bound true hangs. Rethink in pass 2: parallelism inside
+the pass (batching LLM resolves concurrently, parallel file uploads) would cut
+wall time instead of just granting budget; consider steady-state pacing
+reduction for large forms (stealth typing 20-50ms/char is the dominant cost).
+
+## Finding 4 — Inallmedia anonymous required select (Breezy)
+"Personal Details — Field" select, no label, no aria-label, no name; Breezy
+mounts the application form as SPA so a clean HTTP probe sees zero controls.
+7/8 fields filled; the select's question is unknowable without mounted-DOM
+label extraction → parked for human (gap ledger row recorded). Pass 2: for
+Breezy, when a control has NO label, fall back to section-heading + ordinal
+("Personal Details select #1") and log it as a soft-required field instead of
+hard-failing; or capture the mounted DOM into the evidence bundle for review.
+
+## Finding 6 — Metabase human-gap: console-code bot filter + city/country card
+Metabase (lever) requires TWO card fields the runner cannot label:
+1. `cards[cd14dc9b...][field0]` label "(city, country)✱" — added grounded rule
+   `city_country_composite` in answers.ts (fills 'Bengaluru, India').
+2. `cards[48979403...][field0]` label "What is the application code found in
+   the browser console at https://metabase.com/jobs (to help us filter out
+   robots)✱" — ANTI-BOT console code. Probed metabase.com/jobs with console +
+   network capture: no code is emitted headless. Human-gap (same class as
+   captcha); parked. Pass 2: treat console-code questions as human-only
+   (`isHumanOnlyPrompt`) so they never burn budget, and surface them in
+   review.
+
+## Finding 8 — Lever card controls invisible to the fill scan (systemic)
+Metabase, Safe Security, HighLevel (and likely Onit/CLO/Wing/Hevo) all park on
+REQUIRED `cards[uuid][fieldN]` controls the runner's scan never sees: only
+identity/resume fields get actions; submit-time healer logs
+`Invalid visible control: TEXTAREA/INPUT cards[..]: Please fill out this
+field`. Labels exist in the DOM (`.application-label .text`) and options exist
+("90 days or less", "60 days or less" notice-period radios). Scoped answers
+cannot help because resolution never runs. THE top pass-2 fix: lever cards
+scan visibility + label extraction (annotate's lever fallback is not reaching
+these controls — likely an `aria-hidden`/ancestor-filter or the
+`cards[...]`-question purge in distiller.ts line 707), plus option-radios
+across `[fieldN]` siblings. 3+ jobs parked on this class with gaps recorded
+per session.
+
+## Finding 7 — DeepIntent submit-clicked with validation/client error (11/11)
+Submit dispatched, receipt not observed, client error flag set — the
+SUBMIT-RECEIPT-02 "ambiguousDispatch" class; handhold rerun follows (may be a
+404-on-receipt-URL or client-side validation banner). Pass 2: strengthen the
+Ashby receipt matcher to also accept `data.application`/`result` shapes and
+probe the client error DOM at submit time.
+
+### DeepIntent follow-up (2 handhold runs): submit click emits NO network
+request; html gets `data-autoapply-client-error`; zero failed actions and zero
+lastNetworkValidationErrors. Conclusion: an in-page JS exception/validator
+blocks the submit before dispatch. Pass 2: attach `page.on('pageerror')` +
+'console' error capture during the submit phase and store the text in
+report.logs; log every invalid visible control's label at bounce time. Until
+then DeepIntent-class parks as client_error_no_request.
+
+## Finding 5 — Smallest + Bjak now SUBMIT with receipts
+Post-restart runs: Bjak 17/17 submitted (Ashby receipt observed), Smallest 6/6
+submitted — SUBMIT-RECEIPT-02 createApplication matching works on fresh
+submissions. The "no receipt" class that remains is the stale-checkpoint
+resume case (previous-submit guard), which is correct anti-duplicate behavior.
+
+## Finding 2 — Smallest (Ashby) first-run submit receipt miss (RESOLVED IN FINDING 5)
+"Submit clicked but no receipt observed" on pass 1; handhold resume showed the
+runner's existing-submit guard ("A previous submit may have reached the
+employer") with the form unmounted — dispatch proven, receipt unconfirmed.
+Resolution: HANDHELD_SUBMITTED_ON_EVIDENCE, no retry (duplicate risk).
+Receipt observation for Ashby createApplication still missed the winning call
+shape — SUBMIT-RECEIPT-02 was applied but must be confirmed against a fresh
+Ashby receipt in pass 2.

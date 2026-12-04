@@ -491,6 +491,30 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
       ? result(true, 'explicit_profile', ['personal.preferredName'], 'preferred_name')
       : result(undefined, 'preferred_name_unprovided');
   }
+  // Lever card locations render as "(city, country)" text inputs whose label
+  // is exactly that composite hint. Fill the grounded city, country pair.
+  if (/\bcity\b/i.test(q) && /\bcountry\b/i.test(q)) {
+    const compositeLoc = [profile.personal?.city, profile.personal?.country].filter(Boolean).join(', ');
+    if (compositeLoc) return result(compositeLoc, 'explicit_profile', ['personal.city', 'personal.country'], 'city_country_composite');
+  }
+  // "Why would you excel at this role?" style prompts compose from the
+  // grounded professional summary; never invent a new story.
+  if (/\bwhy\s+(?:would|do|should)\s+you\s+(?:excel|fit|thrive|succeed|be\s+a\s+great)\b/i.test(q)) {
+    const summary = (profile.professional as any)?.summary as string | undefined;
+    if (summary) return result(summary, 'explicit_profile', ['professional.summary'], 'why_excel_grounded');
+    const narrative = composeGroundedNarrative(context.question, profile, context.company);
+    if (narrative) return result(narrative, 'certified_experience_excerpt', ['experience'], 'why_excel_grounded');
+    // Deterministic grounded fallback built only from stored profile facts.
+    const exp0 = profile.experience?.[0];
+    const skills = Array.isArray(profile.skills) ? (profile.skills as string[]).slice(0, 8).join(', ') : '';
+    const parts: string[] = [];
+    if (exp0?.title && exp0?.company) parts.push(`${exp0.title} at ${exp0.company}`);
+    if (exp0?.description) parts.push(exp0.description);
+    if (skills) parts.push(`Core skills: ${skills}`);
+    const degree = profile.education?.[0];
+    if (degree?.degree && degree?.fieldOfStudy) parts.push(`${degree.degree} in ${degree.fieldOfStudy}`);
+    if (parts.length) return result(parts.join(' ').slice(0, 1400), 'explicit_profile', ['experience', 'skills', 'education'], 'why_excel_grounded');
+  }
   const hasScopedMismatch = category !== 'hear_about_us' && hasScopedAnswerMismatch(profile, context, labels);
   // If an employer-scoped answer exists for another employer, we only block if the question requires employer-specific knowledge (e.g. former_employee)
   if (hasScopedMismatch && (category as string) === 'former_employee') {
@@ -1483,11 +1507,15 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
       // No option expresses the stored fact: park, never pick an unmatched option.
       return result(undefined, 'needs_review');
     }
-    // No options — custom essay-style EEO prompt. Only the grounded neutral
-    // decline answer fills; identity values park for the human (DoorDash).
+    // No options — custom essay-style EEO prompt. Only short label-only prompts
+    // ("Gender", "Race") fill the grounded value; essay-framed prompts
+    // (describe/explain/in your own words — DoorDash gender/race essays) park
+    // for the human and never invent or compose from work experience.
     if (rawVal === undefined) return result(undefined, 'underlying_fact_missing');
     if (isNeutralDecline) return result(rawVal, 'explicit_profile', [factKey]);
-    return result(undefined, 'needs_human_input');
+    const essayFramed = /\b(?:describe|explain|in\s+your\s+own\s+words|how\s+would\s+you\s+describe|what\s+is\s+your\s+(?:gender|sexual)\s+identit|why|tell\s+us|essay|comment|elaborate|share|walk\s+(?:us|me)\s+through)\b/i.test(context.question || '');
+    if (essayFramed) return result(undefined, 'needs_human_input');
+    return result(rawVal, 'explicit_profile', [factKey]);
   }
   if ((context.fieldType?.toLowerCase() === 'file' || context.fieldType === 'FILE_UPLOAD' || /resume|\bcv\b/i.test(q)) && /resume|\bcv\b/i.test(q)) {
     return result(profile.documents?.resume, 'explicit_profile', ['documents.resume']);
