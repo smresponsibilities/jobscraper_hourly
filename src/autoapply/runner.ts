@@ -6014,13 +6014,17 @@ return true;
     // field await can legitimately take ~35-42s on slow typeaheads; the
     // JobActivityWatchdog (75-90s idle) still bounds true hangs.
     const stepCircuitBreaker = new StepCircuitBreaker({
-      stepBudgetBaseMs: 90_000,
-      perFieldBudgetMs: 4_000,
-      // STEP-BREAKER-06: the hard cap killed genuinely large single-page
-      // forms (supplyhouse 58 fields: 90+4×58 = 322s needed, capped 180s →
-      // died 1 field short, twice). `AUTOAPPLY_STEP_BUDGET_CAP_MS` lets the
-      // gate/handhold runs grant large forms their actual budget; the 90s+4s
-      // base still bounds idle steps and the watchdog bounds true hangs.
+      // STEP-BREAKER-06: budget knobs are env-tunable for the live gate /
+      // handhold runs: long Greenhouse forms front-load their spend (uploads,
+      // first fields) before later sections mount, so the 90s base + 4s/field
+      // accrual can lag behind actual spend and never reach the submit step.
+      stepBudgetBaseMs: Number(process.env.AUTOAPPLY_STEP_BUDGET_BASE_MS || 0) > 0 ? Number(process.env.AUTOAPPLY_STEP_BUDGET_BASE_MS) : 90_000,
+      perFieldBudgetMs: Number(process.env.AUTOAPPLY_PER_FIELD_BUDGET_MS || 0) > 0 ? Number(process.env.AUTOAPPLY_PER_FIELD_BUDGET_MS) : 4_000,
+      // The hard cap killed genuinely large single-page forms (supplyhouse 58
+      // fields: 90+4×58 = 322s needed, capped 180s → died 1 field short,
+      // twice). `AUTOAPPLY_STEP_BUDGET_CAP_MS` lets the gate/handhold runs
+      // grant large forms their actual budget; the base + per-field still
+      // bound idle steps and the watchdog bounds true hangs.
       stepBudgetCapMs: Number(process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS || 0) > 0
         ? Number(process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS)
         : /(?:myworkdayjobs\.com|myworkdaysite\.com)/i.test(options.url) ? 240_000 : 180_000,
@@ -7805,15 +7809,22 @@ return true;
         ) {
           await this.page!.waitForTimeout(3000);
           for (const f of this.getPrioritizedFormFrames()) {
-            const verified = await completeInPageEmailVerificationIfPrompted(
-              this.page!,
-              f,
-              () => this.activeWatchdog?.heartbeat('inpage_otp'),
-              {
-                sinceMs: submitClickedTime - 10_000,
-                companyHint: options.company || (options.requisition as any)?.company,
-                email: options.profile.personal.email,
-              }
+            // SUBMIT-RECEIPT-03: the in-page OTP flow polls the mailbox and can
+            // hang the whole submission phase for minutes (observed 200-270s
+            // "submission:submitting" deaths on psg/Graviton/lynxanalytics/
+            // prodigal/Sauce Labs). Bound each attempt; the mailbox flow's
+            // own waits must fit inside it.
+            const verified = await withFieldDeadline('inpage_otp_post_click', 20_000, () =>
+              completeInPageEmailVerificationIfPrompted(
+                this.page!,
+                f,
+                () => this.activeWatchdog?.heartbeat('inpage_otp'),
+                {
+                  sinceMs: submitClickedTime - 10_000,
+                  companyHint: options.company || (options.requisition as any)?.company,
+                  email: options.profile.personal.email,
+                }
+              ).catch(() => false)
             ).catch(() => false);
             if (verified) {
               await this.page!.waitForTimeout(3000);
@@ -7930,15 +7941,18 @@ return true;
           }
           if (!report.receipt && !this.page!.isClosed()) {
             for (const frame of this.getPrioritizedFormFrames()) {
-              const verified = await completeInPageEmailVerificationIfPrompted(
-                this.page!,
-                frame,
-                () => this.activeWatchdog?.heartbeat('inpage_otp'),
-                {
-                  sinceMs: submitClickedTime - 10_000,
-                  companyHint: options.company || (options.requisition as any)?.company,
-                  email: options.profile.personal.email,
-                }
+              // SUBMIT-RECEIPT-03: bound the post-deadline OTP/mailbox probe.
+              const verified = await withFieldDeadline('inpage_otp_post_deadline', 20_000, () =>
+                completeInPageEmailVerificationIfPrompted(
+                  this.page!,
+                  frame,
+                  () => this.activeWatchdog?.heartbeat('inpage_otp'),
+                  {
+                    sinceMs: submitClickedTime - 10_000,
+                    companyHint: options.company || (options.requisition as any)?.company,
+                    email: options.profile.personal.email,
+                  }
+                ).catch(() => false)
               ).catch(() => false);
               if (verified) {
                 await this.page!.waitForTimeout(3000);
@@ -7968,15 +7982,18 @@ return true;
                   // Ticket GEN-302 & GEN-480: Check for in-page email OTP / verification prompt after healed retry submit
                   if (!report.receipt && !this.page!.isClosed()) {
                     for (const f of this.getPrioritizedFormFrames()) {
-                      const verified = await completeInPageEmailVerificationIfPrompted(
-                        this.page!,
-                        f,
-                        () => this.activeWatchdog?.heartbeat('inpage_otp'),
-                        {
-                          sinceMs: submitClickedTime - 10_000,
-                          companyHint: options.company || (options.requisition as any)?.company,
-                          email: options.profile.personal.email,
-                        }
+                      // SUBMIT-RECEIPT-03: bound the healed-retry OTP probe.
+                      const verified = await withFieldDeadline('inpage_otp_healed_retry', 20_000, () =>
+                        completeInPageEmailVerificationIfPrompted(
+                          this.page!,
+                          f,
+                          () => this.activeWatchdog?.heartbeat('inpage_otp'),
+                          {
+                            sinceMs: submitClickedTime - 10_000,
+                            companyHint: options.company || (options.requisition as any)?.company,
+                            email: options.profile.personal.email,
+                          }
+                        ).catch(() => false)
                       ).catch(() => false);
                       if (verified) {
                         await this.page!.waitForTimeout(3000);

@@ -714,7 +714,14 @@ async function main(): Promise<void> {
   // stealth pacing (supplyhouse 58 fields: deterministic fill alone took
   // 322s+). Grant live runs 600s per step; the 45s idle stall + watchdog still
   // bound true hangs. Dry-run keeps 180s so stalls surface fast.
-  if (args.mode === 'live') process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS = '600000';
+  if (args.mode === 'live') {
+    process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS = '720000';
+    // STEP-BREAKER-06: long forms front-load spend (uploads + early fields
+    // happen before later sections mount), so give the base + per-field a real
+    // runway: 120s base + 6s per observed field.
+    process.env.AUTOAPPLY_STEP_BUDGET_BASE_MS = '120000';
+    process.env.AUTOAPPLY_PER_FIELD_BUDGET_MS = '6000';
+  }
   // Fix 3: keep the HITL popup disabled only in dry-run. In live mode,
   // runOnDemandHumanPopup handles submit-time visual grids so a fully filled
   // form reaches its receipt instead of being deferred as captcha replacement.

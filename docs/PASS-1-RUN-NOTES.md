@@ -80,6 +80,19 @@ blocks the submit before dispatch. Pass 2: attach `page.on('pageerror')` +
 report.logs; log every invalid visible control's label at bounce time. Until
 then DeepIntent-class parks as client_error_no_request.
 
+## Finding 9 — submission-phase 200-270s hangs (SUBMIT-RECEIPT-03, fixed live)
+psg/Graviton/lynxanalytics/prodigal/commerceiq/Sauce Labs all died
+"submission:submitting" after 200-270s with 0 receipts. `observer.drain()` is
+bounded (5s) and captureEvidence early-returns without a receipt, so the hang
+is the post-click in-page OTP/mailbox flow:
+`completeInPageEmailVerificationIfPrompted` runs externally to every 20s
+deadline (post-click 3s wait, post-deadline, healed-retry) and its mailbox
+waits can stretch minutes while heartbeats keep the watchdog idle-check quiet;
+the run then only dies at the field-extended total ceiling. Fix: all three
+call sites wrapped in withFieldDeadline(20s) — applied in runner.ts
+(SUBMIT-RECEIPT-03), typecheck clean. Verify on the next greenhouse submits
+(should end in <45s post-click max, receipt or parked with evidence).
+
 ## Finding 5 — Smallest + Bjak now SUBMIT with receipts
 Post-restart runs: Bjak 17/17 submitted (Ashby receipt observed), Smallest 6/6
 submitted — SUBMIT-RECEIPT-02 createApplication matching works on fresh

@@ -68,6 +68,9 @@ async function handholdOne(entry: StruckEntry): Promise<number> {
   // STEP-BREAKER-06: handholds grant large forms their real budget (a 58-field
   // Greenhouse form with stealth pacing measured 322s deterministic-only).
   process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS = '720000';
+  // STEP-BREAKER-06: long forms front-load spend; 120s base + 6s/field.
+  process.env.AUTOAPPLY_STEP_BUDGET_BASE_MS = '120000';
+  process.env.AUTOAPPLY_PER_FIELD_BUDGET_MS = '6000';
 
   const profile = loadProfile(PROFILE_PATH) as any;
   if (profile?.documents?.resume && !path.isAbsolute(profile.documents.resume)) {
