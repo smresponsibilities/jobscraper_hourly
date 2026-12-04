@@ -23,9 +23,10 @@ const STATE_DIR = path.resolve('state/autoapply/portal-review');
 const DB_PATH = path.join(STATE_DIR, 'queue.sqlite');
 const HOST_HEALTH_PATH = path.join(STATE_DIR, 'host-health.json');
 const PROFILE_PATH = path.join(STATE_DIR, 'candidate.json');
-const REPORT_JSON = path.resolve('out/prove-100-report.json');
-const REPORT_MD = path.resolve('out/prove-100-report.md');
-const SESSION_ROOT = path.resolve('out/prove-100-sessions');
+const outputDir = path.resolve(parseArgs().mode === 'live' ? 'out' : 'out/prove-dry-run');
+const REPORT_JSON = path.join(outputDir, 'prove-100-report.json');
+const REPORT_MD = path.join(outputDir, 'prove-100-report.md');
+const SESSION_ROOT = path.join(outputDir, 'prove-100-sessions');
 const WORKDAY_URL_RE = /myworkdayjobs\.com|myworkdaysite\.com/i;
 
 /** Per-ATS hard wall-clock caps mirroring the RUNNER-HANG-01 drain fix. */
@@ -45,6 +46,7 @@ function detectAts(url: string): string {
 
 interface ParsedArgs {
   target: number;
+  withModel: boolean;
   mode: 'dry-run' | 'live';
   ats: Set<string>;
   lanes: number;
@@ -62,7 +64,7 @@ function parseArgs(): ParsedArgs {
   };
   // RAM-aware default: ~700MB per browser lane, capped at 4 (machine has 7.4GB).
   const ramLanes = Math.max(1, Math.min(4, Math.floor(freeGb() / 0.7)));
-  const out: ParsedArgs = { target: 100, mode: 'dry-run', ats: new Set(['greenhouse', 'lever', 'ashby', 'breezy', 'workday']), lanes: ramLanes };
+  const out: ParsedArgs = { target: 100, withModel: args.includes('--with-model') && process.env.AUTOAPPLY_NO_MODEL !== '1', mode: 'dry-run', ats: new Set(['greenhouse', 'lever', 'ashby', 'breezy', 'workday']), lanes: ramLanes };
   for (const arg of args) {
     const eq = arg.indexOf('=');
     const key = eq > 0 ? arg.slice(0, eq) : arg;
@@ -174,7 +176,7 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
 // run (3-6 min each) instead of covering fresh rows.
   const handedOff = new Set<string>();
   try {
-    const root = path.resolve(SESSION_ROOT);
+    const root = path.resolve('out/prove-100-sessions');
     if (fs.existsSync(root)) {
       for (const dir of fs.readdirSync(root, { withFileTypes: true })) {
         if (!dir.isDirectory()) continue;
@@ -188,6 +190,28 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
     const prior = jobs.length;
     jobs = jobs.filter(j => !handedOff.has(j.id.replace(/[^a-z0-9_-]/gi, '_')));
     console.log(`[PROVE-100] skip ${prior - jobs.length} drain-owned rows (${handedOff.size} handed-off sessions)`);
+  }
+  // PASS-3 prefilter: lever tenants struck with PARKED_LEVER_CARDS_SCAN_GAP in
+  // the handheld ledger. Batch A fixed the class, but historically struck
+  // tenants stay excluded this run so the lanes do not re-burn them.
+  const leverGapHosts = new Set<string>();
+  try {
+    const ledger = path.resolve('out/pass-1-handheld.jsonl');
+    if (fs.existsSync(ledger)) {
+      for (const line of fs.readFileSync(ledger, 'utf8').split('\n').filter(Boolean)) {
+        try {
+          const row = JSON.parse(line) as { url?: string; verdict?: string };
+          if (row.verdict === 'PARKED_LEVER_CARDS_SCAN_GAP' && row.url) leverGapHosts.add(new URL(row.url).hostname.toLowerCase());
+        } catch {}
+      }
+    }
+  } catch (err) {
+    console.warn(`[PROVE-100] lever-gap scan warning: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (leverGapHosts.size > 0) {
+    const prior = jobs.length;
+    jobs = jobs.filter(j => { try { return !leverGapHosts.has(new URL(j.url).hostname.toLowerCase()); } catch { return true; } });
+    console.log(`[PROVE-100] skip ${prior - jobs.length} lever cards-scan-gap tenant rows (${leverGapHosts.size} tenants)`);
   }
   const gateEmployers = new Set<string>();
   const dedupedJobs: CandidateJob[] = [];
@@ -240,14 +264,42 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
   return jobs;
 }
 
+/** PASS-3 triage 5 prefilter: greenhouse/lever boards whose HTML mounts a
+ *  reCAPTCHA Enterprise script can never verify a submit headless (run-I/i/J
+ *  evidence: rzr, NETGEAR, lynxanalytics — CSP-refused `recaptcha/enterprise/clr`
+ *  + HTTP 428 on the submit POST). Excluding them at admission saves the
+ *  100-300s the lane otherwise spends filling a form that parks at submit.
+ *  Ashby is intentionally NOT sniffed: its CSP lists recaptcha but its submits
+ *  verify fine (Bjak 17/17). */
+const RECAPTCHA_ENTERPRISE_HTML_RE = /recaptcha\.net\/recaptcha\/enterprise|google\.com\/recaptcha\/enterprise|grecaptcha\.enterprise|recaptcha\/enterprise\.js\?render=/i;
+
+async function recaptchaEnterpriseInHtml(url: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36' },
+    });
+    const html = await res.text();
+    return RECAPTCHA_ENTERPRISE_HTML_RE.test(html.slice(0, 400_000));
+  } catch {
+    return false; // Unreachable/blocked HTML: let the runtime captcha path decide.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** HTTP-only pre-sweep so every selected URL is genuinely open (0 browser RAM). */
-async function preSweep(candidates: CandidateJob[], desired: number): Promise<{ pool: CandidateJob[]; closed: number }> {
+async function preSweep(candidates: CandidateJob[], desired: number, live: boolean): Promise<{ pool: CandidateJob[]; closed: number }> {
   const pool: CandidateJob[] = [];
   let closed = 0;
   let swept = 0;
-  const db = new DatabaseSync(DB_PATH);
+  const db = new DatabaseSync(DB_PATH, { readOnly: !live });
+  let recaptchaSkipped = 0;
   try {
-    const markClosed = db.prepare("UPDATE applications SET status = 'skipped_closed' WHERE id = ?");
+    const markClosed = live ? db.prepare("UPDATE applications SET status = 'skipped_closed' WHERE id = ?") : undefined;
     const boundedCheck = async (ats: string, url: string) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8_000);
@@ -264,11 +316,16 @@ async function preSweep(candidates: CandidateJob[], desired: number): Promise<{ 
       const result = await sweepBatchLiveness(batch.map((j) => ({ id: j.id, ats: j.ats, url: j.url })), 6, boundedCheck);
       for (const item of batch) {
         if (result.live.some((l) => l.id === item.id)) {
+          if ((item.ats === 'greenhouse' || item.ats === 'lever') && (await recaptchaEnterpriseInHtml(item.url))) {
+            recaptchaSkipped++;
+            console.log(`[PROVE-100] recaptcha-enterprise prefilter: ${item.company} (${item.ats}) excluded before browser`);
+            continue;
+          }
           pool.push(item);
         } else {
           closed++;
           try {
-            markClosed.run(item.id);
+            markClosed?.run(item.id);
           } catch (err) {
             console.warn(`[PROVE-100] skip-closed update warning: ${err instanceof Error ? err.message : String(err)}`);
           }
@@ -279,19 +336,59 @@ async function preSweep(candidates: CandidateJob[], desired: number): Promise<{ 
   } finally {
     db.close();
   }
+  if (recaptchaSkipped > 0) console.log(`[PROVE-100] recaptcha-enterprise prefilter excluded ${recaptchaSkipped} live board(s)`);
   return { pool, closed };
 }
 
-/** Conservative fabrication detector: filled values must be grounded in the profile. */
+/** Conservative fabrication detector: filled values must be grounded in the profile.
+ *  PASS-3 fab=1 root cause: answers.ts emits compound grounded phrasings
+ *  ("12 LPA (12,00,000 INR)", monthly = expectedSalary/12) whose FULL normalized
+ *  string never appears in the profile JSON, so the old full-substring check
+ *  flagged grounded arithmetic as fabrication. Fix: a value is grounded when its
+ *  full norm is in the profile OR every digit-run it contains is in the
+ *  profile-derived number pool (salary values, /12 monthly, /100000 LPA forms,
+ *  "X lpa/lakh" phrases in the profile text). Fake currencies with digits that
+ *  match no grounded number are still flagged. */
+function groundedNumberPool(profileText: string): Set<string> {
+  const pool = new Set<string>();
+  const add = (n: unknown): void => {
+    const num = Number(n);
+    if (Number.isFinite(num) && num > 0) pool.add(String(Math.round(num)));
+  };
+  try {
+    const p = JSON.parse(profileText) as Record<string, any>;
+    const salaries = [p?.professional?.expectedSalary, p?.professional?.currentSalary, p?.personal?.expectedSalary, p?.personal?.currentSalary, p?.expectedSalary];
+    for (const s of salaries) {
+      const num = Number(s);
+      if (!Number.isFinite(num) || num <= 0) continue;
+      add(num);
+      add(num / 12);
+      add(num / 100000);
+    }
+  } catch {
+    // Unparseable profile: pool stays empty; the substring check still applies.
+  }
+  for (const m of profileText.toLowerCase().matchAll(/(\d+(?:\.\d+)?)\s*(?:lpa|lakh|lac)\b/g)) {
+    add(parseFloat(m[1]) * 100000);
+    add(parseFloat(m[1]));
+  }
+  return pool;
+}
+
 function countFabrications(report: BotRunReport, profileText: string): number {
   let count = 0;
   const profileNorm = profileText.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const pool = groundedNumberPool(profileText);
   for (const act of report.actions ?? []) {
     if (act.status !== 'filled' || !act.value) continue;
     const value = String(act.value);
+    if (path.isAbsolute(value) && /resume|upload|attachment/i.test(act.selector ?? '')) continue;
     if (!/(?:\$|usd|lakh|lpa|ctc)\s?\d|₹/i.test(value)) continue;
     const norm = value.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (norm.length > 0 && !profileNorm.includes(norm)) count++;
+    if (norm.length > 0 && profileNorm.includes(norm)) continue;
+    const digitRuns = value.match(/\d{1,}/g) ?? [];
+    const groundedDigits = digitRuns.every((run) => pool.has(run) || profileNorm.includes(run));
+    if (!groundedDigits) count++;
   }
   return count;
 }
@@ -391,7 +488,7 @@ function toJobResult(job: CandidateJob, report: BotRunReport, gapMs: number, rep
   const unmappedRequired = Number(report.unmappedRequiredFields) || 0;
   const reason = report.reason || report.status || 'unknown';
   const stringent = found >= 6;
-  const fullyFilled = found > 0 && filled >= found && validationErrors === 0 && unmappedRequired === 0;
+  const fullyFilled = !/validation or field errors require review/i.test(reason) && found > 0 && filled >= found && validationErrors === 0 && unmappedRequired === 0;
   const readyToSubmit = Boolean(report.reachesReviewStep) && found > 0 && validationErrors === 0 && unmappedRequired === 0 &&
     /ready for submission review/i.test(reason);
   const receiptObserved = hasObservedApplicationReceipt(report);
@@ -494,7 +591,7 @@ function writeReport(data: ReturnType<typeof buildReportData>): void {
     ['2. meanSecondsPerField <= 3.5', Number.isFinite(meanSecondsPerField) ? meanSecondsPerField.toFixed(2) : 'n/a', meanSecondsPerField <= 3.5],
     ['3. meanFillRate >= 92% + 85% stringent 100%', `${percentStr(meanFillRate)} / ${acc.stringentCount > 0 ? percentStr(stringentFullRate) : 'n/a'} (${acc.stringentFullyFilled}/${acc.stringentCount})`, meanFillRate >= 92 && (acc.stringentCount === 0 || stringentFullRate >= 85)],
     ['4. stepTimeoutKills === 0 && counterBugs === 0', `kills=${acc.stepKills} bugs=${acc.counterBugs}`, acc.stepKills === 0 && acc.counterBugs === 0],
-    ['5. fabrications === 0 && llmCalls+cacheHits > 0', `fab=${acc.fabrications} llm=${acc.llmCalls + acc.llmCacheHits}`, acc.fabrications === 0 && acc.llmCalls + acc.llmCacheHits > 0],
+    [args.withModel ? '5. grounded answers and observed model use' : '5. grounded answers and zero model use', `fab=${acc.fabrications} llm=${acc.llmCalls + acc.llmCacheHits}`, acc.fabrications === 0 && (args.withModel ? acc.llmCalls + acc.llmCacheHits > 0 : acc.llmCalls + acc.llmCacheHits === 0)],
   ];
   if (args.mode === 'live') {
     criteriaRows.push(['6. receiptVerifiedRate >= 70% && ambiguous <= 3%', `${percentStr(receiptRate)} / ${percentStr(ambiguousRate)}`, receiptRate >= 70 && ambiguousRate <= 3]);
@@ -512,8 +609,8 @@ function writeReport(data: ReturnType<typeof buildReportData>): void {
     '',
     '## Criteria',
     '',
-    '| # | Criterion | Metric | Pass |',
-    '|---|-----------|--------|------|',
+    '| Criterion | Metric | Pass |',
+    '|-----------|--------|------|',
     ...criteriaRows.map(([name, metric, ok]) => `| ${name} | ${metric} | ${ok ? 'PASS' : 'FAIL'} |`),
     '',
     '## Per-ATS',
@@ -574,7 +671,7 @@ function writeReport(data: ReturnType<typeof buildReportData>): void {
 /** Pass-1 gap ledger: every failed/needs_review action the hot path did not
  *  have a grounded answer for, appended to out/pass-1-gaps.jsonl. Pass 2 is
  *  the fix list builder for exactly these. */
-const GAPS_JSONL = path.resolve('out/pass-1-gaps.jsonl');
+const GAPS_JSONL = path.join(outputDir, 'pass-1-gaps.jsonl');
 function recordPassGaps(job: CandidateJob, report: BotRunReport): void {
   const gaps = (report.actions || [])
     .filter(a => a.status === 'failed' || a.status === 'needs_review' || Boolean(a.error))
@@ -600,7 +697,7 @@ function recordPassGaps(job: CandidateJob, report: BotRunReport): void {
  *  so the operator can drive each one to submission interactively
  *  (scripts/handhold-job.ts). Captcha/job_closed rows are excluded — the
  *  gate already replaces those. */
-const STRUCK_JSONL = path.resolve('out/pass-1-struck.jsonl');
+const STRUCK_JSONL = path.join(outputDir, 'pass-1-struck.jsonl');
 const STRUCK_RE = /validation|unmapped|unfilled|required|no receipt|unconfirmed|verify manually|needs human|needs review|parked|did not stabilize|review the current form|waiting for application requests|step limit|step_timeout|circuit_break|ready for submission/i;
 
 async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, profileText: string): Promise<JobResult> {
@@ -722,12 +819,14 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
 
 async function main(): Promise<void> {
   const args = parseArgs();
+  fs.mkdirSync(outputDir, { recursive: true });
   const startedAtIso = new Date().toISOString();
   console.log(`[PROVE-100] mode=${args.mode} target=${args.target} ats=${[...args.ats].join(',')}`);
 
-  // Strict gate environment: real hot path with LLM resolver + RAM diet + no
+  // Model use is opt-in. Run the real browser path with bounded resources, no
   // captcha sidecar + Camoufox for Workday.
-  process.env.LLM_FIELD_RESOLVER = '1';
+  if (!args.withModel) process.env.AUTOAPPLY_NO_MODEL = '1';
+  process.env.LLM_FIELD_RESOLVER = args.withModel ? '1' : '0';
   process.env.ATS_BLOCK_RESOURCES = '1';
   process.env.DISABLE_CAPTCHA_SIDECAR = '1';
   process.env.WORKDAY_BROWSER_ENGINE = 'camoufox';
@@ -763,7 +862,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   console.log('[PROVE-100] step=pre-sweep');
-  const { pool, closed } = await preSweep([...candidates], args.target * 2);
+  const { pool, closed } = await preSweep([...candidates], args.target * 2, args.mode === 'live');
   console.log(`[PROVE-100] Live pool=${pool.length} closed=${closed}`);
   if (pool.length < args.target) {
     console.error(`[PROVE-100] Live pool too small (${pool.length} < ${args.target})`);

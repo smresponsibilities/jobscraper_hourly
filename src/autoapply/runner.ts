@@ -3642,9 +3642,6 @@ export class AutoApplyRunner {
     // died on STEP_TIMEOUT_EXCEEDED.
     let cachedScanFields: Array<{ key: string; stableKey?: string; priority: number; postFillWaitMs: number; widget: boolean; state: string }> | null = null;
     let cachedFieldsFilledAt = -1; // rescan the moment any fill bumps the counter
-    let lastStableKeySet = '';
-    let staticSetStreak = 0;
-    let staticStreakFillsBaseline = -Infinity;
     // Resolve one current control, let dependent controls mount, then rescan.
     // CONVERGENCE-01: cap total passes at ~2 scans per observed field so a
     // dynamic form that mounts new sections forever (capco, Coinbase, GitLab
@@ -4066,6 +4063,23 @@ return true;
       }
       serial += fields.length;
       maxFieldsSeen = Math.max(maxFieldsSeen, fields.length);
+      // PASS-3 Finding (triage 5): form-state divergence class (schrdinger /
+      // sonicwall). When the form mounts with >2 controls ALREADY aria-invalid
+      // before the first fill touch, the SPA state has diverged (reset / stale
+      // session); the heal loop then bounces the whole form at submit. Park it
+      // as a sanctioned class instead of burning the step budget. Never for
+      // Workday (own wizard state) and never once a fill has landed.
+      if (iteration === 0 && report.fieldsFilled === startFilled && report.ats !== 'workday') {
+        const preInvalid = await frame.locator('[aria-invalid="true"]').filter({ visible: true }).count().catch(() => 0);
+        if (preInvalid > 2) {
+          this.log(`[DIVERGENCE] ${preInvalid} controls aria-invalid before any interaction; parking as form-state divergence.`);
+          report.status = 'paused_for_review';
+          report.reason = 'PARKED_FORM_STATE_DIVERGENCE: form mounted with >2 aria-invalid controls before any fill';
+          report.reviewKind = 'answers';
+          converged = true;
+          break;
+        }
+      }
       // STEP-BREAKER-01: keep the breaker's fieldsFound in sync with the
       // largest scanned count (Lever mounts sections lazily); the step budget
       // is 90s + 4s × REAL fieldsFound, so a legitimately large form is never
@@ -4081,28 +4095,6 @@ return true;
         const sk = field.stableKey || field.key;
         return processed.get(field.key) !== field.state && (stableProcessCounts.get(sk) || 0) < 2 && !quarantinedInFill.has(sk);
       });
-      // CONVERGENCE-02: static-set convergence. Three consecutive iterations
-      // with an unchanged sorted stableKey set AND zero new fills means the
-      // form has stabilised and no new section is going to mount; converge
-      // instead of burning the 180s step budget on no-op iterations (the
-      // two-pass-rescan capco/Coinbase/GitLab deaths). Skipped while dependent
-      // requests are still in flight — STALL-01 owns that wait.
-      {
-        const inFlightPending = [...this.dependentRequests.values()].some(p => !p.status);
-        const keySet = fields.map(f => f.stableKey || f.key).sort().join('|');
-        if (!inFlightPending && keySet === lastStableKeySet && report.fieldsFilled === staticStreakFillsBaseline) {
-          staticSetStreak++;
-          if (staticSetStreak >= 3) {
-            converged = true;
-            this.log(`[CONVERGENCE-02] static field set converged after ${staticSetStreak} no-op iterations (${fields.length} fields).`);
-            break;
-          }
-        } else {
-          staticSetStreak = 0;
-          lastStableKeySet = keySet;
-          staticStreakFillsBaseline = report.fieldsFilled;
-        }
-      }
       if (!unprocessed.length) {
         const inFlight = [...this.dependentRequests.values()].filter(p => !p.status);
         if (inFlight.length) {
@@ -5752,6 +5744,29 @@ return true;
             } else {
               const fillFieldRes = await this.boundedFieldAction(nextSk, remainingFieldMs, () => input.fill(stringVal, { timeout: 3000 }));
               if (!fillFieldRes.ok) { action.status = info.required ? 'failed' : 'needs_review'; action.error = 'field_timeout_quarantined'; continue; }
+              // PASS-3 triage 1(b): React 16+ controlled inputs ignore the
+              // value change when the internal _valueTracker believes nothing
+              // changed (updateValueIfChanged in ReactDOMInput). Playwright
+              // fill() alone can leave React state empty on strict controlled
+              // embeds, so commit through the native setter — the same block
+              // the humanType/security-code path uses (tracker reset, native
+              // setter, input+change+blur, shadow-host echo).
+              await input
+                .evaluate((el, val) => {
+                  const target = el as HTMLInputElement | HTMLTextAreaElement;
+                  const proto = target instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                  try {
+                    const tracker = (target as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
+                    if (tracker && typeof tracker.setValue === 'function') tracker.setValue('');
+                  } catch {}
+                  if (setter) setter.call(target, val);
+                  else target.value = val;
+                  target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+                  target.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+                  target.dispatchEvent(new FocusEvent('blur', { bubbles: true, composed: true }));
+                }, stringVal)
+                .catch(() => {});
               const typedVal = await Promise.race([
                 input.evaluate((el) => String((el as HTMLInputElement).value ?? '')).catch(() => ''),
                 new Promise<string>((resolve) => setTimeout(() => resolve(''), 250)),
@@ -6125,7 +6140,7 @@ return true;
       maxTouchesPerField: 3,
       maxAdditiveRowBuffer: 1,
     });
-    const useLlmBatch =
+    const useLlmBatch = process.env.AUTOAPPLY_NO_MODEL !== '1' &&
       (process.env.LLM_FIELD_RESOLVER === '1' || (options.recordHistory !== false && !options.url.includes('127.0.0.1') && !options.url.includes('localhost'))) &&
       Boolean(process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY || process.env.ZAI_API_KEY);
     this.stepCircuitBreaker = stepCircuitBreaker;
@@ -6729,6 +6744,27 @@ return true;
             }
             break;
           }
+        }
+        // On an unsupported authentication gate, fill only known identity.
+        // Running the application filler here can accept terms or advance sign-in.
+        if (login && !challenge && !options.vault && !['workday', 'icims'].includes(options.requisition?.provider || report.ats)) {
+          if (!options.dryRun) {
+            const { email, firstName, lastName } = options.profile.personal;
+            for (const [selector, value] of [
+              ['input[type=email], input[autocomplete=username][aria-label*="email" i]', email],
+              ['input[name=firstName], input[autocomplete=given-name]', firstName],
+              ['input[name=lastName], input[autocomplete=family-name]', lastName],
+            ] as const) {
+              const field = this.page!.locator(selector).filter({ visible: true }).first();
+              if (value && await field.count() && await field.isEditable() && !(await field.inputValue())) {
+                await field.fill(value, { timeout: 2000 }).catch(() => {});
+              }
+            }
+          }
+          report.status = 'paused_for_review';
+          report.reason = 'Login needs browser review';
+          report.reviewKind = 'authentication';
+          break;
         }
         if (login && !challenge && (options.vault || ['workday', 'icims'].includes(options.requisition?.provider || report.ats))) {
           this.currentPhase = 'auth';
@@ -7383,6 +7419,7 @@ return true;
               }
             }
             if (invalid) {
+              report.validationErrors = Math.max(1, report.validationErrors || 0);
               report.validationMs = (report.validationMs || 0) + (Date.now() - valStart);
               report.reviewKind = 'answers';
               report.reason = 'Validation or field errors require review';

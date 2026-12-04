@@ -80,8 +80,28 @@ export function attachSubmitReceiptInterceptor(page: Page, ats: string): SubmitR
               };
               const nonEmpty = (x: unknown): boolean => (Array.isArray(x) ? x.length > 0 : Boolean(x));
               if (nonEmpty(body.errors) || Object.values(body.data ?? {}).some(v => nonEmpty(v?.validationErrors))) return;
-              const created = (body.data ?? {})?.createApplication;
-              const applicationId = created?.applicationId || created?.id || created?.application?.id;
+              // PASS-3: Ashby also submits through submitApplicationFormAction
+              // (run-J log: `{"data":{"submitApplicationFormAction":
+              // {"applicationFormResult":{"__typename":"FormSubmitSuccess…"}}}}`)
+              // and reports nested data.application / result shapes. Walk the
+              // data object for an application id, or a FormSubmitSuccess
+              // typename under a submit-named key (draft-save mutations must
+              // NOT verify, so the typename alone is not enough). Any non-empty
+              // validationErrors still rejects the receipt.
+              const findApplicationId = (node: unknown, key: string, depth: number): unknown => {
+                if (!node || typeof node !== 'object' || depth > 5) return undefined;
+                const rec = node as Record<string, unknown>;
+                if (rec.applicationId) return rec.applicationId;
+                const app = rec.application as Record<string, unknown> | undefined;
+                if (app && typeof app === 'object' && app.id) return app.id;
+                if (typeof rec.__typename === 'string' && /formsubmitsuccess/i.test(rec.__typename) && /submit/i.test(key)) return 'form_submit_success';
+                for (const [k, v] of Object.entries(rec)) {
+                  const hit = findApplicationId(v, `${key}.${k}`, depth + 1);
+                  if (hit !== undefined) return hit;
+                }
+                return undefined;
+              };
+              const applicationId = findApplicationId(body.data, '', 0);
               if (!applicationId) return;
               verified = true;
               source = 'network_post';

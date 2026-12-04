@@ -49,6 +49,14 @@ async function main(): Promise<void> {
     if (runs >= MAX_RUNS) { console.log('[DRAIN] run cap reached; stopping.'); break; }
     const reason = `${entry.reason || ''}`.toLowerCase();
     const display = `${entry.company || entry.url} (${entry.ats})`;
+    if (/form_state_divergence/i.test(reason)) {
+      // PASS-3 sanctioned class: the SPA reset its form state before any fill
+      // (whole form aria-invalid); a deterministic rerun re-strikes the same
+      // state, so park without burning a run.
+      park(entry, 'PARKED_FORM_STATE_DIVERGENCE', String(entry.reason || '').slice(0, 240));
+      runs++;
+      continue;
+    }
     if (/validation or field errors|submit clicked; validation|no receipt|unconfirmed|verify manually/i.test(reason) && !/\bcaptcha|challenge|cloudflare/i.test(reason)) {
       // Submit-dispatched with guard evidence resolves as submitted-on-evidence
       // only after a probe run; otherwise the standard rerun decides.
