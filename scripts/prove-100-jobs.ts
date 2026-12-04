@@ -16,6 +16,8 @@ import { canonicalRequisition } from '../src/autoapply/identity.js';
 import { JobActivityWatchdog } from '../src/autoapply/watchdog-timer.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { hasObservedApplicationReceipt } from '../src/autoapply/daemon-control.js';
+import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
+import { CredentialVault } from '../src/autoapply/vault.js';
 
 const STATE_DIR = path.resolve('state/autoapply/portal-review');
 const DB_PATH = path.join(STATE_DIR, 'queue.sqlite');
@@ -556,6 +558,12 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
     requisition: canonicalRequisition(job.url, job.externalJobId),
     timeoutMs: capMs,
     activityWatchdog: watchdog,
+    ...(args.mode === 'live'
+      ? {
+          mailbox: mailboxFromEnvironment(),
+          vault: new CredentialVault(path.join(STATE_DIR, 'vault')),
+        }
+      : {}),
   };
   let report: BotRunReport;
   try {

@@ -3620,6 +3620,7 @@ export class AutoApplyRunner {
     const attempts = new Map<string, number>();
     const stableProcessCounts = new Map<string, number>();
     const quarantinedInFill = new Set<string>();
+    let maxFieldsSeen = 0;
     const attemptedFieldRefs = this.attemptedFieldRefs || new Set<string>();
     this.attemptedFieldRefs = attemptedFieldRefs;
     const uploadedFiles = new Map<string, string>();
@@ -3630,7 +3631,16 @@ export class AutoApplyRunner {
     let serial = 0;
     let converged = false;
     // Resolve one current control, let dependent controls mount, then rescan.
+    // CONVERGENCE-01: cap total passes at ~2 scans per observed field so a
+    // dynamic form that mounts new sections forever (capco, Coinbase, GitLab
+    // style) converges and reaches the submit control instead of dying on the
+    // 180s step budget.
     for (let iteration = 0; iteration < 300; iteration++) {
+      if (iteration >= 2 * Math.max(maxFieldsSeen, 8) + 40) {
+        console.log(`[CONVERGENCE-01] pass cap reached (${iteration} iterations, ${maxFieldsSeen} fields seen); converging.`);
+        converged = true;
+        break;
+      }
       // FILL-SLOW probe: report any >6s gap inside a fill pass at 6s resolution.
       const loopNow = Date.now();
       if (this.fillPhaseSince !== undefined && loopNow - this.fillPhaseSince > 6_000) {
@@ -3734,6 +3744,7 @@ export class AutoApplyRunner {
         throw err;
       }
       serial += fields.length;
+      maxFieldsSeen = Math.max(maxFieldsSeen, fields.length);
       // STEP-BREAKER-01: keep the breaker's fieldsFound in sync with the
       // largest scanned count (Lever mounts sections lazily); the step budget
       // is 90s + 4s × REAL fieldsFound, so a legitimately large form is never
