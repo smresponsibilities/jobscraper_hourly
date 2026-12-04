@@ -808,6 +808,7 @@ export async function prefetchAtsQuestionSchema(jobUrl: string): Promise<any | n
 
 export class AutoApplyRunner {
   private activeAts?: string;
+  private invisibleSkipLogCount = 0;
   private browser: Browser | null = null;
   private context: BrowserContext | null = null;
   private page: Page | null = null;
@@ -4160,7 +4161,16 @@ return true;
         const visualTarget = yesNo ? input.locator('..').first() : input;
         const inputType = await input.getAttribute('type', { timeout: 3000 }).catch(() => null);
         const isVisible = await visualTarget.evaluate(isVisibleApplicationControl, undefined, { timeout: 3000 }).catch(() => false);
-        if (inputType !== 'file' && !isVisible) continue;
+        if (inputType !== 'file' && !isVisible) {
+          // LEVER-CARDS-01 (diagnostic): lever card controls sometimes report
+          // invisible mid-fill and get skipped with NO action row; surface the
+          // first few per run so the scan-visibility gap is provable.
+          if (this.invisibleSkipLogCount < 5 && /cards\[/.test(String(nextSk || key || ''))) {
+            this.invisibleSkipLogCount++;
+            this.log(`[LEVER-CARDS-01] invisible skip: ${String(nextSk || key || '').slice(0, 90)} (ats=${report.ats})`);
+          }
+          continue;
+        }
         if (!await input.isEnabled({ timeout: 3000 }).catch(() => false)) continue;
         const isReadonly = await input.getAttribute('readonly', { timeout: 3000 }).catch(() => null) !== null;
         if (isReadonly && !await input.evaluate(isInteractiveChoiceReadOnly, undefined, { timeout: 3000 }).catch(() => false)) continue;
@@ -5771,6 +5781,25 @@ return true;
             await this.page!.waitForTimeout(isLargeForm ? Math.min(next.postFillWaitMs, 50) : next.postFillWaitMs);
           }
           await input.blur().catch(() => {});
+          // REACT-SELECT-02: Greenhouse embed renders locations and custom
+          // single-selects as React-Select combos; typed text alone stays
+          // invalid until a suggestion is picked (sonicwall/supplyhouse/Ivanti
+          // candidate-location class). One bounded Enter + re-blur after the
+          // blur if the field still reports invalid.
+          if (
+            report.ats === 'greenhouse' &&
+            (classification.category === 'city' || info.combobox || /candidate-location|\blocation\b/.test(descriptor)) &&
+            !/phone|mobile/i.test((info.id || '') + ' ' + (info.name || ''))
+          ) {
+            const comboStillInvalid = await input
+              .evaluate((el) => (el as HTMLInputElement).getAttribute('aria-invalid') === 'true')
+              .catch(() => false);
+            if (comboStillInvalid) {
+              await input.press('Enter').catch(() => {});
+              await this.page!.waitForTimeout(350);
+              await input.blur().catch(() => {});
+            }
+          }
           if (info.type === 'tel' || /phone|mobile/i.test((info.id || '') + ' ' + (info.name || ''))) {
             await frame.evaluate(`() => {
               const list = document.querySelector('.iti__country-list:not(.iti__hide)');

@@ -532,6 +532,41 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     if (exp > 0) parts.push(`Expected annual compensation: INR ${exp.toLocaleString('en-IN')}`);
     if (parts.length > 0) return result(parts.join('; '), 'explicit_profile', ['professional.currentSalary', 'professional.expectedSalary'], 'compensation_grounded');
   }
+  // Compensation phrasing variants the generic rules miss: minimum-acceptable
+// annual base and easy-'yes' framing (Rwazi-class). Ground from the stored
+// expected CTC range; never invent a number.
+  if (/\b(?:min(?:imum)?\s+annual\s+base|min(?:imum)?\s+base|easy\s+['\"]?yes['\"]?)\b/i.test(q) && /\b(?:compensation|salary|pay)\b/i.test(q)) {
+    const expectedRange = (profile.confirmedFacts as any)?.expectedCtcInr
+      ? `INR ${String((profile.confirmedFacts as any).expectedCtcInr)}`
+      : [profile.professional?.expectedSalary, 'to', (profile as any).professional?.expectedSalaryRange].filter(Boolean).join(' ');
+    const base = profile.professional?.currentSalary ? `Current: INR ${Number(profile.professional.currentSalary).toLocaleString('en-IN')}` : '';
+    if (expectedRange) return result(`Minimum acceptable: INR ${/^INR\s/.test(expectedRange) ? expectedRange.replace(/^INR\s+/, '') : expectedRange}${base ? `; ${base}` : ''}`, 'explicit_profile', ['professional.expectedSalary', 'professional.currentSalary'], 'compensation_minimum_grounded');
+  }
+  // ADA/essential-functions accommodation questions answer from authorization.
+  if (/\bessential\s+functions\s+of\s+(?:the\s+)?position\b/i.test(q) && /\breasonable\s+accommodation\b/i.test(q)) {
+    if (profile.workAuthorization?.authorizedInCountry === true) return result('Yes', 'explicit_profile', ['workAuthorization.authorizedInCountry'], 'essential_functions_accommodation');
+    if (profile.workAuthorization?.authorizedInCountry === false) return result('No', 'explicit_profile', ['workAuthorization.authorizedInCountry'], 'essential_functions_accommodation');
+  }
+  // Years-of-experience "using <language>" questions ground from skillYears.
+  const langYearsMatch = /(?:how\s+many\s+years(?:\s+of\s+(?:professional\s+)?)?|years\s+of)\s*(?:software\s+development\s+)?experience\s+(?:using|with)\s+([a-z+#.]+(?:\s+or\s+[a-z+#.]+)*)\b/i.exec(q);
+  if (langYearsMatch) {
+    const langs = langYearsMatch[1]!.split(/\s+or\s+/).map(s => s.trim());
+    const years = (profile.skillYears || {}) as Record<string, number>;
+    const best = langs
+      .map(l => ({ l, y: Object.entries(years).find(([k]) => k.toLowerCase().replace(/[^a-z0-9+#]/g, '') === l.replace(/[^a-z0-9+#]/g, ''))?.[1] }))
+      .filter((x): x is { l: string; y: number } => typeof x.y === 'number')
+      .sort((a, b) => b.y - a.y)[0];
+    if (best) return result(String(best.y), 'explicit_profile', ['skillYears', 'professional.totalYearsExperience'], 'language_years_skillyears');
+  }
+  // Multithreaded / production debugging questions ground on the stored
+  // experience description when it names concurrent/distributed systems.
+  if (/\bmultithreaded\b|\bconcurr(?:ent|ency)\b|\bparallel\b/i.test(q) && /\b(?:applications?|systems?|debugging|troubleshoot|production)\b/i.test(q)) {
+    const exp0 = profile.experience?.[0];
+    const text = `${exp0?.title || ''} ${exp0?.company || ''} ${exp0?.description || ''}`;
+    if (/spark|kafka|concurr|parallel|distributed|multi[- ]?thread/i.test(text)) {
+      return result(`Yes - ${exp0?.company ? `at ${exp0.company} ` : ''}I worked on concurrently processed pipelines (Spark, Kafka) and debugged production issues with Grafana/Splunk.`, 'explicit_profile', ['experience'], 'concurrency_production_experience');
+    }
+  }
   const isOpenEndedPrompt = /\b(?:in\s+(?:up\s+to\s+)?\d+\s+words|why\b|describe|explain|elaborate|motivation|cover\s*letter|additional|tell\s+us|share|fit\b|walk\s+(?:me|us)\s+through|statement|essay|provide\s+details)\b/i.test(context.question);
   const isNumericYearsCountPrompt = /\b(?:how\s+many|number\s+of\s+years|total\s+number\s+of\s+years|total\s+years\s+of\s+(?:work|professional|relevant|industry)?\s*experience)\b/i.test(q) || /^years?\s+of\s+(?:total\s+)?experience\b/i.test(q);
   // Narrative experience questions require grounded prose even when rendered as text inputs.

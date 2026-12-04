@@ -55,6 +55,16 @@ async function main(): Promise<void> {
       const code = await handholdOne(entry);
       runs++;
       if (code === 2) { console.log(`[DRAIN] ${display}: wall (${entry.reason}); parked.`); park(entry, 'PARKED_WALL', String(entry.reason || '').slice(0, 240)); }
+      else if (code === 1) {
+        // Still struck after a deterministic rerun: record the rerun's failures
+        // (if any) as pass-2 evidence and park, so later drains do not loop.
+        let failuresNote = 'no failed actions recorded; see session HANDHELD-OUTCOME.json';
+        try {
+          const oc = JSON.parse(fs.readFileSync(path.join(entry.sessionDir, 'HANDHELD-OUTCOME.json'), 'utf8'));
+          if ((oc.failures || []).length) failuresNote = (oc.failures as Array<{ question?: string; error?: string }>).slice(0, 5).map(f => `${f.question || '?'}: ${f.error || ''}`).join(' | ');
+        } catch {}
+        park(entry, 'PARKED_UNRESOLVED', failuresNote);
+      }
       console.log(`[DRAIN] ${display}: handhold exit ${code}`);
       continue;
     }
