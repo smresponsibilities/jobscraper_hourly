@@ -639,6 +639,16 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   if (/\bwhen\s+is\s+your\s+last\s+working\s+day\b/i.test(q) && profile.professional?.noticePeriodDays === 0) {
     return result('N/A', 'explicit_profile', ['professional.noticePeriodDays']);
   }
+  // PASS-3 (Finding-16 pattern, handhold evidence 2026-12-05): "Current company
+  // name, if you are currently employed somewhere*" is a conditional field.
+  // When the profile carries no current employer (unemployed / empty), the
+  // grounded answer is N/A — never a fabricated company name.
+  if (/\bcurrent\s+company\b/i.test(q) && /currently\s+employed/i.test(q)) {
+    const cc = String(profile.professional?.currentCompany || '').trim();
+    if (!cc || /unemployed/i.test(cc)) {
+      return result('N/A', 'explicit_profile', ['professional.currentCompany'], 'current_company');
+    }
+  }
   if (/\b(?:other|competing)\s+offers?\b.*\b(?:in\s+hand|holding|active)\b/i.test(q)) {
     if (context.options?.length) {
       const noOpt = context.options.find(o => /^no\b/i.test(o.trim()));
