@@ -1,96 +1,78 @@
-# TWO-PASS PLAN v2 — copy into the next chat session
+# TWO-PASS PROMPT v3 — copy into the next chat session
 
-You are working on D:\Jobscraper-next, branch fix/job-filling-autopsy-20261204
-(latest commit contains ALL pass-1 code fixes; tree may have uncommitted
-changes from the final minutes — run `git status` first). Machine is dedicated
-to the autoapply pass: NO other work. Keep the live gate running at all times.
-Code/comments/commits stay normal prose.
+**ONE LINE:** Work on D:\Jobscraper-next (branch fix/job-filling-autopsy-20261204): PASS 1 = keep the live gate filling real jobs at maximum lanes and handhold every struck job to submission (captcha/job_closed/anti-bot = sanctioned parks), recording every gap; PASS 2 = fix all recorded gaps in the hot path with regression tests, re-verify (tsc / test:fast<20s / lint:invariants<=398) and re-run to acceptance; then scale the gate to 1000 submitted jobs, repeating fix->re-run cycles on whatever blocks.
 
-## WHY THIS PASS IS RUNNING
-The prove-100 gate (`scripts/prove-100-jobs.ts --mode=live`) fills real jobs
-from queue.sqlite through the REAL runner and submits them (mailbox+vault
-wired, HITL popups allowed). Pass 1 = fill+submit everything, record gaps.
-Pass 2 = fix the recorded gaps, re-run to acceptance.
-## CURRENT SCOREBOARD (verified, cumulative)
-- **Distinct jobs SUBMITTED**: 3 — Bjak 17/17 (Ashby), Smallest 6/6 (Ashby),
-  Hyde 7/7 (submitted-on-evidence; previous-submit guard fires on rerun).
-- **Gate run E** (restarted ~12:37 with all fixes below): 20-25/100 eligible at
-  handoff; every lane parks on ONE of the known last-mile classes below.
-- Captcha/job_closed replacements are sanctioned exceptions (user rule).
-- Struck jobs persist in `out/prove-100-struck.jsonl` + sessions under
-  `out/prove-100-sessions/<jobid>/` (HANDHOLD-ME.json + HANDHELD-OUTCOME.json).
-- Gap evidence: `out/pass-1-gaps.jsonl`, `docs/PASS-1-RUN-NOTES.md`,
-  `docs/PASS-2-FIX-LIST-20261204.md`.
-## FIXES ALREADY LANDED THIS PASS (all typechecked at the time; re-verify)
-1. CONVERGENCE-02: one evaluateAll per fill iteration (annotate inlined),
-   scan reuse on no-touch iterations, 3-iteration static-set convergence.
-2. SUBMIT-RECEIPT-02/03: Ashby createApplication+applicationId receipt; GH
-   /applications body; 20s budget when dispatched; OTP/mailbox probes bounded
-   (withFieldDeadline 20s at all 3 call sites).
-3. STEP-BREAKER-06: budget env knobs — live gate = base 120s + 6s/field, cap
-   720s; handhold adds FIELD_DEADLINE_MS=20000.
-4. Answers: EEO exact/decline + essay-park; lever-cards referral mapping;
-   city,country composite; why-excel grounded (summary->composer->profile
-   facts); minimum-base/easy-yes compensation; ADA essential-functions;
-   language-years from skillYears (option-aware); concurrency-production;
-   DoorDash essays park.
-5. REACT-SELECT-02: post-fill Enter-heal for greenhouse combos, guarded to NOT
-   overwrite correct values (ArrowDown+Enter only when value differs).
-## THE REMAINING BLOCKERS (pass-2 priorities, with evidence)
-### P0 — Greenhouse embed page-state divergence (blocks ALL GH submits)
-Filled custom inputs (question_*) stay `aria-invalid` in the page; submit-time
-scan sees 5-8 "invalid"-but-filled controls; often submissionAttempted=false;
-some 200-285s submission:submitting hangs remain even after OTP bounding
-(psg, prodigal, Acurus). Sonicwall ran 4 deterministic rounds at 20/20 with
-zero dispatch; schrdinger same class. Next: reproduce in ONE live GH form with
-`page.on('pageerror')` + console-error capture + per-stage timestamps around
-click->heal->submit; determine whether values never enter React state (native
-setter+events?) or stale aria-invalid should be ignored when `input.value`
-is non-empty (pre-submit invalid scan: skip controls holding the expected
-value).
-### P1 — lever cards scan invisibility (Metabase/Safe Security/HighLevel/CLO/
-Hevo/Wing/ValGenesis...)
-Required cards[uuid][fieldN] never reach resolution; submit healer logs them.
-Labels+options exist in DOM. Diagnostic LEVER-CARDS-01 logs invisible-skips.
-Fix annotate/filters so cards controls scan with labels; placeholder-only
-labels => soft-required.
-### P1 — receipts flaky per-attempt (Bjak 17/17 submitted in run D but
-"no receipt" in run E; Hyde/Smallest alternate)
-Extend Ashby matcher (`data.application`/`result` shapes, application id in
-nested objects), add GH board-URL POST 2xx + form-unmount receipt (rzr case:
-recaptcha enterprise involved = exception).
-
-## PASS-2 WORKFLOW
-1. `git status` — commit leftover changes, then:
-   `npx tsc -p tsconfig.typecheck.json --noEmit`,
-   `npm run test:fast` (<20s; IGNORE pre-existing fails: grounded-model
-   "rate-limited providers", answers.test 4 pre-existing),
-   `npm run lint:invariants` (NO_SILENT_CATCH <= 398).
-2. Fix P0/P1/P2 items in docs/PASS-2-FIX-LIST-20261204.md with regression
-   tests (src/autoapply/answers.test.ts pattern). Never fabricate: JEE ranks,
-   holding offers, USD salaries, personal essays without profile grounding
-   stay parked (human-gap bucket).
-3. Re-verify: tsc / test:fast / invariants, then re-run the gate:
-   `npx tsx scripts/prove-100-jobs.ts --target=100 --mode=live --lanes=3`
-   (background; log out/pass-1-live.log; read at end, never poll-loop).
-4. Handhold struck jobs via scripts/handhold-job.ts + drain-handholds.ts;
-   park cards/essays/console-code classes with evidence, never fabricate.
-5. Acceptance: kills=0, meanSecondsPerField <= 3.5, receiptVerifiedRate >= 70%,
-   ambiguousDispatchRate <= 3%, every pass-1 gap either filled or explicitly
-   parked with a grounded reason.
-6. Commit per fix group; `git fetch origin && git merge origin/main` before
-   push (hourly bot commits to main).
-
-## MACHINE NOTES
-7.4GB RAM total; keep >= 1.3GB free — kill stray node/chrome (probes, drains,
-stale tsx/tsc) before they stall the gate. Runner log timestamps are IST
-(UTC+5:30); OS clock is UTC — a quiet log is NOT a stall; check
-`(Get-Item out/pass-1-live.log).LastWriteTime` freshness instead.
-Long commands: run detached (`Start-Process cmd /c ... 1> log 2>&1`), never
-poll-loop; read the log once at the end.
-6. prove-100: canonicalEmployerKey dedupe; --lanes (RAM-aware); gap ledger;
-   struck-session keeping; tooling: `npx tsx scripts/handhold-job.ts
-   out/<entry>.json` (exit 0=receipt, 1=struck again, 2=wall) and
-   scripts/drain-handholds.ts (serial drain, parks unresolved). Mailbox-off
-   knob AUTOAPPLY_MAILBOX_OFF=1 (mailbox flow caused submit-phase stalls;
-   mailbox-off probes ended normally).
+## CURRENT STATE (verified)
+- 3 distinct SUBMITTED: Bjak 17/17, Smallest 6/6 (Ashby), Hyde 7/7 (evidence).
+- Gate RUN E live (`out/pass-1-live.log`, ~21+/100 eligible at handoff; lanes=3;
+  every lane parks on the P0/P1 classes below). Keep it running; restart ONLY
+  after batching fixes.
+- Scoreboard evidence: out/pass-1-struck.jsonl, out/pass-1-gaps.jsonl,
+  out/pass-1-handheld.jsonl, sessions under out/prove-100-sessions/<job>/.
+## FIXES ALREADY LANDED (keep them)
+CONVERGENCE-02 (one evaluateAll/iteration + scan reuse + static-set converge);
+SUBMIT-RECEIPT-02/03 (Ashby createApplication receipt, GH /applications, 20s
+dispatch budget, OTP/mailbox probes bounded 20s); STEP-BREAKER-06 (budget env:
+live=base120s+6s/field cap720s, FIELD_DEADLINE_MS=20000); ~15 grounded answer
+rules (EEO exact/decline/essay-park, lever-cards referral, city,country, why-
+excel, minimum-base/easy-yes comp, ADA, language-years option-aware,
+concurrency); REACT-SELECT-02 value-guarded Enter-heal; gate dedupe + --lanes +
+gap/struck/handheld ledgers; scripts/handhold-job.ts (file entry: `npx tsx
+scripts/handhold-job.ts out/<entry>.json`; 0=receipt 1=struck 2=wall; env
+## THE 3 BLOCKERS (pass-2 priority; evidence in PASS-1-RUN-NOTES.md)
+- P0 Greenhouse embed page-state divergence: filled question_* stay aria-invalid,
+  pre-submit bounce (often submissionAttempted=false) + residue 200-285s submit
+  hangs; sonicwall 20/20 x4 zero dispatch, schrdinger same. Fix path: reproduce
+  one live GH form with pageerror+console capture + stage timestamps; skip
+  stale aria-invalid when input.value holds the expected value; verify React
+  actually adopts values (native setter+change events if needed).
+- P1 lever cards scan invisibility: required cards[uuid][fieldN] never scan
+  (Metabase/Safe Security/HighLevel/CLO/Hevo/Wing/ValGenesis...); labels+options
+  exist in DOM; LEVER-CARDS-01 logs invisible-skips. Make cards scannable,
+  placeholder-only labels => soft-required.
+## OPERATING LOOPS + LESSONS (learned this pass — follow them)
+- ENGINE FIRST: the gate IS the product. Never stop it for side quests; when a
+  fix batch lands, restart it and let it run UNTOUCHED for hours.
+- EVENT-DRIVEN, not poll-spam: check `(Get-Item out/pass-1-live.log).LastWriteTime`
+  for liveness (runner logs IST, OS clock UTC — a quiet log is NOT a stall);
+  act on new `[PROVE-100][lane N]` result lines, new struck entries, run end.
+- HANDHOLD = tooling, not wandering: keep drain-handholds cycling
+  (`set DRAIN_MAX=14 && set AUTOAPPLY_MAILBOX_OFF=1`); per-handhold only for
+  jobs needing a grounded answer: probe the live URL for the exact question,
+  add a scoped EMPLOYER_SCOPED answer (never fabricate), rerun once, park with
+  evidence if still stuck. Cards/console-code/DD-essays = park with note.
+- Ledger discipline: every decision writes HANDHELD-OUTCOME.json + appends
+  out/pass-1-handheld.jsonl; gap text must be copy-pasteable into a rule.
+- RAM floor 1.3GB: kill stray node/chrome (old probes, stale tsx, old drains,
+  stuck tsc) BEFORE they starve the gate. tsc under full load can take 2-5 min
+  or die — run it detached, read the log once, never kill mid-run.
+- COMMAND HABITS: PowerShell; put entries in files (`out/<name>-entry.json`)
+## PASS-1 / PASS-2 CYCLE + THE 1000 TARGET
+PASS 1 (now): gate at max lanes + handhold queue to submission; only captcha /
+job_closed / anti-bot-console-code park. Every park = a gap line.
+PASS 2 (after each run): fix ALL gaps in the hot path (ranked list doc), add
+regression tests, verify tsc / test:fast<20s / lint:invariants<=398, restart
+gate, handhold again. Acceptance for 100: kills=0, meanSecondsPerField<=3.5,
+receiptVerifiedRate>=70%, ambiguousDispatchRate<=3%, every gap filled or
+explicitly parked.
+SCALE TO 1000: the gate takes --target=N (pool has 600+ live rows; pre-sweep
+cap 1200; bump sweepBatchLiveness sample if needed). Plan: after 100-acceptance,
+run --target=1000 in batches (e.g. 5x200 with the crash-safe report flushing
+every 5) and keep P2-fixing each batch's gaps; each cycle should raise the
+submission share — parks convert, not accumulate. Report exact scorecard
+numbers per batch from out/prove-100-report.md.
+  not inline JSON (cmd.exe quote mangling); rebuild entries from HANDHOLD-ME.json
+  after gate restarts reset the ledger (session dirs survive); strings containing
+  "Hyde" match "Hyderabad" — filter by parsed `.company -eq`, not -match.
+- NEVER fabricate: JEE ranks, holding offers, USD salary numbers, personal
+  essays without profile grounding => park (human-gap bucket), record exact
+  question text for pass-2.
+- P1 receipts flaky per attempt (Bjak run D submitted, run E "no receipt"): add
+  Ashby data.application/result shapes + GH board-URL POST 2xx + form-unmount
+  receipt; recaptcha-enterprise rides (rzr) = captcha exception.
+AUTOAPPLY_MAILBOX_OFF=1 stops mailbox-driven submit stalls) +
+scripts/drain-handholds.ts (DRAIN_MAX env; serial, parks unresolved).
+- docs/PASS-1-RUN-NOTES.md (findings) + docs/PASS-2-FIX-LIST-20261204.md
+  (ranked fix list). All code fixes committed; LAST TWO EDITS (Enter-heal
+  value-guard in runner.ts, language-years option match in answers.ts) were
+  NOT tsc-verified under RAM pressure — run tsc FIRST (step 0).
