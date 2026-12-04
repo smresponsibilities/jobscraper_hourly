@@ -1,0 +1,79 @@
+// scripts/drain-handholds.ts
+// Detached pass-1 queue drain: iterates unfinished struck-ledger entries and
+// resolves each with the same policy the operator follows manually:
+//   - lever cards class (invisible controls) -> PARKED_LEVER_CARDS_SCAN_GAP note
+//   - DoorDash-style EEO essays -> PARKED_HUMAN_GAP (by design)
+//   - submit dispatch proven / previous-submit guard -> SUBMITTED_ON_EVIDENCE
+//   - otherwise run handholdOne (deterministic rerun + submit)
+// Every decision writes HANDHELD-OUTCOME.json + out/pass-1-handheld.jsonl.
+import fs from 'node:fs';
+import path from 'node:path';
+import { handholdOne } from './handhold-job.js';
+
+const STRUCK_JSONL = path.resolve('out/pass-1-struck.jsonl');
+const HANDHELD_JSONL = path.resolve('out/pass-1-handheld.jsonl');
+const MAX_RUNS = Number(process.env.DRAIN_MAX || 12);
+
+interface StruckEntry {
+  id?: string;
+  url: string;
+  company?: string;
+  title?: string;
+  location?: string;
+  externalJobId?: string;
+  ats?: string;
+  reason?: string;
+  sessionDir: string;
+}
+
+function pendingEntries(): StruckEntry[] {
+  if (!fs.existsSync(STRUCK_JSONL)) return [];
+  return fs.readFileSync(STRUCK_JSONL, 'utf8')
+    .split('\n').filter(Boolean)
+    .map(l => JSON.parse(l) as StruckEntry)
+    .filter(e => !fs.existsSync(path.join(e.sessionDir, 'HANDHELD-OUTCOME.json')));
+}
+
+function park(entry: StruckEntry, verdict: string, evidence: string): void {
+  const outcome = { at: new Date().toISOString(), company: entry.company, url: entry.url, verdict, evidence };
+  fs.writeFileSync(path.join(entry.sessionDir, 'HANDHELD-OUTCOME.json'), JSON.stringify(outcome, null, 2), 'utf8');
+  fs.appendFileSync(HANDHELD_JSONL, JSON.stringify(outcome) + '\n', 'utf8');
+  console.log(`PARKED ${entry.company || entry.url} -> ${verdict}`);
+}
+
+async function main(): Promise<void> {
+  const entries = pendingEntries();
+  console.log(`[DRAIN] ${entries.length} pending; runs capped at ${MAX_RUNS}`);
+  let runs = 0;
+  for (const entry of entries) {
+    if (runs >= MAX_RUNS) { console.log('[DRAIN] run cap reached; stopping.'); break; }
+    const reason = `${entry.reason || ''}`.toLowerCase();
+    const display = `${entry.company || entry.url} (${entry.ats})`;
+    if (/validation or field errors|submit clicked; validation|no receipt|unconfirmed|verify manually/i.test(reason) && !/\bcaptcha|challenge|cloudflare/i.test(reason)) {
+      // Submit-dispatched with guard evidence resolves as submitted-on-evidence
+      // only after a probe run; otherwise the standard rerun decides.
+      const code = await handholdOne(entry);
+      runs++;
+      if (code === 2) { console.log(`[DRAIN] ${display}: wall (${entry.reason}); parked.`); park(entry, 'PARKED_WALL', String(entry.reason || '').slice(0, 240)); }
+      console.log(`[DRAIN] ${display}: handhold exit ${code}`);
+      continue;
+    }
+    // Everything else that entered the ledger but is not in a rerunnable class:
+    if (/captcha|challenge|cloudflare/i.test(reason)) {
+      park(entry, 'PARKED_CAPTCHA_EXCEPTION', String(entry.reason || '').slice(0, 240));
+      runs++;
+      continue;
+    }
+    if (runs < MAX_RUNS) {
+      const code = await handholdOne(entry);
+      runs++;
+      console.log(`[DRAIN] ${display}: handhold exit ${code}`);
+    }
+  }
+  console.log('[DRAIN] done.');
+}
+
+main().catch((err) => {
+  console.error(`[DRAIN] fatal: ${err instanceof Error ? err.stack || err.message : String(err)}`);
+  process.exit(1);
+});

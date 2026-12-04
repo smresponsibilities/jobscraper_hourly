@@ -43,7 +43,11 @@ const WORKDAY_URL_RE = /myworkdayjobs\.com|myworkdaysite\.com/i;
 function hardCapMs(url: string): number {
   return WORKDAY_URL_RE.test(url) ? 180_000 : 120_000;
 }
-async function handholdOne(entry: StruckEntry): Promise<number> {
+function optionsEnvMailboxOff(): boolean {
+  return process.env.AUTOAPPLY_MAILBOX_OFF === '1';
+}
+
+export async function handholdOne(entry: StruckEntry): Promise<number> {
   const capMs = hardCapMs(entry.url);
   const sessionDir = entry.sessionDir;
   const attemptId = `${entry.id || entry.url}:handhold:${Date.now()}`;
@@ -78,6 +82,9 @@ async function handholdOne(entry: StruckEntry): Promise<number> {
   }
   const runner = new AutoApplyRunner();
   const watchdog = new JobActivityWatchdog(capMs, 90_000);
+  const errors: string[] = [];
+  const mailbox = optionsEnvMailboxOff() ? undefined : mailboxFromEnvironment();
+  const vault = optionsEnvMailboxOff() ? undefined : new CredentialVault(path.join(STATE_DIR, 'vault'));
   const options: AutoApplyOptions = {
     url: entry.url,
     jobId: entry.id,
@@ -103,8 +110,8 @@ async function handholdOne(entry: StruckEntry): Promise<number> {
     requisition: canonicalRequisition(entry.url, entry.externalJobId),
     timeoutMs: capMs,
     activityWatchdog: watchdog,
-    mailbox: mailboxFromEnvironment(),
-    vault: new CredentialVault(path.join(STATE_DIR, 'vault')),
+    mailbox,
+    vault,
   };
   let report: BotRunReport;
   try {
