@@ -5771,6 +5771,17 @@ return true;
                   target.dispatchEvent(new FocusEvent('blur', { bubbles: true, composed: true }));
                 }, stringVal)
                 .catch(() => {});
+              // PASS-3 (Trackmind/dry-run evidence): Lever/GH location typeaheads
+              // render suggestions inside the input's own dropdown but the
+              // field is classified as text (not combobox), so the existing
+              // ArrowDown path never fires. After committing the value, press
+              // ArrowDown+Enter to select the first suggestion — the universal
+              // autocomplete pattern that populates the hidden location field.
+              const isLocationField = /location/i.test(String(refKey)) || /location/i.test(String(action.question || ''));
+              if (isLocationField) {
+                await input.press('ArrowDown').catch(() => {});
+                await input.press('Enter').catch(() => {});
+              }
               const typedVal = await Promise.race([
                 input.evaluate((el) => String((el as HTMLInputElement).value ?? '')).catch(() => ''),
                 new Promise<string>((resolve) => setTimeout(() => resolve(''), 250)),
