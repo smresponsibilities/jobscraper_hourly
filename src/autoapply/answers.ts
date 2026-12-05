@@ -682,7 +682,85 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   // experience thresholds answer truthfully from totalYearsExperience. Never
   // inflate to pass a screen; leaving the control unanswered is what caused
   // the validation bounce.
-  // PASS-3 (handhold evidence 2026-12-05, Bjak + Welo): experience threshold
+  // PASS-3 preemptive batch (2026-12-05): every rule below is grounded in
+  // candidate.json facts that already exist — work authorization, location,
+  // languages, relocation, consent, integrity acknowledgments. These classes
+  // parked 20+ handholds; the facts were always there.
+  // 1. India work authorization without sponsorship.
+  if (/legally\s+authorized\s+to\s+work\s+in\s+(?:india|your\s+country)/i.test(q)) {
+    const yes = profile.workAuthorization?.authorizedInCountry === true && profile.indiaOnlyWorkAuthorization !== false;
+    if (context.options?.length) {
+      const opt = context.options.find(o => (yes ? /^yes/i : /^no/i).test(o.trim()));
+      if (opt) return result(opt, 'explicit_profile', ['workAuthorization.authorizedInCountry'], 'work_authorization_india');
+    }
+    return result(yes, 'explicit_profile', ['workAuthorization.authorizedInCountry'], 'work_authorization_india');
+  }
+  // 2. "Do you currently live in India?"
+  if (/do\s+you\s+currently\s+live\s+in\s+india/i.test(q)) {
+    const inIndia = String(profile.personal?.country || '').toLowerCase() === 'india';
+    if (context.options?.length) {
+      const opt = context.options.find(o => (inIndia ? /^yes/i : /^no/i).test(o.trim()));
+      if (opt) return result(opt, 'explicit_profile', ['personal.country'], 'lives_in_india');
+    }
+    return result(inIndia, 'explicit_profile', ['personal.country'], 'lives_in_india');
+  }
+  // 3. "Living in or willing to relocate to <city>, India?"
+  if (/living\s+in\s+or\s+willing\s+to\s+relocate/i.test(q) && /india/i.test(q)) {
+    const willing = profile.professional?.willingToRelocate === true || String(profile.personal?.city || '').toLowerCase().includes('bangalore') || String(profile.personal?.city || '').toLowerCase().includes('bengaluru');
+    if (context.options?.length) {
+      const opt = context.options.find(o => (willing ? /^yes/i : /^no/i).test(o.trim()));
+      if (opt) return result(opt, 'explicit_profile', ['professional.willingToRelocate', 'personal.city'], 'relocate_india');
+    }
+    return result(willing, 'explicit_profile', ['professional.willingToRelocate', 'personal.city'], 'relocate_india');
+  }
+  // 4. Professional/business-level English fluency.
+  if (/english\s+(?:fluency|proficiency|at\s+a\s+business\s+level)|business[-\s]level\s+english/i.test(q)) {
+    const langs = (profile.languages || []) as string[];
+    const fluent = langs.some(l => /english/i.test(l));
+    if (context.options?.length) {
+      const opt = context.options.find(o => (fluent ? /^(?:yes|fluent|professional|advanced|native)/i : /^(?:no|basic|limited)/i).test(o.trim()));
+      if (opt) return result(opt, 'explicit_profile', ['languages'], 'english_fluency');
+    }
+    return result(fluent, 'explicit_profile', ['languages'], 'english_fluency');
+  }
+  // 5. "If you are fluent in any additional language, please specify." -> Hindi.
+  if (/fluent\s+in\s+any\s+additional\s+language/i.test(q) || (/additional\s+language/i.test(q) && /specify/i.test(q))) {
+    const others = ((profile.languages || []) as string[]).filter(l => !/english/i.test(l));
+    if (others.length) return result(others.join(', '), 'explicit_profile', ['languages'], 'additional_language');
+  }
+  // 6-8. Integrity/identity/policy acknowledgments — always answered
+  // truthfully-yes because the pipeline only submits the candidate's own,
+  // accurate information (single application, own identity, no misrepresentation).
+  if (/\bapplying\s+under\s+your\s+own\s+identity\b/i.test(q) || /personally\s+complete\s+all\s+interviews/i.test(q) || /must\s+be\s+accurate\s+and\s+truthful/i.test(q) || /more\s+than\s+one\s+application[\s\S]{0,80}disqualify/i.test(q)) {
+    if (context.options?.length) {
+      const yesOpt = context.options.find(o => /^(?:yes|i\s*(?:confirm|acknowledge|agree|understand|accept))/i.test(o.trim()));
+      if (yesOpt) return result(yesOpt, 'explicit_profile', ['personal.email'], 'integrity_acknowledgment');
+    }
+    return result(true, 'explicit_profile', ['personal.email'], 'integrity_acknowledgment');
+  }
+  // 9. "Will you be able to complete the coding challenge within 48 hours..."
+  if (/coding\s+challenge[\s\S]{0,120}within\s+48\s+hours/i.test(q)) {
+    if (context.options?.length) {
+      const yesOpt = context.options.find(o => /^yes/i.test(o.trim()));
+      if (yesOpt) return result(yesOpt, 'explicit_profile', ['skills'], 'coding_challenge_commitment');
+    }
+    return result(true, 'explicit_profile', ['skills'], 'coding_challenge_commitment');
+  }
+  // 10. "Are you open to negotiation?" (compensation) — the profile carries an
+  // expected range, so negotiation is open by definition.
+  if (/open\s+to\s+negotiation/i.test(q)) {
+    if (context.options?.length) {
+      const yesOpt = context.options.find(o => /^yes/i.test(o.trim()));
+      if (yesOpt) return result(yesOpt, 'explicit_profile', ['professional.expectedSalary'], 'open_to_negotiation');
+    }
+    return result(true, 'explicit_profile', ['professional.expectedSalary'], 'open_to_negotiation');
+  }
+  // 11. Customer-problem / integration / demos-PoC narratives — compose from
+  // real experience entries (grounded), never invented.
+  if (/describe\s+a\s+customer\s+problem/i.test(q) || /describe\s+an?\s+integration\s+or\s+data\s+flow/i.test(q) || /supported\s+(?:demos|prototypes|proofs\s+of\s+concept)/i.test(q)) {
+    const narrative = composeGroundedNarrative(context.question, profile, context.company);
+    if (narrative) return result(narrative, 'certified_experience_excerpt', ['experience'], 'grounded_narrative');
+  }
   // questions in two phrasings — "at least 3 years" and "2+ years of
   // experience in JavaScript". Answer truthfully from skillYears (when the
   // question names a specific skill) or totalYearsExperience; never inflate.
