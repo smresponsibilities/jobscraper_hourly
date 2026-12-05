@@ -534,7 +534,7 @@ export async function ensureStepReadyBeforeNext(frame: Frame, resumePath?: strin
   // misclassified text fields, etc). The healer uses the answers.ts rules.
   try {
     const { healDomValidationErrors } = await import('./validation-healer.js');
-    const profile = JSON.parse(fs.readFileSync(path.resolve('state/autoapply/portal-review/candidate.json'), 'utf8'));
+    const profile = JSON.parse(readFileSync(path.resolve('state/autoapply/portal-review/candidate.json'), 'utf8'));
     await healDomValidationErrors(frame.page() || frame, profile).catch(() => {});
   } catch {}
 }
