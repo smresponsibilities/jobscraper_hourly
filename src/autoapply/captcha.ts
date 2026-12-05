@@ -446,6 +446,16 @@ async function solveViaCfsolve(page: Page, binPath: string): Promise<{ token: st
 }
 
 /**
+ * Injects a captcha token solved elsewhere (HITL popup, external solver) into
+ * the main page's widget, honouring the widget's callback. Exported for the
+ * runner's HITL flow.
+ */
+export async function injectSolvedCaptchaToken(page: Page, value: string): Promise<boolean> {
+  const widget = await readCaptchaWidget(page);
+  return injectCaptchaToken(page, value, widget.callback);
+}
+
+/**
  * Autonomous 4-Layer Zero-Human CAPTCHA Solver:
  * Layer 1: Check if passive token already populated.
  * Layer 2: Locate visible hCaptcha / Turnstile / reCAPTCHA checkbox iframe and perform a humanized click.

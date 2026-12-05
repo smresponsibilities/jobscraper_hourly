@@ -9,6 +9,7 @@ let activeHitlPopupOpen = false;
 export interface HitlInterventionResult {
   intervened: boolean;
   captchaSolved: boolean;
+  token?: string;
   learnedFields: Array<{ question: string; value: string }>;
 }
 
@@ -19,6 +20,7 @@ export async function runOnDemandHumanPopup(params: {
   missingQuestions?: string[];
   timeoutMs?: number;
   pageToAssist?: Page;
+  prefillFields?: Array<{ name: string; value: string }>;
 }): Promise<HitlInterventionResult> {
   // PASS-3 (2026-12-05): the popup used to be blocked whenever stdin wasn't a
   // TTY (gate/drain run via Start-Process), which is exactly when captchas
@@ -66,6 +68,31 @@ export async function runOnDemandHumanPopup(params: {
     });
     const page = await context.newPage();
     await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 25_000 }).catch(() => {});
+
+    // 2026-12-05: lever renders its captcha only after a FILLED form is
+    // submitted, so a blank popup never surfaces a grid for the agent. Copy
+    // the main page's filled values in, then click submit — the grid appears
+    // in the popup where the computer-use agent can solve it.
+    if (params.prefillFields?.length) {
+      await page.evaluate((fields) => {
+        let filled = 0;
+        for (const f of fields) {
+          const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[name="${f.name}"], #${CSS && CSS.escape ? CSS.escape(f.name) : f.name}`);
+          if (!el) continue;
+          try {
+            const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+            if (setter) setter.call(el, f.value); else el.value = f.value;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            filled++;
+          } catch {}
+        }
+        (window as any).__hitlPrefilled = filled;
+        const submit = document.querySelector('button[type="submit"], input[type="submit"], button[class*="submit" i], .apply-btn');
+        if (submit) (submit as HTMLElement).click();
+      }, params.prefillFields).catch(() => {});
+    }
 
     // PASS-3: with the captcha agent enabled, hand the visible window to the
     // desktop computer-use MCP solver (scripts/captcha-agent.mjs) — it finds
@@ -163,11 +190,12 @@ export async function runOnDemandHumanPopup(params: {
             );
           return {
             hasToken,
+            token: hasToken && cap ? cap.value : '',
             isSubmitted,
             learned: (window as any).__humanLearnedInputs || {},
           };
         })
-        .catch(() => ({ hasToken: false, isSubmitted: false, learned: {} }));
+        .catch(() => ({ hasToken: false, token: '', isSubmitted: false, learned: {} }));
 
       // Persist any newly typed human answers into semantic-memory.json immediately!
       const learnedEntries = Object.entries((status.learned as Record<string, string>) || {});
@@ -180,6 +208,7 @@ export async function runOnDemandHumanPopup(params: {
         return {
           intervened: true,
           captchaSolved: status.hasToken,
+          token: status.token || undefined,
           learnedFields: learnedEntries.map(([question, value]) => ({ question, value })),
         };
       }

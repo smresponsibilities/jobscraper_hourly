@@ -27,7 +27,7 @@ import { collectInvalidControlsFromDom, healDomValidationErrors as healDomValida
 import { captureEvidence, sanitizedDocument } from './evidence.js';
 import { authenticateApplication, hasEmailAuthenticationGate, markWorkdayHostVerified } from './authentication.js';
 import type { CredentialVault } from './vault.js';
-import { attemptAutonomousCaptchaSolve, lastCaptchaDeferralCode } from './captcha.js';
+import { attemptAutonomousCaptchaSolve, injectSolvedCaptchaToken, lastCaptchaDeferralCode } from './captcha.js';
 import { comboboxSelection, consumeLastWidgetOpError, isVisibleApplicationControl, harvestControlOptions, stealthClick, fillAsyncLocationCombobox, fillSmartRecruitersCountryCombobox, selectAshbyYesNoOrCheckboxGroup, selectHarvestedOption, translateCanonicalAnswerToOption, fillLeverLocationInput, fillPhoneInputSmart, getActiveFormFrame, waitForReactiveQuiescence, uploadFileWithCdpFallback } from './widgets.js';
 import { unwrapDirectAtsApplicationUrl, isOfflineDinoPage, waitForInternetRecoveryIfOffline } from './url-unwrapper.js';
 import { installRamDietRouteFilter, enforceHumanSubmissionPacingFloor } from './ram-and-pacing.js';
@@ -7195,16 +7195,31 @@ return true;
               this.log('HITL: CAPTCHA encountered after filling fields; requesting quick human assist popup');
               const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
               if (storageStatePath) await this.context?.storageState({ path: storageStatePath }).catch(() => {});
+              const hitlPrefill = await this.page!.evaluate(() => {
+                const fields: Array<{ name: string; value: string }> = [];
+                for (const el of Array.from(document.querySelectorAll('input, textarea, select'))) {
+                  const i = el as HTMLInputElement;
+                  if (i.type === 'hidden' || i.type === 'file' || i.type === 'password') continue;
+                  const name = i.getAttribute('name') || i.id;
+                  if (!name || !i.value) continue;
+                  fields.push({ name, value: i.value });
+                }
+                return fields;
+              }).catch(() => []);
               const res = await runOnDemandHumanPopup({
                 url: this.page!.url(),
                 storageStatePath,
                 reason: 'visual_captcha',
+                prefillFields: hitlPrefill,
                 // 2026-12-05: with AUTOAPPLY_CAPTCHA_AGENT=1 the computer-use
                 // agent needs up to 8 vision rounds (~100-200s incl. MCP
                 // screenshot + Gemini calls); 60s closed the popup before it
                 // could finish, guaranteeing visual_grid_unsolved parks.
                 timeoutMs: process.env.AUTOAPPLY_CAPTCHA_AGENT === '1' ? 180_000 : 60_000,
               });
+              if (res.token) {
+                await injectSolvedCaptchaToken(this.page!, res.token).catch(() => {});
+              }
               if (res.captchaSolved || res.intervened) {
                 continue;
               }
@@ -7882,13 +7897,28 @@ return true;
             this.log('HITL: CAPTCHA encountered before submit; requesting quick human assist popup');
             const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
             if (storageStatePath) await this.context?.storageState({ path: storageStatePath }).catch(() => {});
+            const hitlPrefill = await this.page!.evaluate(() => {
+              const fields: Array<{ name: string; value: string }> = [];
+              for (const el of Array.from(document.querySelectorAll('input, textarea, select'))) {
+                const i = el as HTMLInputElement;
+                if (i.type === 'hidden' || i.type === 'file' || i.type === 'password') continue;
+                const name = i.getAttribute('name') || i.id;
+                if (!name || !i.value) continue;
+                fields.push({ name, value: i.value });
+              }
+              return fields;
+            }).catch(() => []);
             const res = await runOnDemandHumanPopup({
               url: this.page!.url(),
               storageStatePath,
               reason: 'visual_captcha',
+              prefillFields: hitlPrefill,
               // Same agent-mode budget as the mid-fill popup above.
               timeoutMs: process.env.AUTOAPPLY_CAPTCHA_AGENT === '1' ? 180_000 : 60_000,
             });
+            if (res.token) {
+              await injectSolvedCaptchaToken(this.page!, res.token).catch(() => {});
+            }
             if (!res.captchaSolved && !res.intervened) {
               this.log('CAPTCHA visual grid deferred — rotating to next queued role');
               deferCaptcha(report);
