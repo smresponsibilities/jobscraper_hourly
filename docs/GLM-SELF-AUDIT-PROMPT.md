@@ -160,3 +160,125 @@ Strikes: <new since last audit> — <companies>
 Handholds: <count this cycle> — <verdicts>
 Submits: <aggregate> — <delta from last audit>
 Issues: <what's broken, what you fixed, what needs the user's decision>
+
+---
+
+# THE THREE AUDITS (do the operational audit every session; do audits 2 and 3 every 5th session or when the user asks)
+
+## AUDIT 2: STATE-OF-THE-ART RESUME AUDIT (web search heavy)
+
+Compare our resumes against what's actually working RIGHT NOW. Not what
+worked in 2023. What gets calls today.
+
+### HOW TO RESEARCH (use Scrapling, not the fetch tool)
+
+```python
+from scrapling.fetchers import Fetcher
+r = Fetcher.get(url, impersonate='chrome')
+```
+
+Scrapling bypasses 403/captcha walls. Indeed, ResumeGenius, Novoresume,
+LinkedIn all work through it. Use archive.org for anything else.
+
+### WHAT TO SEARCH FOR (run these every audit)
+
+1. "best resume format 2026" — structure changes yearly
+2. "software engineer resume example" + site:resumegenius.com
+3. "ATS resume keywords 2026" — keyword trends shift
+4. "resume mistakes 2026" — new anti-patterns
+5. "fresher resume format India 2026" — India-specific
+6. "FAANG resume tips 2026" — big tech expectations
+7. "AI resume screening 2026" — how AI recruiters parse
+8. "resume action verbs 2026" — verb freshness
+
+### WHAT TO CHECK AGAINST OUR RESUMES
+
+For each of the 9 editions:
+- SUMMARY: factual, role-tinted, strongest signal first?
+- BULLETS: XYZ pattern? Numbers the RIGHT numbers (impact > activity)?
+- SKILLS: keywords matching what FAANG/Indian startups search for in 2026?
+- STRUCTURE: section order optimal for fresher with 1 year experience?
+- LENGTH: still single page?
+- SLOP: 39-phrase blacklist + eyeball for ChatGPT-sounding text.
+
+### WHAT TO OUTPUT
+
+A delta list: "our resume says X, state of the art says Y, change Z"
+Any new keywords for the skills lines
+Any structural changes
+Any slop phrases to add to the blacklist
+If changes needed: edit build.py, rebuild, run resume-verify.py, commit.
+If no changes needed: say so and move on.
+
+---
+
+## AUDIT 3: CAPTCHA AND TOOLS AUDIT (web search heavy)
+
+Verify every tool in the pipeline, search for better captcha approaches,
+and test the captcha agent on a live grid if possible.
+
+### TOOL HEALTH CHECK (run every audit)
+
+1. Gate: node procs matching 'prove-100'. If 0, restart.
+2. Drain: node procs matching 'drain-handholds'. If 0, start.
+3. Poller: cline schedule list — exactly 1 schedule, enabled.
+4. Watchdog: out/watchdog-heartbeat.log mtime < 5 min.
+5. Hub: cline-cli.exe --cline-hub-daemon process exists.
+6. .env loaded: python scripts/strip-bom.py candidate.json — no BOM.
+7. Resumes: python scripts/resume-verify.py — all 9 PASS.
+8. GLM resolver: grep [llm-field-resolver] in drain logs — zai success or 429 fallback.
+9. Captcha agent: grep [captcha-agent] in gate/drain logs — solve attempts.
+
+### CAPTCHA AGENT DEEP CHECK
+
+The captcha agent (scripts/captcha-agent.mjs) uses:
+- desktop-computer-use MCP (D:\computerusemcp) for window finding + clicks
+- Gemini vision (gemini-flash-lite-latest) for tile selection
+- A visible Chrome popup (560×760 at position 680,60) from hitl-popup.ts
+
+Verify:
+1. Does the HITL popup open when a lever captcha is encountered?
+   Check for `Verified résumé selected` followed by `[captcha-agent]` lines.
+2. Does the MCP server start? Look for `Server v2.0.0 started` in stderr.
+3. Does Gemini vision return valid JSON? Check for `clicks=` and `done=`.
+4. Does the token appear after clicking? The popup polls for
+   `h-captcha-response` / `g-recaptcha-response` / `cf-turnstile-response`.
+
+If the agent fails:
+- Check if the MCP native exe compiled: computer-use-native.exe in
+  D:\computerusemcp\src\native\
+- Check if Gemini vision returned valid JSON or mojibake
+- Check if the window title matched (AUTOAPPLY-HITL prefix)
+- Try increasing rounds from 8 to 12
+- Try model gemini-2.0-flash instead of gemini-flash-lite-latest
+
+### WEB SEARCH FOR BETTER CAPTCHA SOLVING
+
+Search for (using Scrapling on Bing/Google, or archive.org):
+1. "hcaptcha-challenger" — 2.6k stars, Python, multimodal LLM + ONNX,
+   solves hCaptcha image grids directly in the Playwright browser context.
+   pip install hcaptcha-challenger. State of the art for free.
+2. "turnstile-solver" — Cloudflare Turnstile challenges.
+3. "recaptcha-solver" open source — reCAPTCHA v2 image grids.
+4. "captcha solving with LLM vision 2026" — accuracy reports.
+5. "playwright captcha bypass 2026" — browser-level approaches.
+
+If a better tool exists, evaluate: free, headless, integrates with our
+Playwright-based runner? If yes, replace the captcha-agent.mjs approach.
+
+### OUTREACH SOURCE AUDIT (are we missing boards?)
+
+1. Check companies.json count: should be 14,567+.
+2. Run scripts/backfill-fast-ats.py --limit=100 to scan for fresh rows.
+3. Search for new Indian startups on greenhouse/lever/ashby:
+   "site:boards.greenhouse.io India" or "site:jobs.lever.co India"
+4. Search for remote-first companies: "remote first hiring 2026 India"
+5. Check if newly added boards have been scraped by the hunt.
+
+### WHAT TO OUTPUT
+
+- Tool health table: all 9 tools, working/broken, evidence
+- Captcha agent status: tested/untested, solve rate if tested
+- New tools found: name, what it does, how to integrate
+- New boards found: count, companies, ATS type
+- Action items: what to fix, what to add, what to replace
