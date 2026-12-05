@@ -45,3 +45,14 @@ $env:DRY_RUN = "1"; npm run hunt
 Compresses chat replies only — code, comments, commits, and docs (including
 this file and HANDOFF.md) stay normal prose per the skill's own rules, so this
 doesn't affect anything committed to the repo.
+
+**Toolbox**: every external tool wired into this pipeline (Scrapling scraping,
+desktop-computer-use MCP captcha agent, LibreOffice resume pipeline, python-docx,
+pypdf verification, env gotchas) is documented in
+[docs/TOOLS-20261205.md](docs/TOOLS-20261205.md) with working usage patterns —
+read it before writing any scraper, PDF, or desktop-automation code. The
+autonomous loop is documented in [docs/PIPELINE-FLOW-AUDIT-20261205.md](docs/PIPELINE-FLOW-AUDIT-20261205.md)
+(8 pillars, data flows, health, gaps). The Cline schedule
+`jobscraper-handhold-poller` (GLM, every 30 min) plus the `jobscraper-watchdog`
+Task Scheduler task run the loop; do not create second schedules for the same
+job.
