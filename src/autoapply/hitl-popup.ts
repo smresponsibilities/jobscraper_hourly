@@ -27,8 +27,17 @@ export async function runOnDemandHumanPopup(params: {
   // so the TTY guard no longer applies. The disable flag still wins unless
   // the agent is enabled.
   const captchaAgentEnabled = process.env.AUTOAPPLY_CAPTCHA_AGENT === '1';
-  if (activeHitlPopupOpen || (process.env.AUTOAPPLY_DISABLE_HITL_POPUP === '1' && !captchaAgentEnabled) || process.env.DRY_RUN === '1' || (!process.stdin?.isTTY && !captchaAgentEnabled)) {
+  const skip = (why: string) => {
+    console.log(`[hitl] popup skipped: ${why}`);
     return { intervened: false, captchaSolved: false, learnedFields: [] };
+  };
+  if (activeHitlPopupOpen) return skip('another popup holds the mutex (concurrent captcha lane)');
+  if (process.env.AUTOAPPLY_DISABLE_HITL_POPUP === '1' && !captchaAgentEnabled) return skip('AUTOAPPLY_DISABLE_HITL_POPUP=1');
+  if (process.env.DRY_RUN === '1') return skip('DRY_RUN');
+  if (!process.stdin?.isTTY && !captchaAgentEnabled) return skip('non-TTY and captcha agent disabled');
+  if (captchaAgentEnabled && params.reason === 'visual_captcha') {
+    // 2026-12-05: silent returns here made every failed popup invisible.
+    console.log(`[hitl] opening popup for ${params.url.slice(0, 80)} (agent mode, ${Math.round(timeoutMs / 1000)}s budget)`);
   }
   activeHitlPopupOpen = true;
 
@@ -42,7 +51,10 @@ export async function runOnDemandHumanPopup(params: {
         args: ['--window-size=560,760', '--window-position=680,60', '--disable-blink-features=AutomationControlled'],
       }),
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error('HITL popup launch timeout')), 5000)),
-    ]);
+    ]).catch(err => {
+      console.log(`[hitl] popup LAUNCH FAILED: ${err.message.slice(0, 120)}`);
+      throw err;
+    });
     const context = await popupBrowser.newContext({
       viewport: { width: 540, height: 680 },
       ...(params.storageStatePath ? { storageState: params.storageStatePath } : {}),
