@@ -21,6 +21,7 @@ export async function runOnDemandHumanPopup(params: {
   timeoutMs?: number;
   pageToAssist?: Page;
   prefillFields?: Array<{ name: string; value: string }>;
+  resumePath?: string;
 }): Promise<HitlInterventionResult> {
   // PASS-3 (2026-12-05): the popup used to be blocked whenever stdin wasn't a
   // TTY (gate/drain run via Start-Process), which is exactly when captchas
@@ -84,7 +85,16 @@ export async function runOnDemandHumanPopup(params: {
     // submitted, so a blank popup never surfaces a grid for the agent. Copy
     // the main page's filled values in, then click submit — the grid appears
     // in the popup where the computer-use agent can solve it.
-    if (params.prefillFields?.length) {
+    if (params.prefillFields?.length || params.resumePath) {
+      let resumeAttached = false;
+      if (params.resumePath && fs.existsSync(params.resumePath)) {
+        // 2026-12-05: file inputs cannot be set via JS value setters — the
+        // popup's prefilled form went out WITHOUT a resume and lever bounced
+        // it on validation, so the grid never appeared. Playwright's
+        // setInputFiles does a real attachment on the popup page.
+        resumeAttached = await page.setInputFiles('input[type="file"]', params.resumePath, { timeout: 10_000 }).then(() => true).catch(() => false);
+        console.log(`[hitl] popup resume attach: ${resumeAttached ? 'ok' : 'FAILED'} (${path.basename(params.resumePath)})`);
+      }
       await page.evaluate((fields) => {
         let filled = 0;
         for (const f of fields) {
@@ -103,6 +113,19 @@ export async function runOnDemandHumanPopup(params: {
         const submit = document.querySelector('button[type="submit"], input[type="submit"], button[class*="submit" i], .apply-btn');
         if (submit) (submit as HTMLElement).click();
       }, params.prefillFields).catch(() => {});
+      // Only submit when the resume is verifiably attached — a prefilled
+      // submission without the resume bounces on lever validation and would
+      // send a resume-less application if it did not.
+      const canSubmit = !params.resumePath || resumeAttached;
+      if (!canSubmit) {
+        console.log('[hitl] popup submit SKIPPED: resume not attached — would submit without resume');
+      } else {
+        await page.evaluate(() => {
+          const submit = document.querySelector('button[type="submit"], input[type="submit"], button[class*="submit" i], .apply-btn');
+          if (submit) (submit as HTMLElement).click();
+        }).catch(() => {});
+        console.log('[hitl] popup form submitted (prefilled' + (resumeAttached ? '+resume' : '') + ') — captcha step should render');
+      }
     }
 
     // PASS-3: with the captcha agent enabled, hand the visible window to the

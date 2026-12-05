@@ -7211,6 +7211,7 @@ return true;
                 storageStatePath,
                 reason: 'visual_captcha',
                 prefillFields: hitlPrefill,
+                resumePath: options.profile?.documents?.resume,
                 // 2026-12-05: with AUTOAPPLY_CAPTCHA_AGENT=1 the computer-use
                 // agent needs up to 8 vision rounds (~100-200s incl. MCP
                 // screenshot + Gemini calls); 60s closed the popup before it
@@ -7913,6 +7914,7 @@ return true;
               storageStatePath,
               reason: 'visual_captcha',
               prefillFields: hitlPrefill,
+              resumePath: activeResumePath,
               // Same agent-mode budget as the mid-fill popup above.
               timeoutMs: process.env.AUTOAPPLY_CAPTCHA_AGENT === '1' ? 180_000 : 60_000,
             });
