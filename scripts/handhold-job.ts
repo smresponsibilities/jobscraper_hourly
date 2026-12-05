@@ -195,7 +195,8 @@ async function main(): Promise<void> {
     // Accept either the raw JSON line or a path to a file holding it (avoids
     // cmd.exe quote mangling on entries with backslashes).
     if (inline.endsWith('.json') && fs.existsSync(inline)) {
-      entry = JSON.parse(fs.readFileSync(inline, 'utf8')) as StruckEntry;
+      // Tolerate a UTF-8 BOM (PowerShell 5 Set-Content -Encoding UTF8 writes one).
+      entry = JSON.parse(fs.readFileSync(inline, 'utf8').replace(/^\uFEFF/, '')) as StruckEntry;
     } else {
       entry = JSON.parse(inline) as StruckEntry;
     }
