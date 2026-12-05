@@ -27778,13 +27778,6 @@
     "token": "confidential25"
   },
   {
-    "name": "Alma",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "alma31"
-  },
-  {
     "name": "Almedia",
     "ats": "ashby",
     "industry": "tech",
@@ -28270,13 +28263,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "k-id"
-  },
-  {
-    "name": "AMMEX Corporation",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "ammexcorporation"
   },
   {
     "name": "Ammobia",
@@ -49521,7 +49507,7 @@
     "token": "armorcode",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-01T00:02:04.640Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "Arootah",
@@ -50421,7 +50407,7 @@
     "token": "careers.bajajauto.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-03T10:02:06.165Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "Baker Tilly",
@@ -63906,7 +63892,7 @@
     "token": "larsentoubrocareers",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-05T06:01:43.989Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "LAT Aerospace Private",
@@ -64337,7 +64323,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "lilt-production",
-    "lastIndiaAt": "2026-12-03T21:02:09.702Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "Limble",
@@ -69620,7 +69606,7 @@
     "token": "paytm",
     "industry": "fintech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-05T06:01:43.989Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "Paytm Payments Services",
@@ -70696,7 +70682,7 @@
     "token": "procore",
     "host": "wd12",
     "site": "Procore_External_Careers",
-    "lastIndiaAt": "2026-12-01T05:01:46.526Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "prodigal",
@@ -73346,7 +73332,7 @@
     "token": "sentinellabs",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-04T14:01:56.689Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "Sentry",
@@ -77022,7 +77008,7 @@
     "token": "tracelinkinc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-05T05:01:48.314Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "Trackforce",
@@ -77068,7 +77054,7 @@
     "token": "tranetechnologies",
     "host": "wd12",
     "site": "Trane_Technologies_Careers",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "transcendinc",
@@ -77238,7 +77224,7 @@
     "token": "trinitylifesciences",
     "host": "wd108",
     "site": "trinity",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "trinityhealth",
@@ -81190,7 +81176,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "External",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "token": "equisoft",
@@ -106506,13 +106492,6 @@
     "token": "patrianna"
   },
   {
-    "name": "Patsnap",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "patsnap"
-  },
-  {
     "name": "Pattern Data",
     "ats": "greenhouse",
     "industry": "tech",
@@ -108329,7 +108308,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers-indeed.icims.com",
-    "lastIndiaAt": "2026-12-03T18:14:32.387Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "Inovalon",
@@ -109325,7 +109304,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "english-stonex.icims.com",
-    "lastIndiaAt": "2026-12-03T10:02:06.165Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "Swivel",
@@ -114246,7 +114225,7 @@
     "token": "carilionclinic",
     "host": "wd12",
     "site": "external_careers",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "AdeebaEServicesPvt.Ltd",
@@ -120155,7 +120134,7 @@
     "token": "egay",
     "host": "fa.us6",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-04T19:02:09.642Z"
+    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
   },
   {
     "name": "LinkTag",
