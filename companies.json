@@ -6082,13 +6082,6 @@
     "token": "hevenaerotech"
   },
   {
-    "name": "VeeFriends",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "VeeFriends"
-  },
-  {
     "name": "Veepee",
     "ats": "lever",
     "industry": "tech",
@@ -109350,7 +109343,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.thalesgroup.com",
-    "lastIndiaAt": "2026-12-02T11:02:01.776Z"
+    "lastIndiaAt": "2026-12-05T21:02:09.034Z"
   },
   {
     "name": "The Children's Investment Fund Foundation",
