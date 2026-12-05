@@ -30,9 +30,12 @@ const REPORT_MD = path.join(outputDir, 'prove-100-report.md');
 const SESSION_ROOT = path.join(outputDir, 'prove-100-sessions');
 const WORKDAY_URL_RE = /myworkdayjobs\.com|myworkdaysite\.com/i;
 
-/** Per-ATS hard wall-clock caps mirroring the RUNNER-HANG-01 drain fix. */
+/** Per-ATS hard wall-clock caps mirroring the RUNNER-HANG-01 drain fix.
+ *  PASS-3: workday raised 180s -> 300s — camoufox init alone ate ~90-150s
+ *  under RAM pressure, leaving no flow time at 180s (rows died at
+ *  "last progress: init"). */
 function hardCapMs(atsOrUrl: string): number {
-  return WORKDAY_URL_RE.test(atsOrUrl) ? 180_000 : 120_000;
+  return WORKDAY_URL_RE.test(atsOrUrl) ? 300_000 : 120_000;
 }
 
 function detectAts(url: string): string {
@@ -558,7 +561,7 @@ function buildReportData(args: ParsedArgs, results: JobResult[], acc: Accumulato
   const readyRate = acc.eligibleEvaluated > 0 ? (acc.readyToSubmit / acc.eligibleEvaluated) * 100 : 0;
   const receiptRate = acc.submitAttempts > 0 ? (acc.receiptVerified / acc.submitAttempts) * 100 : 0;
   const ambiguousRate = acc.eligibleEvaluated > 0 ? (acc.ambiguousDispatch / acc.eligibleEvaluated) * 100 : 0;
-  const cappedMs = args.ats.has('workday') ? 180_000 : 120_000;
+  const cappedMs = args.ats.has('workday') ? 300_000 : 120_000;
   const hangRows = results.filter((r) => r.durationMs > cappedMs + 5_000);
   const byAts: Record<string, { total: number; ready: number; meanFillRate: number; fieldsFound: number; fieldsFilled: number }> = {};
   for (const r of results) {
@@ -722,12 +725,19 @@ function markApplied(jobId: string): void {
 
 async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, profileText: string): Promise<JobResult> {
   const capMs = hardCapMs(job.url);
+  // PASS-3: workday rows died at exactly ~89s ("last progress: init") — the
+  // 90s idle stall fires before camoufox + the workday SPA finish starting
+  // under RAM pressure. Idle stall is env-tunable; the gate start script sets
+  // 150s. Non-workday keeps the 90s default.
+  const idleStallMs = /myworkdayjobs\.com|myworkdaysite\.com/i.test(job.url)
+    ? Number(process.env.AUTOAPPLY_WORKDAY_IDLE_STALL_MS || 150_000)
+    : Number(process.env.AUTOAPPLY_IDLE_STALL_MS || 90_000);
   const gapMs = prevEndMs > 0 ? Date.now() - prevEndMs : 0;
   const attemptId = `${job.id}:${Date.now()}`;
   const sessionDir = path.join(SESSION_ROOT, job.id.replace(/[^a-z0-9_-]/gi, '_'));
   fs.mkdirSync(sessionDir, { recursive: true });
   const runner = new AutoApplyRunner();
-  const watchdog = new JobActivityWatchdog(capMs, 90_000);
+  const watchdog = new JobActivityWatchdog(capMs, idleStallMs);
   const profile = loadProfile(PROFILE_PATH) as any;
   if (profile?.documents?.resume && !path.isAbsolute(profile.documents.resume)) {
     profile.documents.resume = path.resolve(path.dirname(PROFILE_PATH), profile.documents.resume);
