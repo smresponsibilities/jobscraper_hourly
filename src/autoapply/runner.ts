@@ -526,6 +526,18 @@ export async function ensureStepReadyBeforeNext(frame: Frame, resumePath?: strin
     await inlineSaves.nth(i).click({ timeout: 2000 }).catch(() => {});
     await waitForReactiveQuiescence(frame, { quietWindowMs: 75, maxWaitMs: 650 });
   }
+
+  // PASS-3 (2026-12-05): heal any invalid/empty required fields BEFORE the
+  // Next click — the breezy "Next did not change the form" class was caused
+  // by the Next button requiring all visible fields to be valid, but the
+  // fill loop missed fields that the healer can catch (consent checkboxes,
+  // misclassified text fields, etc). The healer uses the answers.ts rules.
+  try {
+    const { healInvalidFieldsAndRetrySubmit } = await import('./validation-healer.js');
+    const email = process.env.AUTOAPPLY_EMAIL || '';
+    const phone = process.env.AUTOAPPLY_PHONE || '';
+    await healInvalidFieldsAndRetrySubmit(frame.page() || frame, email, phone).catch(() => {});
+  } catch {}
 }
 
 /**
