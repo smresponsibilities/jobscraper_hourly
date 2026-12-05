@@ -897,9 +897,13 @@ async function main(): Promise<void> {
   if (pool.length < args.target) {
     // PASS-3: clamp here too — the sweep loses rows to prefilters/closed
     // postings; evaluate the survivors instead of exiting the loop.
+    // 2026-12-05 audit: a stray process.exit(1) after the clamp made the
+    // Batch-E recaptcha-enterprise prefilter a gate killer — it shrinks the
+    // live pool below target on essentially every run, so the gate exited 1
+    // minutes after each (re)launch and never evaluated a single job
+    // (11 GATE_EXIT-1 crashes 19:05–20:20, zero strikes all day). Clamp only.
     console.log(`[PROVE-100] live pool ${pool.length} < target ${args.target}; clamping target to pool size`);
     args.target = pool.length;
-    process.exit(1);
   }
 
   const acc = freshAccumulator();
