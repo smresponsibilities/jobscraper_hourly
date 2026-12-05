@@ -7914,7 +7914,7 @@ return true;
               storageStatePath,
               reason: 'visual_captcha',
               prefillFields: hitlPrefill,
-              resumePath: activeResumePath,
+              resumePath: options.profile?.documents?.resume,
               // Same agent-mode budget as the mid-fill popup above.
               timeoutMs: process.env.AUTOAPPLY_CAPTCHA_AGENT === '1' ? 180_000 : 60_000,
             });
