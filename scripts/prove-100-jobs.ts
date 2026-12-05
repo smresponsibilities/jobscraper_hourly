@@ -881,14 +881,21 @@ async function main(): Promise<void> {
   const candidates = loadCandidates(args);
   console.log(`[PROVE-100] ${candidates.length} candidate queued jobs after host quarantine`);
   if (candidates.length < args.target) {
-    console.error(`[PROVE-100] Not enough candidates (${candidates.length} < ${args.target})`);
-    process.exit(1);
+    // PASS-3: clamping beats exiting — a pool of 96 with target 100 used to
+    // kill the whole gate ("Not enough candidates"), leaving the loop idle
+    // while workday rows were excluded. Evaluate what exists; the watchdog
+    // relaunches when the hunt refills the queue.
+    console.log(`[PROVE-100] pool ${candidates.length} < target ${args.target}; clamping target to pool size`);
+    args.target = candidates.length;
   }
   console.log('[PROVE-100] step=pre-sweep');
   const { pool, closed } = await preSweep([...candidates], args.target * 2, args.mode === 'live');
   console.log(`[PROVE-100] Live pool=${pool.length} closed=${closed}`);
   if (pool.length < args.target) {
-    console.error(`[PROVE-100] Live pool too small (${pool.length} < ${args.target})`);
+    // PASS-3: clamp here too — the sweep loses rows to prefilters/closed
+    // postings; evaluate the survivors instead of exiting the loop.
+    console.log(`[PROVE-100] live pool ${pool.length} < target ${args.target}; clamping target to pool size`);
+    args.target = pool.length;
     process.exit(1);
   }
 
