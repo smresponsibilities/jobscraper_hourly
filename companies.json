@@ -39946,7 +39946,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "julius",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-05T10:01:51.540Z"
   },
   {
     "name": "jumia",
@@ -40871,13 +40871,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "MachinaLabs"
-  },
-  {
-    "name": "Radical AI",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "RadicalAI"
   },
   {
     "name": "Point B",
@@ -57403,7 +57396,7 @@
     "token": "fa-ekwr-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1001",
-    "lastIndiaAt": "2026-12-05T09:01:49.899Z"
+    "lastIndiaAt": "2026-12-05T10:01:51.540Z"
   },
   {
     "name": "Fa Elxu Test Saasfaprod1",
@@ -57663,7 +57656,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-05T00:01:50.398Z"
+    "lastIndiaAt": "2026-12-05T10:01:51.540Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -63564,7 +63557,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "kobie",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-05T10:01:51.540Z"
   },
   {
     "name": "koboldmetals",
@@ -63698,7 +63691,7 @@
     "token": "ejgk",
     "host": "fa.em2",
     "siteNumber": "CX_3",
-    "lastIndiaAt": "2026-12-04T14:01:56.689Z"
+    "lastIndiaAt": "2026-12-05T10:01:51.540Z"
   },
   {
     "name": "Kraft Heinz",
@@ -126518,7 +126511,7 @@
     "token": "iaziqy",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-04T16:02:17.325Z"
+    "lastIndiaAt": "2026-12-05T10:01:51.540Z"
   },
   {
     "name": "Suessa",
