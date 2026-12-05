@@ -1,4 +1,6 @@
 // src/autoapply/hitl-popup.ts
+import fs from 'node:fs';
+import path from 'node:path';
 import { chromium, type Page } from 'patchright';
 import { recordLearnedSuccess } from './self-learning.js';
 
@@ -18,8 +20,14 @@ export async function runOnDemandHumanPopup(params: {
   timeoutMs?: number;
   pageToAssist?: Page;
 }): Promise<HitlInterventionResult> {
-  // Never allow more than 1 human popup window at a time!
-  if (activeHitlPopupOpen || process.env.AUTOAPPLY_DISABLE_HITL_POPUP === '1' || process.env.DRY_RUN === '1' || !process.stdin?.isTTY) {
+  // PASS-3 (2026-12-05): the popup used to be blocked whenever stdin wasn't a
+  // TTY (gate/drain run via Start-Process), which is exactly when captchas
+  // appear. With AUTOAPPLY_CAPTCHA_AGENT=1 the computer-use agent
+  // (scripts/captcha-agent.mjs) drives the popup window instead of a human,
+  // so the TTY guard no longer applies. The disable flag still wins unless
+  // the agent is enabled.
+  const captchaAgentEnabled = process.env.AUTOAPPLY_CAPTCHA_AGENT === '1';
+  if (activeHitlPopupOpen || (process.env.AUTOAPPLY_DISABLE_HITL_POPUP === '1' && !captchaAgentEnabled) || process.env.DRY_RUN === '1' || (!process.stdin?.isTTY && !captchaAgentEnabled)) {
     return { intervened: false, captchaSolved: false, learnedFields: [] };
   }
   activeHitlPopupOpen = true;
@@ -42,6 +50,21 @@ export async function runOnDemandHumanPopup(params: {
     const page = await context.newPage();
     await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 25_000 }).catch(() => {});
 
+    // PASS-3: with the captcha agent enabled, hand the visible window to the
+    // desktop computer-use MCP solver (scripts/captcha-agent.mjs) — it finds
+    // this window by its AUTOAPPLY-HITL title marker and clicks the grid via
+    // Gemini vision. Detached: the poll below still detects the token.
+    if (captchaAgentEnabled && params.reason === 'visual_captcha') {
+      try {
+        const { spawn } = await import('node:child_process');
+        const agentPath = path.resolve('scripts/captcha-agent.mjs');
+        if (fs.existsSync(agentPath)) {
+          const agent = spawn(process.execPath, [agentPath, '--title-hint', 'autoapply-hitl', '--rounds', '8'], { cwd: path.resolve('.'), detached: true, stdio: 'ignore' });
+          agent.unref();
+        }
+      } catch {}
+    }
+
     // Inject floating yellow banner + DOM change spy so anything the human types is auto-learned!
     await page.evaluate(
       ({ reasonText, missingList, maxSec }) => {
@@ -49,6 +72,7 @@ export async function runOnDemandHumanPopup(params: {
         (window as any).__humanLearnedInputs = {};
         const banner = document.createElement('div');
         banner.id = 'autoapply-hitl-banner';
+        document.title = 'AUTOAPPLY-HITL | ' + document.title;
         banner.style.cssText =
           'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#fef08a;color:#1e293b;padding:10px 14px;font-family:sans-serif;font-size:13px;font-weight:700;border-bottom:3px solid #f59e0b;box-shadow:0 4px 12px rgba(0,0,0,0.2);';
         banner.innerText =

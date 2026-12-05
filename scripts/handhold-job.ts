@@ -68,7 +68,9 @@ export async function handholdOne(entry: StruckEntry): Promise<number> {
   delete process.env.AUTOAPPLY_NO_MODEL;
   process.env.ATS_BLOCK_RESOURCES = '1';
   process.env.DISABLE_CAPTCHA_SIDECAR = '1';
-  process.env.AUTOAPPLY_DISABLE_HITL_POPUP = '1';
+  // PASS-3: keep the HITL popup ENABLED when the captcha agent is on — the
+  // computer-use agent solves the grid in that popup window instead of a human.
+  if (process.env.AUTOAPPLY_CAPTCHA_AGENT !== '1') process.env.AUTOAPPLY_DISABLE_HITL_POPUP = '1';
   // FIELD_DEADLINE-06: Greenhouse location/typeahead inputs regularly exceed
   // the 5s field deadline and get quarantined (supplyhouse `Location (City)*`
   // failed with field_timeout_quarantined); handholds grant 12s per field.
