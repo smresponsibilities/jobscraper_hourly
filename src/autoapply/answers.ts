@@ -638,7 +638,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
       || (profile.confirmedFacts?.allIndianOfficeCities === true ? context.options.find(o => /\bindia\b|hyderabad|pune|mumbai|chennai|noida|gurgaon|gurugram/i.test(o)) : undefined);
     if (cityOpt) return result(cityOpt, 'explicit_profile', ['personal.city'], 'preferred_location_option');
   }
-  if (/\b(?:have\s+you\s+interviewed\s+with|were\s+you\s+referred\s+by)\b/i.test(q)) {
+  if (/\b(?:have\s+you\s+interviewed\s+with|were\s+you\s+referred)\b/i.test(q)) {
     if (context.options?.length) {
       const noOpt = context.options.find(o => /^no\b/i.test(o.trim()));
       if (noOpt) return result(noOpt, 'explicit_profile', ['workAuthorization.formerEmployee']);
@@ -686,6 +686,24 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
       }
       return result(answer, 'explicit_profile', ['professional.totalYearsExperience'], 'experience_threshold');
     }
+  }
+  // PASS-3 (Tower Research handhold evidence 2026-12-05): compliance/PEP
+  // screening — "entrusted with a position or function in any government,
+  // international organization ... or state-controlled enterprise". The
+  // profile holds no such position, so the grounded answer is No; these are
+  // declarations of absence, same class as relatives-at-company.
+  if (/\bentrusted\s+with\b/i.test(q) && /\b(?:government|international\s+organization|state[-\s]?controlled|central\s+bank|public\s+sector)\b/i.test(q)) {
+    if (context.options?.length) {
+      const noOpt = context.options.find(o => /^no\b/i.test(o.trim()));
+      if (noOpt) return result(noOpt, 'profile_default', ['declarations'], 'government_position_declaration');
+    }
+    return result(false, 'profile_default', ['declarations'], 'government_position_declaration');
+  }
+  // "What is the bonus component for your current role in Lakhs (₹) per annum?
+  // (if applicable)" — the profile carries no bonus fact; "(if applicable)"
+  // makes 0 the honest answer (never invent a bonus).
+  if (/\bbonus\b/i.test(q) && /\blakhs?\b|₹/i.test(q) && /\bif\s+applicable\b/i.test(q)) {
+    return result(0, 'explicit_profile', ['professional.currentSalary'], 'bonus_not_applicable');
   }
   if (/\b(?:other|competing)\s+offers?\b.*\b(?:in\s+hand|holding|active)\b/i.test(q)) {
     if (context.options?.length) {
