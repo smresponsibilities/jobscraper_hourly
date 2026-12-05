@@ -176,7 +176,10 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
     if (fs.existsSync(root)) {
       for (const dir of fs.readdirSync(root, { withFileTypes: true })) {
         if (!dir.isDirectory()) continue;
-        if (fs.existsSync(path.join(root, dir.name, 'HANDHOLD-ME.json'))) handedOff.add(dir.name);
+        // PASS-3: drain-resolved rows (HANDHELD-OUTCOME.json exists — submitted
+        // or parked with a verdict) must never be re-selected; the gate used to
+        // re-pick parked rows every run and re-burn them.
+        if (fs.existsSync(path.join(root, dir.name, 'HANDHELD-OUTCOME.json')) || fs.existsSync(path.join(root, dir.name, 'HANDHOLD-ME.json'))) handedOff.add(dir.name);
       }
     }
   } catch (err) {

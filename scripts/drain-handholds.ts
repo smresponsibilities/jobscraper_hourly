@@ -50,6 +50,24 @@ function park(entry: StruckEntry, verdict: string, evidence: string): void {
 
 async function main(): Promise<void> {
   loadDotenv(); // PASS-3: .env never reached process.env before this — handholds had no mailbox and no model keys.
+  // PASS-3 duplicate-drain guard: the watchdog, the poller and manual relaunch
+  // can each start a drain; two drains double-process entries (Sigmoid ran in
+  // both drain7 and drain-17). A fresh lockfile (12 min TTL = dead-run
+  // recovery) makes relaunches exit instead of racing.
+  const lockPath = path.resolve('out/drain.lock');
+  if (fs.existsSync(lockPath) && Date.now() - fs.statSync(lockPath).mtimeMs < 12 * 60_000) {
+    console.log('[DRAIN] another drain holds a fresh lock (out/drain.lock); exiting.');
+    return;
+  }
+  fs.writeFileSync(lockPath, String(process.pid));
+  try {
+    await drainLoop();
+  } finally {
+    fs.rmSync(lockPath, { force: true });
+  }
+}
+
+async function drainLoop(): Promise<void> {
   const entries = pendingEntries();
   console.log(`[DRAIN] ${entries.length} pending; runs capped at ${MAX_RUNS}`);
   let runs = 0;
