@@ -56,12 +56,15 @@ export async function handholdOne(entry: StruckEntry): Promise<number> {
   // Captcha is the one sanctioned exception (no human can solve visual grids
   // headless), so disable both the sidecar and the HITL popup here: a
   // captcha-struck rerun parks again and we classify it, not loop on it.
-  // LLM batch is disabled too: remote resolver calls cost 10-40s per field
-  // (that latency is exactly what timed Ivanti out at 29 fields); everything
-  // an LLM can answer deterministically is already rule-covered, and the rest
-  // must surface as a pass-2 gap instead of burning the step budget.
-  delete process.env.LLM_FIELD_RESOLVER;
-  for (const k of ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'ZAI_API_KEY']) delete process.env[k];
+  // PASS-3 (2026-12-05, user-directed): the model resolver is back ON for the
+  // fields deterministic rules cannot cover — Z.ai's free glm-5.3-flash tier
+  // (key already in .env) with 10-15s per-call caps and grounded-schema
+  // validation in GroundedModel. Deterministic rules still resolve first; the
+  // resolver only ever sees the unresolved remainder, so the Finding-1
+  // 16-43s-per-field burnout cannot repeat (429-heavy free tier fails fast
+  // into its own cooldown instead of stalling a lane).
+  process.env.LLM_FIELD_RESOLVER = '1';
+  delete process.env.AUTOAPPLY_NO_MODEL;
   process.env.ATS_BLOCK_RESOURCES = '1';
   process.env.DISABLE_CAPTCHA_SIDECAR = '1';
   process.env.AUTOAPPLY_DISABLE_HITL_POPUP = '1';
@@ -184,6 +187,7 @@ export async function handholdOne(entry: StruckEntry): Promise<number> {
   return submitted ? 0 : /captcha|challenge|cloudflare|login|sign.?in|mailbox|otp|account/i.test(`${report.status} ${report.reason || ''}`) ? 2 : 1;
 }
 async function main(): Promise<void> {
+  loadDotenv(); // PASS-3: direct CLI runs also need .env (mailbox + model keys).
   let entry: StruckEntry;
   const inline = process.argv[2];
   if (inline) {

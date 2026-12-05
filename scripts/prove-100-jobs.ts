@@ -18,6 +18,7 @@ import { loadProfile } from '../src/autoapply/profile.js';
 import { hasObservedApplicationReceipt } from '../src/autoapply/daemon-control.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
 import { CredentialVault } from '../src/autoapply/vault.js';
+import { loadDotenv } from './lib/load-dotenv.js';
 
 const STATE_DIR = path.resolve('state/autoapply/portal-review');
 const DB_PATH = path.join(STATE_DIR, 'queue.sqlite');
@@ -837,6 +838,7 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
 }
 
 async function main(): Promise<void> {
+  loadDotenv(); // PASS-3: .env never reached process.env before this — mailbox + model keys were silently absent in every gate run.
   const args = parseArgs();
   fs.mkdirSync(outputDir, { recursive: true });
   const startedAtIso = new Date().toISOString();

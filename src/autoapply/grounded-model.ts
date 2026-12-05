@@ -54,6 +54,7 @@ function availableFacts(profile: CandidateExtendedProfile): Record<string, unkno
 }
 
 export function configuredModelProviders(): ModelProvider[] {
+  if (process.env.AUTOAPPLY_NO_MODEL === '1') return [];
   const providers: ModelProvider[] = [];
   const routerBase = process.env.OMNIROUTE_BASE_URL || process.env.ROUTER_BASE_URL;
   if (routerBase) {
@@ -81,8 +82,14 @@ export function configuredModelProviders(): ModelProvider[] {
     providers.push({ name: 'nvidia/llama-3.3-70b', endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions', key: process.env.NVIDIA_API_KEY, model: process.env.NVIDIA_MODEL || 'meta/llama-3.3-70b-instruct', rpmLimit: 35, rpdLimit: 1500, minSpacingMs: 1000, supportsSeed: true });
   }
   if (process.env.ZAI_API_KEY) {
-    for (const model of ['glm-4.7-flash', 'glm-4.6v-flash']) {
-      providers.push({ name: `zai/${model}`, endpoint: 'https://api.z.ai/api/paas/v4/chat/completions', key: process.env.ZAI_API_KEY, model, rpmLimit: 12, rpdLimit: 800, minSpacingMs: 2500 });
+    // PASS-3 (2026-12-05): live-probed with the .env key — /models lists
+    // glm-5.3-flash and glm-4.7-flash; chat completions 429 aggressively on
+    // the free tier (two back-to-back calls were enough), so the limits here
+    // are deliberately tighter than the old guesses. glm-5.3-flash first
+    // (user-directed), 4.7-flash fallback; the 429 backoff in resolveUncached
+    // absorbs the rest.
+    for (const model of [process.env.ZAI_MODEL, 'glm-5.3-flash', 'glm-4.7-flash'].filter((m): m is string => Boolean(m)).filter((m, i, a) => a.indexOf(m) === i)) {
+      providers.push({ name: `zai/${model}`, endpoint: 'https://api.z.ai/api/paas/v4/chat/completions', key: process.env.ZAI_API_KEY, model, rpmLimit: 4, rpdLimit: 300, minSpacingMs: 15000 });
     }
   }
   if (process.env.MISTRAL_API_KEY) {
@@ -168,6 +175,7 @@ export class GroundedModel {
   }
 
   async resolve(profile: CandidateExtendedProfile, context: AnswerContext, options: Array<{ value: string; label: string }> = []): Promise<ResolvedAnswer | undefined> {
+    if (process.env.AUTOAPPLY_NO_MODEL === '1') return undefined;
     const facts = availableFacts(profile);
     const payload = { question: context.question.slice(0, 2000), country: context.country, application: context.url, field_type: context.fieldType, options: options.slice(0, 100), facts };
     const cacheKey = createHash('sha256').update(JSON.stringify({ payload, profile })).digest('hex');

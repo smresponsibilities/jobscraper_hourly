@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { handholdOne } from './handhold-job.js';
+import { loadDotenv } from './lib/load-dotenv.js';
 
 const STRUCK_JSONL = path.resolve('out/pass-1-struck.jsonl');
 const HANDHELD_JSONL = path.resolve('out/pass-1-handheld.jsonl');
@@ -48,6 +49,7 @@ function park(entry: StruckEntry, verdict: string, evidence: string): void {
 }
 
 async function main(): Promise<void> {
+  loadDotenv(); // PASS-3: .env never reached process.env before this — handholds had no mailbox and no model keys.
   const entries = pendingEntries();
   console.log(`[DRAIN] ${entries.length} pending; runs capped at ${MAX_RUNS}`);
   let runs = 0;
