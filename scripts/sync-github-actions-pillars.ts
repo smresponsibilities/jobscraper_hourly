@@ -11,6 +11,21 @@ import { filterAndDeduplicateDiscoveredJobs } from '../src/discovery/sync-github
 import { computeRoleDedupSignature } from '../src/autoapply/role-dedup-shield.js';
 import { syncHourlyFreshJobsFromOriginMain } from './sync-hourly-from-origin.js';
 
+import { boardKey } from '../src/board-url.js';
+import type { Company } from '../src/types.js';
+
+export function missingBoards(local: Company[], remote: Company[]): Company[] {
+  if (!Array.isArray(local) || !Array.isArray(remote)) throw new Error('Expected company registry arrays');
+  const known = new Set(local.filter(row => row.token).map(boardKey));
+  return remote.filter(row => {
+    if (!row || typeof row.token !== 'string' || !row.token.trim() || typeof row.ats !== 'string' || !row.ats.trim()) return false;
+    const key = boardKey(row);
+    if (known.has(key)) return false;
+    known.add(key);
+    return true;
+  });
+}
+
 const runGit = promisify(execFile);
 
 export interface PillarSyncResult {
@@ -104,31 +119,20 @@ export async function syncGitHubActionsPillars(
         if (res.ok) remoteCompaniesRaw = await res.text();
       } catch {}
     }
-    if (remoteCompaniesRaw && remoteCompaniesRaw.trim().startsWith('{')) {
-      const localCompaniesPath = path.resolve('companies.json');
-      const remoteData = JSON.parse(remoteCompaniesRaw);
-      let localData: any = {};
-      if (fs.existsSync(localCompaniesPath)) {
-        try {
-          localData = JSON.parse(fs.readFileSync(localCompaniesPath, 'utf8'));
-        } catch {}
-      }
-
-      // Merge newly added companies from origin/main
-      let merged = false;
-      for (const key of Object.keys(remoteData)) {
-        if (!localData[key]) {
-          localData[key] = remoteData[key];
-          merged = true;
-        }
-      }
-      if (merged) {
-        fs.writeFileSync(localCompaniesPath, JSON.stringify(localData, null, 2), 'utf8');
+    if (remoteCompaniesRaw) {
+      const localPath = path.resolve('companies.json');
+      const local = fs.existsSync(localPath) ? JSON.parse(fs.readFileSync(localPath, 'utf8')) : [];
+      const additions = missingBoards(local, JSON.parse(remoteCompaniesRaw));
+      if (additions.length) {
+        const temp = localPath + '.' + process.pid + '.tmp';
+        fs.writeFileSync(temp, JSON.stringify([...local, ...additions], null, 2) + '\n', 'utf8');
+        fs.renameSync(temp, localPath);
         result.companiesSynced = true;
       }
     }
-  } catch {}
-
+  } catch (error) {
+    console.warn('[HUNT-SYNC] Company registry sync failed:', error instanceof Error ? error.message : 'unknown error');
+  }
   // 4. Ingest newly hunted jobs from hunt.yml into queue.sqlite
   const resolvedDbPath = path.resolve(sqlitePath);
   if (fs.existsSync(resolvedDbPath)) {

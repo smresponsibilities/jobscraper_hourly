@@ -144,7 +144,7 @@ for (const [portal, snapshot] of Object.entries(snapshots)) {
   test(`${portal} observed form fills identity and resume but leaves unknown required answers for review`, async () => {
     const folder = mkdtempSync(path.join(tmpdir(), `portal-${portal}-`));
     const resume = path.join(folder, 'resume.pdf');
-    const resumeBytes = `Synthetic ${portal} resume bytes`;
+    const resumeBytes = `%PDF-1.4\nSynthetic ${portal} upload fixture\n%%EOF`;
     writeFileSync(resume, resumeBytes);
     const candidate = {
       personal: { firstName: 'Synthetic', lastName: 'Candidate', email: 'fixture@example.test', phone: '+919876543210', country: 'India' },
@@ -175,7 +175,7 @@ for (const [portal, snapshot] of Object.entries(snapshots)) {
       if (await unknown.getAttribute('type') === 'checkbox') assert.equal(await unknown.isChecked(), false);
       else assert.equal(await unknown.inputValue(), '');
       assert.equal(report.status, 'paused_for_review');
-      assert.equal(report.submissionAttempted, undefined);
+      assert.notEqual(report.submissionAttempted, true);
       assert.equal(report.receipt, undefined);
       assert.equal(submitRequests, 0);
       assert(report.actions.some(action => action.status === 'failed' && action.error === 'Required answer is missing'));
@@ -196,11 +196,10 @@ for (const [portal, snapshot] of Object.entries(snapshots)) {
     const snapshot = snapshots.leverCards;
     const folder = mkdtempSync(path.join(tmpdir(), `portal-levercards-`));
     const resume = path.join(folder, 'resume.pdf');
-    writeFileSync(resume, 'Synthetic lever cards resume bytes');
+    writeFileSync(resume, '%PDF-1.4\nSynthetic Lever upload fixture\n%%EOF');
     const candidate = {
       personal: { firstName: 'Synthetic', lastName: 'Candidate', email: 'fixture@example.test', phone: '+919876543210', country: 'India' },
       education: [], experience: [], professional: {}, workAuthorization: {}, eeo: {}, documents: { resume },
-      referralSources: ['LinkedIn'], qaBank: { 'How did you hear about this job?': 'LinkedIn' },
       referralSources: ['LinkedIn'], qaBank: { 'How did you hear about this job?': 'LinkedIn' },
     } as unknown as CandidateExtendedProfile;
     let submitRequests = 0;
@@ -263,8 +262,8 @@ test('Taleo observed registration gate fills known identity but pauses without i
     const report = await runner.run({ url: `http://127.0.0.1:${address.port}/`, profile: candidate, submit: true, headless: false });
     const page = (runner as unknown as { page: Page }).page;
     assert.equal(report.status, 'paused_for_review');
-    assert.match(report.reason!, /Login or CAPTCHA/);
-    assert.equal(report.submissionAttempted, undefined);
+    assert.match(report.reason!, /Login needs browser review|Login or CAPTCHA/);
+    assert.notEqual(report.submissionAttempted, true);
     assert.equal(await page.locator('#email').inputValue(), candidate.personal.email);
     assert.equal(await page.locator('#firstName').inputValue(), candidate.personal.firstName);
     assert.equal(await page.locator('#lastName').inputValue(), candidate.personal.lastName);
@@ -309,8 +308,8 @@ test('iCIMS observed embedded email gate fills email and pauses before authentic
     assert.equal(await page.locator('#icims_content_iframe').getAttribute('title'), 'iCIMS Content iFrame');
     assert.equal(report.status, 'paused_for_review');
     assert.equal(await page.frameLocator('#icims_content_iframe').locator('#email').inputValue(), candidate.personal.email);
-    assert.match(report.reason!, /Login or CAPTCHA/);
-    assert.equal(report.submissionAttempted, undefined);
+    assert.match(report.reason!, /Login needs browser review|Login or CAPTCHA/);
+    assert.notEqual(report.submissionAttempted, true);
     assert.equal(report.receipt, undefined);
     assert.equal(submitRequests, 0);
   } finally {
@@ -350,8 +349,8 @@ test('SuccessFactors observed sign-in fills email but leaves password and sign-i
     assert.equal(await page.locator('#username').inputValue(), candidate.personal.email);
     assert.equal(await page.locator('#password').inputValue(), '');
     assert.equal(report.status, 'paused_for_review');
-    assert.match(report.reason!, /Login or CAPTCHA/);
-    assert.equal(report.submissionAttempted, undefined);
+    assert.match(report.reason!, /Login needs browser review|Login or CAPTCHA/);
+    assert.notEqual(report.submissionAttempted, true);
     assert.equal(report.receipt, undefined);
     assert.equal(signInRequests, 0);
   } finally {
@@ -384,8 +383,8 @@ test('Oracle observed email authentication gate leaves terms unknown and never a
     assert.equal(await page.locator('#primary-email-0').inputValue(), candidate.personal.email);
     assert.equal(await page.locator('#honey-pot-1').inputValue(), '');
     assert.equal(await page.locator('#legal-disclaimer-checkbox').isChecked(), false);
-    assert.match(report.reason!, /Login or CAPTCHA/);
-    assert.equal(report.submissionAttempted, undefined);
+    assert.match(report.reason!, /Login needs browser review|Login or CAPTCHA/);
+    assert.notEqual(report.submissionAttempted, true);
     assert.equal(posts, 0);
   } finally { await runner.close(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });

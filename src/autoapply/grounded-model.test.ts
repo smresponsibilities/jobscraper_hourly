@@ -59,3 +59,25 @@ test('changing a withheld scoped answer invalidates the model cache', async () =
   assert.equal((await model.resolve(candidate, question))?.value, false);
   assert.equal(calls, 2);
 });
+
+test('model-free mode blocks configured providers and both resolver caches', async () => {
+  const old = process.env.AUTOAPPLY_NO_MODEL;
+  try {
+    const model = new GroundedModel([provider], async () => response(verdict));
+    assert.equal((await model.resolve(profile, context))?.value, 15);
+    process.env.AUTOAPPLY_NO_MODEL = '1';
+    const { configuredModelProviders } = await import('./grounded-model.js');
+    const { resolveUnresolvedFieldsBatch } = await import('./answers/llm-field-resolver.js');
+    assert.deepEqual(configuredModelProviders(), []);
+    assert.equal(await model.resolve(profile, context), undefined);
+    const batch = await resolveUnresolvedFieldsBatch({
+      profile, jobContext: {}, fields: [{ fieldKey: 'q', label: 'Salary?', controlType: 'text', required: true, options: [] }],
+      get cache(): never { throw new Error('unexpected model-cache access'); },
+      providersOverride: [{ name: 'fixture', run: async () => { throw new Error('unexpected provider call'); } }],
+    });
+    assert.equal(batch.decisions.size + batch.llmCalls + batch.cacheHits, 0);
+  } finally {
+    if (old === undefined) delete process.env.AUTOAPPLY_NO_MODEL;
+    else process.env.AUTOAPPLY_NO_MODEL = old;
+  }
+});

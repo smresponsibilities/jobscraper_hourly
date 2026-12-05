@@ -5,6 +5,7 @@
 // hot path and enforces six hard progression criteria. Exit code 1 on any
 // failure. Flushes out/prove-100-report.json + .md every 5 jobs (crash-safe).
 import fs from 'node:fs';
+import { assessSystemMemoryPressure } from '../src/autoapply/memory-guard.js';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.js';
@@ -58,16 +59,7 @@ interface ParsedArgs {
 
 function parseArgs(): ParsedArgs {
   const args = process.argv.slice(2);
-  const freeGb = () => {
-    try {
-      const os = require('node:os');
-      return os.freemem() / 1024 / 1024 / 1024;
-    } catch {
-      return 4;
-    }
-  };
-  // RAM-aware default: ~700MB per browser lane, capped at 4 (machine has 7.4GB).
-  const ramLanes = Math.max(1, Math.min(4, Math.floor(freeGb() / 0.7)));
+  const ramLanes = assessSystemMemoryPressure().recommendedLaneCount;
   const out: ParsedArgs = { target: 100, withModel: args.includes('--with-model') && process.env.AUTOAPPLY_NO_MODEL !== '1', mode: 'dry-run', ats: new Set(['greenhouse', 'lever', 'ashby', 'breezy', 'workday']), lanes: ramLanes };
   for (const arg of args) {
     const eq = arg.indexOf('=');
@@ -903,7 +895,7 @@ async function main(): Promise<void> {
   const acc = freshAccumulator();
   const results: JobResult[] = [];
   let nextJobIndex = 0;
-  const laneCount = args.lanes;
+  const laneCount = Math.min(args.target, args.lanes, assessSystemMemoryPressure().recommendedLaneCount);
   console.log(`[PROVE-100] lanes=${laneCount} (open-lane mode, RAM-aware cap 4)`);
   // PASS-3 watch-item fix: lever visual-grid deferrals cluster (6+ in run L's
   // first minutes because stringent-first ordering pulls lever boards to the
@@ -914,6 +906,10 @@ async function main(): Promise<void> {
   const hostOf = (url: string): string => { try { return new URL(url).hostname.toLowerCase(); } catch { return url; } };
   const laneWorker = async (lane: number): Promise<void> => {
     while (acc.eligibleEvaluated < args.target) {
+      if (lane >= assessSystemMemoryPressure().recommendedLaneCount) {
+        console.log(`[PROVE-100] lane ${lane} retired before claiming another job due to memory pressure`);
+        return;
+      }
       const idx = nextJobIndex++;
       if (idx >= pool.length) return;
       const job = pool[idx]!;

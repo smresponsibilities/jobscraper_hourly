@@ -118,10 +118,10 @@ export function selectBestArchetypeByJdHardMatch(
 ): { archetype: RoleArchetype; matchedKeywords: string[]; matchScore: number } {
   const fullText = `${jobTitle} ${jdText}`;
   const matrix: Record<RoleArchetype, string[]> = {
-    DATA_ENGINEERING: ['pyspark', 'apache spark', 'spark', 'snowflake', 'etl', 'data warehouse', 'hive', 'olap', 'clickhouse', 'data pipeline', 'airflow', 'databricks', 'dbt', 'kafka'],
-    AI_ML_SYSTEMS: ['machine learning', 'deep learning', 'tensorflow', 'pytorch', 'scikit-learn', 'xgboost', 'llm', 'genai', 'rag', 'nlp', 'ai engineer', 'mlops', 'fine-tuning'],
+    DATA_ENGINEERING: ['data engineer', 'data engineering', 'pyspark', 'apache spark', 'spark', 'snowflake', 'etl', 'data warehouse', 'hive', 'olap', 'clickhouse', 'data pipeline', 'airflow', 'databricks', 'dbt', 'kafka'],
+    AI_ML_SYSTEMS: ['ml engineer', 'machine learning', 'deep learning', 'tensorflow', 'pytorch', 'scikit-learn', 'xgboost', 'llm', 'genai', 'rag', 'nlp', 'ai engineer', 'mlops', 'fine-tuning'],
     DEVOPS_CLOUD_PLATFORM: ['devops', 'sre', 'site reliability', 'kubernetes', 'k8s', 'terraform', 'docker', 'ci/cd', 'jenkins', 'aws', 'cloud engineer', 'platform engineer', 'prometheus', 'grafana'],
-    FULLSTACK_REACT: ['react', 'next.js', 'nextjs', 'typescript', 'frontend', 'full stack', 'full-stack', 'node.js', 'html5', 'css3', 'redux', 'tailwind', 'websocket'],
+    FULLSTACK_REACT: ['fullstack', 'react', 'next.js', 'nextjs', 'typescript', 'frontend', 'full stack', 'full-stack', 'node.js', 'html5', 'css3', 'redux', 'tailwind', 'websocket'],
     SYSTEMS_LOWLEVEL: ['c++', 'c99', 'rust', 'webassembly', 'wasm', 'embedded', 'kernel', 'systems programming', 'low-level', 'multithreading', 'posix', 'simd'],
     BACKEND_DISTRIBUTED: ['java', 'spring boot', 'kafka', 'microservices', 'rest api', 'distributed systems', 'golang', 'postgresql', 'redis', 'oauth', 'mtls', 'rbac', 'backend'],
     GENERAL_SWE: ['software engineer', 'data structures', 'algorithms', 'object oriented', 'git'],

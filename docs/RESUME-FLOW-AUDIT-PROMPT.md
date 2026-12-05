@@ -1,0 +1,3 @@
+# Audit assignment for Codex
+
+Follow one requisition from discovery through classification, queue ownership, form entry, document selection, upload, review, receipt and recruiter response. Trace Cline and watchdog ownership separately. Inspect actual candidate PDFs and how a role selects one. Distinguish byte upload, employer acceptance and interview outcomes. Expose no private contact details. Record current code, counts, failure evidence and missing links. Deliver ranked GLM implementation tickets with bounded subtasks, fault injection, positive and negative tests and acceptance evidence. Audit only. Do not send applications, contact employers, alter the schedule or rewrite the candidate profile.

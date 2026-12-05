@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { CredentialVault } from './vault.js';
 import { completeEmailVerification, type BrowserInteractions } from './verification.js';
 import { findVerification, pollVerification, type ApplicationMailbox, type VerificationRequest } from './mailbox.js';
-import { isAuthorizedConsentCheckbox } from './answers.js';
+import { isRecruitmentPrivacyAcknowledgement } from './answers.js';
 import { reserveStateAction } from './state-guard.js';
 import { resolveEnvPortalCredentials, ensureWorkdayCompliantPassword, WORKDAY_COMPLEXITY_FALLBACK_PASSWORD } from './env-credentials.js';
 export { ensureWorkdayCompliantPassword, WORKDAY_COMPLEXITY_FALLBACK_PASSWORD } from './env-credentials.js';
@@ -222,7 +222,7 @@ export async function authenticateApplication(page: Page, options: { vault?: Cre
         }
         return element.closest('label, [data-automation-id*="checkbox" i], div')?.textContent || '';
       }).catch(() => '');
-      if (isAuthorizedConsentCheckbox(label)) {
+      if (options.recruitmentPrivacyConsent === true && isRecruitmentPrivacyAcknowledgement(label)) {
         // A consent box that detaches mid-click must not abort the sign-in; the
         // required-consent check below still reports an unresolved gate.
         await safeOp(() => click(checkbox), warnAuth);

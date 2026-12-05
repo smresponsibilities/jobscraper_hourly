@@ -41,3 +41,24 @@ Across platforms, 13 jobs recorded zero fields filled. Larger forms (six or more
 ## Evidence
 
 Local artifacts: out/prove-100-report.json (results and per-ATS metrics), out/prove-100-report.md, state/autoapply/portal-review/last-pillar-sync.json, docs/PASS-1-RUN-NOTES.md. Code: scripts/prove-100-jobs.ts, scripts/sync-github-actions-pillars.ts and .github/workflows. Focused regression: tests/pillar-registry-sync.test.ts. No evidence yet that the registry fix changes downstream form completion.
+
+## Local verification and browser memory, 5 December
+
+The one-job model-free dry run on Trackmind (Lever) reached submission review, with two of two counted fields filled, zero model calls/cache hits, and no submission. The gate failed its timing target at 18.04 seconds per counted field. The report is in out/prove-dry-run/prove-100-report.md. PowerShell swallowed the flags on the first npm invocation, so that dry run was stopped and the bounded test was invoked directly with Node.
+
+Read saved reports offline, inspect browser ownership, or repeat the bounded networked dry run from PowerShell:
+
+```powershell
+Set-Location D:\Jobscraper-next
+npm run audit:applications
+.\scripts\browser-memory.ps1
+node --import tsx scripts/prove-100-jobs.ts --mode=dry-run --ats=lever --target=1 --lanes=1
+```
+
+The proof runner defaults to model-free. Other application entry points can set AUTOAPPLY_NO_MODEL=1. The scheduled Cline reviewer is a separate consumer. The December 4 audit found ten recorded submit attempts without verified receipts. All ten retained checkpoints recorded submissionAttempted=true and lacked a verified receipt. No retry was issued. The Zeta fabrication flag came from matching compensation text inside an upload path.
+
+At approximately 16:23 IST the read-only Windows snapshot showed 559 MiB available. One Chrome root belonging to the drain had eight processes and 690 MiB combined working set. The gate had one Camoufox root with two processes and 34 MiB. An unattributed Edge tree had nine processes and 450 MiB. Working sets can include shared pages. Counts change as tabs open. Parent chains that cannot be verified remain unattributed. The watchdog heartbeat included hub=ok, its scheduled task returned success, and Cline listed the next poll at 16:30 IST. Reboot recovery was not exercised.
+
+The live launcher requests three gate lanes, while the drain is a separate process. The proof runner now caps requested concurrency with the existing memory guard at startup and between jobs. Below 1 GiB available the gate allows one lane, below 1.8 GiB it allows two. Elevated Node RSS can reduce both limits. In-flight jobs finish before a lane retires. The change takes effect when the process next starts. It does not impose a shared cap across independently launched workers.
+
+The local answer/model suites passed 35 tests. Seven of ten browser fixtures passed in the full replay, including Greenhouse, both Lever fixtures and four authentication gates. Recruitee, Workable and Ashby returned with a closed page before their final assertions. Their live acceptance remains open. Full typecheck also reported issues in the cloakbrowser and soak canaries. No 100-job success is claimed.

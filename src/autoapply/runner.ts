@@ -63,7 +63,7 @@ import { JobActivityWatchdog, getProviderTimeoutConfig } from './watchdog-timer.
 import { AttemptTimeoutError } from './attempt-deadline.js';
 import { applyClubbedValueTransform } from './clubbing.js';
 import { runOnDemandHumanPopup } from './hitl-popup.js';
-import { compileRuntimeTailoredResumeForJob, selectBestArchetypeByJdHardMatch } from '../resume/deterministic-builder.js';
+import { selectVerifiedResume, verifyResumePair } from '../resume/verified-edition.js';
 import { resolveCoverLetterPdfPath } from '../resume/cover-letter-builder.js';
 import { appendJobRunHistory } from './run-history.js';
 import { capturePageDiagnostics, recordOvernightError, normalizeReasonCode } from './overnight-error-logger.js';
@@ -417,40 +417,11 @@ function retainedText(actual: string, expected: string, type?: string): boolean 
   const normActual = left.toLowerCase().replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ');
   const normExpected = right.toLowerCase().replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ');
 
-  // 1. Substring containment
-  if (normActual.length > 0 && (normActual.includes(normExpected) || normExpected.includes(normActual))) {
-    return true;
+  if (type === 'tel') {
+    const digits = right.replace(/\D/g, '');
+    return digits.length > 0 && left.replace(/\D/g, '') === digits;
   }
-
-  // 2. Prefix / Truncation Match (handles maxlength truncation and multiline stripping!)
-  if (normActual.length >= 8 && (normExpected.startsWith(normActual.slice(0, 12)) || normActual.startsWith(normExpected.slice(0, 12)))) {
-    return true;
-  }
-
-  // 3. Shared Digit / Date / Currency / Phone Match
-  const digitsActual = normActual.replace(/\D/g, '');
-  const digitsExpected = normExpected.replace(/\D/g, '');
-  if (digitsExpected.length >= 6) {
-    if (digitsActual.endsWith(digitsExpected.slice(-6)) || digitsExpected.endsWith(digitsActual.slice(-6))) {
-      return true;
-    }
-  }
-  const matchActDigits = normActual.match(/\d{2,}/g);
-  const matchExpDigits = normExpected.match(/\d{2,}/g);
-  if (matchActDigits && matchExpDigits) {
-    for (const d of matchActDigits) {
-      if (matchExpDigits.some((ed) => ed.includes(d) || d.includes(ed))) {
-        return true;
-      }
-    }
-  }
-
-  // 4. Non-Empty Valid Commitment
-  if (normActual.length >= 1 && !/^(?:select|choose|--|none\s+selected)$/i.test(normActual)) {
-    return true;
-  }
-
-  return false;
+  return normActual === normExpected;
 }
 
 export async function selectIdentifiedResumeInput(pageOrFrame: Page | Frame): Promise<Locator | undefined> {
@@ -2488,7 +2459,7 @@ export class AutoApplyRunner {
         input.evaluate((el) => String((el as HTMLInputElement).value ?? '')).catch(() => ''),
         new Promise<string>((resolve) => setTimeout(() => resolve(''), 250)),
       ]);
-      if (!retainedText(finalVal, text, type) && !finalVal.trim()) throw new Error('Typed field did not retain the intended value');
+      if (!retainedText(finalVal, text, type)) throw new Error('Typed field did not retain the intended value');
     }
   }
 
@@ -5797,7 +5768,7 @@ return true;
                 input.evaluate((el) => String((el as HTMLInputElement).value ?? '')).catch(() => ''),
                 new Promise<string>((resolve) => setTimeout(() => resolve(''), 250)),
               ]);
-              if (!retainedText(typedVal, stringVal, info.type) && !typedVal.trim()) {
+              if (!retainedText(typedVal, stringVal, info.type)) {
                 // One fast native-setter fallback (no second 5s Playwright
                 // attempt), then give up on the field immediately.
                 const fallbackVal = await input
@@ -5812,7 +5783,7 @@ return true;
                     return String(target.value ?? '');
                   }, stringVal)
                   .catch(() => '');
-                if (!retainedText(String(fallbackVal), stringVal, info.type) && !String(fallbackVal).trim()) {
+                if (!retainedText(String(fallbackVal), stringVal, info.type)) {
                   if (info.required) report.unmappedFields++;
                   action.status = info.required ? 'failed' : 'needs_review';
                   action.error = 'value_not_retained';
@@ -6625,51 +6596,15 @@ return true;
         options.applicationBrief?.text ||
         prefetchedJd ||
         (await this.page!.evaluate(() => (window as any).__appData?.posting?.descriptionPlainText).catch(() => '')) ||
-        titleCandidate ||
-        options.company ||
-        'Software Engineer';
+        '';
 
-      const matchedArchetype = selectBestArchetypeByJdHardMatch(titleCandidate, liveJd).archetype;
-      const archetypePdfPath = path.resolve(`state/autoapply/resumes/Shivam_Mahajan_Resume_${matchedArchetype}.pdf`);
-      const fallbackResumePdf = existsSync(archetypePdfPath)
-        ? archetypePdfPath
-        : existsSync(path.resolve('state/autoapply/resumes/Shivam_Mahajan_Resume_BACKEND.pdf'))
-        ? path.resolve('state/autoapply/resumes/Shivam_Mahajan_Resume_BACKEND.pdf')
-        : path.resolve('state/autoapply/resumes/Shivam_Mahajan_Resume.pdf');
-
-      let resumePdfPath = options.profile.documents?.resume || fallbackResumePdf;
-
-      // Attempt runtime personalization when JD text is available (decoupled PDF Chromium worker on Camoufox)
-      if (this.context && liveJd.trim()) {
-        try {
-          const runtimeResume = await this.runWithPdfTarget((pdfBrowser) =>
-            compileRuntimeTailoredResumeForJob({
-              jobId: options.jobId || options.url,
-              company: options.company,
-              jobTitle: titleCandidate,
-              jdText: liveJd,
-              browser: pdfBrowser,
-              profile: options.profile,
-            })
-          );
-          if (runtimeResume?.pdfPath && existsSync(runtimeResume.pdfPath)) {
-            resumePdfPath = runtimeResume.pdfPath;
-          }
-        } catch (tailorErr: any) {
-          this.log(`Runtime resume tailoring failed (${tailorErr?.message || tailorErr}); falling back to verified archetype resume`);
-          resumePdfPath = options.profile.documents?.resume || fallbackResumePdf;
-        }
-      } else {
-        resumePdfPath = options.profile.documents?.resume || fallbackResumePdf;
+      const person = options.profile.personal;
+      const usesVerifiedEdition = [person.firstName, person.lastName].join(' ').trim().toLowerCase() === 'shivam mahajan';
+      if (usesVerifiedEdition) {
+        const selected = selectVerifiedResume(titleCandidate, liveJd);
+        options = { ...options, profile: { ...options.profile, documents: { ...options.profile.documents, resume: selected } } };
+        this.log('Verified résumé selected: ' + path.basename(selected));
       }
-
-      options = {
-        ...options,
-        profile: {
-          ...options.profile,
-          documents: { ...options.profile.documents, resume: resumePdfPath },
-        },
-      };
       const timeout = options.timeoutMs ?? 10000;
       let reviewedSignature: string | undefined;
       const workdayLoopState: WorkdayStepLoopState = { lastStepHash: '', consecutiveCount: 0 };
@@ -7878,6 +7813,11 @@ return true;
           report.status = report.submissionAttempted ? 'paused_for_review' : 'failed';
           if (report.submissionAttempted) report.reviewKind = 'receipt';
           report.reason = 'Job timed out or runner closed before submit';
+          break;
+        }
+        if (usesVerifiedEdition && !verifyResumePair(options.profile.documents?.resume || '')) {
+          report.status = 'paused_for_review';
+          report.reason = 'Selected résumé changed after validation; review before submission';
           break;
         }
         if (!await reserveStateAction(this.page!.mainFrame(), submit, 'submit')) { report.reason = 'Submit already dispatched on this form state'; break; }

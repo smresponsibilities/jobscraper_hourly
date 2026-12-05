@@ -1,5 +1,51 @@
 # Handoff
 
+## PASS-3 Batch E landed + gate restarted on new code, 5 December 2026
+
+Corrected `docs/PASS-3-TRIAGE-20261205.md` against run-J evidence and landed
+Batch E (commit `9aa44bc`; tsc typecheck clean, `npm test` all checks pass):
+
+- **Native-setter commit on the main fill path** (`runner.ts`, triage 1b): after
+  every plain `input.fill()` the runner now commits through the native value
+  setter with the React `_valueTracker` reset plus input/change/blur — the same
+  block `humanType` already used. Batch D (stale aria-invalid skip) did NOT
+  clear the validation bucket in run J (15 fresh strikes, none of them the
+  sonicwall/schrdinger re-strikes the fix predicted), which confirmed the (b)
+  contingency: React controlled state was never committed, so the DOM showed
+  values the form never had.
+- **Ashby receipt matcher** (`submit-receipt.ts`, triage 2a): accepts the
+  `submitApplicationFormAction` mutation result (run-J log shape) plus nested
+  `application`/`result` ids via a bounded recursive walk; draft-save mutations
+  stay unverified and non-empty `validationErrors` still rejects.
+- **recaptcha-enterprise HTML prefilter** (`prove-100-jobs.ts` preSweep, triage
+  5): greenhouse/lever URLs are fetched once (bounded 8s) and excluded before a
+  browser spawns when the HTML mounts `recaptcha/enterprise` scripts. Ashby is
+  deliberately not sniffed (its CSP lists recaptcha; its submits verify fine).
+- **Form-state divergence park** (`runner.ts` fill loop + `drain-handholds.ts`,
+  triage 5): >2 visible `[aria-invalid="true"]` controls before the first fill
+  touch parks as `PARKED_FORM_STATE_DIVERGENCE` and the drain never re-runs the
+  class.
+- **Fabrication-detector grounded-number pool** (`prove-100-jobs.ts`, triage 3):
+  the run-I `fab=1` was the detector's full-substring check flagging grounded
+  compound phrasings ("12 LPA (12,00,000 INR)", monthly = expectedSalary/12 =
+  100000, which is not a substring of 1200000). A value now counts as grounded
+  when every digit-run is in a profile-derived pool (salary, /12, /100000,
+  lpa/lakh phrases). Honest caveat: run I's report was overwritten, so the exact
+  row is unconfirmed — the next fab strike names company/question/value.
+- **Gate restart**: run K was mid-flight on pre-Batch-E code and re-striking
+  validation rows (ConnectWise 25/26, capco 11/16, NK 20/24), so it was killed
+  and relaunched via `out/start-gate-runF.cmd` (PIDs 9044/13420, log
+  `out/pass-1-live.log`). Run K's 10 evaluations before the restart included
+  Wisdom AI (ashby) "submit clicked but no receipt" — the exact shape the new
+  matcher verifies; expect it to convert on the next strike/handhold.
+
+Run-J/K facts worth keeping: rzr re-confirmed the Batch-C 428 defer live (clr
+CSP refusals + 428 parked in seconds); run K started with a healthy pool (238
+candidates, 512 queued after quarantine), so the run-J pool exhaustion was
+transient, not structural. Watchdog remains primary (1-min heartbeat,
+`out/watchdog-heartbeat.log`); it relaunches the gate only after the log is
+25 minutes stale, which is why the manual restart was done inline.
+
 ## 4 Deterministic SOTA Bug Fixes & Resiliency Hardening Deployed, 21 November 2026
 
 Delivered and verified 4 exact deterministic, model-free bug fixes (`docs/sota-deterministic-fixes-2026-11-21.md`):
