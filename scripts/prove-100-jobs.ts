@@ -905,7 +905,7 @@ async function main(): Promise<void> {
   const acc = freshAccumulator();
   const results: JobResult[] = [];
   let nextJobIndex = 0;
-  const laneCount = Math.min(args.target, args.lanes, assessSystemMemoryPressure().recommendedLaneCount);
+  const laneCount = Math.max(1, Math.min(args.target, args.lanes, assessSystemMemoryPressure().recommendedLaneCount));
   console.log(`[PROVE-100] lanes=${laneCount} (open-lane mode, RAM-aware cap 4)`);
   // PASS-3 watch-item fix: lever visual-grid deferrals cluster (6+ in run L's
   // first minutes because stringent-first ordering pulls lever boards to the
