@@ -67,6 +67,17 @@ export async function runOnDemandHumanPopup(params: {
       ...(params.storageStatePath ? { storageState: params.storageStatePath } : {}),
     });
     const page = await context.newPage();
+    // 2026-12-05: the prefilled popup form SUBMITS and lever navigates — the
+    // navigation wiped the AUTOAPPLY-HITL title marker, so the computer-use
+    // agent went blind ("no window matching") exactly when the captcha step
+    // appeared. Re-tag the title after every navigation.
+    page.on('framenavigated', () => {
+      page.evaluate(() => {
+        if (!document.title.startsWith('AUTOAPPLY-HITL')) {
+          document.title = 'AUTOAPPLY-HITL | ' + document.title;
+        }
+      }).catch(() => {});
+    });
     await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 25_000 }).catch(() => {});
 
     // 2026-12-05: lever renders its captcha only after a FILLED form is

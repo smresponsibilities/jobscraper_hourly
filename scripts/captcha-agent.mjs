@@ -99,7 +99,7 @@ async function geminiVision(base64Png, mime) {
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${encodeURIComponent(key)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(45_000),
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: 'You solve visual captchas from screenshots. Output strict JSON, no prose.' }] },
       contents: [{ role: 'user', parts: [{ text: prompt }, { inline_data: { mime_type: mime || 'image/png', data: base64Png } }] }],
@@ -138,6 +138,12 @@ for (let round = 1; round <= rounds; round++) {
   try { state = await mcp.tool('get_window_state', { window_id: target.id, include_screenshot: true, include_text: false }, 60_000); } catch (err) { console.log(`[captcha-agent] round ${round}: get_window_state failed: ${err.message}`); continue; }
   const shot = McpClient.images(state)[0];
   if (!shot) { console.log(`[captcha-agent] round ${round}: no screenshot`); continue; }
+  // 2026-12-05: save every round's screenshot — postmortem for vision misses.
+  try {
+    const shotsDir = path.join(repo, 'out', 'captcha-agent-shots');
+    fs.mkdirSync(shotsDir, { recursive: true });
+    fs.writeFileSync(path.join(shotsDir, `${Date.now()}-r${round}.jpg`), Buffer.from(shot.data, 'base64'));
+  } catch {}
   let plan;
   try { plan = await geminiVision(shot.data, shot.mime); } catch (err) { console.log(`[captcha-agent] round ${round}: vision failed: ${err.message}`); continue; }
   console.log(`[captcha-agent] round ${round}: clicks=${plan.clicks.length} done=${plan.done}`);
