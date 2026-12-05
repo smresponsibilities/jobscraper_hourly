@@ -48,6 +48,11 @@ export async function runOnDemandHumanPopup(params: {
     popupBrowser = await Promise.race([
       chromium.launch({
         headless: false,
+        // 2026-12-05: bundled chromium was never installed at the playwright
+        // cache (E:\DevCaches\playwright), so EVERY popup launch failed and
+        // every lever grid deferred silently. System Chrome via channel is
+        // what the sidecar and gate already use.
+        channel: 'chrome',
         args: ['--window-size=560,760', '--window-position=680,60', '--disable-blink-features=AutomationControlled'],
       }),
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error('HITL popup launch timeout')), 5000)),
