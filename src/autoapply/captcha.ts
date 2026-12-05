@@ -1,6 +1,6 @@
 import type { Frame, Page } from 'patchright';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 function localSolverSecret(): string | undefined {
@@ -408,6 +408,44 @@ export async function solveViaLocalSolver(
 }
 
 /**
+ * Layer 3-pre: cfsolve (out/tools/cfsolve) — a request-based Rust solver with
+ * no browser and no ML models, so it costs almost no RAM on the lane machine.
+ * Enabled only when CF_SOLVE_BIN points at the built binary. Prints the
+ * Turnstile token on stdout; any failure returns null and the chain falls
+ * through to the local sidecar, then the paid API, then the HITL popup agent.
+ */
+async function solveViaCfsolve(page: Page, binPath: string): Promise<{ token: string } | null> {
+  const widget = await readCaptchaWidget(page);
+  if (!widget.siteKey || !widget.turnstile) return null;
+  const fingerprint = path.join(process.cwd(), 'out', 'tools', 'cfsolve', 'profiles', 'safari-26-ios.json');
+  if (!existsSync(binPath) || !existsSync(fingerprint)) return null;
+  const workDir = path.join(process.cwd(), 'out', 'cfsolve-work');
+  if (!existsSync(workDir)) mkdirSync(workDir, { recursive: true });
+  const args = [
+    '--page', page.url(),
+    '--solve',
+    '--fingerprint', fingerprint,
+    '--sitekey', widget.siteKey,
+    '--blank-page',
+    workDir,
+  ];
+  if (widget.action) args.push('--action', widget.action);
+  if (widget.cdata) args.push('--cdata', widget.cdata);
+  return new Promise(resolve => {
+    let stdout = '';
+    const child = spawn(binPath, args, { windowsHide: true });
+    const timer = setTimeout(() => { try { child.kill(); } catch {} resolve(null); }, 30_000);
+    child.stdout?.on('data', (chunk) => { stdout += String(chunk); if (stdout.length > 65_536) { clearTimeout(timer); try { child.kill(); } catch {} resolve(null); } });
+    child.on('error', () => { clearTimeout(timer); resolve(null); });
+    child.on('exit', () => {
+      clearTimeout(timer);
+      const token = stdout.trim().split(/\r?\n/).filter(Boolean).pop();
+      resolve(token && token.length > 20 ? { token } : null);
+    });
+  });
+}
+
+/**
  * Autonomous 4-Layer Zero-Human CAPTCHA Solver:
  * Layer 1: Check if passive token already populated.
  * Layer 2: Locate visible hCaptcha / Turnstile / reCAPTCHA checkbox iframe and perform a humanized click.
@@ -460,6 +498,21 @@ export async function attemptAutonomousCaptchaSolve(page: Page): Promise<Captcha
       for (let poll = 0; poll < 12; poll++) {
         if (await hasPopulatedCaptchaToken(page)) return { detected: true, solved: true, method: 'checkbox_click' };
         await page.waitForTimeout(450).catch(() => {});
+      }
+    }
+  }
+
+  // Layer 3-pre: cfsolve — request-based, zero-browser solver (RAM-cheapest),
+  // attempted before the sidecar whenever CF_SOLVE_BIN is configured.
+  const cfsolveBin = process.env.CF_SOLVE_BIN;
+  if (cfsolveBin && cfsolveBin.length > 0) {
+    const solvedCf = await solveViaCfsolve(page, cfsolveBin);
+    if (solvedCf) {
+      const widget = await readCaptchaWidget(page);
+      await injectCaptchaToken(page, solvedCf.token, widget.callback);
+      await page.waitForTimeout(600);
+      if (await hasPopulatedCaptchaToken(page)) {
+        return { detected: true, solved: true, method: 'api_solver' };
       }
     }
   }
