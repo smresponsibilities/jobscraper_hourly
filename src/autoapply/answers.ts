@@ -515,6 +515,25 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     if (degree?.degree && degree?.fieldOfStudy) parts.push(`${degree.degree} in ${degree.fieldOfStudy}`);
     if (parts.length) return result(parts.join(' ').slice(0, 1400), 'explicit_profile', ['experience', 'skills', 'education'], 'why_excel_grounded');
   }
+  // PASS-3 (handhold evidence 2026-12-05, breezy Numrah/Inallmedia class):
+  // bare "Summary" / "cSummary" textareas compose from the same grounded
+  // profile facts — stored professional summary first, then the certified
+  // narrative, then the deterministic fact join. Never a fabricated story.
+  if (/^(?:c)?summary$|^professional\s+summary$|^profile\s+summary$|^tell\s+us\s+about\s+yourself$/i.test(q.trim()) || (/\bsummary\b/i.test(q) && q.trim().length <= 40)) {
+    const summary = (profile.professional as any)?.summary as string | undefined;
+    if (summary) return result(summary, 'explicit_profile', ['professional.summary'], 'summary_grounded');
+    const narrative = composeGroundedNarrative(context.question, profile, context.company);
+    if (narrative) return result(narrative, 'certified_experience_excerpt', ['experience'], 'summary_grounded');
+    const exp0 = profile.experience?.[0];
+    const skills = Array.isArray(profile.skills) ? (profile.skills as string[]).slice(0, 8).join(', ') : '';
+    const parts: string[] = [];
+    if (exp0?.title && exp0?.company) parts.push(`${exp0.title} at ${exp0.company}`);
+    if (exp0?.description) parts.push(exp0.description);
+    if (skills) parts.push(`Core skills: ${skills}`);
+    const degree = profile.education?.[0];
+    if (degree?.degree && degree?.fieldOfStudy) parts.push(`${degree.degree} in ${degree.fieldOfStudy}`);
+    if (parts.length) return result(parts.join(' ').slice(0, 1400), 'explicit_profile', ['experience', 'skills', 'education'], 'summary_grounded');
+  }
   const hasScopedMismatch = category !== 'hear_about_us' && hasScopedAnswerMismatch(profile, context, labels);
   // If an employer-scoped answer exists for another employer, we only block if the question requires employer-specific knowledge (e.g. former_employee)
   if (hasScopedMismatch && (category as string) === 'former_employee') {
