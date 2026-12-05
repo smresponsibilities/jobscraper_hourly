@@ -18,15 +18,41 @@ for (const line of fs.readFileSync(path.join(repo, '.env'), 'utf8').split(/\r?\n
 }
 
 const argv = process.argv.slice(2);
+// 2026-12-05 audit: the gate spawns this agent with stdio:'ignore', which
+// swallowed every [captcha-agent] line and every failure — the first live
+// grid test was invisible. Self-log everything to out/captcha-agent.log so
+// observability no longer depends on the spawner's stdio plumbing.
+const LOG_PATH = path.join(repo, 'out', 'captcha-agent.log');
+const logStream = fs.createWriteStream(LOG_PATH, { flags: 'a' });
+const writeLog = (line) => { try { logStream.write(`[${new Date().toISOString()}] ${line}\n`); } catch {} };
+for (const method of ['log', 'error', 'warn']) {
+  const original = console[method].bind(console);
+  console[method] = (...args) => {
+    try { writeLog(args.map(a => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')); } catch {}
+    try { original(...args); } catch {}
+  };
+}
+process.on('exit', (code) => { try { fs.appendFileSync(LOG_PATH, `[${new Date().toISOString()}] [captcha-agent] exit code=${code}\n`); } catch {} });
+process.on('uncaughtException', (err) => { writeLog(`[captcha-agent] FATAL uncaughtException: ${err && err.stack ? err.stack : err}`); });
+process.on('unhandledRejection', (err) => { writeLog(`[captcha-agent] FATAL unhandledRejection: ${err && err.stack ? err.stack : err}`); });
 const get = (k, d) => { const i = argv.indexOf(k); return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : d; };
 const titleHint = (get('--title-hint', 'AUTOAPPLY-HITL') || '').toLowerCase();
 const rounds = Number(get('--rounds', '8'));
 const interval = Number(get('--interval', '6000'));
 const MCP_BIN = get('--mcp', 'D:/computerusemcp/bin/computer-use-mcp.js');
+writeLog(`[captcha-agent] start pid=${process.pid} rounds=${rounds} interval=${interval}ms titleHint="${titleHint}" mcp=${MCP_BIN} geminiKey=${process.env.GEMINI_API_KEY ? 'present' : 'MISSING'}`);
 
 class McpClient {
   constructor() {
-    this.proc = spawn(process.execPath, [MCP_BIN], { stdio: ['pipe', 'pipe', 'inherit'] });
+    // stderr is piped (not 'inherit') so the MCP server's own diagnostics
+    // ("Server v2.0.0 started", compile logs, crashes) land in our log file
+    // even when the gate spawned us with stdio:'ignore'.
+    this.proc = spawn(process.execPath, [MCP_BIN], { stdio: ['pipe', 'pipe', 'pipe'] });
+    this.proc.stderr?.on('data', (chunk) => {
+      for (const line of String(chunk).split(/\r?\n/)) if (line.trim()) writeLog(`[mcp-server] ${line.trim()}`);
+    });
+    this.proc.on('error', (err) => writeLog(`[mcp-server] spawn error: ${err.message}`));
+    this.proc.on('exit', (code) => writeLog(`[mcp-server] exited code=${code}`));
     this.nextId = 1;
     this.pending = new Map();
     this.buffer = '';
@@ -48,19 +74,19 @@ class McpClient {
       }
     });
   }
-  call(method, params = {}) {
+  call(method, params = {}, timeoutMs = 30_000) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-      setTimeout(() => { if (this.pending.has(id)) { this.pending.delete(id); reject(new Error(`MCP ${method} timeout`)); } }, 30_000);
+      setTimeout(() => { if (this.pending.has(id)) { this.pending.delete(id); reject(new Error(`MCP ${method} timeout after ${timeoutMs}ms`)); } }, timeoutMs);
     });
   }
   async init() {
     await this.call('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'autoapply-captcha-agent', version: '1.0' } });
     this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   }
-  tool(name, args = {}) { return this.call('tools/call', { name, arguments: args }); }
+  tool(name, args = {}, timeoutMs) { return this.call('tools/call', { name, arguments: args }, timeoutMs); }
   static text(result) { return (result?.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n'); }
   static images(result) { return (result?.content || []).filter(c => c.type === 'image').map(c => ({ mime: c.mimeType, data: c.data })); }
   stop() { try { this.proc.kill(); } catch {} }
@@ -89,19 +115,27 @@ async function geminiVision(base64Png, mime) {
 }
 
 const mcp = new McpClient();
-await mcp.init();
+try {
+  await mcp.init();
+} catch (err) {
+  console.log(`[captcha-agent] MCP init failed: ${err.message}`);
+  process.exit(1);
+}
+writeLog('[captcha-agent] MCP initialized');
 
 let solvedWindow = null;
 for (let round = 1; round <= rounds; round++) {
   await new Promise(r => setTimeout(r, round === 1 ? 3000 : interval));
-  const windowsRaw = McpClient.text(await mcp.tool('list_windows'));
+  let windowsRaw;
+  try { windowsRaw = McpClient.text(await mcp.tool('list_windows', {}, 45_000)); } catch (err) { console.log(`[captcha-agent] round ${round}: list_windows failed: ${err.message}`); continue; }
   let windows = [];
   try { windows = JSON.parse(windowsRaw); } catch {}
   const candidates = windows.filter(w => /chrome/i.test(w.app || '') && String(w.title || '').toLowerCase().includes(titleHint));
   const target = candidates[candidates.length - 1];
   if (!target) { console.log(`[captcha-agent] round ${round}: no window matching "${titleHint}"`); continue; }
   solvedWindow = target;
-  const state = await mcp.tool('get_window_state', { window_id: target.id, include_screenshot: true, include_text: false });
+  let state;
+  try { state = await mcp.tool('get_window_state', { window_id: target.id, include_screenshot: true, include_text: false }, 60_000); } catch (err) { console.log(`[captcha-agent] round ${round}: get_window_state failed: ${err.message}`); continue; }
   const shot = McpClient.images(state)[0];
   if (!shot) { console.log(`[captcha-agent] round ${round}: no screenshot`); continue; }
   let plan;
@@ -110,7 +144,7 @@ for (let round = 1; round <= rounds; round++) {
   if (plan.done && round > 1) { console.log('[captcha-agent] grid cleared; exiting success'); break; }
   for (const c of plan.clicks) {
     if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
-    await mcp.tool('click_window', { window_id: target.id, x: Math.round(c.x), y: Math.round(c.y) });
+    try { await mcp.tool('click_window', { window_id: target.id, x: Math.round(c.x), y: Math.round(c.y) }); } catch (err) { console.log(`[captcha-agent] round ${round}: click failed: ${err.message}`); break; }
     await new Promise(r => setTimeout(r, 700));
   }
 }

@@ -7188,7 +7188,11 @@ return true;
                 url: this.page!.url(),
                 storageStatePath,
                 reason: 'visual_captcha',
-                timeoutMs: 60_000,
+                // 2026-12-05: with AUTOAPPLY_CAPTCHA_AGENT=1 the computer-use
+                // agent needs up to 8 vision rounds (~100-200s incl. MCP
+                // screenshot + Gemini calls); 60s closed the popup before it
+                // could finish, guaranteeing visual_grid_unsolved parks.
+                timeoutMs: process.env.AUTOAPPLY_CAPTCHA_AGENT === '1' ? 180_000 : 60_000,
               });
               if (res.captchaSolved || res.intervened) {
                 continue;
@@ -7871,7 +7875,8 @@ return true;
               url: this.page!.url(),
               storageStatePath,
               reason: 'visual_captcha',
-              timeoutMs: 60_000,
+              // Same agent-mode budget as the mid-fill popup above.
+              timeoutMs: process.env.AUTOAPPLY_CAPTCHA_AGENT === '1' ? 180_000 : 60_000,
             });
             if (!res.captchaSolved && !res.intervened) {
               this.log('CAPTCHA visual grid deferred — rotating to next queued role');
