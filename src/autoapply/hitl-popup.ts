@@ -68,6 +68,12 @@ export async function runOnDemandHumanPopup(params: {
       ...(params.storageStatePath ? { storageState: params.storageStatePath } : {}),
     });
     const page = await context.newPage();
+    // 2026-12-05: the popup window vanished ~6-9s after the prefilled submit
+    // in live tests. Log page crash/close and browser disconnect so the next
+    // run names which one killed it.
+    page.on('crash', () => console.log('[hitl] popup page CRASHED (renderer gone — likely OOM under RAM pressure)'));
+    page.on('close', () => console.log('[hitl] popup page closed'));
+    context.browser()?.on?.('disconnected', () => console.log('[hitl] popup browser disconnected'));
     // 2026-12-05: the prefilled popup form SUBMITS and lever navigates — the
     // navigation wiped the AUTOAPPLY-HITL title marker, so the computer-use
     // agent went blind ("no window matching") exactly when the captcha step
