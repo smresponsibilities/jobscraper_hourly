@@ -17,6 +17,7 @@ import { runWithHardTimeout } from '../src/autoapply/attempt-deadline.js';
 import { JobActivityWatchdog } from '../src/autoapply/watchdog-timer.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { canonicalRequisition } from '../src/autoapply/identity.js';
+import { loadDotenv } from './lib/load-dotenv.js';
 import { hasObservedApplicationReceipt } from '../src/autoapply/daemon-control.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
 import { CredentialVault } from '../src/autoapply/vault.js';
