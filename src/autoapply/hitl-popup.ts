@@ -37,7 +37,7 @@ export async function runOnDemandHumanPopup(params: {
   if (!process.stdin?.isTTY && !captchaAgentEnabled) return skip('non-TTY and captcha agent disabled');
   if (captchaAgentEnabled && params.reason === 'visual_captcha') {
     // 2026-12-05: silent returns here made every failed popup invisible.
-    console.log(`[hitl] opening popup for ${params.url.slice(0, 80)} (agent mode, ${Math.round(timeoutMs / 1000)}s budget)`);
+    console.log(`[hitl] opening popup for ${params.url.slice(0, 80)} (agent mode, ${Math.round((params.timeoutMs ?? 75_000) / 1000)}s budget)`);
   }
   activeHitlPopupOpen = true;
 
