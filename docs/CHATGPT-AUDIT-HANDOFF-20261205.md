@@ -189,18 +189,24 @@ Resume (state/autoapply/resumes/metric-edition/build.py is the single source;
   add-verified-boards.py (outreach), resume-research-scrape.py (research),
   browser-memory.ps1 + audit-application-flow.mjs (npm run audit:applications).
 
-## STATE SNAPSHOT (2026-12-05 ~19:00 IST)
+## STATE SNAPSHOT (2026-12-05 ~19:55 IST - UPDATE THIS EVERY SESSION)
 
-- Gate: cycling (last pool 56 after prefilters; clamp working; min-1-lane
-  guard added after a silent 0-lane exit).
-- Drain: cycling 9 pending + new strikes; 119 total outcomes (100 parked
-  unresolved, 11 walls, 1 submitted-in-ledger, 3 gated/divergence).
-- Aggregate submits: 9. Struck: 145. Queue: 3,122 queued.
-- Schedules: ONE (sched_acc86a9c, GLM, 30 min). Watchdog: live, 1-min, hub
-  keep-alive added.
-- Branch fix/job-filling-autopsy-20261204, 29 commits today, tree clean,
+- **BACKLOG CLEARED**: all 145 struck entries have HANDHELD-OUTCOME.json
+  (verified by the 19:18 poller run: "0 eligible of 145"). New handholds only
+  happen when the gate produces NEW strikes from fresh queue rows.
+- Gate: cycling normally - runs complete their clamped pool (~43-56 rows
+  after prefilters), exit cleanly (exit code captured in out/gate-exits.log),
+  watchdog relaunches within ~3 min. THIS IS NORMAL, not a failure. Pool size
+  is hunt-refill-limited.
+- Drain: cycles pending strikes; when it exits with "done.", the watchdog or
+  the next poller restarts it if new strikes exist.
+- Aggregate submits: 9 (3 ledger HANDHELD_SUBMITTED + Welo verified + baseline).
+- Schedules: ONE (sched_86dad7a9, GLM glm-5.3-flash, every 30 min, no-kill
+  rule in prompt). Watchdog: live, 1-min, hub keep-alive.
+- Queue: 3,122 queued / 976 paused. Hunt refills hourly.
+- Branch fix/job-filling-autopsy-20261204, 35+ commits today, tree clean,
   tsc + selftest + 156 unit tests green.
-- OPEN USER DECISION: Morgan Stanley dates — resume says Aug 2025-Aug 2026,
-  profile says current=False/currentCompany Unemployed. Pick one truth and
-  sync candidate.json + the resume; forms currently answer N/A for current
-  company which contradicts the resume.
+- RESOLVED: Morgan Stanley dates - user confirmed unemployed (Dec 2026, role
+  ended Aug 2026); resume says "completed 1-year apprenticeship" (past tense
+  correct); profile Unemployed correct; forms answer N/A for current company.
+  No contradiction remains.
