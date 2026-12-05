@@ -210,3 +210,109 @@ Resume (state/autoapply/resumes/metric-edition/build.py is the single source;
   ended Aug 2026); resume says "completed 1-year apprenticeship" (past tense
   correct); profile Unemployed correct; forms answer N/A for current company.
   No contradiction remains.
+
+## SELF-AUDIT PROMPT (paste this after the handoff, or use standalone)
+
+You are auditing an autonomous job-application pipeline on
+D:\Jobscraper-next (branch fix/job-filling-autopsy-20261204). The pipeline
+fills and submits job applications via headless browsers. Everything runs
+locally — no cloud. Goal: 100 receipt-verified submissions. Current: 9.
+Do NOT re-describe the architecture (docs/PIPELINE-FLOW-AUDIT-20261205.md).
+Do NOT rebuild what works. Focus on what's broken.
+
+### HOW TO AUDIT (in order, cheapest first)
+
+STEP 1 — STATE (zero tool calls, just read):
+- out/active-handhold-state.json: updatedAt > 1 hour old = loop stalled.
+- out/gate-exits.log: -1 = external kill, 1 = normal completion.
+- out/watchdog-heartbeat.log: last entry > 5 min old = watchdog stuck.
+
+STEP 2 — LEDGERS (one command each):
+- out/pass-1-struck.jsonl: line count vs lastStruckCount in state file.
+  Growth = new strikes to handhold.
+- out/pass-1-handheld.jsonl: grep HANDHELD_SUBMITTED = counted submits.
+  grep PARKED_UNRESOLVED = failed conversions needing rules.
+
+STEP 3 — ENGINES:
+- Gate: node procs matching 'prove-100'. 0 = dead → restart via
+  out/start-gate-runF.cmd (Start-Process cmd /c, return immediately).
+- Drain: node procs matching 'drain-handholds'. 0 = idle. If pending
+  strikes and RAM >= 700MB → start via out/start-drain-pass2.cmd.
+- NEVER kill any process. NEVER run two drains. NEVER restart a live gate.
+
+STEP 4 — CONVERSION AUDIT (the actual value-add):
+- Read last 10 HANDHOLD-FAIL lines from out/pass-2-drain*.log.
+- Classify each: GROUNDED (write answers.ts rule), UNGROUNDABLE (park),
+  RUNNER BUG (fix runner.ts). After adding rules: tsc → selftest → commit
+  → restart drain.
+
+### WHAT TO DELEGATE BACK TO CLINE (token-saving)
+
+ChatGPT should ANALYZE and DECIDE, then hand back a single instruction.
+Do NOT run the pipeline yourself. Do NOT edit code unless you've read
+the file first. Do NOT create schedules (one exists, it works).
+
+For each finding, produce ONE of:
+- RULE: "Add to answers.ts: regex X -> value Y, source key Z" (specific)
+- RUNNER-FIX: "Change line N in runner.ts: replace X with Y" (specific)
+- PARK: "Question Q has no grounded fact; park with exact text" (correct)
+- RELAUNCH: "Gate/drain is dead; run out/start-gate-runF.cmd" (action)
+- SKIP: "Working correctly, no action" (confirmation)
+
+This costs 10 tokens instead of 5000. The Cline agent (GLM) executes it.
+
+### TOKEN-SAVING RULES FOR THE AUDITOR
+
+1. Do NOT read the full runner.ts (7,000 lines). Use grep to find the
+   relevant section, read ±20 lines around it.
+2. Do NOT read the full answers.ts (124KB). Search for the question text
+   or the canonical_intent to find the relevant rule block.
+3. Do NOT re-run the full test suite unless you changed src/ code. The
+   selftest takes ~30s; unit tests ~3 min.
+4. Do NOT scrape the same sites again. The research is in
+   out/resume-research/ (12+ sources already scraped).
+5. Do NOT rebuild resumes unless build.py changed. The verified.json
+   hashes guarantee integrity.
+
+### THE AUDIT CHECKLIST (what to verify, in order)
+
+□ .env loaded: python -c "import json; print(json.load(open('state/autoapply/portal-review/candidate.json'))['personal']['email'])" — if it fails, loadDotenv is broken
+□ Gate running: Get-CimInstance Win32_Process | Where CommandLine -match 'prove-100' — if 0, restart
+□ Drain running: Get-CimInstance Win32_Process | Where CommandLine -match 'drain-handholds' — if 0 and pending strikes exist, start
+□ No BOM: python scripts/strip-bom.py candidate.json — should say "no BOM"
+□ No slop in resumes: python scripts/resume-verify.py — should be all PASS
+□ No -1 exits in the last hour: type out/gate-exits.log — -1 = external kill
+□ No repeated verbs: python scripts/resume-verify.py — REPEATED VERB = fail
+□ GLM resolver working: check for [llm-field-resolver] zai/ lines in drain logs
+□ No duplicate schedules: cline schedule list — exactly 1
+
+### THE 10 THINGS THAT HAVE ALREADY BROKEN (do not re-break)
+
+1. .env not loaded → blind pipeline (fixed with loadDotenv)
+2. handhold-job.ts auto-ran on import → rogue handholds + drain death
+3. Duplicate drains → double-processing → Sigmoid in two logs
+4. Gate exit on pool < target → 96 < 100 killed the loop
+5. Memory guard 0-lane recommendation → silent exit
+6. BOM in candidate.json → drain crashed on loadProfile
+7. External TerminateProcess killed gate (GATE_EXIT -1) → poller was the killer
+8. Strict retainedText rejected reformatted salary → Falkonry 23/23 park
+9. Workday in gate → 96 rows × 300s × 0% conversion starved everything
+10. LLM resolver chain had zai LAST → free-router answered before GLM
+
+### THE 5 THINGS STILL BROKEN (fix these next)
+
+1. Location typeahead quarantine (~14 rows) — ArrowDown+Enter added but
+   untested on a live grid; if it doesn't work, the fix is to click the
+   suggestion element instead of pressing keys.
+2. Lever visual-grid captcha agent — wired but untested; first live grid
+   will show [captcha-agent] lines. If vision fails, the popup still
+   waits for a human (graceful fallback).
+3. Omnidian remaining fails — work-auth Yes, live-in-India Yes,
+   relocate-Bangalore Yes, English level, international experience —
+   all groundable from candidate.json but RULES NOT YET WRITTEN for
+   the exact phrasings (the preemptive batch may cover some).
+4. The hunt refills slowly — 3,122 queued but only ~40-96 fresh fast-ATS
+   rows per gate run after prefilters. If the pool drops below 20, run
+   scripts/backfill-fast-ats.py --limit=100 to scan more boards.
+5. RAM 0.5-2.3GB — structural (Cline desktop + gate + drain + UI). The
+   memory guard clamps lanes automatically. Do not add more lanes.
