@@ -243,12 +243,14 @@ async function callOpenAiCompatible(
   return parseJsonResponse(text).decisions ?? [];
 }
 
-/** Resolves a batch of unresolved ATS form fields using SQLite cache and Gemini -> Groq -> OpenRouter failover. */
+/** Resolves a batch of unresolved ATS form fields using SQLite cache and a
+ *  Z.ai GLM flash first failover chain (user-directed free-inference provider),
+ *  falling back to Gemini -> Groq -> OpenRouter only when GLM is unavailable. */
 export async function resolveUnresolvedFieldsBatch(
   params: BatchResolveOptions
 ): Promise<BatchResolveResult> {
   const decisions = new Map<string, LlmFieldDecision>();
-  if (params.fields.length === 0) {
+  if (process.env.AUTOAPPLY_NO_MODEL === '1' || params.fields.length === 0) {
     return { decisions, cacheHits: 0, llmCalls: 0, providerUsed: null };
   }
 
@@ -283,6 +285,22 @@ export async function resolveUnresolvedFieldsBatch(
     params.providersOverride ?? [];
 
   if (!params.providersOverride) {
+    // PASS-3 (2026-12-05, user-directed): the free-inference provider is
+    // Z.ai GLM flash and it goes FIRST — this chain previously ran
+    // Gemini -> Groq -> OpenRouter/free and only reached zai last, so the
+    // "free router" model answered everything (account-gated, no credits).
+    if (process.env.ZAI_API_KEY) {
+      const apiKey = process.env.ZAI_API_KEY;
+      const zaiModels = process.env.AUTOAPPLY_ZAI_MODEL
+        ? [process.env.AUTOAPPLY_ZAI_MODEL]
+        : ['glm-5.3-flash', 'glm-4.7-flash'];
+      for (const m of zaiModels) {
+        providers.push({
+          name: `zai/${m}`,
+          run: (json) => callOpenAiCompatible('https://api.z.ai/api/paas/v4/chat/completions', m, apiKey, json, false),
+        });
+      }
+    }
     if (process.env.GEMINI_API_KEY) {
       const apiKey = process.env.GEMINI_API_KEY;
       const geminiModels = process.env.AUTOAPPLY_GEMINI_MODEL
@@ -310,13 +328,6 @@ export async function resolveUnresolvedFieldsBatch(
       providers.push({
         name: `openrouter/${model}`,
         run: (json) => callOpenAiCompatible('https://openrouter.ai/api/v1/chat/completions', model, apiKey, json, false),
-      });
-    }
-    if (process.env.ZAI_API_KEY) {
-      const apiKey = process.env.ZAI_API_KEY;
-      providers.push({
-        name: 'zai/glm-4.7-flash',
-        run: (json) => callOpenAiCompatible('https://api.z.ai/api/paas/v4/chat/completions', 'glm-4.7-flash', apiKey, json, false),
       });
     }
   }

@@ -56,6 +56,18 @@ function availableFacts(profile: CandidateExtendedProfile): Record<string, unkno
 export function configuredModelProviders(): ModelProvider[] {
   if (process.env.AUTOAPPLY_NO_MODEL === '1') return [];
   const providers: ModelProvider[] = [];
+  // PASS-3 (2026-12-05, user-directed): Z.ai GLM flash is THE free-inference
+  // provider and goes FIRST — the chain below previously listed it seventh, so
+  // groq/openrouter/free ("free router" models, account-gated) answered first.
+  if (process.env.ZAI_API_KEY) {
+    // Live-probed with the .env key — /models lists glm-5.3-flash and
+    // glm-4.7-flash; chat completions 429 aggressively on the free tier (two
+    // back-to-back calls were enough), so the limits are deliberately tighter
+    // than the old guesses. The 429 backoff in resolveUncached absorbs it.
+    for (const model of [process.env.ZAI_MODEL, 'glm-5.3-flash', 'glm-4.7-flash'].filter((m): m is string => Boolean(m)).filter((m, i, a) => a.indexOf(m) === i)) {
+      providers.push({ name: `zai/${model}`, endpoint: 'https://api.z.ai/api/paas/v4/chat/completions', key: process.env.ZAI_API_KEY, model, rpmLimit: 4, rpdLimit: 300, minSpacingMs: 15000 });
+    }
+  }
   const routerBase = process.env.OMNIROUTE_BASE_URL || process.env.ROUTER_BASE_URL;
   if (routerBase) {
     const endpoint = routerBase.replace(/\/$/, '').endsWith('/chat/completions') ? routerBase.replace(/\/$/, '') : `${routerBase.replace(/\/$/, '')}/v1/chat/completions`;
@@ -80,17 +92,6 @@ export function configuredModelProviders(): ModelProvider[] {
   }
   if (process.env.NVIDIA_API_KEY) {
     providers.push({ name: 'nvidia/llama-3.3-70b', endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions', key: process.env.NVIDIA_API_KEY, model: process.env.NVIDIA_MODEL || 'meta/llama-3.3-70b-instruct', rpmLimit: 35, rpdLimit: 1500, minSpacingMs: 1000, supportsSeed: true });
-  }
-  if (process.env.ZAI_API_KEY) {
-    // PASS-3 (2026-12-05): live-probed with the .env key — /models lists
-    // glm-5.3-flash and glm-4.7-flash; chat completions 429 aggressively on
-    // the free tier (two back-to-back calls were enough), so the limits here
-    // are deliberately tighter than the old guesses. glm-5.3-flash first
-    // (user-directed), 4.7-flash fallback; the 429 backoff in resolveUncached
-    // absorbs the rest.
-    for (const model of [process.env.ZAI_MODEL, 'glm-5.3-flash', 'glm-4.7-flash'].filter((m): m is string => Boolean(m)).filter((m, i, a) => a.indexOf(m) === i)) {
-      providers.push({ name: `zai/${model}`, endpoint: 'https://api.z.ai/api/paas/v4/chat/completions', key: process.env.ZAI_API_KEY, model, rpmLimit: 4, rpdLimit: 300, minSpacingMs: 15000 });
-    }
   }
   if (process.env.MISTRAL_API_KEY) {
     providers.push({ name: 'mistral/small', endpoint: 'https://api.mistral.ai/v1/chat/completions', key: process.env.MISTRAL_API_KEY, model: process.env.MISTRAL_MODEL || 'mistral-small-latest', rpmLimit: 2, rpdLimit: 400, minSpacingMs: 31000 });
