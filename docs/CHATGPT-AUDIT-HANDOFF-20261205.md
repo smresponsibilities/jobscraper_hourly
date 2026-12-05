@@ -154,19 +154,25 @@ Resume (state/autoapply/resumes/metric-edition/build.py is the single source;
 ## YOUR FIRST ACTIONS (in order, no waste)
 
 1. Read out/active-handhold-state.json + the latest 3 reports in
-   C:\Users\sm\.cline\cron\reports\ (schedule sched_acc86a9c).
+   C:\Users\sm\.cline\cron\reports\ (schedule sched_6f902e49 — recreated with
+   a no-process-kill rule after GATE_EXIT -1 evidence tied gate deaths to
+   poller runs).
 2. Check gate: 0 prove-100 procs + log stale -> restart via
    out/start-gate-runF.cmd (Start-Process, return; never sleep >10s in a call).
 3. Start the drain if idle and RAM >= 700MB.
-4. Write the Omnidian/Gruve-class rules listed in (4.4) into answers.ts —
-   they are pure facts already in candidate.json (workAuthorization
-   .authorizedInCountry=true, personal.country='India',
-   applicationPreferences.relocationCountries=['India']).
+4. PREEMPTIVE RULES ALREADY LANDED (answers.ts, 2026-12-05 evening): India
+   work-auth without sponsorship, lives-in-India, relocate-to-India-city,
+   English business fluency, additional-language specify, integrity/identity/
+   multi-application acknowledgments, coding-challenge-48h, open-to-
+   negotiation, customer-problem narrative routing. The Omnidian remaining
+   fails + many parked classes now convert on rerun — the drain/poller will
+   do it; do not write duplicates.
 5. If a [captcha-agent] line appears in the logs, evaluate its solve rate;
    if vision fails repeatedly, try model gemini-2.0-flash or add a second
    screenshot after clicking.
 6. NEVER: fabricate; count parked rows; run two drains; restart a live gate;
-   kill autoapply-owner chrome while a drain owns one; trust a schedule in
+   KILL ANY PROCESS (a poller run doing that caused repeated silent gate
+   deaths — GATE_EXIT -1 evidence in out/gate-exits.log); trust a schedule in
    C:\Users\sm\.cline\schedules (isolated workspace).
 
 ## TOOLBOX (details in docs/TOOLS-20261205.md)
