@@ -3806,11 +3806,37 @@ export class AutoApplyRunner {
                       }
                       return '';
                     };
+                    // PASS-3 (2026-12-05, Marlabs/Anovia evidence): breezy wraps
+                    // each radio in its own option label ("Yes"/"No"/"Not
+                    // Currently Employed") and puts the group question in a
+                    // shared ancestor the lever/ashby selectors above never
+                    // match, so required radio groups resolved to '' and were
+                    // left empty (submit stalls with "Next did not change the
+                    // form"). Climb to the first ancestor holding >= 2 same-name
+                    // radios and read its non-option text as the prompt.
+                    const findBreezyRadioGroupPrompt = (start: Element): string => {
+                      const name = (start as HTMLInputElement).getAttribute('name') || '';
+                      if (!name) return '';
+                      let node: Element | null = start;
+                      for (let depth = 0; depth < 6 && node; depth++) {
+                        const group = Array.from(node.querySelectorAll(`input[type="radio"][name="${CSS.escape(name)}"], input[type="checkbox"][name="${CSS.escape(name)}"]`));
+                        if (group.length >= 2) {
+                          const clone = node.cloneNode(true) as Element;
+                          clone.querySelectorAll('input, select, textarea, button, label, script, style, [role="alert"], .error').forEach(n => n.remove());
+                          const txt = (clone.textContent || '').replace(/\s+/g, ' ').trim();
+                          if (txt && !/^(?:select|choose)\b/i.test(txt) && txt.length >= 3) return txt.slice(0, 300);
+                        }
+                        node = node.parentElement;
+                        if (!node || node.matches('form, body, html')) break;
+                      }
+                      return '';
+                    };
                     const groupPrompt = isRadioOrCheckbox
                       ? el.closest('.application-question')?.querySelector('.text, .application-label, legend')?.textContent?.trim() ||
                         el.closest('fieldset')?.querySelector('legend')?.textContent?.trim() ||
                         el.closest('[data-automation-id^="formField-"]')?.querySelector('label[data-automation-id*="formLabel"], legend')?.textContent?.trim() ||
                         findNonOptionLabel(el.closest('.ashby-application-form-field-entry, [class*="_fieldEntry_"], li.question, .question, .c-field')) ||
+                        findBreezyRadioGroupPrompt(el) ||
                         ''
                       : '';
                     const boxLabelCount = box.querySelectorAll('.application-label').length;
