@@ -218,7 +218,16 @@ async function main(): Promise<void> {
   process.exit(code);
 }
 
-main().catch((err) => {
-  console.error(`[HANDHOLD] fatal: ${err instanceof Error ? err.stack || err.message : String(err)}`);
-  process.exit(1);
-});
+// PASS-3 (2026-12-05): this module's main() used to auto-run on IMPORT, so
+// every drain-handholds run also launched a rogue concurrent handhold AND
+// could process.exit(3) the whole drain mid-loop (the silent drain deaths).
+// Only run when invoked as the entry script.
+import { pathToFileURL } from 'node:url';
+
+const invokedDirectly = Boolean(process.argv[1]) && pathToFileURL(process.argv[1]).href === import.meta.url;
+if (invokedDirectly) {
+  main().catch((err) => {
+    console.error(`[HANDHOLD] fatal: ${err instanceof Error ? err.stack || err.message : String(err)}`);
+    process.exit(1);
+  });
+}
