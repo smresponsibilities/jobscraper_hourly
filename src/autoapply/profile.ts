@@ -114,7 +114,9 @@ export function validateProfile(value: unknown): asserts value is CandidateExten
 
 export function loadProfile(file: string): CandidateExtendedProfile {
   loadDotEnvIntoProcess();
-  const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  // PASS-3: strip a UTF-8 BOM if present — agent-written files (PowerShell
+  // Set-Content) carry one, and JSON.parse throws on it (drain crashed here).
+  const value: unknown = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   const p = value as any;
   if (p && p.personal) {
     if (!p.personal.email && (process.env.AUTOAPPLY_EMAIL || process.env.IMAP_USER)) {

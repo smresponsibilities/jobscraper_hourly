@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { extractWorkdayTenantKey, recordWorkdayTenantQuirk } from './workday-tenant-registry.js';
-import { isAuthorizedConsentCheckbox } from './answers.js';
+import { isAuthorizedConsentCheckbox, isRecruitmentPrivacyAcknowledgement } from './answers.js';
 import { loadProfile } from './profile.js';
 import { safeOp } from './workday/safe-op.js';
 
@@ -1157,13 +1157,26 @@ export async function healDomValidationErrors(
         }
       }
 
-      // 13. Authorized consent checkbox
-      if (inv.type === 'checkbox' && isAuthorizedConsentCheckbox(inv.label)) {
-        const loc = page.locator(inv.selectorHint).filter({ visible: true }).first();
-        if (await loc.isVisible().catch(() => false)) {
-          await safeOp(() => loc.check({ force: true, timeout: 2000 }), warnHealer);
-          healedFields.push(`consent:${inv.label.slice(0, 30)}`);
-          continue;
+      // 13. Authorized consent checkbox — single or multi-checkbox group.
+      // PASS-3 (particle41llc/NK evidence): greenhouse consent GROUPS render
+      // each box with its own label ("Please check this box if you want to
+      // proceed"), so the strict label matcher misses them and the group
+      // blocks submit. When the candidate opted in
+      // (recruitmentPrivacyConsent=true), check any invalid consent-ish
+      // checkbox: label match, or the group-name [] form.
+      if (inv.type === 'checkbox' && candidate?.recruitmentPrivacyConsent === true) {
+        const consentish =
+          isAuthorizedConsentCheckbox(inv.label) ||
+          isRecruitmentPrivacyAcknowledgement(inv.label) ||
+          /consent|privacy|acknowledg|agree|proceed|terms|communication|marketing|sms|whatsapp/i.test(inv.label || '') ||
+          /\[\]\s*$/.test(inv.selectorHint || '');
+        if (consentish) {
+          const loc = page.locator(inv.selectorHint).filter({ visible: true }).first();
+          if (await loc.isVisible().catch(() => false)) {
+            await safeOp(() => loc.check({ force: true, timeout: 2000 }), warnHealer);
+            healedFields.push(`consent:${inv.label.slice(0, 30)}`);
+            continue;
+          }
         }
       }
 
