@@ -619,6 +619,15 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   if (/\bconsent\s+to\s+receiving\s+(?:sms|text|whatsapp)\s+messages\b/i.test(q) && profile.recruitmentPrivacyConsent === true) {
     return result(true, 'explicit_profile', ['recruitmentPrivacyConsent'], 'sms_whatsapp_consent');
   }
+  // DoorDash phrasing (handhold evidence 2026-12-05): "Would you like to
+  // receive communications via SMS and/or WhatsApp to the number provided".
+  if (/\breceive\s+(?:communications?|messages?)\s+via\s+(?:sms|text|whatsapp)/i.test(q) && profile.recruitmentPrivacyConsent === true) {
+    if (context.options?.length) {
+      const yesOpt = context.options.find(o => /^(?:yes|i\s*(?:agree|opt|consent|accept))/i.test(o.trim()));
+      if (yesOpt) return result(yesOpt, 'explicit_profile', ['recruitmentPrivacyConsent'], 'sms_whatsapp_consent');
+    }
+    return result(true, 'explicit_profile', ['recruitmentPrivacyConsent'], 'sms_whatsapp_consent');
+  }
   if (!/\b(?:not|do\s*not|don['\u2019]?t|refuse|decline|opt\s*out|withdraw)\b/i.test(q) && profile.recruitmentPrivacyConsent === true && (
     /\b(?:candidate\s+)?privacy\s+(?:notice|policy|statement)\b.*\b(?:acknowledg(?:e|ement|ing)|agree|consent|accept|confirm|processing\s+of\s+(?:my|your)\s+(?:personal\s+)?data)\b/i.test(q) ||
     /\b(?:read\s+and\s+(?:understand|acknowledge|consent)|consent\s+(?:to\s+)?the\s+processing\s+of\s+(?:my|your)\s+(?:personal\s+)?data)\b/i.test(q) ||

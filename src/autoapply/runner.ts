@@ -421,6 +421,13 @@ function retainedText(actual: string, expected: string, type?: string): boolean 
     const digits = right.replace(/\D/g, '');
     return digits.length > 0 && left.replace(/\D/g, '') === digits;
   }
+  // PASS-3 (Falkonry regression evidence): numeric fields (salary/CTC) get
+  // reformatted by the site ("12,00,000" vs "1200000"). Exact digit-string
+  // equality is still honest — no substring, no prefix — it just ignores
+  // separator formatting.
+  const digitsActual = left.replace(/\D/g, '');
+  const digitsExpected = right.replace(/\D/g, '');
+  if (digitsExpected.length >= 4 && digitsActual.length >= 4) return digitsActual === digitsExpected;
   return normActual === normExpected;
 }
 
