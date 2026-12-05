@@ -673,18 +673,45 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   // experience thresholds answer truthfully from totalYearsExperience. Never
   // inflate to pass a screen; leaving the control unanswered is what caused
   // the validation bounce.
-  if (/\bat\s+least\s+(\d+)\s+years?\b/i.test(q) && /\bexperience\b/i.test(q) && /\b(?:do\s+you\s+have|have\s+you)\b/i.test(q)) {
-    const m = q.match(/\bat\s+least\s+(\d+)\s+years?/i);
-    const threshold = m && m[1] !== undefined ? Number(m[1]) : NaN;
-    const years = Number(profile.professional?.totalYearsExperience);
+  // PASS-3 (handhold evidence 2026-12-05, Bjak + Welo): experience threshold
+  // questions in two phrasings — "at least 3 years" and "2+ years of
+  // experience in JavaScript". Answer truthfully from skillYears (when the
+  // question names a specific skill) or totalYearsExperience; never inflate.
+  const thresholdMatch = q.match(/\b(?:at\s+least\s+)?(\d+)\s*\+?\s*years?\b/i);
+  if (thresholdMatch && thresholdMatch[1] !== undefined && /\bexperience\b/i.test(q)) {
+    const threshold = Number(thresholdMatch[1]);
+    let years = Number(profile.professional?.totalYearsExperience);
+    let source = 'professional.totalYearsExperience';
+    const skillYearsMap = (profile.skillYears || {}) as Record<string, number>;
+    let bestSkill = '';
+    for (const key of Object.keys(skillYearsMap)) {
+      if (key.length >= 3 && q.toLowerCase().includes(key.toLowerCase()) && key.length > bestSkill.length) bestSkill = key;
+    }
+    if (bestSkill) {
+      years = Number(skillYearsMap[bestSkill]);
+      source = `skillYears.${bestSkill}`;
+    }
     if (Number.isFinite(threshold) && Number.isFinite(years)) {
       const answer = years >= threshold;
       if (context.options?.length) {
         const want = answer ? /^yes/i : /^no/i;
         const opt = context.options.find(o => want.test(o.trim()));
-        if (opt) return result(opt, 'explicit_profile', ['professional.totalYearsExperience'], 'experience_threshold');
+        if (opt) return result(opt, 'explicit_profile', [source], 'experience_threshold');
       }
-      return result(answer, 'explicit_profile', ['professional.totalYearsExperience'], 'experience_threshold');
+      return result(answer, 'explicit_profile', [source], 'experience_threshold');
+    }
+  }
+  // "Are you a full stack developer?" — grounded Yes from the profile's
+  // full-stack skill set (React + Node.js + Express present).
+  if (/\bare\s+you\s+(?:a\s+)?full[-\s]?stack\b/i.test(q)) {
+    const skills = (profile.skills || []) as string[];
+    const stack = ['React', 'Node.js', 'Express.js'].filter(s => skills.includes(s));
+    if (stack.length >= 2) {
+      if (context.options?.length) {
+        const yesOpt = context.options.find(o => /^yes/i.test(o.trim()));
+        if (yesOpt) return result(yesOpt, 'explicit_profile', ['skills'], 'full_stack_identity');
+      }
+      return result(true, 'explicit_profile', ['skills'], 'full_stack_identity');
     }
   }
   // PASS-3 (Tower Research handhold evidence 2026-12-05): compliance/PEP
