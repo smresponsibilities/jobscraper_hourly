@@ -2591,13 +2591,6 @@
     "token": "nextstepsystems"
   },
   {
-    "name": "Next Street",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "nextstreet"
-  },
-  {
     "name": "Nextdata",
     "ats": "ashby",
     "industry": "tech",
@@ -25611,13 +25604,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "lovelace"
-  },
-  {
-    "name": "Low Battery",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "raptv"
   },
   {
     "name": "Loxam Rental",
@@ -56364,7 +56350,7 @@
     "token": "empower",
     "host": "wd12",
     "site": "empower",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T02:01:38.844Z"
   },
   {
     "name": "Empower Brands",
@@ -77957,14 +77943,6 @@
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
-    "name": "US Pack Services LLC",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "gouspack",
-    "lastIndiaAt": "2026-10-29T10:02:08.021Z"
-  },
-  {
     "name": "usenourish",
     "ats": "greenhouse",
     "token": "usenourish",
@@ -83105,7 +83083,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "MiniMedCareers",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T02:01:38.844Z"
   },
   {
     "token": "mercy",
@@ -123769,7 +123747,7 @@
     "token": "veralto",
     "host": "wd1",
     "site": "veraltocorporatejobs",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T02:01:38.844Z"
   },
   {
     "name": "Zmenit Technology Solutions",
