@@ -2549,13 +2549,6 @@
     "token": "nexos-ai"
   },
   {
-    "name": "nexos.ai",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "Nexos"
-  },
-  {
     "name": "Awardco",
     "ats": "greenhouse",
     "industry": "tech",
@@ -55010,7 +55003,7 @@
     "token": "careers.dhl.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-05T06:01:43.989Z"
+    "lastIndiaAt": "2026-12-06T04:01:55.956Z"
   },
   {
     "name": "Diageo",
@@ -59567,7 +59560,7 @@
     "token": "gohealthuc",
     "host": "wd12",
     "site": "external",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T04:01:55.956Z"
   },
   {
     "name": "Going",
@@ -76569,14 +76562,6 @@
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
-    "name": "theoriamedical",
-    "ats": "greenhouse",
-    "token": "theoriamedical",
-    "industry": "tech",
-    "source": "discovered",
-    "lastIndiaAt": "2026-09-30T16:15:26.286Z"
-  },
-  {
     "name": "theperiscopegroup",
     "ats": "greenhouse",
     "industry": "tech",
@@ -79095,7 +79080,7 @@
     "token": "weekday-1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-05T20:01:45.942Z"
+    "lastIndiaAt": "2026-12-06T04:01:55.956Z"
   },
   {
     "name": "Weg",
@@ -92961,13 +92946,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "magnopus"
-  },
-  {
-    "name": "magrathea",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "magrathea"
   },
   {
     "name": "Mahmee",
