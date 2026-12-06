@@ -3429,13 +3429,6 @@
     "token": "turnkeycareers"
   },
   {
-    "name": "BuildOps",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "buildops"
-  },
-  {
     "name": "Ackermann Group",
     "ats": "greenhouse",
     "industry": "tech",
@@ -34566,13 +34559,6 @@
     "token": "dunnorthodontics"
   },
   {
-    "name": "Durable",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "durable"
-  },
-  {
     "name": "Duvo Inc",
     "ats": "ashby",
     "industry": "tech",
@@ -49962,7 +49948,7 @@
     "token": "automationanywhere",
     "host": "wd5",
     "site": "automationanywherejobs",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T02:57:13.772Z"
   },
   {
     "name": "Automatiq",
@@ -80474,7 +80460,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "External",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T02:57:13.772Z"
   },
   {
     "token": "altapm",
@@ -116634,7 +116620,7 @@
     "token": "avid",
     "host": "wd5",
     "site": "AVID",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T02:57:13.772Z"
   },
   {
     "name": "Business Integra",
