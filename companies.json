@@ -49786,7 +49786,7 @@
     "token": "atlassian",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "AtoB",
@@ -73647,7 +73647,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "silver",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "Silverback Strategies",
@@ -78062,7 +78062,7 @@
     "token": "vanguard",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-05T16:02:00.914Z"
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "vanilla",
@@ -114947,7 +114947,7 @@
     "token": "p99soft",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-04T14:01:56.689Z"
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "Paxcom",
@@ -127084,7 +127084,8 @@
     "source": "discovered",
     "token": "fa-eucb-saasfaprod1",
     "host": "fa.ocs",
-    "siteNumber": "CX_3002"
+    "siteNumber": "CX_3002",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "ArisGlobal Careers | Join a Global Team to Advance Life Sciences",
@@ -127098,7 +127099,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "banyansoftware"
+    "token": "banyansoftware",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "Banza",
@@ -127149,21 +127151,24 @@
     "ats": "workable",
     "industry": "tech",
     "source": "discovered",
-    "token": "crewai"
+    "token": "crewai",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "CRIF",
     "ats": "successfactors",
     "industry": "tech",
     "source": "discovered",
-    "token": "careers.crif.com"
+    "token": "careers.crif.com",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "Critical Start",
     "ats": "icims",
     "industry": "tech",
     "source": "discovered",
-    "token": "careers-criticalstart.icims.com"
+    "token": "careers-criticalstart.icims.com",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "DLP Capital",
@@ -127244,7 +127249,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "lookout"
+    "token": "lookout",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "Mindler",
@@ -127258,7 +127264,8 @@
     "ats": "ashby",
     "industry": "tech",
     "source": "discovered",
-    "token": "mistral.ai"
+    "token": "mistral.ai",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "PeakMetrics",
@@ -127294,7 +127301,8 @@
     "ats": "teamtailor",
     "industry": "tech",
     "source": "discovered",
-    "token": "saasglobal-termly"
+    "token": "saasglobal-termly",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "Specialty Dental Brands",
@@ -127322,7 +127330,8 @@
     "ats": "teamtailor",
     "industry": "tech",
     "source": "discovered",
-    "token": "sybo"
+    "token": "sybo",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "Teampilot",
@@ -127378,7 +127387,8 @@
     "ats": "teamtailor",
     "industry": "tech",
     "source": "discovered",
-    "token": "vitrolife"
+    "token": "vitrolife",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   },
   {
     "name": "VIVAVIS AG",
@@ -127399,6 +127409,7 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "zyngaearlycareers"
+    "token": "zyngaearlycareers",
+    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
   }
 ]
