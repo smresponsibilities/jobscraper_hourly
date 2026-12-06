@@ -15349,13 +15349,6 @@
     "token": "billcom"
   },
   {
-    "name": "GROPYUS",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "gropyus"
-  },
-  {
     "name": "Grotto AI",
     "ats": "ashby",
     "industry": "tech",
@@ -57621,7 +57614,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-05T15:01:48.056Z"
+    "lastIndiaAt": "2026-12-06T03:10:08.338Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -59752,7 +59745,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "grab",
-    "lastIndiaAt": "2026-12-03T14:02:44.159Z"
+    "lastIndiaAt": "2026-12-06T03:10:08.338Z"
   },
   {
     "name": "Gradera Inc.",
@@ -61517,7 +61510,7 @@
     "token": "icfcjb",
     "host": "fa.ocs",
     "siteNumber": "Aerospace",
-    "lastIndiaAt": "2026-12-04T06:01:54.202Z"
+    "lastIndiaAt": "2026-12-06T03:10:08.338Z"
   },
   {
     "name": "iCIMS",
@@ -70819,7 +70812,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "protege",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T03:10:08.338Z"
   },
   {
     "name": "Protegrity",
@@ -72650,14 +72643,6 @@
     "industry": "tech",
     "source": "discovered",
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
-    "name": "Sagent",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "sagent",
-    "lastIndiaAt": "2026-09-15T12:57:40.796Z"
   },
   {
     "name": "sagesure",
@@ -93555,13 +93540,6 @@
     "token": "polene-paris"
   },
   {
-    "name": "Policy Saver Insurance",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "policysaverinsurance"
-  },
-  {
     "name": "policyexpert",
     "ats": "greenhouse",
     "industry": "tech",
@@ -101890,13 +101868,6 @@
     "token": "InformationTechnologyPartners"
   },
   {
-    "name": "InfoTrust",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "infotrust"
-  },
-  {
     "name": "Namshi",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -102864,13 +102835,6 @@
     "token": "wilburellis",
     "host": "wd12",
     "site": "wilbur-ellis"
-  },
-  {
-    "name": "ROUTE06",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "route06"
   },
   {
     "name": "RouteThis",
@@ -119405,7 +119369,7 @@
     "token": "hcbt",
     "host": "fa.em2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-04T12:49:14.290Z"
+    "lastIndiaAt": "2026-12-06T03:10:08.338Z"
   },
   {
     "name": "IndiaRush",
