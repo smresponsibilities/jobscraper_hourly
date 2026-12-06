@@ -52924,7 +52924,7 @@
     "token": "careers.cisco.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-05T11:01:51.400Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "cision",
@@ -55966,7 +55966,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "EgisGroup",
-    "lastIndiaAt": "2026-12-06T06:01:40.509Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "DP World",
@@ -56845,14 +56845,6 @@
     "lastIndiaAt": "2026-08-17T00:00:00.000Z"
   },
   {
-    "name": "Equity Prime Mortgage",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "epm",
-    "lastIndiaAt": "2026-11-24T06:01:40.559Z"
-  },
-  {
     "name": "eqvilentjobs",
     "ats": "greenhouse",
     "token": "eqvilentjobs",
@@ -57311,7 +57303,7 @@
     "token": "jobs.exxonmobil.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-04T10:01:55.447Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "Eyebot",
@@ -57437,7 +57429,7 @@
     "token": "fa-ertb-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-05T08:02:14.873Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "Fa Esgu Saasfaprod1",
@@ -58089,7 +58081,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "five9",
-    "lastIndiaAt": "2026-12-03T08:01:57.610Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "fivetran",
@@ -59100,7 +59092,7 @@
     "token": "genea",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "GeneDx",
@@ -59804,7 +59796,7 @@
     "token": "graphcore",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-04T09:01:49.681Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "Graviton Research Capital",
@@ -61217,7 +61209,7 @@
     "host": "career2.successfactors.eu",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-05T18:01:45.613Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "Huawei Technologies",
@@ -61503,7 +61495,7 @@
     "token": "icfcjb",
     "host": "fa.ocs",
     "siteNumber": "Aerospace",
-    "lastIndiaAt": "2026-12-06T03:10:08.338Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "iCIMS",
@@ -65010,7 +65002,7 @@
     "token": "jobs.mahindracareers.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-05T15:01:48.056Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "Main Street Health",
@@ -66578,7 +66570,7 @@
     "site": "morganstanley.com",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-04T11:02:09.702Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "morganmorganjobsapplynow",
@@ -71807,7 +71799,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "renesaselectronics",
-    "lastIndiaAt": "2026-12-05T13:07:57.140Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "renewedvision",
@@ -72689,7 +72681,7 @@
     "site": "External_Career_Site",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "salesloft",
@@ -82457,7 +82449,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "US",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "token": "speedcast",
@@ -108683,7 +108675,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.novonordisk.com",
-    "lastIndiaAt": "2026-12-04T11:02:09.702Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "NXG Career Portal",
@@ -119101,7 +119093,7 @@
     "token": "hccz",
     "host": "fa.em3",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-02T13:06:04.206Z"
+    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
   },
   {
     "name": "Organon",
