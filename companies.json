@@ -51300,7 +51300,7 @@
     "token": "BoschGroup",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-05T16:02:00.914Z"
+    "lastIndiaAt": "2026-12-06T09:01:42.307Z"
   },
   {
     "name": "bottomlinetechnologies",
@@ -58232,7 +58232,7 @@
     "token": "flodesk",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T09:01:42.307Z"
   },
   {
     "name": "FloQast",
@@ -64292,7 +64292,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "lingarogroup",
-    "lastIndiaAt": "2026-12-02T12:02:00.342Z"
+    "lastIndiaAt": "2026-12-06T09:01:42.307Z"
   },
   {
     "name": "link",
@@ -97449,13 +97449,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "comcastcareercenter"
-  },
-  {
-    "name": "Comet",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "comet"
   },
   {
     "name": "Comfy",
