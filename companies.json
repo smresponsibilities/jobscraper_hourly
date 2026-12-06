@@ -127068,7 +127068,337 @@
     "ats": "ashby",
     "token": "deaa6ad2-d184-436b-b69e-17f761da1d94",
     "industry": "tech",
+    "source": "discovered"
+  },
+  {
+    "name": "ALTANA Job Portal",
+    "ats": "successfactors",
+    "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-06T14:02:02.999Z"
+    "token": "jobs.altana.com"
+  },
+  {
+    "name": "Americana Global",
+    "ats": "oracle",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "fa-eucb-saasfaprod1",
+    "host": "fa.ocs",
+    "siteNumber": "CX_3002"
+  },
+  {
+    "name": "ArisGlobal Careers | Join a Global Team to Advance Life Sciences",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers.arisglobal.com"
+  },
+  {
+    "name": "Banyan Software",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "banyansoftware"
+  },
+  {
+    "name": "Banza",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "banza"
+  },
+  {
+    "name": "BlastPoint",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "blastpoint"
+  },
+  {
+    "name": "Burjline Builders",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "abdulrauf1-1741255834"
+  },
+  {
+    "name": "CapRelo",
+    "ats": "icims",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers-caprelo.icims.com"
+  },
+  {
+    "name": "ChainGPT",
+    "ats": "workable",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "chaingpt"
+  },
+  {
+    "name": "Core Laboratories",
+    "ats": "workday",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "corelab",
+    "host": "wd12",
+    "site": "CLB"
+  },
+  {
+    "name": "CrewAI",
+    "ats": "workable",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "crewai"
+  },
+  {
+    "name": "CRIF",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers.crif.com"
+  },
+  {
+    "name": "Critical Start",
+    "ats": "icims",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers-criticalstart.icims.com"
+  },
+  {
+    "name": "DLP Capital",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "dlpcapital"
+  },
+  {
+    "name": "Econ One Research, Inc.",
+    "ats": "workable",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "econ-one-research"
+  },
+  {
+    "name": "Eikon Therapeutics",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "eikontherapeutics"
+  },
+  {
+    "name": "Ejhp",
+    "ats": "oracle",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "ejhp",
+    "host": "fa.us6",
+    "siteNumber": "CX_2"
+  },
+  {
+    "name": "Elevate and Delegate",
+    "ats": "workable",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "eandd"
+  },
+  {
+    "name": "Experity",
+    "ats": "workday",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "experity",
+    "host": "wd108",
+    "site": "Experity_Careers"
+  },
+  {
+    "name": "Illumia, LLC",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "illumiallc"
+  },
+  {
+    "name": "Jencap",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "jencapinc"
+  },
+  {
+    "name": "John Deere",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "jobs.deere.com"
+  },
+  {
+    "name": "LivaNova",
+    "ats": "phenom",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers.livanova.com"
+  },
+  {
+    "name": "lookout",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "lookout"
+  },
+  {
+    "name": "Mindler",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "mindler"
+  },
+  {
+    "name": "Mistral",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "mistral.ai"
+  },
+  {
+    "name": "PeakMetrics",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "peakmetrics"
+  },
+  {
+    "name": "Preferred by Nature",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "preferredbynature-1671527207"
+  },
+  {
+    "name": "Qureos Inc",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "qureosinc"
+  },
+  {
+    "name": "Rainforest Alliance",
+    "ats": "ukg",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "RAI1015FORES",
+    "site": "7a1c3d86-f0fa-4e0e-a501-dcfedd4f7d8c"
+  },
+  {
+    "name": "SaaS",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "saasglobal-termly"
+  },
+  {
+    "name": "Specialty Dental Brands",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "specialtydentalbrands"
+  },
+  {
+    "name": "Storyblocks",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "storyblocks"
+  },
+  {
+    "name": "Stratevi",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "stratevi"
+  },
+  {
+    "name": "SYBO",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "sybo"
+  },
+  {
+    "name": "Teampilot",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "teampilot-1737641916"
+  },
+  {
+    "name": "Tenable, Inc.",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "tenableinc"
+  },
+  {
+    "name": "TM Forum",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "tmforum-1690453371"
+  },
+  {
+    "name": "TMS LLC",
+    "ats": "smartrecruiters",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "TMSLLC"
+  },
+  {
+    "name": "TRANSFORM Solutions",
+    "ats": "keka",
+    "token": "transform",
+    "industry": "tech",
+    "source": "discovered"
+  },
+  {
+    "name": "Upcurve Consumer Technologies Private Limited",
+    "ats": "keka",
+    "token": "udchalo",
+    "industry": "tech",
+    "source": "discovered"
+  },
+  {
+    "name": "Vals AI",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "vals-ai"
+  },
+  {
+    "name": "Vitrolife Group",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "vitrolife"
+  },
+  {
+    "name": "VIVAVIS AG",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "karriere.vivavis.com"
+  },
+  {
+    "name": "Waters Corporation",
+    "ats": "icims",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "tacareers-waters.icims.com"
+  },
+  {
+    "name": "Zynga Early Careers",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "zyngaearlycareers"
   }
 ]
