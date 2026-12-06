@@ -64640,7 +64640,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "louisdreyfuscompany",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T17:01:41.462Z"
   },
   {
     "name": "Lovable",
@@ -67279,7 +67279,7 @@
     "token": "neweratech",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-01T01:01:50.914Z"
+    "lastIndiaAt": "2026-12-06T17:01:41.462Z"
   },
   {
     "name": "Newfangled Studios",
@@ -74159,7 +74159,7 @@
     "token": "iahxgs",
     "host": "fa.ocs",
     "siteNumber": "cx_1001",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T17:01:41.462Z"
   },
   {
     "name": "Socure",
@@ -114947,7 +114947,7 @@
     "token": "p99soft",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-06T16:01:56.453Z"
+    "lastIndiaAt": "2026-12-06T17:01:41.462Z"
   },
   {
     "name": "Paxcom",
@@ -127214,7 +127214,8 @@
     "source": "discovered",
     "token": "experity",
     "host": "wd108",
-    "site": "Experity_Careers"
+    "site": "Experity_Careers",
+    "lastIndiaAt": "2026-12-06T17:01:41.462Z"
   },
   {
     "name": "Illumia, LLC",
