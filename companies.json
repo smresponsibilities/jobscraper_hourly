@@ -52462,7 +52462,7 @@
     "site": "Centific_ECS_SEA",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T22:01:49.550Z"
   },
   {
     "name": "Centivo",
@@ -55467,7 +55467,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "dscout",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T22:01:49.550Z"
   },
   {
     "name": "Dssmith",
@@ -57173,7 +57173,7 @@
     "token": "exotel",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-06T12:01:53.162Z"
+    "lastIndiaAt": "2026-12-06T22:01:49.550Z"
   },
   {
     "name": "Expedia",
@@ -61170,7 +61170,7 @@
     "token": "hpinc",
     "host": "wd5",
     "site": "hpinc",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-06T22:01:49.550Z"
   },
   {
     "name": "HRS",
@@ -61385,7 +61385,7 @@
     "token": "iaamcp",
     "host": "fa.ocs",
     "siteNumber": "CSB",
-    "lastIndiaAt": "2026-12-05T04:01:46.663Z"
+    "lastIndiaAt": "2026-12-06T22:01:49.550Z"
   },
   {
     "name": "iabqiz.fa.ocs.oraclecloud.com",
@@ -65488,7 +65488,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "mcaconnect",
-    "lastIndiaAt": "2026-12-03T17:02:21.882Z"
+    "lastIndiaAt": "2026-12-06T22:01:49.550Z"
   },
   {
     "name": "Mcc Group",
@@ -84724,7 +84724,7 @@
     "source": "discovered",
     "token": "globalfoundries.eightfold.ai",
     "site": "globalfoundries.com",
-    "lastIndiaAt": "2026-12-06T12:01:53.162Z"
+    "lastIndiaAt": "2026-12-06T22:01:49.550Z"
   },
   {
     "name": "HP",
@@ -108074,7 +108074,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.hpe.com",
-    "lastIndiaAt": "2026-12-06T21:01:45.418Z"
+    "lastIndiaAt": "2026-12-06T22:01:49.550Z"
   },
   {
     "name": "Human Made, makers of Altis DXP",
