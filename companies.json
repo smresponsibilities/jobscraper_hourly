@@ -127055,5 +127055,19 @@
     "token": "wwecorp",
     "host": "wd5",
     "site": "IMG"
+  },
+  {
+    "name": "anatomy-financial",
+    "ats": "ashby",
+    "token": "anatomy-financial",
+    "industry": "tech",
+    "source": "discovered"
+  },
+  {
+    "name": "deaa6ad2-d184-436b-b69e-17f761da1d94",
+    "ats": "ashby",
+    "token": "deaa6ad2-d184-436b-b69e-17f761da1d94",
+    "industry": "tech",
+    "source": "discovered"
   }
 ]
