@@ -2837,6 +2837,28 @@ export class AutoApplyRunner {
                 }
               }
               if (!checked) await control.check({ force: true }).catch(() => {});
+              // RADIO-COMMIT (2026-12-08): breezy/custom-styled radios keep the
+              // input visually hidden — Playwright's check() clicks the element's
+              // point, which a hidden input never receives, so `checked` never
+              // sticks and the group stays ":invalid" (Marlabs evidence: DOM
+              // options are exactly Yes/No/Not Currently Employed, every one
+              // reported invalid, then a 53s idle stall). Commit through the DOM
+              // directly (checked + input/change) and verify the group took it.
+              if (name) {
+                const committed = await control.evaluate((el: HTMLInputElement, g: string) => {
+                  const group = Array.from(document.querySelectorAll(`input[type="radio"][name="${CSS.escape(g)}"]`)) as HTMLInputElement[];
+                  const target = group.find((r) => r.value === el.value) || el;
+                  target.checked = true;
+                  target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+                  target.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+                  return group.some((r) => r.checked);
+                }, name).catch(() => false);
+                if (committed) {
+                  this.log(`[RADIO-COMMIT] direct checked commit accepted for [name="${name}"]`);
+                } else {
+                  this.log(`[RADIO-COMMIT] direct checked commit did not stick for [name="${name}"]`);
+                }
+              }
             } else if (errDetails.type === 'checkbox') {
               await control.check({ force: true }).catch(() => {});
             } else if (errDetails.tagName === 'input' || errDetails.tagName === 'textarea') {
