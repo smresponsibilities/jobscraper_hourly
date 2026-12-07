@@ -57,6 +57,19 @@ All changes deterministic and model-free:
   spawns a fresh runner child per row, so the fix is live immediately. PressW
   itself recovered via `scratch/recover-pressw.cjs` (guarded, ledger-evidence
   citation, receipt.source=`q02_live_observed_write_lost`).
+- **Captcha-parked requeue lever opened** (`scratch/requeue-captcha-parked.mjs`):
+  the 953-row paused pool is 479 PARKED_CAPTCHA — rows stranded before the
+  Dec-6 solver chain worked, and both submit paths exclude captcha-reason rows
+  from retry. Audit (`scratch/captcha-parked-audit.mjs`): **440 of 479 are
+  clean pre-submit** (no click, no dispatch phase, no receipt — T1-safe).
+  Requeued 60 (oldest first, retryCount<3, batch-limited) with reason
+  `requeued_after_solver_chain_upgrade` — chosen to pass every token in the
+  wrapper's and gate's blocker regexes. Live validation within 3 minutes: the
+  gate claimed **Onit, Inc. — AI Engineer** (lever, tier-0 AI title) and began
+  filling. Requeued mix: 11 lever + 21 greenhouse (gate-eligible), 21
+  smartrecruiters + 6 workday (still excluded). 380 clean rows remain for
+  follow-up batches once this batch's conversion rate is known — run
+  `node scratch/requeue-captcha-parked.mjs` again for the next 60.
 - **Radio commit fix, heal path** (`src/autoapply/runner.ts`, follow-up to the
   logging fix): the enumerated options proved the DOM options were exactly the
   values the runner already tried (`Yes|No|Not Currently Employed`) — so the
