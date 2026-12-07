@@ -47,6 +47,16 @@ All changes deterministic and model-free:
   `scratch/merge-resolve.mjs` classifies hunks (auto-resolves identical/empty
   sides only; all 62 were real). Until merged, `git push` will be rejected —
   that is expected and safe; the loop runs from the local tree.
+- **SQLITE_BUSY receipt-loss bug fixed** (`01f900f`, `scripts/lib/q02-single-requisition.ts`):
+  the Q-02 applied write had a single attempt — when the drain/gate held the
+  write lock, an **already-observed** employer receipt was thrown away and the
+  row misclassified `dispatched_unconfirmed` forever (PressW `zgu2v1`, wrapper
+  row 400: "dispatch sent and receipt observed, but the applied write failed
+  (database is locked)"). Now 5 × 2.5s bounded retry (reconcile-wisdom
+  pattern); `tests/q02-single-requisition.test.ts` 8/8 pass. The wrapper
+  spawns a fresh runner child per row, so the fix is live immediately. PressW
+  itself recovered via `scratch/recover-pressw.cjs` (guarded, ledger-evidence
+  citation, receipt.source=`q02_live_observed_write_lost`).
 - **Mail reconciliation run (21:10–21:12Z)**: `scratch/reconcile-mail.ts` +
   `scratch/match-mail-queue.cjs` (the first matcher pass hit SQLITE_BUSY —
   the q02 children hold write locks; retry succeeds). Output: 7 ack groups,
