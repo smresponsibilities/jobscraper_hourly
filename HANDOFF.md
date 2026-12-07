@@ -57,6 +57,16 @@ All changes deterministic and model-free:
   spawns a fresh runner child per row, so the fix is live immediately. PressW
   itself recovered via `scratch/recover-pressw.cjs` (guarded, ledger-evidence
   citation, receipt.source=`q02_live_observed_write_lost`).
+- **Radio commit fix, heal path** (`src/autoapply/runner.ts`, follow-up to the
+  logging fix): the enumerated options proved the DOM options were exactly the
+  values the runner already tried (`Yes|No|Not Currently Employed`) — so the
+  failure is the **commit**, not the answer. Playwright `check()` clicks the
+  element's point, which breezy's visually-hidden custom radios never receive,
+  so `checked` never sticks and the group stays `:invalid`. The heal path now
+  commits through the DOM directly (`checked = true` + `input`/`change`
+  events) and logs `[RADIO-COMMIT] accepted/did not stick`. tsc clean for
+  runner.ts. Validation: the next Marlabs retry through the wrapper pool
+  (rows stay queued, pre-submit intent rolled back, so they re-enter).
 - **Breezy Step-1 stall root cause + logging fix** (`src/autoapply/runner.ts`):
   the 3 Marlabs STEP_IDLE_STALL rows shared one shape — a required radio group
   (`section_..._question_1`) rejected Yes / No / Not Currently Employed with
