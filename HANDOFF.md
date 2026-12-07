@@ -57,6 +57,18 @@ All changes deterministic and model-free:
   spawns a fresh runner child per row, so the fix is live immediately. PressW
   itself recovered via `scratch/recover-pressw.cjs` (guarded, ledger-evidence
   citation, receipt.source=`q02_live_observed_write_lost`).
+- **Breezy Step-1 stall root cause + logging fix** (`src/autoapply/runner.ts`):
+  the 3 Marlabs STEP_IDLE_STALL rows shared one shape — a required radio group
+  (`section_..._question_1`) rejected Yes / No / Not Currently Employed with
+  only "Please select one of these options" in the message; the healer could
+  never see the DOM's real option labels, so it burned its values, went idle
+  53s, and the circuit breaker parked the row (~100s per attempt, retried
+  forever). The invalid-control report now enumerates the group's option
+  `label|value` pairs (≤12, deduped) so coercion and the validation healer can
+  rematch against actual options on the retry. `tsc` clean for runner.ts (the
+  7 pre-existing errors elsewhere untouched). Known follow-up: if a future
+  Marlabs retry still stalls WITH options in the message, the next layer is a
+  radio remount/commit path, not logging.
 - **Ack auto-reconciler built and validated** (`scratch/ack-autoreconcile.mjs`):
   encodes the manual-audit rules as code — R1 (not applied, attempted,
   q02_dispatch_sent, no receipt), R2 (ack AFTER dispatch, ≤24h window —
