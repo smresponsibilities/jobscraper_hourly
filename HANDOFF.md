@@ -28,11 +28,25 @@ All changes deterministic and model-free:
   `SUBMIT100_TARGET` raised **393 → 800** — the wrapper had hit processed=393
   and every "continuation launched" relaunch exited instantly, which is why
   confirmed stalled at 11 while the checkpoints log looked alive.
-- **State at commit time**: gate ran out of live jobs (37/38, VERDICT FAIL) and
-  the wrapper completed at processed=393/confirmed=11, so both submit paths
-  were idle; the watchdog (Task Scheduler) relaunches the gate with the new cmd
-  within minutes, and the poller owns the wrapper. DB: applied=467,
-  queued=3705 (2805 workday — excluded from the gate), paused=952, failed=98.
+- **Both submit paths relaunched and verified UP** (`scripts/goal-status.mjs`
+  prints `gate=UP wrapper=UP`): gate PID via `out/start-gate-runF.cmd`
+  (`--target=200 --mode=live --lanes=1`, AI-first order), wrapper via the
+  poller's own launch pattern with `SUBMIT100_TARGET=800`.
+- **Merge debt — do not lose this**: `git fetch origin && git merge origin/main`
+  hit **62 real conflict hunks across 13 files** (runner.ts 37, widgets.ts 7,
+  answers.ts 6, rest 1 each) because the merge base is **13 Nov** — every
+  session since pushed without merging, while other agents landed src work
+  (Nov 30–Dec 1 checkpoint/auth fixes, e.g. `420f82a`, `411a5b6`, `163a0bc`)
+  and the hourly bot added ~250 board-list commits. Local holds the newer src
+  evolution (Dec 5–6 captcha/HITL chain). The merge was **aborted** (local
+  working tree = the code the loop actually runs; conflict markers would have
+  crash-looped the gate on relaunch). Resolution strategy for whoever picks it
+  up: per-hunk union merge (both sides are different features, not
+  duplicates), verify with `npx tsx` parse + `npm test` after each file, and
+  expect `tsc` to surface the 7 pre-existing errors below independently.
+  `scratch/merge-resolve.mjs` classifies hunks (auto-resolves identical/empty
+  sides only; all 62 were real). Until merged, `git push` will be rejected —
+  that is expected and safe; the loop runs from the local tree.
 - **Typecheck**: `tsc -p tsconfig.build.json --noEmit` exits 2 with **7
   pre-existing errors in 4 files I did not touch** (`scripts/canary-cloakbrowser.ts`,
   `scripts/canary-soak.ts`, `scripts/handhold-job.ts`,
