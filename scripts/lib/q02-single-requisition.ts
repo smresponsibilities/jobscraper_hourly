@@ -118,16 +118,31 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   const persistIntent = options.persistIntent !== false;
   const dispatchedAt = new Date().toISOString();
   if (persistIntent) {
-    try {
-      const write = new DatabaseSync(options.dbPath);
+    // SQLITE_BUSY fix (2026-12-08, same class as the applied-write fix): one
+    // lock hit here refused the whole dispatch (Marlabs dv0u6b, 3s, sends=0).
+    // Retry only on throw (lock); a claim change is a real lost race, no retry
+    // helps, so it breaks out immediately.
+    let claimLost = false;
+    let intentErr: unknown;
+    for (let attempt = 1; attempt <= 5; attempt++) {
       try {
-        const claim = write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('true'), '$.submissionPhase', 'q02_dispatch_sent', '$.dispatchedAt', ?) WHERE id = ? AND status = ? AND payload = ?").run(dispatchedAt, job.jobId, row.status, row.payload);
-        if (claim.changes !== 1) return finish('skipped_uncertain_dispatch', 0, 'claim lost or row changed since validation; no dispatch');
-      } finally {
-        write.close();
+        const write = new DatabaseSync(options.dbPath);
+        try {
+          const claim = write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('true'), '$.submissionPhase', 'q02_dispatch_sent', '$.dispatchedAt', ?) WHERE id = ? AND status = ? AND payload = ?").run(dispatchedAt, job.jobId, row.status, row.payload);
+          if (Number(claim.changes) === 1) { intentErr = undefined; break; }
+          claimLost = true;
+          break;
+        } finally {
+          write.close();
+        }
+      } catch (err) {
+        intentErr = err;
+        if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 2500));
       }
-    } catch (err) {
-      return finish('dispatched_unconfirmed', 0, `dispatch-intent write failed before send; refusing to dispatch: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (claimLost) return finish('skipped_uncertain_dispatch', 0, 'claim lost or row changed since validation; no dispatch');
+    if (intentErr) {
+      return finish('dispatched_unconfirmed', 0, `dispatch-intent write failed before send; refusing to dispatch: ${intentErr instanceof Error ? intentErr.message : String(intentErr)}`);
     }
   }
   let receipt: Q02Receipt | null | undefined;
