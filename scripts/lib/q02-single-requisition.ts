@@ -142,14 +142,30 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   if (receipt) {
     if (validationOnly) return finish('validation_receipt_observed', 1, 'receipt visible during validation; reconcile independently');
     try {
-      const write = new DatabaseSync(options.dbPath);
-      try {
-        const saved = write.prepare("UPDATE applications SET status = 'applied', payload = json_set(payload, '$.status', 'applied', '$.appliedAt', ?, '$.receipt', json(?)) WHERE id = ?")
-          .run(new Date().toISOString(), JSON.stringify({ ...receipt, verifiedAt: receipt.verifiedAt || dispatchedAt }), job.jobId);
-        if (saved.changes !== 1) throw new Error('receipt row missing');
-      } finally {
-        write.close();
+      const receiptJson = JSON.stringify({ ...receipt, verifiedAt: receipt.verifiedAt || dispatchedAt });
+      const appliedAt = new Date().toISOString();
+      // SQLITE_BUSY fix (2026-12-08): the drain's 60-row requeue transactions
+      // and the gate hold write locks; a single attempt used to lose an
+      // OBSERVED receipt to "database is locked" and misclassify the send as
+      // unconfirmed (PressW zgu2v1 evidence). Bounded BUSY retry, same
+      // pattern as scratch/reconcile-wisdom.cjs (4-5 × 2.5s).
+      let savedChanges = 0;
+      for (let attempt = 1; attempt <= 5 && savedChanges !== 1; attempt++) {
+        try {
+          const write = new DatabaseSync(options.dbPath);
+          try {
+            const saved = write.prepare("UPDATE applications SET status = 'applied', payload = json_set(payload, '$.status', 'applied', '$.appliedAt', ?, '$.receipt', json(?)) WHERE id = ?")
+              .run(appliedAt, receiptJson, job.jobId);
+            savedChanges = Number(saved.changes);
+          } finally {
+            write.close();
+          }
+        } catch (err) {
+          if (attempt === 5) throw err;
+          await new Promise((resolve) => setTimeout(resolve, 2500));
+        }
       }
+      if (savedChanges !== 1) throw new Error('receipt row missing');
     } catch (err) {
       // Applied write failed: the receipt stays uncommitted, the intent marker
       // keeps the row ineligible for another send (T1 semantics at the drain).
