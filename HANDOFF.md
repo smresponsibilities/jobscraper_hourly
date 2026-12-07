@@ -79,6 +79,11 @@ All changes deterministic and model-free:
   7 pre-existing errors elsewhere untouched). Known follow-up: if a future
   Marlabs retry still stalls WITH options in the message, the next layer is a
   radio remount/commit path, not logging.
+- **Reconciler sender coverage completed** (`scratch/reconcile-mail.ts`): the
+  fetcher listed only `greenhouse.io / lever.co / ashbyhq.com` — breezy
+  acknowledgments (the wrapper actively sends breezy rows) were invisible to
+  reconciliation. `breezy.hr` added; pass with the wider net ran clean. Any
+  future breezy ack now flows into the auto-reconciler's strict rules.
 - **Ack auto-reconciler built and validated** (`scratch/ack-autoreconcile.mjs`):
   encodes the manual-audit rules as code — R1 (not applied, attempted,
   q02_dispatch_sent, no receipt), R2 (ack AFTER dispatch, ≤24h window —
