@@ -57,6 +57,22 @@ All changes deterministic and model-free:
   spawns a fresh runner child per row, so the fix is live immediately. PressW
   itself recovered via `scratch/recover-pressw.cjs` (guarded, ledger-evidence
   citation, receipt.source=`q02_live_observed_write_lost`).
+- **Ack auto-reconciler built and validated** (`scratch/ack-autoreconcile.mjs`):
+  encodes the manual-audit rules as code — R1 (not applied, attempted,
+  q02_dispatch_sent, no receipt), R2 (ack AFTER dispatch, ≤24h window —
+  evidence spans 3min–11h26m), R3 (company has exactly ONE dispatched-uncertain
+  row, or the ack text hits a distinctive title token with generic tokens
+  stripped). Dry-run against the 10-row audit set produced **zero false
+  positives and zero false negatives** (Wisdom siblings skipped for missing
+  role corroboration; Welo/Trackmind/Unstructured filtered by the dispatch
+  window; OutcomesAI converts). Poller step 5 now runs it in DRY-RUN and
+  reports; `--apply` writes with a 4×2.5s BUSY-retry and a status/receipt-absent
+  guard in the UPDATE itself. The 300-row unconfirmed backlog converts
+  mechanically as acks land.
+- **Campaign yield tally at 405 processed** (`out/submit-100-results.jsonl`):
+  confirmed 12, unconfirmed 300, pre_submit_blocked 73, attempt_timeout 7,
+  validation_errors 2, other 11, STEP_IDLE_STALL only 5. The unconfirmed pool
+  is the goal's main upside; the ack pipeline + auto-reconciler own it.
 - **Mail reconciliation run (21:10–21:12Z)**: `scratch/reconcile-mail.ts` +
   `scratch/match-mail-queue.cjs` (the first matcher pass hit SQLITE_BUSY —
   the q02 children hold write locks; retry succeeds). Output: 7 ack groups,
