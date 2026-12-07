@@ -47,6 +47,32 @@ All changes deterministic and model-free:
   `scratch/merge-resolve.mjs` classifies hunks (auto-resolves identical/empty
   sides only; all 62 were real). Until merged, `git push` will be rejected —
   that is expected and safe; the loop runs from the local tree.
+- **Mail reconciliation run (21:10–21:12Z)**: `scratch/reconcile-mail.ts` +
+  `scratch/match-mail-queue.cjs` (the first matcher pass hit SQLITE_BUSY —
+  the q02 children hold write locks; retry succeeds). Output: 7 ack groups,
+  **52 raw "reconcilable" rows but only 4 with real submit evidence**. The
+  matcher matches by company tokens, so one ack can hit many sibling rows —
+  never blanket-convert. Audited all 4:
+  - `autoaply_1796643062060_48a37w` OutcomesAI (Backend/ML-Ops Engineer,
+    dispatched 15:18:07Z, ack 18:11:01Z = 2h53m post-dispatch, ONLY
+    OutcomesAI row with submit evidence) → **converted to `applied`** via
+    `scratch/reconcile-outcomesai.cjs` (guarded: exact id, exact pre-state,
+    attempted=true, no receipt, BUSY retry ×4 — same shape as
+    reconcile-wisdom.cjs). receipt.source='employer_email_acknowledgment'.
+  - `hunt_1794569860030_bvs5k5` Welo Global → REJECTED: ack 12:27:33Z
+    PREDATES its dispatch 13:16:37Z (the ack corroborated the earlier
+    …33rlyn send, as HANDOFF already recorded).
+  - `autoaply_1794783395312_a5ddtx` / `…uf9c6l` Wisdom AI Backend/Platforms →
+    REJECTED: the ack names "Machine Learning Engineer"; different
+    requisitions (precedent: dhkq56 only).
+- **Goal tracker after reconciliation**: `GOAL applied=469 target=667
+  progress=2/200 remaining=198` — +1 wrapper live confirm (outmarket, ashby,
+  `submitted_confirmed 91s`, wrapper confirmed=12) + 1 email-reconciled.
+- **Gate pool starvation is the current bottleneck**: gate re-exhausted its
+  fast-ATS pool (37/38, VERDICT FAIL, exited) shortly after relaunch. The
+  wrapper holds a 537-row eligible pool (~2–6 min/row) and is the primary
+  sender until the hourly hunt refills the gate pool. paused_for_review 953,
+  queued 3703 (2805 workday, excluded). RAM dipped to 0.9GB — keep lanes=1.
 - **Typecheck**: `tsc -p tsconfig.build.json --noEmit` exits 2 with **7
   pre-existing errors in 4 files I did not touch** (`scripts/canary-cloakbrowser.ts`,
   `scripts/canary-soak.ts`, `scripts/handhold-job.ts`,
