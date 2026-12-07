@@ -1036,6 +1036,15 @@ async function main(): Promise<void> {
   console.log('[PROVE-100] step=load-candidates');
   const candidates = loadCandidates(args);
   console.log(`[PROVE-100] ${candidates.length} candidate queued jobs after host quarantine`);
+  // GOAL-AI-ENGINEERING (2026-12-08): pool-starvation guard. Between hourly
+  // hunt refills the watchdog relaunch loop paid the full 40-URL pre-sweep
+  // (~2 min of RAM per cycle) for a 0-2 row pool, over and over. A tiny pool
+  // exits here in seconds instead; the rows stay queued and the next relaunch
+  // covers them once the hunt lands.
+  if (args.mode === 'live' && candidates.length < 4) {
+    console.log(`[PROVE-100] POOL_STARVED candidates=${candidates.length} < 4; exiting for watchdog retry`);
+    return;
+  }
   if (candidates.length < args.target) {
     // PASS-3: clamping beats exiting — a pool of 96 with target 100 used to
     // kill the whole gate ("Not enough candidates"), leaving the loop idle
