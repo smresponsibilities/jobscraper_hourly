@@ -194,7 +194,7 @@ export async function runOnDemandHumanPopup(params: {
         const { spawn } = await import('node:child_process');
         const agentPath = path.resolve('scripts/captcha-agent.mjs');
         if (fs.existsSync(agentPath)) {
-          const agent = spawn(process.execPath, [agentPath, '--title-hint', 'autoapply-hitl', '--rounds', '20'], { cwd: path.resolve('.'), detached: true, stdio: 'ignore' });
+          const agent = spawn(process.execPath, [agentPath, '--title-hint', 'autoapply-hitl', '--rounds', '20', '--interval', '12000'], { cwd: path.resolve('.'), detached: true, stdio: 'ignore' });
           agent.unref();
         }
       } catch {}
