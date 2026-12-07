@@ -242,6 +242,15 @@ interface WorkerLockInfo {
   startedAt: string;
 }
 
+/** T6: row-level selection accounting for the drain. One JSONL line per skipped
+ *  row with its rule and id, appended next to the gate counts so a two-ATS
+ *  queue reconciles across both selectors. */
+function drainSelectionAccounting(rule: string, jobId: string): void {
+  try {
+    fs.appendFileSync(path.resolve('out/selection-accounting.jsonl'), JSON.stringify({ at: new Date().toISOString(), stage: 'drain-selection', rule, jobId }) + '\n', 'utf8');
+  } catch { /* accounting never breaks selection */ }
+}
+
 export function isPidRunningNode(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   if (pid === process.pid) return true;
@@ -1068,16 +1077,16 @@ async function main(): Promise<void> {
           // which the runner clears with a headful window for that host only.
           // Rows are picked normally again.
           // Ticket GEN-91: Fast-fail non-direct ATS jobs (filter in-memory without blocking disk writes)
-          if (!isSupportedDirectAtsJobUrl(job.jobUrl)) { try { queue.skip(job.id, 'unsupported_non_direct_ats_url'); } catch {} continue; }
-          if (isAtsRootUrl(job.jobUrl)) { try { queue.skip(job.id, 'board_root_not_requisition'); } catch {} continue; }
-          if (isStrictlyIsolatedTenant(job.company, job.jobUrl)) { try { queue.skip(job.id, 'isolated_tenant'); } catch {} continue; }
-          if (job.company && isServiceCompany(job.company)) { try { queue.skip(job.id, 'ineligible_service_company'); } catch {} continue; }
+          if (!isSupportedDirectAtsJobUrl(job.jobUrl)) { try { drainSelectionAccounting('unsupported_non_direct_ats_url', job.id); queue.skip(job.id, 'unsupported_non_direct_ats_url'); } catch {} continue; }
+          if (isAtsRootUrl(job.jobUrl)) { try { drainSelectionAccounting('board_root_not_requisition', job.id); queue.skip(job.id, 'board_root_not_requisition'); } catch {} continue; }
+          if (isStrictlyIsolatedTenant(job.company, job.jobUrl)) { try { drainSelectionAccounting('isolated_tenant', job.id); queue.skip(job.id, 'isolated_tenant'); } catch {} continue; }
+          if (job.company && isServiceCompany(job.company)) { try { drainSelectionAccounting('ineligible_service_company', job.id); queue.skip(job.id, 'ineligible_service_company'); } catch {} continue; }
           const titleCheck = isEligibleEngineeringRoleTitle(job.title);
-          if (!titleCheck.eligible) { try { queue.skip(job.id, titleCheck.reason || 'ineligible_title'); } catch {} continue; }
+          if (!titleCheck.eligible) { try { drainSelectionAccounting(titleCheck.reason || 'ineligible_title', job.id); queue.skip(job.id, titleCheck.reason || 'ineligible_title'); } catch {} continue; }
           if (job.location) {
-            if (!locationMatches(job.location)) { try { queue.skip(job.id, 'ineligible_jd_location'); } catch {} continue; }
+            if (!locationMatches(job.location)) { try { drainSelectionAccounting('ineligible_jd_location', job.id); queue.skip(job.id, 'ineligible_jd_location'); } catch {} continue; }
             if (!INDIA.test(job.location) && !/\b(?:worldwide|global|anywhere)\b/i.test(job.location)) {
-              try { queue.skip(job.id, 'unconfirmed_india_remote'); } catch {}
+              try { drainSelectionAccounting('unconfirmed_india_remote', job.id); queue.skip(job.id, 'unconfirmed_india_remote'); } catch {}
               continue;
             }
           }
@@ -1213,7 +1222,7 @@ async function main(): Promise<void> {
             try {
               const liveRes = await checkJobUrlLiveness(ats, cand.jobUrl, { timeoutMs: 5_000 });
               if (!liveRes.live) {
-                try { queue.skip(cand.id, liveRes.reason || 'job_closed'); } catch {}
+                try { drainSelectionAccounting('liveness_closed:' + (liveRes.reason || 'job_closed'), cand.id); queue.skip(cand.id, liveRes.reason || 'job_closed'); } catch {}
                 if (/job_closed|http_404|http_410|closed_posting_marker|closed/i.test(liveRes.reason || '')) {
                   overnightTracker.preFlightClosedPruned++;
                 }
@@ -1233,7 +1242,7 @@ async function main(): Promise<void> {
                 { signal: AbortSignal.timeout(pfTimeout) }
               );
               if (pf.status === 'skipped') {
-                try { queue.skip(cand.id, pf.reason || 'preflight_skipped'); } catch {}
+                try { drainSelectionAccounting('preflight_skipped:' + (pf.reason || 'unknown'), cand.id); queue.skip(cand.id, pf.reason || 'preflight_skipped'); } catch {}
                 preSkipped++;
                 continue;
               }
@@ -1315,7 +1324,7 @@ async function main(): Promise<void> {
 
       // GEN-470: 30-Day Duplicate Role Dedup Guard (0ms check, using cycle-snapshot)
       if (isAlreadyAppliedSameCompanyRoleWithin30Days(job.company, job.title, cycleAppliedList)) {
-        queue.skip(job.id, 'already_applied_same_company_role_30d');
+        drainSelectionAccounting('already_applied_same_company_role_30d', job.id); queue.skip(job.id, 'already_applied_same_company_role_30d');
         console.log(`[DRAIN] Dedup guard 0ms skipped ${job.company} - ${job.title}: already applied in last 30 days.`);
         activeAttempts.delete(job.id);
         return;
@@ -1396,7 +1405,7 @@ async function main(): Promise<void> {
         if (/job_closed|http_404|http_410|closed_posting_marker/i.test(liveness.reason || '')) {
           overnightTracker.preFlightClosedPruned++;
         }
-        queue.skip(job.id, liveness.reason || 'job_closed');
+        drainSelectionAccounting('liveness_closed:' + (liveness.reason || 'job_closed'), job.id); queue.skip(job.id, liveness.reason || 'job_closed');
         console.log(`[DRAIN] Liveness preflight skipped ${job.company}: ${liveness.reason || 'job_closed'}`);
         activeAttempts.delete(job.id);
         return;
@@ -1435,7 +1444,7 @@ async function main(): Promise<void> {
       }
 
       if (preflight.status === 'skipped') {
-        queue.skip(job.id, preflight.reason || 'preflight_ineligible');
+        drainSelectionAccounting('preflight_ineligible:' + (preflight.reason || 'unknown'), job.id); queue.skip(job.id, preflight.reason || 'preflight_ineligible');
         console.log(`[DRAIN] Preflight skipped ${job.company} (${jobAts}): ${preflight.reason || 'preflight_ineligible'}`);
         activeAttempts.delete(job.id);
         return;

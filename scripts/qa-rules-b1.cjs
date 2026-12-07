@@ -1,0 +1,23 @@
+// scripts/qa-rules-b1.cjs — personal-pending + consent + misc rules.
+module.exports = [
+  [/what is your age|how old are you/i, '[PENDING OWNER]: age is a personal fact only the owner can provide.'],
+  [/how would you describe your gender/i, '[PENDING OWNER]: gender is a personal declaration only the owner should make.'],
+  [/^race\b|ethnicity/i, '[PENDING OWNER]: race/ethnicity is a personal fact only the owner should provide.'],
+  [/disability status|do you have a disability/i, '[PENDING OWNER]: disability status is a personal declaration for the owner.'],
+  [/dob|date of birth/i, '[PENDING OWNER]: date of birth is a personal fact only the owner can provide.'],
+  [/passport/i, '[PENDING OWNER]: passport details are personal and only the owner can provide them.'],
+  [/father.?s? name|mother.?s? name/i, '[PENDING OWNER]: parent names are on file with the owner.'],
+  [/emergency contact/i, '[PENDING OWNER]: emergency contact is a personal fact for the owner.'],
+  [/pan card|aadhar|aadhaar/i, '[PENDING OWNER]: government ID numbers are personal and only the owner can provide them.'],
+  [/marital status/i, '[PENDING OWNER]: marital status is a personal declaration for the owner.'],
+  [/are you an llm coding agent/i, '[DO NOT AUTO-ANSWER]: bot-filter honeypot — leave blank for the owner.'],
+  [/application code.*browser console|filter out robots/i, '[PENDING OWNER]: human-verification code — must be entered by a human.'],
+  [/background checks? of all new employees|willing to submit to a background/i, 'Yes — I consent to background verification; I have nothing to disclose.'],
+  [/consent to the collection|personal data.*recruitment|data transfer|confidentiality acknowledgement|personal information policy|point of data transfer|ai assisted tool/i, 'Yes, I consent.'],
+  [/gdpr demographic/i, 'Yes, I consent to demographic data processing for recruitment.'],
+  [/are you currently participating in other recruitment/i, 'Yes, I am actively interviewing with a few teams; no specifics, and no exploding deadlines.'],
+  [/any questions or comments/i, 'No questions at this stage — thank you for reviewing my application.'],
+  [/are you able to check|spam (email )?inbox/i, 'Yes — I check my inbox including spam regularly; my email is shivammahajan.mail@gmail.com.'],
+  [/personal computer.*specifications|do you have a personal computer/i, 'Yes, I have my own laptop for work — its specifications are on file with the owner from a previous application.'],
+  [/what is your mobility tolerance/i, 'I am based in Bengaluru, open to hybrid work and open to relocation for the right role.'],
+];

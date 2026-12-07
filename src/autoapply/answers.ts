@@ -458,6 +458,23 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     if (ranked.some(entry => specificity(entry.answer) === specificity(best.answer) && entry.answer.value !== best.answer.value)) return result(undefined, 'conflicting_saved_answers');
     return result(best.answer.value, 'qa_bank_match', [`answers.${best.index}.value`], category, best.answer.scope === 'EMPLOYER_SCOPED' || best.answer.scope === 'REQUISITION_OVERRIDE');
   }
+  // Reuse the candidate's own saved story for a standalone paraphrase.
+  // Whole-prompt matching keeps follow-up constraints from being discarded.
+  if (!context.options?.length && (!context.fieldType || /^(text|textarea)$/i.test(context.fieldType))) {
+    const prompt = q.replace(/[^a-z0-9 ]/g, '').trim();
+    const stories: Array<[RegExp, RegExp]> = [
+      [/^(?:tell (?:me|us) about|describe|give (?:me|us) an example of) (?:a time (?:when )?you automated (?:a|an|something)|(?:a|an) (?:task|process|workflow) you automated)(?: (?:manual )?(?:task|process|workflow))?$/, /^Tell us about an instance where you identified an opportunity for automation/i],
+      [/^(?:what (?:accomplishment|achievement) are you (?:most )?proud of|describe (?:a|your greatest) (?:professional )?(?:achievement|accomplishment))$/, /^Describe your achievements/i],
+      [/^(?:what do you (?:do for fun|enjoy doing outside (?:of )?work)|how do you spend your free time)$/, /^What you do for fun/i],
+    ];
+    for (const [intent, source] of stories) {
+      if (!intent.test(prompt)) continue;
+      const matches = (profile.answers || []).map((a, i) => ({ a, i })).filter(({ a }) => a.scope === 'GLOBAL_FACT' && source.test(a.question) && typeof a.value === 'string' && a.value.trim());
+      if (matches.length && matches.every(({ a }) => a.value === matches[0].a.value)) {
+        return result(matches[0].a.value, 'saved_behavioral_example', [`answers.${matches[0].i}.value`]);
+      }
+    }
+  }
   // Lever card questions carry opaque ids (cards[<uuid>][fieldN]) and the
   // readable prompt can be lost when the option list is harvested separately.
   // A cards-shaped field whose option vocabulary is referral-source values is
@@ -1397,8 +1414,12 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     return result(false, 'explicit_profile', ['experience'], 'board_member_director', true);
   }
 
-  // Referral source / Hear about us
-  if (category === 'hear_about_us' || (/\b(?:hear|heard|source|find|learn)\b/i.test(q) && /\b(?:us|job|position|role|opportunity|about)\b/i.test(q))) {
+  // Referral source / Hear about us. P5 (2026-12-06): the old heuristic
+  // (\blearn\b + \babout\b) hijacked behavioral questions about lessons learned
+  // into referral-source answers — a false match is a fabrication risk. Require
+  // an explicit referral phrase instead.
+  const referralPhrase = /\b(?:how\s+did\s+you\s+hear|where\s+did\s+you\s+(?:learn|hear|find)|how\s+did\s+you\s+(?:learn|find)|referred\s+by|referral\s+source|learned\s+about\s+(?:this|us|the)\b|learn\s+about\s+(?:this|us|the)\b)\b/i;
+  if (category === 'hear_about_us' || referralPhrase.test(q) || (/\b(?:hear|heard|source|referr)\b/i.test(q) && /\b(?:us|job|position|role|opportunity)\b/i.test(q))) {
     const sources = profile.referralSources || ['LinkedIn', 'Company Website', 'Job Board', 'Online'];
     if (context.options?.length) {
       for (const src of sources) {
@@ -1835,7 +1856,7 @@ export function resolveByOptionPolicy(question: string, options: string[], profi
     fact = 'professional.totalYearsExperience';
   }
   else if (/\bdegree\b/.test(q)) { value = profile.education[0]?.degree; fact = 'education.0.degree'; }
-  else if (/\b(?:hear|heard|source|find|learn)\b/.test(q) && /\b(?:us|job|position|role|opportunity|about)\b/.test(q)) {
+  else if (/\b(?:hear|heard|source|referr)\b/.test(q) && /\b(?:us|job|position|role|opportunity)\b/.test(q) || /\b(?:where\s+did\s+you\s+(?:learn|hear|find)|how\s+did\s+you\s+(?:hear|learn|find))\b/.test(q)) {
     for (const source of profile.referralSources || []) { const best = matchBestOption(source, options.map(label => ({ value: label, label }))); if (best) return result(best.label, 'referralSources'); }
     return;
   }

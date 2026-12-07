@@ -5,6 +5,7 @@
 // hot path and enforces six hard progression criteria. Exit code 1 on any
 // failure. Flushes out/prove-100-report.json + .md every 5 jobs (crash-safe).
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { assessSystemMemoryPressure } from '../src/autoapply/memory-guard.js';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,12 +15,27 @@ import { GroundedModel } from '../src/autoapply/grounded-model.js';
 import { runWithHardTimeout } from '../src/autoapply/attempt-deadline.js';
 import { checkJobUrlLiveness, sweepBatchLiveness } from '../src/autoapply/guardrails/liveness-sweeper.js';
 import { canonicalRequisition, canonicalEmployerKey } from '../src/autoapply/identity.js';
+import { aiEngineeringTier } from '../shared/goal-ai-engineering.js';
 import { JobActivityWatchdog } from '../src/autoapply/watchdog-timer.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { hasObservedApplicationReceipt } from '../src/autoapply/daemon-control.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
 import { CredentialVault } from '../src/autoapply/vault.js';
 import { loadDotenv } from './lib/load-dotenv.js';
+import {
+  preserveReceiptEvidence,
+  markAppliedStrict,
+  mergePartialEvidence,
+  hasCurrentPartial,
+  isStruckResult,
+  claimJobForGate,
+  renewGateClaim,
+  releaseGateClaim,
+  clearGateLease,
+} from './lib/gate-receipts.js';
+import { registerMemoryConsumer, releaseMemoryConsumer, summarizeSharedMemoryBudget, DEFAULT_RAM_CONSUMERS_PATH } from '../src/autoapply/shared-memory-budget.js';
+
+const RAM_CONSUMERS_PATH = DEFAULT_RAM_CONSUMERS_PATH;
 
 const STATE_DIR = path.resolve('state/autoapply/portal-review');
 const DB_PATH = path.join(STATE_DIR, 'queue.sqlite');
@@ -112,8 +128,27 @@ function hostIsQuarantined(url: string, blocked: Set<string>): boolean {
   return false;
 }
 
+/** T6: append one JSON line per rule per selection pass to
+ *  out/selection-accounting.jsonl so missing platforms can be attributed to a
+ *  specific filter. sum(rule counts) + kept must reconcile with scanned. */
+const SELECTION_ACCOUNTING_PATH = path.resolve('out/selection-accounting.jsonl');
+function appendSelectionAccounting(stage: string, counts: Record<string, number>): void {
+  const at = new Date().toISOString();
+  try {
+    for (const [rule, count] of Object.entries(counts)) {
+      if (!count) continue;
+      fs.appendFileSync(SELECTION_ACCOUNTING_PATH, JSON.stringify({ at, stage, rule, count }) + '\n', 'utf8');
+    }
+  } catch (err) {
+    console.warn(`[PROVE-100] selection accounting warning: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 function loadCandidates(args: ParsedArgs): CandidateJob[] {
   const blocked = loadQuarantinedHosts();
+  const rules: Record<string, number> = {};
+  const bump = (rule: string): void => { rules[rule] = (rules[rule] || 0) + 1; };
+  let scannedRows = 0;
   let jobs: CandidateJob[] = [];
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
   try {
@@ -129,25 +164,48 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
       payload: string;
     }>;
     for (const row of rows) {
+      scannedRows++;
       let payload: any = {};
       try {
         payload = JSON.parse(row.payload);
       } catch {
+        bump('malformed_payload');
         continue;
       }
       const url = String(payload.jobUrl || row.normalized_url || '');
-      if (!url || !/^https?:\/\//i.test(url)) continue;
+      if (!url || !/^https?:\/\//i.test(url)) {
+        bump('missing_or_invalid_url');
+        continue;
+      }
       const ats = detectAts(url);
-      if (!args.ats.has(ats)) continue;
-      if (ats === 'smartrecruiters' || ats === 'other') continue;
+      if (!args.ats.has(ats)) {
+        bump(`ats_not_enabled:${ats}`);
+        continue;
+      }
+      if (ats === 'smartrecruiters' || ats === 'other') {
+        bump('unsupported_ats_class');
+        continue;
+      }
       // SmartRecruiters / Amazon excluded outright (CAPTCHA-hostile / no direct-ATS fills).
-      if (/smartrecruiters\.com|smartr\.me|amazon\.com|amzn\.jobs|amazonjobs|amazon\.jobs/i.test(url)) continue;
-      if (hostIsQuarantined(url, blocked)) continue;
+      if (/smartrecruiters\.com|smartr\.me|amazon\.com|amzn\.jobs|amazonjobs|amazon\.jobs/i.test(url)) {
+        bump('captcha_hostile_or_excluded_employer');
+        continue;
+      }
+      if (hostIsQuarantined(url, blocked)) {
+        bump('captcha_quarantined_host');
+        continue;
+      }
       if (row.status === 'paused_for_review') {
         const reason = String(payload.reason || payload.error || '');
         const submissionAttempted = payload.submissionAttempted === true || /clicked|dispatched/.test(String(payload.submission?.phase || ''));
-        if (submissionAttempted) continue;
-        if (/captcha|challenge|cloudflare|login|sign.?in|password|verification|mailbox|otp|submit clicked|no receipt|reconcile|ambiguous/i.test(reason)) continue;
+        if (submissionAttempted) {
+          bump('prior_submission_attempted');
+          continue;
+        }
+        if (/captcha|challenge|cloudflare|login|sign.?in|password|verification|mailbox|otp|submit clicked|no receipt|reconcile|ambiguous/i.test(reason)) {
+          bump('prior_blocker_class');
+          continue;
+        }
       }
       jobs.push({
         id: row.id,
@@ -188,6 +246,7 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
   if (handedOff.size > 0) {
     const prior = jobs.length;
     jobs = jobs.filter(j => !handedOff.has(j.id.replace(/[^a-z0-9_-]/gi, '_')));
+    rules['drain_owned_handed_off'] = prior - jobs.length;
     console.log(`[PROVE-100] skip ${prior - jobs.length} drain-owned rows (${handedOff.size} handed-off sessions)`);
   }
   // PASS-3 prefilter: lever tenants struck with PARKED_LEVER_CARDS_SCAN_GAP in
@@ -210,6 +269,7 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
   if (leverGapHosts.size > 0) {
     const prior = jobs.length;
     jobs = jobs.filter(j => { try { return !leverGapHosts.has(new URL(j.url).hostname.toLowerCase()); } catch { return true; } });
+    rules['lever_cards_scan_gap_tenant'] = prior - jobs.length;
     console.log(`[PROVE-100] skip ${prior - jobs.length} lever cards-scan-gap tenant rows (${leverGapHosts.size} tenants)`);
   }
   const gateEmployers = new Set<string>();
@@ -221,11 +281,17 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
     } catch {
       key = job.url;
     }
-    if (key && gateEmployers.has(key)) continue;
+    if (key && gateEmployers.has(key)) {
+      rules['duplicate_canonical_employer'] = (rules['duplicate_canonical_employer'] || 0) + 1;
+      continue;
+    }
     if (key) gateEmployers.add(key);
     dedupedJobs.push(job);
   }
   jobs.splice(0, jobs.length, ...dedupedJobs);
+  rules['kept_candidates'] = jobs.length;
+  rules['scanned_rows'] = scannedRows;
+  appendSelectionAccounting('load-candidates', rules);
   // Prioritize multi-field stringent jobs: previous live attempts recorded a
   // discovered-field count in their session partial-report, if any.
   // Bound the scan: 7k dirs with per-file reads stalls the gate for minutes.
@@ -254,6 +320,10 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
     console.warn(`[PROVE-100] prior-attempt scan warning: ${err instanceof Error ? err.message : String(err)}`);
   }
   jobs.sort((a, b) => {
+    // GOAL-AI-ENGINEERING (2026-12-08): campaign goal — AI/ML engineering
+    // requisitions first, above the stringent-field preference below.
+    const goalTier = aiEngineeringTier(a.title) - aiEngineeringTier(b.title);
+    if (goalTier !== 0) return goalTier;
     const pa = priorFields.get(a.id) ?? 0;
     const pb = priorFields.get(b.id) ?? 0;
     const stringent = (pb >= 6 ? 1 : 0) - (pa >= 6 ? 1 : 0);
@@ -290,13 +360,20 @@ async function recaptchaEnterpriseInHtml(url: string): Promise<boolean> {
   }
 }
 
-/** HTTP-only pre-sweep so every selected URL is genuinely open (0 browser RAM). */
-async function preSweep(candidates: CandidateJob[], desired: number, live: boolean): Promise<{ pool: CandidateJob[]; closed: number }> {
+/** HTTP-only pre-sweep so every selected URL is genuinely open (0 browser RAM).
+ *  T6: every swept URL lands in exactly one disposition — live pool,
+ *  definitive closed (may set skipped_closed in live mode), policy skip
+ *  (never a closure) or recaptcha-enterprise prefilter — and the counts are
+ *  appended to out/selection-accounting.jsonl. */
+async function preSweep(candidates: CandidateJob[], desired: number, live: boolean): Promise<{ pool: CandidateJob[]; closed: number; policySkipped: number; recaptchaSkipped: number }> {
   const pool: CandidateJob[] = [];
   let closed = 0;
-  let swept = 0;
-  const db = new DatabaseSync(DB_PATH, { readOnly: !live });
+  let policySkipped = 0;
   let recaptchaSkipped = 0;
+  let swept = 0;
+  const presweepRules: Record<string, number> = {};
+  const bump = (rule: string): void => { presweepRules[rule] = (presweepRules[rule] || 0) + 1; };
+  const db = new DatabaseSync(DB_PATH, { readOnly: !live });
   try {
     const markClosed = live ? db.prepare("UPDATE applications SET status = 'skipped_closed' WHERE id = ?") : undefined;
     const boundedCheck = async (ats: string, url: string) => {
@@ -314,29 +391,41 @@ async function preSweep(candidates: CandidateJob[], desired: number, live: boole
       console.log(`[PROVE-100] Sweeping batch of ${batch.length} URLs (timeout 8s each)...`);
       const result = await sweepBatchLiveness(batch.map((j) => ({ id: j.id, ats: j.ats, url: j.url })), 6, boundedCheck);
       for (const item of batch) {
-        if (result.live.some((l) => l.id === item.id)) {
+        const idOf = (v: { id: string | number }): boolean => String(v.id) === String(item.id);
+        if (result.live.some(idOf)) {
           if ((item.ats === 'greenhouse' || item.ats === 'lever') && (await recaptchaEnterpriseInHtml(item.url))) {
             recaptchaSkipped++;
+            bump('recaptcha_enterprise_prefilter');
             console.log(`[PROVE-100] recaptcha-enterprise prefilter: ${item.company} (${item.ats}) excluded before browser`);
             continue;
           }
+          bump('live_pool');
           pool.push(item);
-        } else {
+        } else if (result.closed.some((c) => idOf(c.job))) {
+          // Only a definitive closure (job_closed/http_404/http_410/closed marker)
+          // may set skipped_closed — the P4 mislabel fix.
           closed++;
+          bump(`skipped_closed:${result.closed.find((c) => idOf(c.job))?.reason || 'closed'}`);
           try {
             markClosed?.run(item.id);
           } catch (err) {
             console.warn(`[PROVE-100] skip-closed update warning: ${err instanceof Error ? err.message : String(err)}`);
           }
+        } else {
+          // Policy skip: exceeds_max_experience, unsupported portal, board root…
+          policySkipped++;
+          bump(`skipped_policy:${result.policySkipped.find((p) => idOf(p.job))?.reason || 'policy_skip'}`);
         }
       }
-      console.log(`[PROVE-100] Live sweep: pool=${pool.length} closed=${closed} remaining=${candidates.length}`);
+      console.log(`[PROVE-100] Live sweep: pool=${pool.length} closed=${closed} policySkipped=${policySkipped} remaining=${candidates.length}`);
     }
   } finally {
     db.close();
   }
   if (recaptchaSkipped > 0) console.log(`[PROVE-100] recaptcha-enterprise prefilter excluded ${recaptchaSkipped} live board(s)`);
-  return { pool, closed };
+  presweepRules['swept_urls'] = swept;
+  appendSelectionAccounting('presweep', presweepRules);
+  return { pool, closed, policySkipped, recaptchaSkipped };
 }
 
 /** Conservative fabrication detector: filled values must be grounded in the profile.
@@ -481,8 +570,10 @@ function bucketReason(report: { status?: string; reason?: string }): string {
   return `OTHER:${(report.status || 'unknown').slice(0, 24)}`;
 }
 
-/** Builds the per-job record used by both metrics and the crash-safe report. */
-function toJobResult(job: CandidateJob, report: BotRunReport, gapMs: number, replaced: boolean, profileText: string): JobResult {
+/** Builds the per-job record used by both metrics and the crash-safe report.
+ *  `forceReceiptUnverified` (T1): when the applied write failed, the observed
+ *  receipt must not be counted — the evidence copy is retained instead. */
+function toJobResult(job: CandidateJob, report: BotRunReport, gapMs: number, replaced: boolean, profileText: string, forceReceiptUnverified = false): JobResult {
   const filled = Math.max(0, Number(report.fieldsFilled) || 0);
   const found = Math.max(0, Number(report.fieldsFound) || 0);
   const validationErrors = Number(report.validationErrors) || 0;
@@ -492,7 +583,7 @@ function toJobResult(job: CandidateJob, report: BotRunReport, gapMs: number, rep
   const fullyFilled = !/validation or field errors require review/i.test(reason) && found > 0 && filled >= found && validationErrors === 0 && unmappedRequired === 0;
   const readyToSubmit = Boolean(report.reachesReviewStep) && found > 0 && validationErrors === 0 && unmappedRequired === 0 &&
     /ready for submission review/i.test(reason);
-  const receiptObserved = hasObservedApplicationReceipt(report);
+  const receiptObserved = forceReceiptUnverified ? false : hasObservedApplicationReceipt(report);
   const submitAttempted = report.submissionAttempted === true;
   const ambiguous = submitAttempted && !receiptObserved && /no receipt|unconfirmed|verify manually|verify the employer receipt/i.test(reason);
   return {
@@ -549,7 +640,7 @@ function applyMetrics(acc: Accumulator, r: JobResult): void {
   if (r.readyToSubmit) acc.readyToSubmit++;
 }
 
-function buildReportData(args: ParsedArgs, results: JobResult[], acc: Accumulator, startedAtIso: string) {
+function buildReportData(args: ParsedArgs, results: JobResult[], acc: Accumulator, startedAtIso: string, manifest?: { mode: string; startedAtIso: string; requisitions: Array<{ url: string; externalJobId?: string; identityKey?: string; disposition?: string }> }) {
   const meanSecondsPerField = acc.totalFieldsFilled > 0 ? acc.totalFillMs / acc.totalFieldsFilled / 1000 : Infinity;
   const meanFillRate = acc.totalFieldsFound > 0 ? (acc.totalFieldsFilled / acc.totalFieldsFound) * 100 : 0;
   const stringentFullRate = acc.stringentCount > 0 ? (acc.stringentFullyFilled / acc.stringentCount) * 100 : 0;
@@ -581,11 +672,11 @@ function buildReportData(args: ParsedArgs, results: JobResult[], acc: Accumulato
     .map((r) => ({ company: r.job.company, ats: r.job.ats, url: r.job.url, reason: r.reason.slice(0, 200), durationMs: r.durationMs }));
   const buckets: Record<string, number> = {};
   for (const r of results) buckets[r.bucket] = (buckets[r.bucket] ?? 0) + 1;
-  return { args, startedAtIso, results, acc, meanSecondsPerField, meanFillRate, stringentFullRate, readyRate, receiptRate, ambiguousRate, hangRows, byAts, slowest, failed, buckets };
+  return { args, startedAtIso, results, acc, manifest, meanSecondsPerField, meanFillRate, stringentFullRate, readyRate, receiptRate, ambiguousRate, hangRows, byAts, slowest, failed, buckets };
 }
 
 function writeReport(data: ReturnType<typeof buildReportData>): void {
-  const { results, acc, meanSecondsPerField, meanFillRate, stringentFullRate, readyRate, receiptRate, ambiguousRate, hangRows, byAts, slowest, failed, buckets, args, startedAtIso } = data;
+  const { results, acc, meanSecondsPerField, meanFillRate, stringentFullRate, readyRate, receiptRate, ambiguousRate, hangRows, byAts, slowest, failed, buckets, args, startedAtIso, manifest } = data;
   const percentStr = (n: number) => `${n.toFixed(1)}%`;
   const criteriaRows: Array<[string, string, boolean]> = [
     ['1. eligible >= target, 0 hangs, gap <= 15s', `${acc.eligibleEvaluated}/${args.target} evaluated; hangs=${hangRows.length}; maxGap=${(acc.maxGapMsNonWorkday / 1000).toFixed(1)}s`, acc.eligibleEvaluated >= args.target && hangRows.length === 0 && acc.maxGapMsNonWorkday <= 15_000],
@@ -639,6 +730,10 @@ function writeReport(data: ReturnType<typeof buildReportData>): void {
     {
       passed,
       criteria: criteriaRows.map(([name, metric, ok]) => ({ name, metric, passed: ok })),
+      // COHORT-01: the frozen cohort manifest — every started job with a
+      // disposition for replaced rows, so a comparison cannot silently
+      // substitute or omit requisitions.
+      manifest,
       metrics: {
         eligibleEvaluated: acc.eligibleEvaluated,
         replaced: acc.replaced,
@@ -697,28 +792,11 @@ function recordPassGaps(job: CandidateJob, report: BotRunReport): void {
 /** Handhold ledger: struck jobs keep their session dir and get an entry here
  *  so the operator can drive each one to submission interactively
  *  (scripts/handhold-job.ts). Captcha/job_closed rows are excluded — the
- *  gate already replaces those. */
+ *  gate already replaces those. STRUCK_RE now lives in scripts/lib/gate-receipts.ts
+ *  (T2 added `timed out|deadline` there). */
 const STRUCK_JSONL = path.join(outputDir, 'pass-1-struck.jsonl');
-const STRUCK_RE = /validation|unmapped|unfilled|required|no receipt|unconfirmed|verify manually|needs human|needs review|parked|did not stabilize|review the current form|waiting for application requests|step limit|step_timeout|circuit_break|ready for submission/i;
 
-/** PASS-3: a receipt-verified submit in live mode must never be re-selected by
- *  a later gate run — the row is done (Bjak was verified in run K and re-burned
- *  in run L because the gate never wrote the outcome back). Mirror the drain's
- *  applied-marking with a short-lived write connection. */
-function markApplied(jobId: string): void {
-  try {
-    const db = new DatabaseSync(DB_PATH);
-    try {
-      db.prepare("UPDATE applications SET status = 'applied' WHERE id = ? AND status != 'applied'").run(jobId);
-    } finally {
-      db.close();
-    }
-  } catch (err) {
-    console.warn(`[PROVE-100] markApplied warning: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
-async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, profileText: string): Promise<JobResult> {
+async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, profileText: string): Promise<JobResult | undefined> {
   const capMs = hardCapMs(job.url);
   // PASS-3: workday rows died at exactly ~89s ("last progress: init") — the
   // 90s idle stall fires before camoufox + the workday SPA finish starting
@@ -731,6 +809,26 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
   const attemptId = `${job.id}:${Date.now()}`;
   const sessionDir = path.join(SESSION_ROOT, job.id.replace(/[^a-z0-9_-]/gi, '_'));
   fs.mkdirSync(sessionDir, { recursive: true });
+  // P3: claim the row before any browser work so a drain (or another lane)
+  // cannot evaluate the same requisition concurrently. The store's recovery
+  // sweeps treat a crashed owner exactly like a crashed drain owner.
+  let gateOwner: string | undefined;
+  let claimOriginalStatus: string | undefined;
+  let claimRenewal: NodeJS.Timeout | undefined;
+  let receiptCommitted = false;
+  if (args.mode === 'live') {
+    gateOwner = `gate-${process.pid}-${attemptId}`;
+    const claim = claimJobForGate(DB_PATH, job.id, gateOwner);
+    if (!claim.claimed) {
+      console.log(`[PROVE-100] ${job.company} (${job.id}) not claimable (status=${claim.originalStatus ?? 'unknown'}${claim.error ? ` err=${claim.error}` : ''}); another worker owns it or it is terminal — skipping without evaluation`);
+      return undefined;
+    }
+    claimOriginalStatus = claim.originalStatus;
+    renewGateClaim(DB_PATH, gateOwner);
+    claimRenewal = setInterval(() => { void renewGateClaim(DB_PATH, gateOwner!); }, 60_000);
+    claimRenewal.unref?.();
+    console.log(`[PROVE-100] claimed ${job.id} (was ${claimOriginalStatus})`);
+  }
   const runner = new AutoApplyRunner();
   const watchdog = new JobActivityWatchdog(capMs, idleStallMs);
   const profile = loadProfile(PROFILE_PATH) as any;
@@ -814,12 +912,55 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
   }
   const replaced = /captcha|challenge|cloudflare|job_closed|no longer accepting|position.*closed|page.*doesn'?t exist/i.test(`${report.status} ${report.reason}`);
   recordPassGaps(job, report);
-  const struck = !replaced && (report.fieldsFilled || 0) >= 1 && (report.status === 'paused_for_review' || report.status === 'failed' || report.status === 'blocked_circuit_break') && STRUCK_RE.test(`${report.status} ${report.reason || ''}`);
+  // T2: a hard timeout synthesizes zero fields; merge the runner's retained
+  // partial-report.json (same-attempt identity check inside) BEFORE any struck
+  // or deletion decision so the row reports real fill progress.
+  let receiptForceUnverified = false;
+  try {
+    const merged = mergePartialEvidence(sessionDir, attemptId, report as unknown as Record<string, unknown>);
+    if (merged.merged) {
+      console.log(`[PROVE-100] partial evidence merged for ${job.company} (${attemptId}): fields=${merged.fieldsFilled}/${merged.fieldsFound}`);
+    }
+  } catch (err) {
+    console.warn(`[PROVE-100] partial merge warning: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  // T1: persist receipt evidence and commit the applied write BEFORE any
+  // session deletion. The old order (rmSync in the struck branch, then
+  // markApplied in the lane loop with errors swallowed) could leave evidence
+  // deleted and the row re-selectable after a crash or SQLITE_BUSY.
+  if (args.mode === 'live' && hasObservedApplicationReceipt(report)) {
+    const receiptsRoot = path.join(path.dirname(SESSION_ROOT), 'receipts');
+    const receiptDir = preserveReceiptEvidence(sessionDir, receiptsRoot, attemptId);
+    const committed = markAppliedStrict(DB_PATH, job.id);
+    if (!committed.committed) {
+      receiptForceUnverified = true;
+      console.warn(`[PROVE-100] markApplied FAILED for ${job.id} (${committed.error}); receipt evidence retained at ${receiptDir ?? 'n/a — session retained below'}`);
+      if (!receiptDir) {
+        try {
+          fs.writeFileSync(
+            path.join(sessionDir, 'RECEIPT-WRITE-FAILED.json'),
+            JSON.stringify({ at: new Date().toISOString(), jobId: job.id, attemptId, error: committed.error }, null, 2),
+            'utf8'
+          );
+        } catch { /* nothing more can be done; the warn above stands */ }
+      }
+    } else {
+      receiptCommitted = true;
+      console.log(`[PROVE-100] receipt committed for ${job.id}; evidence: ${receiptDir}`);
+    }
+  }
+  const struck = isStruckResult({ status: report.status, reason: report.reason, fieldsFilled: report.fieldsFilled }, replaced);
   if (!struck) {
-    try {
-      fs.rmSync(sessionDir, { recursive: true, force: true });
-    } catch (err) {
-      console.warn(`[PROVE-100] session cleanup warning: ${err instanceof Error ? err.message : String(err)}`);
+    if (hasCurrentPartial(sessionDir, attemptId)) {
+      // T2: retain the replayable session when a same-attempt partial exists —
+      // the drain reads it instead of reporting synthetic zeros.
+      console.log(`[PROVE-100] session retained (same-attempt partial-report.json present): ${job.id}`);
+    } else {
+      try {
+        fs.rmSync(sessionDir, { recursive: true, force: true });
+      } catch (err) {
+        console.warn(`[PROVE-100] session cleanup warning: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   } else {
     // Handhold: keep the session (storage-state + partial-report) and record
@@ -839,7 +980,19 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
       console.warn(`[PROVE-100] struck ledger warning: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return toJobResult(job, report, gapMs, replaced, profileText);
+  // P3: release the claim. A committed applied write clears the lease columns;
+  // every other outcome restores the pre-claim status so the gate leaves the
+  // queue exactly as it found it (the runner never mutated the row).
+  if (claimRenewal) clearInterval(claimRenewal);
+  if (gateOwner && claimOriginalStatus) {
+    if (receiptCommitted) {
+      clearGateLease(DB_PATH, job.id);
+    } else {
+      const released = releaseGateClaim(DB_PATH, job.id, gateOwner, claimOriginalStatus);
+      if (!released) console.log(`[PROVE-100] ${job.id} left its post-claim status (another writer moved it)`);
+    }
+  }
+  return toJobResult(job, report, gapMs, replaced, profileText, receiptForceUnverified);
 }
 
 async function main(): Promise<void> {
@@ -908,9 +1061,43 @@ async function main(): Promise<void> {
 
   const acc = freshAccumulator();
   const results: JobResult[] = [];
+  // COHORT-01: every started job is recorded with its requisition identity;
+  // replaced rows carry a disposition so a later comparison cannot silently
+  // shrink or substitute the cohort. profileRevision pins the candidate
+  // profile/résumé revision the cohort ran under, so a comparison cannot pair
+  // runs made against different profile versions.
+  const manifest: { mode: string; startedAtIso: string; profileRevision: string; requisitions: Array<{ url: string; externalJobId?: string; identityKey?: string; disposition?: string }> } = {
+    mode: args.mode,
+    startedAtIso,
+    profileRevision: createHash('sha256').update(profileText).digest('hex').slice(0, 16),
+    requisitions: [],
+  };
+  const recordManifest = (job: CandidateJob, disposition?: string): void => {
+    let identityKey: string | undefined;
+    try { identityKey = canonicalRequisition(job.url, job.externalJobId)?.key || undefined; } catch { identityKey = undefined; }
+    manifest.requisitions.push({ url: job.url, externalJobId: job.externalJobId, identityKey, disposition });
+  };
   let nextJobIndex = 0;
-  const laneCount = Math.max(1, Math.min(args.target, args.lanes, assessSystemMemoryPressure().recommendedLaneCount));
-  console.log(`[PROVE-100] lanes=${laneCount} (open-lane mode, RAM-aware cap 4)`);
+  // P8: one shared RAM budget. The machine recommendation is reduced by the
+  // lanes other LIVE consumers (drain, handhold jobs) already registered, so a
+  // gate lane and a drain lane can no longer both admit on the same reading.
+  const gateConsumerId = `gate-${process.pid}-${startedAtIso}`;
+  const machineRecommendedLanes = assessSystemMemoryPressure().recommendedLaneCount;
+  const sharedBudget = summarizeSharedMemoryBudget(RAM_CONSUMERS_PATH, machineRecommendedLanes, {
+    registryPath: RAM_CONSUMERS_PATH,
+    isPidAlive: pid => {
+      try { process.kill(pid, 0); return true; } catch (error: any) { return error?.code !== 'ESRCH'; }
+    },
+    selfId: gateConsumerId,
+  });
+  const laneCount = Math.max(1, Math.min(args.target, args.lanes, sharedBudget.admittedLanes));
+  registerMemoryConsumer(RAM_CONSUMERS_PATH, gateConsumerId, process.pid, laneCount);
+  const budgetRenewal = setInterval(() => {
+    registerMemoryConsumer(RAM_CONSUMERS_PATH, gateConsumerId, process.pid, laneCount);
+  }, 5 * 60_000);
+  budgetRenewal.unref?.();
+  console.log(`[PROVE-100] lanes=${laneCount} (machine=${sharedBudget.machineRecommendedLanes}, other consumers=${sharedBudget.activeLanesFromOtherConsumers} lanes)`);
+
   // PASS-3 watch-item fix: lever visual-grid deferrals cluster (6+ in run L's
   // first minutes because stringent-first ordering pulls lever boards to the
   // front). After 2 captcha strikes on the same HOST this run, stop selecting
@@ -918,6 +1105,8 @@ async function main(): Promise<void> {
   // the host only burns lane minutes.
   const hostCaptchaStrikes = new Map<string, number>();
   const hostOf = (url: string): string => { try { return new URL(url).hostname.toLowerCase(); } catch { return url; } };
+  const SHARED_ATS_HOST_RE = /^(?:jobs\.lever\.co|jobs\.ashbyhq\.com|boards(?:\.eu)?\.greenhouse\.io|job-boards(?:\.eu)?\.greenhouse\.io|jobs\.smartrecruiters\.com)$/i;
+  const hostCooldownCap = (host: string): number => (SHARED_ATS_HOST_RE.test(host) ? 6 : 2);
   const laneWorker = async (lane: number): Promise<void> => {
     while (acc.eligibleEvaluated < args.target) {
       if (lane >= assessSystemMemoryPressure().recommendedLaneCount) {
@@ -927,29 +1116,39 @@ async function main(): Promise<void> {
       const idx = nextJobIndex++;
       if (idx >= pool.length) return;
       const job = pool[idx]!;
-      if ((hostCaptchaStrikes.get(hostOf(job.url)) ?? 0) >= 2) {
-        console.log(`[PROVE-100] in-run captcha cooldown: skip ${job.company} (${hostOf(job.url)})`);
+      const jobHost = hostOf(job.url);
+      if ((hostCaptchaStrikes.get(jobHost) ?? 0) >= hostCooldownCap(jobHost)) {
+        console.log(`[PROVE-100] in-run captcha cooldown: skip ${job.company} (${jobHost})`);
         continue;
       }
       const result = await runJob(job, args, 0, profileText);
+      if (!result) {
+        // P3: the row was claimed by another worker or terminal — skip without
+        // counting it as evaluated.
+        console.log(`[PROVE-100][lane ${lane}] ${job.company} skipped (claim held elsewhere or terminal)`);
+        continue;
+      }
       if (result.replaced) {
         acc.replaced++;
+        recordManifest(job, `replaced:${result.bucket}`);
         if (/CAPTCHA/i.test(result.bucket)) {
           const h = hostOf(job.url);
           hostCaptchaStrikes.set(h, (hostCaptchaStrikes.get(h) ?? 0) + 1);
         }
         console.log(`[PROVE-100][lane ${lane}] ${result.job.company} REPLACED (${result.bucket}): ${result.reason.slice(0, 120)}`);
       } else {
+        recordManifest(job);
         applyMetrics(acc, result);
         results.push(result);
-        if (args.mode === 'live' && result.receiptVerified) markApplied(job.id);
+        // T1: markApplied moved into runJob (before session cleanup) so the
+        // applied write can never be ordered after evidence deletion.
         console.log(
           `[PROVE-100][lane ${lane}] ${acc.eligibleEvaluated}/${args.target} ${job.ats} ${job.company} ${result.status} fields=${result.fieldsFilled}/${result.fieldsFound} ${result.reason.slice(0, 110)}`
         );
       }
       // Crash-safe flush every 5 eligible evaluations.
       if (acc.eligibleEvaluated > 0 && acc.eligibleEvaluated % 5 === 0) {
-        writeReport(buildReportData(args, results, acc, startedAtIso));
+        writeReport(buildReportData(args, results, acc, startedAtIso, manifest));
       }
     }
   };
@@ -958,7 +1157,9 @@ async function main(): Promise<void> {
   if (acc.eligibleEvaluated < args.target) {
     console.error(`[PROVE-100] Ran out of live jobs after ${acc.eligibleEvaluated} eligible evaluations`);
   }
-  writeReport(buildReportData(args, results, acc, startedAtIso));
+  writeReport(buildReportData(args, results, acc, startedAtIso, manifest));
+  releaseMemoryConsumer(RAM_CONSUMERS_PATH, gateConsumerId);
+  if (budgetRenewal) clearInterval(budgetRenewal);
   const passed = JSON.parse(fs.readFileSync(REPORT_JSON, 'utf8')).passed === true;
   console.log(`[PROVE-100] Report: ${REPORT_MD}`);
   console.log(`[PROVE-100] VERDICT: ${passed ? 'PASS' : 'FAIL'}`);

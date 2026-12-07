@@ -27,6 +27,8 @@ export interface StepGuardConfig {
   perFieldBudgetMs: number;
   /** Hard ceiling for a single page pass (non-Workday 180s, Workday 240s per live-baker spec). */
   stepBudgetCapMs: number;
+  /** Optional ceiling for extra time earned by completed fields on this step. */
+  progressingStepCapMs?: number;
   /** Kill the step after this many ms with zero field progress (STEP_IDLE_STALL). */
   idleStallMs: number;
   maxStaleFillIterations: number;
@@ -103,6 +105,8 @@ export class StepCircuitBreaker {
   private lastProgressAt = Date.now();
   private fieldsFound = 0;
   private fieldsFilled = 0;
+  private initialFilled?: number;
+  private verifiedProgressAt = 0;
   private nextClicks = 0;
   private lastHealMutated = false;
   private staleIterations = 0;
@@ -122,6 +126,8 @@ export class StepCircuitBreaker {
     this.lastProgressAt = Date.now();
     this.fieldsFound = 0;
     this.fieldsFilled = 0;
+    this.initialFilled = undefined;
+    this.verifiedProgressAt = 0;
     this.nextClicks = 0;
     this.lastHealMutated = false;
     this.staleIterations = 0;
@@ -145,6 +151,8 @@ export class StepCircuitBreaker {
   recordFieldProgress(fieldsFound: number, fieldsFilled = 0): void {
     if (!Number.isSafeInteger(fieldsFound) || fieldsFound < 0 || !Number.isSafeInteger(fieldsFilled) || fieldsFilled < 0) return;
     const advanced = fieldsFound > this.fieldsFound || fieldsFilled > this.fieldsFilled;
+    this.initialFilled ??= fieldsFilled;
+    if (fieldsFilled > Math.max(this.fieldsFilled, this.initialFilled)) this.verifiedProgressAt = Date.now();
     this.fieldsFound = Math.max(this.fieldsFound, fieldsFound);
     if (advanced) {
       this.fieldsFilled = Math.max(this.fieldsFilled, fieldsFilled);
@@ -182,7 +190,13 @@ export class StepCircuitBreaker {
     // Legacy static ceiling: a caller that configures maxStepDurationMs alone
     // (no progress-aware fields) keeps the old kill semantics.
     const progressBudget = this.cfg.stepBudgetBaseMs + this.cfg.perFieldBudgetMs * this.fieldsFound;
-    const effectiveBudget = Math.min(this.cfg.stepBudgetCapMs, Math.max(this.cfg.maxStepDurationMs, progressBudget));
+    const completedHere = Math.max(0, this.fieldsFilled - (this.initialFilled ?? this.fieldsFilled));
+    const earnedCap = this.cfg.stepBudgetCapMs + completedHere * this.cfg.perFieldBudgetMs;
+    const cap = Math.min(this.cfg.progressingStepCapMs ?? this.cfg.stepBudgetCapMs, earnedCap);
+    const progressDeadline = this.cfg.progressingStepCapMs !== undefined && this.verifiedProgressAt
+      ? Math.min(this.cfg.progressingStepCapMs, this.verifiedProgressAt - this.stepStartedAt + this.cfg.idleStallMs)
+      : 0;
+    const effectiveBudget = Math.max(progressDeadline, Math.min(cap, Math.max(this.cfg.maxStepDurationMs, progressBudget)));
     if (elapsed > effectiveBudget) {
       throw new CircuitBreakError(
         'STEP_TIMEOUT_EXCEEDED',

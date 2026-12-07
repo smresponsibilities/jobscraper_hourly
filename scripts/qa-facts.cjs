@@ -1,0 +1,23 @@
+// scripts/qa-facts.cjs — the documented fact base (candidate.json + pass records).
+module.exports = {
+  name: 'Shivam Mahajan',
+  city: 'Bengaluru',
+  location: 'Bengaluru, Karnataka, India',
+  notice: '0 days — I can join immediately',
+  lastWorkingDay: '2026-08-10',
+  currentCtc: '10.44 LPA (10,44,000 INR per year)',
+  expectedCtc: '12 LPA (12,00,000 INR per year)',
+  monthly: '1,00,000 INR (1 Lakh per month)',
+  company: 'Morgan Stanley (Technology Apprentice, 2025-08 to 2026-08, completed)',
+  stack: 'PySpark, Spark, Kafka, Azure Snowflake and Jenkins CI/CD, plus Python ETL pipelines and Java REST APIs',
+  grants: '135 Liquibase role-based grants across 7 Snowflake schemas, applied by Jenkins at deploy time',
+  loadTest: 'a Python ETL pipeline load test that started thrashing at 140 workers, which set the real concurrency limit and drove a 3.9x throughput improvement',
+  hackathon: 'HackIndia Regionals — my 4-person team built Chaincode, a platform where users write and run code and mint a certificate after verification; I built the editor and submission flow; we placed 3rd of 200+ teams',
+  oss: 'MediaWiki open-source contributions',
+  problems: '2,600+ algorithm problems across LeetCode and Codeforces',
+  gpa: '9.35',
+  university: 'Chitkara University, Bachelor of Engineering in Computer Science and Engineering, 2022-2026',
+  languages: 'English and Hindi',
+  relocation: 'yes, I am open to relocating',
+  sponsorshipIndia: 'no sponsorship required — I am an Indian citizen based in India',
+};

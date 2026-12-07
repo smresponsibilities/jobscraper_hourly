@@ -1056,8 +1056,119 @@ export async function stealthClick(locator: Locator, timeout = 4000): Promise<vo
   await locator.click({ timeout });
 }
 
+/**
+ * P5 (2026-12-07 Inallmedia Breezy evidence): decide whether a text control is
+ * a location autocomplete that needs the ArrowDown+Enter suggestion select.
+ * The runner's plain refKey/question routing misses Breezy section questions —
+ * they carry a section-local id (`section_<ts>_question_<n>`) and no propagated
+ * label at the routing point, so a free-typed city was cleared by the page on
+ * blur ("Please fill out this field" at validation). Read the control's
+ * accessible label (label[for], wrapping label, aria-label, fieldset legend)
+ * from the DOM before routing. Bounded: 500ms race, never consumes the field
+ * deadline; returns false on any failure (fail-safe to the old behavior).
+ */
+export async function isLocationAutocompleteField(frame: Frame, control: Locator, refKey: string, question = ''): Promise<boolean> {
+  if (/location/i.test(String(refKey)) || /location/i.test(String(question || ''))) return true;
+  if (!/^section[_-]?\d+[_-]?question[_-]?\d+/i.test(String(refKey || ''))) return false;
+  const label = await Promise.race([
+    control
+      .evaluate((el) => {
+        const target = el as HTMLElement;
+        const id = target.id;
+        const direct = (id && document.querySelector(`label[for="${CSS.escape(id)}"]`)) || target.closest('label');
+        const aria = target.getAttribute('aria-label');
+        const legend = target.closest('fieldset')?.querySelector('legend');
+        // 2026-12-07 live capture (out/workhorse-breezy-capture.json): the
+        // Breezy section question carries NO id, NO label element and NO aria
+        // attribute — its prompt is a preceding <h3> sibling
+        // ("Where are you currently based (City, Country)?*"). Read preceding
+        // heading siblings too, bounded to 4.
+        let heading = '';
+        let sib = target.previousElementSibling;
+        for (let i = 0; sib && i < 4; i++) {
+          if (/^H[1-6]$/.test(sib.tagName)) { heading = sib.textContent || ''; break; }
+          sib = sib.previousElementSibling;
+        }
+        // Precedence: specific prompt (preceding heading) BEFORE the generic
+        // fieldset legend — the live widget's section shares one legend, which
+        // would otherwise mask the per-question prompt.
+        return String((direct as HTMLElement | null)?.textContent || aria || heading || legend?.textContent || '').trim();
+      })
+      .catch(() => ''),
+    new Promise<string>((resolve) => setTimeout(() => resolve(''), 500)),
+  ]);
+  return /currently\s+based|city\s*,\s*country|\bcity\b|\bcountry\b|location/i.test(label);
+}
+
+/**
+ * P5 Breezy v4 (2026-12-07): shared retention primitive for the runner's
+ * validation-phase sweep and invalid-control rescue. Breezy's question-section
+ * re-render rebuilds section-question inputs from framework state that never
+ * received the committed value (out/workhorse-breezy-capture.json: the value
+ * persists 30 s on a plain load — the wipe is triggered by the runner's own
+ * later interactions, e.g. the paired question_1 select re-render). Commit
+ * through the native setter with the React _valueTracker reset (the same
+ * commit the main fill path uses), dispatch input/change (+ blur), then read
+ * the value back so the caller can log whether it stuck.
+ * Returns true when the control holds `value` after the commit.
+ */
+export async function recommitControlValue(input: Locator, value: string, dispatchBlur = true): Promise<boolean> {
+  try {
+    const committed = await Promise.race([
+      input.evaluate((el, opts: { val: string; blur: boolean }) => {
+      const target = el as HTMLInputElement | HTMLTextAreaElement;
+      if (!target.isConnected || (target as HTMLInputElement).disabled) return false;
+      const proto = target instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      try {
+        const tracker = (target as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
+        if (tracker && typeof tracker.setValue === 'function') tracker.setValue('');
+      } catch { /* non-React page: tracker absent */ }
+      if (setter) setter.call(target, opts.val);
+      else target.value = opts.val;
+      target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      target.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      // NOTE: only `opts` crosses the serialization boundary — closure variables
+      // from the Node scope do not exist in the page context.
+      if (opts.blur) target.dispatchEvent(new FocusEvent('blur', { bubbles: true, composed: true }));
+      return String(target.value ?? '') === opts.val;
+    }, { val: value, blur: dispatchBlur }),
+      // Bounded: a stale locator (element removed by a re-render) must never
+      // stall the validation sweep for the default 30 s resolution timeout.
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
+    ]);
+    return committed;
+  } catch {
+    return false;
+  }
+}
+
 export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, city = 'Bengaluru'): Promise<boolean> {
-  if (await control.evaluate(el => el.tagName.toLowerCase() === 'button').catch(() => false)) return false;
+  // P5 (2026-12-06 MongoDB fill-only evidence): a previous plain-text fill may
+  // already have committed a value into this control. The clear-and-retype
+  // loop below used to destroy that value and then burn the whole field budget
+  // on seed typing + menu waits, ending in field_timeout_quarantined. One
+  // tolerant evaluate probe reads tag + value in a single element resolution —
+  // inputValue()/blur() could hang or throw on non-input controls and the old
+  // two-step probe never reached the early return on the live page.
+  // One tolerant, self-bounded probe: `.first()` avoids strict-mode violations
+  // when a re-render duplicates the control, and the 1.5 s race guarantees the
+  // early return can never consume the caller's whole field deadline.
+  const probe = await Promise.race([
+    safeOp(() => control.first().evaluate((el) => ({
+      tag: el.tagName.toLowerCase(),
+      value: typeof (el as HTMLInputElement).value === 'string' ? (el as HTMLInputElement).value : '',
+    }))),
+    new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 1500)),
+  ]);
+  const probed = probe as { tag: string; value: string } | undefined;
+  if (probed) {
+    if (probed.tag === 'button') return false;
+    if (String(probed.value ?? '').trim().length > 1) {
+      await safeOp(() => control.first().evaluate((el) => (el as HTMLElement).blur?.()), onWidgetErr('location_existing_blur'));
+      return true;
+    }
+  }
   const isCountrySearch = /^india$/i.test(city.trim());
   const seeds = isCountrySearch
     ? ['India']

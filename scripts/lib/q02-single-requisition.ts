@@ -1,0 +1,251 @@
+// scripts/lib/q02-single-requisition.ts
+// T4 / Q-02: one-requisition dispatch mode that preserves attempt history.
+// The batch launcher (scripts/submit-verified-ready-jobs.ts) clears
+// attempted-job records while building a 175-target pool — unusable as a
+// single-job proof. This module is the isolated decision path:
+//   - never mutates the attempted registry (history preserved byte-for-byte),
+//   - refuses stale ready rows and rows with an uncertain prior dispatch,
+//   - stops on any unapproved attestation,
+//   - dispatches at most once and counts `submitted` only with employer
+//     confirmation,
+//   - persists dispatch intent after an unconfirmed send so a repeat run
+//     cannot silently redispatch.
+import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+
+export interface Q02Requisition {
+  jobId: string;
+  url: string;
+  company?: string;
+  title?: string;
+  ats?: string;
+}
+
+export interface Q02Receipt {
+  url?: string;
+  text?: string;
+  verifiedAt?: string;
+}
+
+export interface Q02DispatchResult {
+  receipt?: Q02Receipt | null;
+  /** True only when the runner actually clicked a submit control on the main
+   *  page (report.submissionAttempted). Undefined = unknown (fail-safe). */
+  submissionAttempted?: boolean;
+  /** Runner outcome status/reason, used to separate a run that parked before
+   *  any submit click from an ambiguous send. */
+  status?: string;
+  reason?: string;
+}
+
+export interface Q02Options {
+  dbPath: string;
+  /** Fake in tests; the production wiring passes a single AutoApplyRunner run. */
+  dispatch: (job: Q02Requisition) => Promise<Q02DispatchResult | void>;
+  /** ISO timestamp carried from the dry-run result row; older than
+   *  `freshnessDays` marks the ready row stale. */
+  readyObservedAt?: string;
+  freshnessDays?: number;
+  requiresAttestation?: boolean;
+  attestationApproved?: boolean;
+  attemptedRegistryPath?: string;
+  /** Dispatch-intent persistence. Default true (a dispatch must always leave
+   *  its marker). A submission-disabled validation pass MUST set this false —
+   *  a fill-only run is not a dispatch and must not mark the shared row. */
+  persistIntent?: boolean;
+}
+
+export interface Q02Outcome {
+  decision:
+    | 'skipped_row_missing'
+    | 'skipped_stale'
+    | 'skipped_uncertain_dispatch'
+    | 'skipped_unapproved_attestation'
+    | 'skipped_already_applied'
+    | 'validation_receipt_observed'
+    | 'dispatched_confirmed'
+    | 'dispatched_unconfirmed'
+    /** Runner parked before any submit click (circuit break / validation park /
+     *  form divergence / no submit control). NOT an uncertain send: the intent
+     *  marker is rolled back so the row stays retryable after the named fix. */
+    | 'pre_submit_blocked';
+  sends: number;
+  detail: string;
+  historyUnchanged: boolean;
+  /** True for a submission-disabled pass: `sends` counts runner executions,
+   *  nothing was dispatched, and `decision` must be read as a validation
+   *  outcome rather than a dispatch outcome. */
+  validationOnly: boolean;
+}
+
+export async function runSingleRequisition(job: Q02Requisition, options: Q02Options): Promise<Q02Outcome> {
+  const before = registrySnapshot(options.attemptedRegistryPath);
+  const validationOnly = options.persistIntent === false;
+  const finish = (decision: Q02Outcome['decision'], sends: number, detail: string): Q02Outcome => {
+    const after = registrySnapshot(options.attemptedRegistryPath);
+    return { decision, sends, detail, historyUnchanged: historyUnchanged(before, after), validationOnly };
+  };
+
+  let row: QueueRow | undefined;
+  const read = new DatabaseSync(options.dbPath, { readOnly: true });
+  try {
+    row = read.prepare('SELECT id, status, payload FROM applications WHERE id = ? OR normalized_url = ? LIMIT 1').get(job.jobId, job.url) as QueueRow | undefined;
+  } finally {
+    read.close();
+  }
+  if (row && row.status === 'applied') {
+    return finish('skipped_already_applied', 0, 'queue row is already applied; zero outbound submissions');
+  }
+  let payload: Record<string, unknown> = {};
+  try { payload = row ? JSON.parse(row.payload) as Record<string, unknown> : {}; } catch { payload = {}; }
+  if (!row) {
+    return finish('skipped_row_missing', 0, 'ready row has no current queue row (stale dry-run artifact)');
+  }
+  if (isUncertainPriorDispatch(payload)) {
+    return finish('skipped_uncertain_dispatch', 0, 'a prior dispatch is recorded without a verified receipt; reconciliation required first');
+  }
+  if (isStale(payload, options)) {
+    return finish('skipped_stale', 0, 'ready row is older than the freshness window or closed at source');
+  }
+  if (options.requiresAttestation && options.attestationApproved !== true) {
+    return finish('skipped_unapproved_attestation', 0, 'job requires an attestation that is not approved; stopping');
+  }
+
+  // Dispatch at most once. Persist dispatch intent BEFORE trusting the result
+  // so a crash after the send still leaves an uncertain-dispatch marker.
+  // A submission-disabled (persistIntent=false) run writes nothing — fill-only
+  // validation must leave the shared row untouched.
+  const persistIntent = options.persistIntent !== false;
+  const dispatchedAt = new Date().toISOString();
+  if (persistIntent) {
+    try {
+      const write = new DatabaseSync(options.dbPath);
+      try {
+        const claim = write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('true'), '$.submissionPhase', 'q02_dispatch_sent', '$.dispatchedAt', ?) WHERE id = ? AND status = ? AND payload = ?").run(dispatchedAt, job.jobId, row.status, row.payload);
+        if (claim.changes !== 1) return finish('skipped_uncertain_dispatch', 0, 'claim lost or row changed since validation; no dispatch');
+      } finally {
+        write.close();
+      }
+    } catch (err) {
+      return finish('dispatched_unconfirmed', 0, `dispatch-intent write failed before send; refusing to dispatch: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  let receipt: Q02Receipt | null | undefined;
+  let dispatched: Q02DispatchResult | undefined;
+  try {
+    const result = await options.dispatch(job);
+    receipt = result?.receipt ?? null;
+    dispatched = result ? { ...result } : undefined;
+  } catch (err) {
+    return finish('dispatched_unconfirmed', 1, `dispatch threw (${err instanceof Error ? err.message : String(err)}); intent marker left for reconciliation`);
+  }
+  if (receipt) {
+    if (validationOnly) return finish('validation_receipt_observed', 1, 'receipt visible during validation; reconcile independently');
+    try {
+      const write = new DatabaseSync(options.dbPath);
+      try {
+        const saved = write.prepare("UPDATE applications SET status = 'applied', payload = json_set(payload, '$.status', 'applied', '$.appliedAt', ?, '$.receipt', json(?)) WHERE id = ?")
+          .run(new Date().toISOString(), JSON.stringify({ ...receipt, verifiedAt: receipt.verifiedAt || dispatchedAt }), job.jobId);
+        if (saved.changes !== 1) throw new Error('receipt row missing');
+      } finally {
+        write.close();
+      }
+    } catch (err) {
+      // Applied write failed: the receipt stays uncommitted, the intent marker
+      // keeps the row ineligible for another send (T1 semantics at the drain).
+      return finish('dispatched_unconfirmed', 1, `dispatch sent and receipt observed, but the applied write failed (${err instanceof Error ? err.message : String(err)}); evidence retained, no second send`);
+    }
+    return finish('dispatched_confirmed', 1, 'dispatch sent once and counted submitted only with employer confirmation');
+  }
+  // P6: separate a run that parked BEFORE any submit click from an ambiguous
+  // send. A submit click (main page) or a HITL popup submit / captcha-deferred
+  // outcome is a possible send → uncertain, marker stays. A run with known
+  // pre-submit evidence and no click never dispatched → pre_submit_blocked,
+  // intent marker rolled back, row retryable. Unknown → fail-safe uncertain.
+  const submitClicked = dispatched?.submissionAttempted === true;
+  const outcomeText = `${dispatched?.status || ''} ${dispatched?.reason || ''}`;
+  const captchaAmbiguous = /captcha|challenge|turnstile|hcaptcha|popup form submitted/i.test(outcomeText);
+  const writeUnconfirmedMarker = (): void => {
+    if (!persistIntent) return;
+    try {
+      const write = new DatabaseSync(options.dbPath);
+      try {
+        write.prepare("UPDATE applications SET payload = json_set(payload, '$.reason', 'q02_dispatch_unconfirmed') WHERE id = ?").run(job.jobId);
+      } finally {
+        write.close();
+      }
+    } catch { /* marker best-effort; intent marker already prevents redispatch */ }
+  };
+  if (submitClicked || captchaAmbiguous || !isPreSubmitOutcome(dispatched)) {
+    writeUnconfirmedMarker();
+    if (submitClicked) {
+      return finish('dispatched_unconfirmed', 1, 'dispatch sent once without a verified receipt; row stays non-applied for manual reconciliation');
+    }
+    if (captchaAmbiguous) {
+      return finish('dispatched_unconfirmed', 1, 'possible send (captcha/HITL popup path) without a verified receipt; row stays non-applied for manual reconciliation');
+    }
+    return finish('dispatched_unconfirmed', 1, 'dispatch outcome unknown without a verified receipt; row stays non-applied for manual reconciliation');
+  }
+  const runnerReason = String(dispatched?.reason || '').slice(0, 180) || 'q02_pre_submit_blocked';
+  if (persistIntent) {
+    try {
+      const write = new DatabaseSync(options.dbPath);
+      try {
+        write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_blocked', '$.reason', ?) WHERE id = ?").run(runnerReason, job.jobId);
+      } finally {
+        write.close();
+      }
+    } catch { /* rollback best-effort; the pre-click evidence stays in the runner log */ }
+  }
+  return finish('pre_submit_blocked', 1, `runner parked before any submit click (${runnerReason}); no dispatch happened, intent rolled back, row retryable`);
+}
+
+/** Known runner outcomes that end the attempt before any submit click.
+ *  Captcha/challenge/popup outcomes are excluded (ambiguous: the HITL popup
+ *  may have submitted the form). */
+function isPreSubmitOutcome(dispatched?: Q02DispatchResult): boolean {
+  if (!dispatched) return false;
+  const reason = String(dispatched.reason || '');
+  if (/captcha|challenge|turnstile|hcaptcha|popup form submitted/i.test(reason)) return false;
+  if (dispatched.status === 'blocked_circuit_break') return true;
+  if (/Validation or field errors require review|form-state divergence|form state divergence|No supported submit control/i.test(reason)) return true;
+  return false;
+}
+
+interface QueueRow {
+  id: string;
+  status: string;
+  payload: string;
+}
+
+function registrySnapshot(filePath?: string): string | undefined {
+  if (!filePath) return undefined;
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function historyUnchanged(before: string | undefined, after: string | undefined): boolean {
+  if (before === undefined || after === undefined) return true;
+  return before === after;
+}
+
+function isUncertainPriorDispatch(payload: Record<string, unknown>): boolean {
+  if (payload.submissionAttempted === true) return true;
+  const phase = String((payload.submission as Record<string, unknown> | undefined)?.phase || '');
+  if (/clicked|dispatched/i.test(phase)) return true;
+  return /no receipt|unconfirmed|verify manually|verify the employer receipt|q02_dispatch_unconfirmed/i.test(
+    String(payload.reason || payload.error || '')
+  );
+}
+
+function isStale(payload: Record<string, unknown>, options: Q02Options): boolean {
+  if (/job_closed|no longer accepting|expired|position.*closed/i.test(String(payload.reason || ''))) return true;
+  const freshnessDays = options.freshnessDays ?? 7;
+  const observed = options.readyObservedAt || String(payload.fitCheckedAt || payload.lastSeen || '');
+  const observedMs = Date.parse(observed);
+  if (!Number.isFinite(observedMs)) return false; // No timestamp: not provably stale; other guards decide.
+  return observedMs < Date.now() - freshnessDays * 24 * 60 * 60 * 1000;
+}

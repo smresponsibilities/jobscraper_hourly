@@ -1,0 +1,23 @@
+// scripts/qa-rules-e.cjs — batch 2b part 2: value/identity/self-story rules.
+module.exports = [
+  [/what changed, and what was the measurable result/i, 'My ETL load test: I found the pipeline started thrashing at 140 workers, set the real concurrency limit from that evidence, and the change delivered a 3.9x throughput improvement.'],
+  [/what is the most boastable part of your last work/i, 'The ETL concurrency fix at Morgan Stanley: my load test found the thrash point at 140 workers, and the tuning it drove delivered a 3.9x throughput improvement.'],
+  [/why do you think you are an outlier in engineering/i, 'Two concrete things: I measure before I optimize (the 140-worker thrash finding came from a load test I wrote, not intuition), and I automate the boring parts — the 135-grant Liquibase system removed a manual access-management step from every deploy.'],
+  [/why.*(thrive|good fit|suit) (this|the) role|why you think you.d thrive/i, 'The role is data engineering on cloud warehouses — exactly my Morgan Stanley work: PySpark, Kafka and Snowflake pipelines, with the discipline of load-testing and a measured 3.9x improvement behind it.'],
+  [/what does .the best team wins. mean to you/i, 'It means the team that shares information fastest wins — my Morgan Stanley grant-automation work only landed after I documented it well enough for the platform team to review and adopt.'],
+  [/what makes you unique/i, 'I pair data-engineering depth (Spark, Kafka, Snowflake) with measurement discipline: I write the load test, find the real limit (140 workers), and prove the improvement (3.9x) before claiming it.'],
+  [/greatest (strength|weakness)/i, 'Strength: measurement discipline — I do not optimize on intuition; my load test found the 140-worker limit and drove a 3.9x gain. Weakness: I under-communicate progress while deep in a problem; I now post short written updates at each milestone.'],
+  [/why this company|why do you want to work|why do you want to join/i, 'I can speak only to what the posting shows: it is data-engineering work on the stack I already run (Spark, Kafka, Snowflake), and that is where my measured results come from.'],
+  [/can you tell me about yourself|tell me about yourself|tell us about yourself/i, 'I am a data engineer who just completed a 1-year Morgan Stanley Technology Apprenticeship building CIAM data pipelines with PySpark, Kafka and Snowflake. There I automated the Snowflake access layer (135 Liquibase grants applied by Jenkins) and found my ETL pipeline thrashed at 140 workers, which drove a 3.9x throughput improvement. Before that: BE in Computer Science at Chitkara University (9.35 GPA), 2,600+ algorithm problems solved, and MediaWiki open-source contributions.'],
+  [/are you able to clearly separate.*personally built/i, 'Yes — I keep that separation explicit: I personally implemented the Liquibase grant automation and the ETL load test; the wider platform team owned the upstream CIAM services.'],
+  [/have you worked with.*kafka|experience with kafka/i, 'Yes — Kafka was my main event backbone at Morgan Stanley: CIAM identity-event flows moved through Kafka topics into Spark and Snowflake pipelines.'],
+  [/experience with (spark|pyspark)/i, 'Yes — PySpark and Spark were my primary tools at Morgan Stanley for the CIAM data workflows and the Python ETL pipelines I load-tested (the 140-worker thrash finding).'],
+  [/experience with snowflake/i, 'Yes — Snowflake was my production warehouse at Morgan Stanley; I also automated its access layer with 135 Liquibase grants applied by Jenkins.'],
+  [/experience with jenkins|ci\/cd/i, 'Yes — Jenkins ran my CI/CD at Morgan Stanley, including the deploy-time application of the 135 Liquibase grants.'],
+  [/experience with (aws|azure|gcp|cloud)/i, 'Azure — my Morgan Stanley pipelines ran on Azure with Snowflake; I have not run production AWS or GCP workloads.'],
+  [/experience with docker|kubernetes|container/i, 'Limited — my builds ran through Jenkins CI/CD; I have not operated Docker or Kubernetes in production.'],
+  [/experience with (rest|restful) api/i, 'Yes — I maintained Java REST APIs at Morgan Stanley alongside the data pipelines.'],
+  [/willing to work from office|work from office|onsite|on-site/i, 'Yes — I prefer hybrid and can work from office; I am based in Bengaluru.'],
+  [/are you under (a )?(non-)?compete/i, 'No — my Morgan Stanley apprenticeship has ended and I am under no non-compete restriction.'],
+  [/what are your (salary|compensation) expectations/i, '12 LPA (12,00,000 INR per year) — negotiable for the right role.'],
+];

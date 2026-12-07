@@ -187,7 +187,14 @@ export class AutoaplyQueueManager {
   }
 
   private identity(url: string): string {
-    const parsed = new URL(url);
+    // 2026-12-07: legacy rows can carry relative/invalid stored URLs — fail
+    // safe to a raw-string key instead of crashing the whole intake dedupe scan.
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return `invalid:${String(url || '')}`;
+    }
     if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('Queue jobs require an HTTP(S) URL');
     for (const key of [...parsed.searchParams.keys()]) if (/^utm_|^(source|ref|referrer|gh_src)$/i.test(key)) parsed.searchParams.delete(key);
     const host = parsed.hostname.toLowerCase();
@@ -323,6 +330,27 @@ export class AutoaplyQueueManager {
     delete item.error;
     this.persist(item);
     return true;
+  }
+
+  /**
+   * P2 (post-run-100, 2026-12-07): a refreshed snapshot may carry updated
+   * posting fields for a requisition already in the queue. Update them in
+   * place — ONE identity, the refresh attributable to the intake poll that
+   * carried it — without duplicating the row. Only non-terminal rows accept
+   * updates; returns true when anything changed.
+   */
+  updateSnapshotFields(jobId: string, fields: { title?: string; company?: string; location?: string }): boolean {
+    const item = this.getItem(jobId);
+    if (!item || !['queued', 'paused_for_review'].includes(item.status)) return false;
+    let changed = false;
+    for (const [field, value] of Object.entries(fields)) {
+      if (value && (item as unknown as Record<string, unknown>)[field] !== value) {
+        (item as unknown as Record<string, unknown>)[field] = value;
+        changed = true;
+      }
+    }
+    if (changed) this.persist(item);
+    return changed;
   }
 
   /**

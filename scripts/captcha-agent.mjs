@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makeVisionSolver } from './lib/captcha-vision-core.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
@@ -92,27 +93,23 @@ class McpClient {
   stop() { try { this.proc.kill(); } catch {} }
 }
 
-async function geminiVision(base64Png, mime) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error('GEMINI_API_KEY missing');
-  const prompt = 'This is a screenshot of a browser window showing a visual captcha challenge (pick the images/tiles matching a prompt, then a verify button). Return STRICT JSON only: {"clicks":[{"x":<int>,"y":<int>}],"done":<boolean>} where x,y are window-relative pixel coordinates of each tile to click IN ORDER, and done=true only if no captcha grid is visible in the screenshot.';
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${encodeURIComponent(key)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(45_000),
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: 'You solve visual captchas from screenshots. Output strict JSON, no prose.' }] },
-      contents: [{ role: 'user', parts: [{ text: prompt }, { inline_data: { mime_type: mime || 'image/png', data: base64Png } }] }],
-      generationConfig: { temperature: 0, maxOutputTokens: 300, responseMimeType: 'application/json' },
-    }),
-  });
-  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
-  const data = await res.json();
-  const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '{}';
-  const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  const j = JSON.parse(cleaned);
-  return { clicks: Array.isArray(j.clicks) ? j.clicks : [], done: j.done === true };
-}
+const solveVision = makeVisionSolver({
+  fetchImpl: fetch,
+  geminiKey: process.env.GEMINI_API_KEY,
+  openRouterKey: process.env.OPENROUTER_API_KEY,
+  openRouterModel: process.env.CAPTCHA_FALLBACK_MODEL,
+  openRouterBase: process.env.CAPTCHA_FALLBACK_BASE_URL,
+  // Agent reach tool (2026-12-07): route the vision solve through the local
+  // OmniRoute pool when configured — auto/best-vision picks a healthy
+  // vision-capable provider from the whole fleet.
+  extras: process.env.OMNIROUTE_BASE_URL ? [{
+    name: 'omniroute',
+    url: `${process.env.OMNIROUTE_BASE_URL.replace(/\/$/, '')}/chat/completions`,
+    headers: process.env.OMNIROUTE_API_KEY ? { Authorization: `Bearer ${process.env.OMNIROUTE_API_KEY}` } : {},
+    model: process.env.CAPTCHA_FALLBACK_MODEL || process.env.OMNIROUTE_MODEL || 'auto/best-vision',
+  }] : [],
+  log: (...a) => console.log(...a),
+});
 
 const mcp = new McpClient();
 try {
@@ -124,6 +121,7 @@ try {
 writeLog('[captcha-agent] MCP initialized');
 
 let solvedWindow = null;
+let sawClicks = false;
 for (let round = 1; round <= rounds; round++) {
   await new Promise(r => setTimeout(r, round === 1 ? 3000 : interval));
   let windowsRaw;
@@ -145,9 +143,16 @@ for (let round = 1; round <= rounds; round++) {
     fs.writeFileSync(path.join(shotsDir, `${Date.now()}-r${round}.jpg`), Buffer.from(shot.data, 'base64'));
   } catch {}
   let plan;
-  try { plan = await geminiVision(shot.data, shot.mime); } catch (err) { console.log(`[captcha-agent] round ${round}: vision failed: ${err.message}`); continue; }
+  try { plan = await solveVision(shot.data, shot.mime); } catch (err) { console.log(`[captcha-agent] round ${round}: vision failed: ${err.message}`); continue; }
   console.log(`[captcha-agent] round ${round}: clicks=${plan.clicks.length} done=${plan.done}`);
-  if (plan.done && round > 1) { console.log('[captcha-agent] grid cleared; exiting success'); break; }
+  // 2026-12-07 (live: Cin7/Incorta/Velaura popups): the grid can render LATE
+  // (seconds after popup submit). A first-round "no captcha visible" response
+  // used to exit as "grid cleared; exiting success" — blindness, not success.
+  // Only a done=true AFTER this agent has actually clicked tiles counts as
+  // solved; otherwise keep polling until the rounds run out.
+  if (plan.clicks.length > 0) sawClicks = true;
+  if (plan.done && sawClicks && round > 1) { console.log('[captcha-agent] grid cleared; exiting success'); break; }
+  if (plan.done && !sawClicks) console.log(`[captcha-agent] round ${round}: no captcha visible yet; continuing to poll`);
   for (const c of plan.clicks) {
     if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
     try { await mcp.tool('click_window', { window_id: target.id, x: Math.round(c.x), y: Math.round(c.y) }); } catch (err) { console.log(`[captcha-agent] round ${round}: click failed: ${err.message}`); break; }

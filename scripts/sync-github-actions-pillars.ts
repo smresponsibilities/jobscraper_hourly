@@ -26,6 +26,39 @@ export function missingBoards(local: Company[], remote: Company[]): Company[] {
   });
 }
 
+
+/** P1: per-run added / duplicate / rejected counters. A merge must say,
+ *  separately, how many distinct boards were added, how many remote rows were
+ *  duplicates of an already-known board (including repeats inside the batch)
+ *  and how many were rejected as malformed — an aggregate additions count
+ *  cannot explain a missing platform. */
+export function registrySyncCounts(local: Company[], remote: Company[]): {
+  additions: Company[];
+  added: number;
+  duplicates: number;
+  rejected: number;
+} {
+  if (!Array.isArray(local) || !Array.isArray(remote)) throw new Error('Expected company registry arrays');
+  const known = new Set(local.filter(row => row && row.token).map(boardKey));
+  const additions: Company[] = [];
+  let duplicates = 0;
+  let rejected = 0;
+  for (const row of remote ?? []) {
+    if (!row || typeof row?.token !== 'string' || !row.token.trim() || typeof row?.ats !== 'string' || !row.ats.trim()) {
+      rejected++;
+      continue;
+    }
+    const key = boardKey(row);
+    if (known.has(key)) {
+      duplicates++;
+      continue;
+    }
+    known.add(key);
+    additions.push(row);
+  }
+  return { additions, added: additions.length, duplicates, rejected };
+}
+
 const runGit = promisify(execFile);
 
 export interface PillarSyncResult {
@@ -122,7 +155,11 @@ export async function syncGitHubActionsPillars(
     if (remoteCompaniesRaw) {
       const localPath = path.resolve('companies.json');
       const local = fs.existsSync(localPath) ? JSON.parse(fs.readFileSync(localPath, 'utf8')) : [];
-      const additions = missingBoards(local, JSON.parse(remoteCompaniesRaw));
+      // P1: one merge, three counters — added / duplicate / rejected logged
+      // separately so a missing platform can be attributed.
+      const sync = registrySyncCounts(local, JSON.parse(remoteCompaniesRaw));
+      console.log(`[HUNT-SYNC] registry merge: added=${sync.added} duplicate=${sync.duplicates} rejected=${sync.rejected}`);
+      const additions = sync.additions;
       if (additions.length) {
         const temp = localPath + '.' + process.pid + '.tmp';
         fs.writeFileSync(temp, JSON.stringify([...local, ...additions], null, 2) + '\n', 'utf8');

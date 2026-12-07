@@ -8,6 +8,8 @@ import { AutoaplyQueueManager } from '../src/autoapply/autoaply.js';
 import { removeAttemptedJob } from '../src/autoapply/attempted-registry.js';
 import { canonicalRequisition } from '../src/autoapply/identity.js';
 import { evaluateSystemHealthAndAdaptiveLanes } from '../src/autoapply/health-and-ram-watchdog.js';
+import { runSingleRequisition } from './lib/q02-single-requisition.js';
+import { DEFAULT_ATTEMPTED_REGISTRY_PATH } from '../src/autoapply/attempted-registry.js';
 
 import { evaluateCandidateJobFit } from '../src/autoapply/candidate-fit-filter.js';
 
@@ -20,6 +22,105 @@ interface ReadyJob {
   source: 'dryrun_ready' | 'fresh_queue';
 }
 
+/** T4: the single-requisition entry point. Thin wrapper: resolve the row,
+ *  hand the decision policy to scripts/lib/q02-single-requisition.ts, drive
+ *  the real runner exactly once when the guards pass. */
+async function runSingleJobMode(jobArg: string): Promise<void> {
+  const sqlitePath = path.resolve('state/autoapply/portal-review/queue.sqlite');
+  const stateDir = path.resolve('state/autoapply/portal-review');
+  const profilePath = path.resolve(stateDir, 'candidate.json');
+  // The live gate/drain hold write transactions; a read-only open can hit
+  // SQLITE_BUSY. Retry bounded instead of crashing the checkpoint.
+  let row: { id: string; normalized_url: string; status: string; payload: string } | undefined;
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      const db = new DatabaseSync(sqlitePath, { readOnly: true });
+      try {
+        row = db.prepare('SELECT id, normalized_url, status, payload FROM applications WHERE id = ? OR normalized_url = ? LIMIT 1').get(jobArg, jobArg) as typeof row;
+      } finally {
+        db.close();
+      }
+      break;
+    } catch (err) {
+      lastError = err;
+      const message = err instanceof Error ? err.message : String(err);
+      if (attempt < 4 && /locked|busy/i.test(message)) {
+        console.log(`[Q02] queue read contended (attempt ${attempt}/4): ${message}; retrying in 2s`);
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        continue;
+      }
+      throw err;
+    }
+  }
+  if (lastError && !row) throw lastError;
+  if (!row) {
+    console.log(`[Q02] no queue row matches ${jobArg}; zero outbound submissions`);
+    return;
+  }
+  let payload: Record<string, unknown> = {};
+  try { payload = JSON.parse(row.payload) as Record<string, unknown>; } catch { payload = {}; }
+  const url = String(payload.jobUrl || row.normalized_url || '');
+  const ats = url.includes('ashbyhq.com') ? 'ashby' : url.includes('lever.co') ? 'lever' : url.includes('greenhouse.io') ? 'greenhouse' : 'other';
+  const sessionDir = path.resolve(stateDir, 'submit-sessions', `q02-${row.id.replace(/[^a-z0-9_-]/gi, '_')}`);
+  fs.mkdirSync(sessionDir, { recursive: true });
+  const profile = loadProfile(profilePath);
+  const liveDispatch = process.env.AUTOAPPLY_Q02_LIVE === '1';
+  console.log(`[Q02] single-requisition mode: ${String(payload.company || 'unknown')} (${ats}) submit=${liveDispatch ? 'LIVE' : 'false'}`);
+  const outcome = await runSingleRequisition(
+    { jobId: row.id, url, company: String(payload.company || ''), title: String(payload.title || ''), ats },
+    {
+      dbPath: sqlitePath,
+      attemptedRegistryPath: DEFAULT_ATTEMPTED_REGISTRY_PATH,
+      requiresAttestation: payload.requiresAttestation === true,
+      attestationApproved: process.env.AUTOAPPLY_Q02_ATTESTATION_APPROVED === '1',
+      readyObservedAt: payload.fitCheckedAt ? String(payload.fitCheckedAt) : undefined,
+      // Fill-only (submit:false) runs must not write dispatch intent into the
+      // shared queue — a validation pass is not a dispatch.
+      persistIntent: liveDispatch,
+      dispatch: async (job) => {
+        const runner = new AutoApplyRunner();
+        const t0 = Date.now();
+        try {
+          await runner.initBrowser(true, sessionDir, path.resolve(stateDir, 'submit-profiles', 'q02-single'));
+          const report = await runner.run({
+            url: job.url,
+            jobId: job.jobId,
+            lane: 'q02-single',
+            profile,
+            mode: 'stealth',
+            headless: true,
+            submit: liveDispatch, // live dispatch is env-gated; default false
+            sessionDir,
+            company: job.company,
+            applicationCountry: 'India',
+            requisition: canonicalRequisition(job.url),
+          });
+          console.log(`[Q02] runner outcome: ${report.status} (${report.reason || 'no reason'}) in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+          return {
+            receipt: (report as { receipt?: { url?: string; text?: string; verifiedAt?: string } }).receipt ?? null,
+            // P6: the decision layer needs dispatch evidence — did the runner
+            // actually click submit? report.submissionAttempted is set by the
+            // runner only after a real submit click (and rolled back on a
+            // pre-submit captcha defer).
+            submissionAttempted: (report as { submissionAttempted?: boolean }).submissionAttempted === true,
+            status: report.status,
+            reason: report.reason || '',
+          };
+        } finally {
+          try { await runner.forceKillBrowser(); } catch { /* already closed */ }
+        }
+      },
+    }
+  );
+  if (outcome.validationOnly) {
+    console.log(`[Q02] FILL-ONLY validation pass complete (submit=false; nothing dispatched; shared row untouched): decision=${outcome.decision} runnerRuns=${outcome.sends} historyPreserved=${outcome.historyUnchanged}: ${outcome.detail}`);
+  } else {
+    console.log(`[Q02] decision=${outcome.decision} sends=${outcome.sends} historyPreserved=${outcome.historyUnchanged}: ${outcome.detail}`);
+  }
+}
+
+
 function getConfirmedAppliedCount(sqlitePath: string): number {
   const db = new DatabaseSync(sqlitePath, { readOnly: true });
   try {
@@ -31,6 +132,18 @@ function getConfirmedAppliedCount(sqlitePath: string): number {
 }
 
 async function main() {
+  // T4 / Q-02: single-requisition mode. Preserves attempt history (never calls
+  // removeAttemptedJob), dispatches at most once, counts submitted only with
+  // employer confirmation. Live dispatch additionally requires
+  // AUTOAPPLY_Q02_LIVE=1; the default run is a submission-disabled validation
+  // pass over the real form.
+  const jobArgIndex = process.argv.indexOf('--job');
+  if (jobArgIndex > -1) {
+    const jobArg = process.argv[jobArgIndex + 1];
+    if (!jobArg || jobArg.startsWith('--')) throw new Error('--job requires a job id or URL argument');
+    await runSingleJobMode(jobArg);
+    return;
+  }
   const sqlitePath = path.resolve('state/autoapply/portal-review/queue.sqlite');
   const profilePath = path.resolve('state/autoapply/portal-review/candidate.json');
   const dryrunPath = path.resolve('state/autoapply/dryrun-100-results.json');
@@ -180,7 +293,6 @@ async function main() {
           mode: 'stealth',
           headless: true,
           submit: true, // LIVE SUBMISSION
-          timeoutMs: 120_000,
           sessionDir,
           company: candidate.company,
           applicationCountry: 'India',

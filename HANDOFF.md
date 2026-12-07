@@ -1,5 +1,90 @@
 # Handoff
 
+## GOAL-AI-ENGINEERING campaign wired into both submit paths, 8 December 2026
+
+User goal: loop keeps running until **+200 confirmed applications from the
+467 baseline (applied >= 667)**, with AI/ML engineering titles prioritised.
+All changes deterministic and model-free:
+
+- **`shared/goal-ai-engineering.ts`** (new): `aiEngineeringTier(title)` — 0 =
+  core AI (AI/ML/LLM/GenAI/NLP/CV/MLOps), 1 = adjacent data (data
+  scientist/engineer/science, analytics/research/algorithm/prompt engineer),
+  2 = everything else. Tier checks pass (14 cases incl. `\bai\b` word-boundary
+  negatives) via `scratch/goal-tier-check2.ts`.
+- **Gate selection** (`scripts/prove-100-jobs.ts` `loadCandidates` sort): AI
+  tier is now the primary sort key, above the stringent-field and workday-last
+  preferences. Gate relaunch cmd (`out/start-gate-runF.cmd`) target raised
+  **100 → 200**; the watchdog relaunch picks this up automatically.
+- **Wrapper selection** (`scripts/submit-100.cjs`): title captured per row;
+  sort is AI-tier first, then the operator ATS rank (lever first). `node
+  --check` passes.
+- **Goal tracker** (`scripts/goal-status.mjs`, new): read-only one-liner
+  `GOAL applied=467 target=667 progress=0/200 remaining=200 gate=? wrapper=?`,
+  baseline in `out/goal-campaign.json`, liveness via process scan. Watch the
+  Windows quoting trap it documents: node spawn strips PS bare-arg quotes, so
+  no WQL `-Filter Name='node.exe'` through execFileSync — use Where-Object.
+- **Poller schedule updated**: `jobscraper-handhold-poller` now checks goal
+  status first and stops on GOAL_REACHED; wrapper relaunch env
+  `SUBMIT100_TARGET` raised **393 → 800** — the wrapper had hit processed=393
+  and every "continuation launched" relaunch exited instantly, which is why
+  confirmed stalled at 11 while the checkpoints log looked alive.
+- **State at commit time**: gate ran out of live jobs (37/38, VERDICT FAIL) and
+  the wrapper completed at processed=393/confirmed=11, so both submit paths
+  were idle; the watchdog (Task Scheduler) relaunches the gate with the new cmd
+  within minutes, and the poller owns the wrapper. DB: applied=467,
+  queued=3705 (2805 workday — excluded from the gate), paused=952, failed=98.
+- **Typecheck**: `tsc -p tsconfig.build.json --noEmit` exits 2 with **7
+  pre-existing errors in 4 files I did not touch** (`scripts/canary-cloakbrowser.ts`,
+  `scripts/canary-soak.ts`, `scripts/handhold-job.ts`,
+  `src/autoapply/answers.ts` — all carry uncommitted working-tree edits from a
+  previous session). tsx does not typecheck at runtime, so the gate/wrapper are
+  unaffected. My new/edited files contribute zero errors. `npm test` invariant
+  not triggered (classify.ts/config.ts untouched).
+
+## Captcha solver chain built end-to-end + first live engagements, 6 December 2026
+
+The Lever hCaptcha class (`captcha_deferred:visual_grid_unsolved`) got its full
+solver circuit tonight. Read `out/captcha-agent.log` before assuming anything —
+every failure names itself now. Chronological root causes, all fixed:
+
+- Gate crash-loop: `scripts/prove-100-jobs.ts` called `process.exit(1)` right
+  after the post-preSweep clamp; the Batch-E recaptcha prefilter made
+  `pool < target` true on every run → 11 GATE_EXIT-1 crashes 19:05–20:20, zero
+  strikes all day. Clamp only now (`d5e1c0a`).
+- Agent observability: the gate spawns `scripts/captcha-agent.mjs` with
+  `stdio:'ignore'`, so all output was lost. The agent now self-logs everything
+  (console tee, MCP server stderr, exit code, uncaught handlers) to
+  `out/captcha-agent.log` (`8234587`), and saves every round's screenshot to
+  `out/captcha-agent-shots/` (`69d9260`).
+- GEMINI_API_KEY in .env was 66 chars of quoted junk; only the first 39 are the
+  real AIza key. Every vision call died "API key not valid". Trimmed in place.
+- Popup launch: bundled chromium was never installed at the playwright cache →
+  `channel: 'chrome'` system Chrome (`2f21207`). This was THE root cause of all
+  historical silent captcha deferrals.
+- Complete circuit (`7d24006`): the runner serializes filled main-page fields →
+  popup pre-fills + clicks submit → the grid surfaces in the popup → the agent
+  (MCP screenshot + Gemini vision, strict-JSON coordinates) clicks tiles →
+  popup token → `injectSolvedCaptchaToken` into the main page → resubmit.
+  Popup budget 180s when AUTOAPPLY_CAPTCHA_AGENT=1.
+- Window blindness after lever navigation: the popup now re-tags its
+  AUTOAPPLY-HITL title on every framenavigated (`69d9260`); vision timeout 45s.
+- cfsolve (Rust, request-based, no browser/models) wired as turnstile Layer
+  3-pre (`537a8b6`), gated by CF_SOLVE_BIN; binary build pending (LLVM/cmake/
+  nasm installed). Layer no-ops until the binary exists.
+- 10-job live test (exclusive window, gate lanes=1 by user approval): 0
+  submissions — 6 jobs died at browser-op/validation under RAM contention
+  before reaching the captcha, 2 dead postings, 2 captcha-phase runs that
+  surfaced each fix above. The running gate (started 00:00:02) predates the
+  re-tag fix (00:23) — its next relaunch gets everything; watch
+  `out/captcha-agent.log` for the first `round N: clicks>0`.
+- ONNX local solving rejected by user (RAM). Research found CaptchaKraken GGUF
+  pointer VLMs (0.8B q4 ≈ 0.7–1.5GB peak) as the 2026 local option; unwired.
+- Lanes currently 1 (user running ChatGPT desktop). All 10 test jobs queued
+  with retryCount bumped. Native exe note: computer-use-native.exe lives at
+  `D:\computerusemcp\bin\`, NOT src\native as the audit prompt says.
+
+ChatGPT review prompt for the captcha subsystem: `docs/CHATGPT-PROMPT-20261206.md`.
+
 ## PASS-3 Batch E landed + gate restarted on new code, 5 December 2026
 
 Corrected `docs/PASS-3-TRIAGE-20261205.md` against run-J evidence and landed

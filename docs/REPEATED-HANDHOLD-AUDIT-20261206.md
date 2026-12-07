@@ -1,0 +1,22 @@
+# Where the loop is observable — 6 December 2026
+
+## Finding
+
+The strike ledger contained 175 rows and 175 distinct URL strings. Checking each recorded session directory found 173 outcome files and two still pending. The separate handhold ledger had 169 JSON lines: 165 objects and four JSON strings. Two objects lacked URLs. The 163 URL-bearing objects represented 124 distinct URL strings. Exactly 39 URLs appeared twice; 37 repeated the same verdict. Thus the duplication is visible downstream of strike intake. Repeated verdicts establish duplicate bookkeeping or repeated handling. They do not prove duplicate employer submissions or prove every retry was unjustified.
+
+Of the 165 object records, 146 were PARKED_UNRESOLVED, 15 PARKED_WALL, one HANDHELD_SUBMITTED, and three other dispositions. These are event counts. The poller instruction to increment aggregateSubmits on a submitted verdict needs a last-processed unique receipt/attempt identifier to prevent counting the same event again. Four string records will also break readers that assume each parsed JSON line is an object. Keep historical entries intact; validate and separately count unkeyed legacy records.
+
+## Three concrete defects
+
+1. **Drain ownership has a race.** scripts/drain-handholds.ts checks existence and age, then writes drain.lock in a separate operation. Two launchers can both pass the check. A live run older than twelve minutes can lose ownership because this lock has no renewal. An older worker's unconditional finally removal can delete the successor's lock. The code cites overlapping Sigmoid runs historically. The retained drain-17 log records a click and no verified receipt for that job. The timing of the recent duplicates alone does not establish that this race caused all of them.
+2. **A final verdict can erase the evidence for the next repair.** handholdOne writes the detailed outcome. park() replaces that same file with a shorter disposition. pendingEntries checks file existence once at startup, so concurrent workers can act on identical snapshots. Checkpoint data may survive elsewhere. Retain the detailed attempt; append the disposition with its attempt and requisition keys.
+3. **Timeouts can come back as fresh work.** The proof gate synthesizes a zero-field timeout report; its strike predicate requires at least one filled field. Its non-struck cleanup then removes the session. A queued job can remain selectable without the original trace. The saved gate report shows eight timeout/stall results, including jobs whose last heartbeat recorded a fill. This is a reachable replay path, not a measured count of timeout retries.
+
+## Fix and prove in this order
+
+1. Make the job claim atomic across processes. Inspect the existing worker-lock implementation for fit. Require an owner token for release and recovery that distinguishes a slow live worker from a dead one. Test simultaneous launch, a job lasting beyond twelve minutes and stale owner release. Exactly one fixture handhold may run.
+2. Persist a terminal or uncertain outcome before cleanup. Key by canonical requisition and attempt; add a receipt identifier when available. Count unique verified receipts. Test duplicate ledger events, ambiguous dispatch, a failed database write and two restarts. Expect one terminal count and zero repeat dispatches. Never replay an ambiguous real job for this test.
+3. Merge timeout diagnostics only from the same attempt. Make the first required blocker visible. Replay Zeta's CTC prompt and Megaport's invalid required textarea with submission disabled. Change a profile fact only if confirmed by the candidate. Retry once after a demonstrated transition change; record the new evidence.
+4. Compare the next equivalent cohort against this one: distinct struck requisitions, unique handholds, unchanged repeated verdicts, zero-field timeouts after progress, validated review and verified receipts. Record memory and attempt identity at capture time. The 01:34 watchdog sample reported 0.09 GB free and drain RAM-gated. It supports memory pressure at that instant; it cannot explain every timeout.
+
+Evidence read locally: out/pass-1-struck.jsonl, out/pass-1-handheld.jsonl, retained session outcomes, out/pass-2-drain-17.log, out/watchdog-heartbeat.log, out/prove-100-report.json, out/poller-prompt.txt, scripts/drain-handholds.ts and scripts/prove-100-jobs.ts. Counts are snapshots of changing files, grouped by exact URL rather than cross-ATS canonicalization. This investigation did not change workers, ledgers or employer applications.

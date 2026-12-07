@@ -41,6 +41,12 @@ function availableFacts(profile: CandidateExtendedProfile): Record<string, unkno
   const keys = new Set(Object.values(CATEGORY_FACTS).flat());
   for (const key of Object.keys(profile.skillYears || {})) keys.add(`skillYears.${key}`);
   for (const [index] of (profile.answers || []).entries()) keys.add(`answers.${index}.value`);
+  // P5 (2026-12-06): behavioral story bank — qaBank entries are first-person
+  // STAR answers; exposing them lets the resolver select and cite a grounded
+  // story for novel behavioral questions instead of inventing one.
+  for (const [key, value] of Object.entries(profile.qaBank || {})) {
+    if (typeof value === 'string' && value.trim().length > 0) keys.add(`qaBank.${key}`);
+  }
   for (const key of ['authorizedInCountry', 'requiresSponsorshipNowOrFuture']) keys.add(`workAuthorization.${key}`);
   for (const country of Object.keys(profile.workAuthorizationByCountry || {})) for (const key of ['authorizedInCountry', 'requiresSponsorshipNowOrFuture']) keys.add(`workAuthorizationByCountry.${country}.${key}`);
   const facts: Record<string, unknown> = {};

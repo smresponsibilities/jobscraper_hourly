@@ -9,8 +9,40 @@ let activeHitlPopupOpen = false;
 export interface HitlInterventionResult {
   intervened: boolean;
   captchaSolved: boolean;
+  submitted?: boolean;
+  submittedUrl?: string;
   token?: string;
   learnedFields: Array<{ question: string; value: string }>;
+}
+
+export function sanitizeMissingQuestionLabels(rawList?: string[]): string[] {
+  if (!rawList?.length) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of rawList) {
+    let s = String(raw || '').replace(/[\u2731*]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s) continue;
+    // Reject internal DOM IDs, UUIDs, Lever card keys, Breezy section keys, and generic placeholders.
+    if (
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s) ||
+      /^(?:question|section|field|spl|oc|cards)[_[\]-]/i.test(s) ||
+      /^_?systemfield_/i.test(s) ||
+      /^(?:text|email|tel|url|number|textarea|select|select-one|checkbox|radio|file)\|/i.test(s) ||
+      /^(?:question|field|unknown|input|value|answer)$/i.test(s) ||
+      (!/\s/.test(s) && /^[a-z0-9_-]{16,}$/i.test(s))
+    ) {
+      continue;
+    }
+    if (!/\s/.test(s) && /[_-]/.test(s)) {
+      s = s.replace(/[_-]+/g, ' ').trim();
+    }
+    if (!s) continue;
+    const key = s.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(s.length > 90 ? s.slice(0, 87) + '...' : s);
+  }
+  return out;
 }
 
 export async function runOnDemandHumanPopup(params: {
@@ -20,7 +52,7 @@ export async function runOnDemandHumanPopup(params: {
   missingQuestions?: string[];
   timeoutMs?: number;
   pageToAssist?: Page;
-  prefillFields?: Array<{ name: string; value: string }>;
+  prefillFields?: Array<{ name: string; value: string; type?: string; checked?: boolean }>;
   resumePath?: string;
 }): Promise<HitlInterventionResult> {
   // PASS-3 (2026-12-05): the popup used to be blocked whenever stdin wasn't a
@@ -37,7 +69,9 @@ export async function runOnDemandHumanPopup(params: {
   if (activeHitlPopupOpen) return skip('another popup holds the mutex (concurrent captcha lane)');
   if (process.env.AUTOAPPLY_DISABLE_HITL_POPUP === '1' && !captchaAgentEnabled) return skip('AUTOAPPLY_DISABLE_HITL_POPUP=1');
   if (process.env.DRY_RUN === '1') return skip('DRY_RUN');
-  if (!process.stdin?.isTTY && !captchaAgentEnabled) return skip('non-TTY and captcha agent disabled');
+  if (!process.stdin?.isTTY && !(captchaAgentEnabled && params.reason === 'visual_captcha')) {
+    return skip(`non-TTY and agent handles visual_captcha only (${params.reason})`);
+  }
   if (captchaAgentEnabled && params.reason === 'visual_captcha') {
     // 2026-12-05: silent returns here made every failed popup invisible.
     console.log(`[hitl] opening popup for ${params.url.slice(0, 80)} (agent mode, ${Math.round((params.timeoutMs ?? 75_000) / 1000)}s budget)`);
@@ -104,7 +138,24 @@ export async function runOnDemandHumanPopup(params: {
       await page.evaluate((fields) => {
         let filled = 0;
         for (const f of fields) {
-          const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[name="${f.name}"], #${CSS && CSS.escape ? CSS.escape(f.name) : f.name}`);
+          const esc = (s: string) => (CSS && CSS.escape ? CSS.escape(s) : s);
+          if (f.type === 'radio' || f.type === 'checkbox') {
+            if (!f.checked) continue;
+            const els = Array.from(document.querySelectorAll<HTMLInputElement>(`[name="${esc(f.name)}"]`));
+            const target = els.find(el => el.value === f.value) || document.getElementById(f.name) as HTMLInputElement | null;
+            if (!target) continue;
+            try {
+              if (!target.checked) target.click();
+              if (!target.checked) {
+                target.checked = true;
+                target.dispatchEvent(new Event('input', { bubbles: true }));
+                target.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+              filled++;
+            } catch {}
+            continue;
+          }
+          const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[name="${esc(f.name)}"], #${esc(f.name)}`);
           if (!el) continue;
           try {
             const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -116,9 +167,9 @@ export async function runOnDemandHumanPopup(params: {
           } catch {}
         }
         (window as any).__hitlPrefilled = filled;
-        const submit = document.querySelector('button[type="submit"], input[type="submit"], button[class*="submit" i], .apply-btn');
-        if (submit) (submit as HTMLElement).click();
-      }, params.prefillFields).catch(() => {});
+      }, params.prefillFields || []).catch(() => {});
+      // Allow resume upload / React bindings to settle before clicking submit once.
+      await page.waitForTimeout(1000).catch(() => {});
       // Only submit when the resume is verifiably attached — a prefilled
       // submission without the resume bounces on lever validation and would
       // send a resume-less application if it did not.
@@ -143,28 +194,47 @@ export async function runOnDemandHumanPopup(params: {
         const { spawn } = await import('node:child_process');
         const agentPath = path.resolve('scripts/captcha-agent.mjs');
         if (fs.existsSync(agentPath)) {
-          const agent = spawn(process.execPath, [agentPath, '--title-hint', 'autoapply-hitl', '--rounds', '8'], { cwd: path.resolve('.'), detached: true, stdio: 'ignore' });
+          const agent = spawn(process.execPath, [agentPath, '--title-hint', 'autoapply-hitl', '--rounds', '20'], { cwd: path.resolve('.'), detached: true, stdio: 'ignore' });
           agent.unref();
         }
       } catch {}
     }
 
-    // Inject floating yellow banner + DOM change spy so anything the human types is auto-learned!
+    // Dismiss blocking cookie/privacy banners in the popup so the form/captcha stays clear.
+    await page.evaluate(() => {
+      const btns = Array.from(document.querySelectorAll('button, [role="button"]')) as HTMLElement[];
+      for (const b of btns) {
+        const txt = (b.innerText || b.textContent || '').trim();
+        if (/^(?:dismiss|accept all|got it|close)$/i.test(txt) && b.closest('[class*="cookie" i], [class*="privacy" i], [id*="cookie" i], [id*="privacy" i], [class*="consent" i]')) {
+          b.click();
+          break;
+        }
+      }
+    }).catch(() => {});
+
+    // Inject in-flow banner (never position:fixed over page headers) + DOM change spy.
+    const cleanMissingList = sanitizeMissingQuestionLabels(params.missingQuestions);
     await page.evaluate(
-      ({ reasonText, missingList, maxSec }) => {
+      ({ reasonText, missingList, maxSec, agentMode }) => {
         (window as any).__name = (window as any).__name || ((fn: any) => fn);
         (window as any).__humanLearnedInputs = {};
-        const banner = document.createElement('div');
-        banner.id = 'autoapply-hitl-banner';
-        document.title = 'AUTOAPPLY-HITL | ' + document.title;
-        banner.style.cssText =
-          'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#fef08a;color:#1e293b;padding:10px 14px;font-family:sans-serif;font-size:13px;font-weight:700;border-bottom:3px solid #f59e0b;box-shadow:0 4px 12px rgba(0,0,0,0.2);';
-        banner.innerText =
-          `🔔 AUTOAPPLY NEEDS 1 QUICK ACTION (${maxSec}s before auto-close): ` +
-          (reasonText === 'visual_captcha'
-            ? 'Please solve the CAPTCHA puzzle below.'
-            : `Please fill: ${missingList.join(', ')} (Bot will auto-learn your answer!)`);
-        document.body.prepend(banner);
+        if (!document.title.startsWith('AUTOAPPLY-HITL')) {
+          document.title = 'AUTOAPPLY-HITL | ' + document.title;
+        }
+        if (!document.getElementById('autoapply-hitl-banner')) {
+          const banner = document.createElement('div');
+          banner.id = 'autoapply-hitl-banner';
+          banner.style.cssText =
+            'position:relative;display:block;width:100%;box-sizing:border-box;background:#fef08a;color:#1e293b;padding:8px 12px;margin-bottom:8px;font-family:sans-serif;font-size:12px;font-weight:700;line-height:1.35;border-bottom:2px solid #f59e0b;';
+          const actionText =
+            reasonText === 'visual_captcha'
+              ? (agentMode ? 'Auto-solving CAPTCHA below...' : 'Please solve the CAPTCHA puzzle below.')
+              : missingList.length > 0
+                ? `Please fill: ${missingList.join(', ')} (Bot will auto-learn your answer!)`
+                : 'Please fill the highlighted required field(s) below (Bot will auto-learn your answer!)';
+          banner.innerText = `AUTOAPPLY (${maxSec}s): ${actionText}`;
+          document.body.prepend(banner);
+        }
 
         if (reasonText === 'visual_captcha') {
           const capTarget = document.querySelector('iframe[src*="captcha" i], iframe[src*="turnstile" i], iframe[src*="challenge" i], [class*="captcha" i], [id*="captcha" i]');
@@ -207,8 +277,9 @@ export async function runOnDemandHumanPopup(params: {
       },
       {
         reasonText: params.reason,
-        missingList: params.missingQuestions || [],
+        missingList: cleanMissingList,
         maxSec: Math.round(timeoutMs / 1000),
+        agentMode: captchaAgentEnabled,
       }
     ).catch(() => {});
 
@@ -216,26 +287,35 @@ export async function runOnDemandHumanPopup(params: {
     const start = Date.now();
     let solved = false;
     while (Date.now() - start < timeoutMs) {
-      if (page.isClosed()) break;
+      if (page.isClosed()) {
+        console.log(`[hitl] popup poll exited: page closed after ${Math.round((Date.now() - start) / 1000)}s`);
+        break;
+      }
       const status = await page
         .evaluate(() => {
+          if (!document.title.startsWith('AUTOAPPLY-HITL')) {
+            document.title = 'AUTOAPPLY-HITL | ' + document.title;
+          }
           const cap = document.querySelector<HTMLTextAreaElement | HTMLInputElement>(
             '[name="h-captcha-response"], [name="g-recaptcha-response"], [name="cf-turnstile-response"]'
           );
           const hasToken = Boolean(cap && cap.value && cap.value.trim().length > 20);
           const bodyTxt = (document.body?.innerText || '').toLowerCase();
+          const hasSubmitBtn = Boolean(document.querySelector('form button[type="submit"], #application-form button[type="submit"]'));
           const isSubmitted =
-            /\b(thank you for applying|application submitted|received your application|application has been sent)\b/i.test(
+            !hasSubmitBtn &&
+            /\b(thank you for applying|application submitted|we have received your application|your application has been received|your application has been sent)\b/i.test(
               bodyTxt
             );
           return {
             hasToken,
             token: hasToken && cap ? cap.value : '',
             isSubmitted,
+            url: location.href,
             learned: (window as any).__humanLearnedInputs || {},
           };
         })
-        .catch(() => ({ hasToken: false, token: '', isSubmitted: false, learned: {} }));
+        .catch(() => ({ hasToken: false, token: '', isSubmitted: false, url: '', learned: {} }));
 
       // Persist any newly typed human answers into semantic-memory.json immediately!
       const learnedEntries = Object.entries((status.learned as Record<string, string>) || {});
@@ -245,17 +325,24 @@ export async function runOnDemandHumanPopup(params: {
 
       if (status.hasToken || status.isSubmitted) {
         solved = true;
+        console.log(`[hitl] popup resolved in ${Math.round((Date.now() - start) / 1000)}s: hasToken=${status.hasToken} isSubmitted=${status.isSubmitted}`);
         return {
           intervened: true,
           captchaSolved: status.hasToken,
+          submitted: status.isSubmitted && !status.hasToken,
+          submittedUrl: status.url || undefined,
           token: status.token || undefined,
           learnedFields: learnedEntries.map(([question, value]) => ({ question, value })),
         };
       }
       await new Promise(r => setTimeout(r, 1500));
     }
+    if (!solved && !page.isClosed()) {
+      console.log(`[hitl] popup timed out after ${Math.round((Date.now() - start) / 1000)}s without token or receipt`);
+    }
     return { intervened: solved, captchaSolved: solved, learnedFields: [] };
-  } catch {
+  } catch (err) {
+    console.log(`[hitl] popup error: ${err instanceof Error ? err.message.slice(0, 140) : String(err)}`);
     return { intervened: false, captchaSolved: false, learnedFields: [] };
   } finally {
     if (popupBrowser) {

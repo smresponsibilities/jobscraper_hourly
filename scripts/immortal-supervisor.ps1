@@ -124,24 +124,61 @@ function Stop-OrphanedAutomationBrowsers {
         if (-not $all.Count) { return }
         $liveIds = @{}
         foreach ($p in $all) { $liveIds[[int]$p.ProcessId] = $true }
+
+        # T5: owner-token registry (token -> owning worker pid, latest launch wins).
+        # A token whose worker is still alive protects the whole browser tree;
+        # a token whose worker is dead marks a positively owned orphan.
+        $liveTokens = @{}
+        $registryPath = Join-Path $repoRoot 'state/autoapply/browser-owner-registry.jsonl'
+        if (Test-Path -LiteralPath $registryPath) {
+            foreach ($line in @(Get-Content -LiteralPath $registryPath -ErrorAction SilentlyContinue)) {
+                if (-not $line) { continue }
+                try {
+                    $rec = $line | ConvertFrom-Json
+                    if ($rec.token -and $rec.workerPid) { $liveTokens[[string]$rec.token] = [int]$rec.workerPid }
+                } catch {}
+            }
+        }
         $reaped = 0
+        $protected = 0
         foreach ($p in $all) {
             if ($p.Name -notin @('chrome.exe', 'firefox.exe', 'camoufox.exe')) { continue }
             $ppid = [int]$p.ParentProcessId
             if ($liveIds.ContainsKey($ppid)) { continue }
             $cmd = [string]$p.CommandLine
-            $isAuto = ($cmd -match 'Jobscraper-next|ms-playwright|playwright-browsers|camoufox|rust_mozprofile|autoapply-tmp|browser-profile-|autoapply-owner|--headless=new') -or ($p.Name -eq 'camoufox.exe')
             if ($p.Name -eq 'chrome.exe' -and ($cmd -match 'Profile\s+\d+|--profile-directory="Default"')) { continue }
-            if ($isAuto) {
-                try {
-                    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+            $tokenMatch = [regex]::Match($cmd, '--autoapply-owner=([0-9a-fA-F-]{8,})')
+            if ($tokenMatch.Success) {
+                $token = $tokenMatch.Groups[1].Value
+                $ownerPid = 0
+                if ($liveTokens.ContainsKey($token)) { $ownerPid = [int]$liveTokens[$token] }
+                # A dead worker pid can be reused by any process; if the pid is
+                # live at all we fail safe and protect the tree (no false kill).
+                if ($ownerPid -gt 0 -and $liveIds.ContainsKey($ownerPid)) {
+                    $protected++
+                    continue
+                }
+            } else {
+                # Untracked browser: legacy heuristics only — automation markers,
+                # never a personal default-profile browser.
+                $isAuto = ($cmd -match 'Jobscraper-next|ms-playwright|playwright-browsers|camoufox|rust_mozprofile|autoapply-tmp|browser-profile-|autoapply-owner') -or ($p.Name -eq 'camoufox.exe')
+                if (-not $isAuto) { continue }
+            }
+            try {
+                Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop
+                # Count the exit only after verification, keep diagnostics otherwise.
+                Start-Sleep -Milliseconds 150
+                if (-not (Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue)) {
                     $reaped++
-                } catch {}
+                } else {
+                    Log-Supervisor ("[RAM-GUARD] Reap target survived termination: pid {0}" -f $p.ProcessId)
+                }
+            } catch {
+                Log-Supervisor ("[RAM-GUARD] Reap failed for pid {0}: {1}" -f $p.ProcessId, $_.Exception.Message)
             }
         }
-        if ($reaped -gt 0) {
-            Log-Supervisor "[RAM-GUARD] Reaped $reaped orphaned automation browser process(es) with dead parent PID."
-        }
+        if ($reaped -gt 0) { Log-Supervisor "[RAM-GUARD] Reaped $reaped owned orphaned automation browser process(es) (dead parent + dead owner token)." }
+        if ($protected -gt 0) { Log-Supervisor "[RAM-GUARD] Protected $protected process(es) whose owner worker is still alive." }
     } catch {}
 }
 

@@ -1,0 +1,23 @@
+// scripts/qa-rules-d.cjs — batch 2b part 1: behavioral answers.
+module.exports = [
+  [/tell me about a time.*failure|something you shipped failed|biggest failure/i, 'My ETL load test at Morgan Stanley: under load the pipeline thrashed at 140 workers. The failure taught me to measure the real limit before scaling — the fix delivered a 3.9x throughput improvement.'],
+  [/tell me about a time.*conflict|disagreed with (a )?(team|colleague)/i, 'At HackIndia, my teammate wanted to hand-roll the submission checker; I argued for reusing a sandbox runner. We went with my approach after a timed prototype — third place of 200+ teams validated the call, and we kept the debate about the code, not the people.'],
+  [/tell me about a time.*pressure|deadline|tight deadline/i, 'The Liquibase grant rollout: 135 grants across 7 schemas had to land with a release. I scripted the full grant set, wired it into Jenkins so review happened at diff time, and it shipped on schedule with zero manual steps.'],
+  [/time you led a team|leadership example/i, 'HackIndia Regionals: I led the build plan for Chaincode (4 people) — I took the editor and submission flow, split the rest, and we placed 3rd of 200+ teams.'],
+  [/proudest|most proud|accomplishment/i, 'The Morgan Stanley ETL concurrency fix: measured the thrash point at 140 workers with a load test I wrote, and the tuning delivered a 3.9x throughput improvement.'],
+  [/why should we hire you/i, 'I bring production data-engineering experience (Spark, Kafka, Snowflake at Morgan Stanley), measurement discipline (my load test found the real 140-worker limit and drove a 3.9x improvement), and I ship automation instead of manual steps.'],
+  [/where do you see yourself.*5 years|five years/i, 'Owning a data platform end to end — pipelines, warehouse and access automation — the way I owned the Liquibase grant system, but at larger scale.'],
+  [/what are your (salary|compensation) expectations/i, '12 LPA (12,00,000 INR per year) — negotiable for the right role.'],
+  [/passionate about|what are you passionate about/i, 'I will not claim a passion abstractly: what consistently pulls me in is making data pipelines measurable and fast — the 3.9x ETL improvement came from that pull.'],
+  [/how do you handle (stress|pressure)|work under pressure/i, 'I reduce it to numbers: during the ETL load-test crunch at Morgan Stanley I wrote the test that showed the 140-worker thrash, which turned an opinion fight about scaling into a measured fix.'],
+  [/describe a challenge.*overcame|hardest problem/i, 'The ETL thrash at Morgan Stanley: throughput collapsed under load. I wrote a load test, found the break at 140 workers, and the tuning from that evidence delivered a 3.9x improvement.'],
+  [/are you under (a )?(non-)?compete/i, 'No — my Morgan Stanley apprenticeship has ended and I am under no non-compete restriction.'],
+  [/have you worked on improving mobile ux/i, 'No — my production work has been backend and data engineering (Spark, Kafka, Snowflake); mobile UX is not in my experience.'],
+  [/have you done any project.*computer vision|machine learning problem.*learn/i, 'No — I have not worked in computer vision or deep learning. My depth is data engineering: Spark, Kafka, Snowflake pipelines and Python ETL at Morgan Stanley.'],
+  [/how are language and vision transformers different/i, 'I have not worked with transformers professionally and will not pretend otherwise — this is outside my experience.'],
+  [/do you hold.*cpa.*asa.*cfa|professional designations/i, 'No — I hold no professional designations such as CPA, ASA or CFA.'],
+  [/icp, persona.*sold|average deal size|have you sold/i, 'I have no sales experience — my background is engineering, not sales.'],
+  [/when describing your past work.*separate/i, 'Yes — I keep that separation explicit: at Morgan Stanley I personally implemented the Liquibase grant automation and the ETL load test, while the wider platform team owned the upstream CIAM services.'],
+  [/what is your biggest motivation/i, 'Working on data problems at scale with a team that reviews code seriously — my best growth came from the Morgan Stanley data platform and from open-source review cycles.'],
+  [/have you worked on a globally distributed.*team.*english/i, 'Yes — Morgan Stanley is a global firm; my reviews, stand-ups and documentation were all in English with distributed colleagues.'],
+];

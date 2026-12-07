@@ -9,6 +9,26 @@ export interface LivenessCheckResult {
   description?: string;
   title?: string;
   retry?: boolean;
+  /** T6/P4: true when `reason` is an eligibility decision (experience gate,
+   *  unsupported portal, board root) rather than a definitive closure. Such
+   *  rows must never be written as skipped_closed. */
+  policySkip?: boolean;
+}
+
+/** Definitive closures: the only dispositions that may set skipped_closed.
+ *  Everything else a preflight `skipped` can mean is a policy skip. */
+export type LivenessDisposition = 'definitive_closed' | 'policy_skip' | 'temporary_failure' | 'live';
+
+const DEFINITIVE_CLOSED_REASONS = new Set(['job_closed', 'http_404', 'http_410', 'closed_posting_marker']);
+
+export function classifyLivenessOutcome(status: string, reason: string | undefined): LivenessDisposition {
+  const r = String(reason || '');
+  if (status === 'retry') return 'temporary_failure';
+  if (status === 'skipped') {
+    return DEFINITIVE_CLOSED_REASONS.has(r) ? 'definitive_closed' : 'policy_skip';
+  }
+  if (status === 'not-live-check') return DEFINITIVE_CLOSED_REASONS.has(r) ? 'definitive_closed' : 'policy_skip';
+  return 'live';
 }
 
 /**
@@ -22,12 +42,14 @@ export async function checkJobUrlLiveness(
 ): Promise<LivenessCheckResult> {
   const preflight = await fastApiPreflightCheck(url, options);
   if (preflight.status === 'skipped') {
-    return {
-      live: false,
-      reason: preflight.reason || 'job_closed',
-      description: preflight.description,
-      title: preflight.title,
-    };
+    const reason = preflight.reason || 'job_closed';
+    // P4/T6: only a definitive closure is not-live. Policy skips (exceeds_max_experience,
+    // unsupported_proprietary_portal, board_root_not_requisition, invalid_url) keep the
+    // row out of the pool via their own disposition instead of a fake closure.
+    if (classifyLivenessOutcome('skipped', reason) === 'definitive_closed') {
+      return { live: false, reason, description: preflight.description, title: preflight.title };
+    }
+    return { live: true, reason, policySkip: true, description: preflight.description, title: preflight.title };
   }
   if (preflight.status === 'retry') {
     return {
@@ -81,10 +103,11 @@ export async function sweepBatchLiveness<T extends { id: string | number; ats: s
   jobs: T[],
   concurrency = 6,
   checkFn: (ats: string, url: string) => Promise<LivenessCheckResult> = checkJobUrlLiveness
-): Promise<{ live: T[]; closed: Array<{ job: T; reason: string }> }> {
+): Promise<{ live: T[]; closed: Array<{ job: T; reason: string }>; policySkipped: Array<{ job: T; reason: string }> }> {
   const live: T[] = [];
   const closed: Array<{ job: T; reason: string }> = [];
-  if (jobs.length === 0) return { live, closed };
+  const policySkipped: Array<{ job: T; reason: string }> = [];
+  if (jobs.length === 0) return { live, closed, policySkipped };
 
   let cursor = 0;
   async function worker(): Promise<void> {
@@ -94,7 +117,10 @@ export async function sweepBatchLiveness<T extends { id: string | number; ats: s
       if (!job) break;
       try {
         const res = await checkFn(job.ats, job.url);
-        if (res.live) {
+        if (res.policySkip) {
+          // T6: eligibility decisions are their own disposition — never a closure.
+          policySkipped.push({ job, reason: res.reason ?? 'policy_skip' });
+        } else if (res.live) {
           live.push(job);
         } else {
           closed.push({ job, reason: res.reason ?? 'closed' });
@@ -108,5 +134,5 @@ export async function sweepBatchLiveness<T extends { id: string | number; ats: s
 
   const workerCount = Math.max(1, Math.min(concurrency, jobs.length));
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
-  return { live, closed };
+  return { live, closed, policySkipped };
 }

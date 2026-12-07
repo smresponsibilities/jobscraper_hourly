@@ -179,6 +179,38 @@ names the live blockers:
   their full name" conditional + "Which industries have you worked in?"
   checkboxes — all covered by existing rules/labels.
 
+## Finding 17 — Keyloop (lever) ethnicity survey park: optional question, no
+## matching option, profile says prefer-not-disclose (2026-12-06, 11:05 IST)
+
+Session autoaply_1795540163679_r4octw (Keyloop, https://jobs.lever.co/keyloop/
+9ad6fad2-0bf9-4d42-9186-dbdef559c5ca/apply) paused with 9x "I identify my
+ethnicity asSelect all that apply" needs_review rows (surveysResponses
+checkbox group). Grounded probe of the live apply page (HTTP 200):
+
+- The survey question is `"required":false` in Lever's embedded JSON — an
+  OPTIONAL demographic survey field, yet the runner surfaced all its checkboxes
+  as needs_review blockers and paused the session.
+- The 9 options are fixed ("White / Caucasian", "Hispanic, Latino, or Spanish
+  origin", "Black or African American", "Asian", "Native Hawaiian or other
+  Pacific Islander", "Indigenous Peoples, First Nations, Native American, or
+  Alaska Native", "Middle Eastern or North African", "Some other race,
+  ethnicity, or origin", "Indian") — there is NO "Prefer not to disclose"
+  checkbox on this form.
+- Profile EEO fact is raceOrEthnicity = "Prefer not to disclose". With no
+  matching option, selecting any checkbox would contradict the profile and
+  count as fabrication → PARKED with the exact question text; no rerun.
+
+The omnidian scoped answer "I identify my ethnicity asSelect all that apply" →
+"Prefer not to disclose" (candidate.json) must NOT be reused for keyloop: that
+employer's form apparently offers the option, this one does not. EMPLOYER_SCOPED
+answers are per-employer exactly because option sets differ.
+
+Pass 2 fix (new): treat `required:false` Lever survey groups (ethnicity/gender/
+veteran/disability block) as skip-if-unanswered — never needs_review blockers.
+Gruve "The work location will be Navi Mumbai, Are you comfortable?*" already
+has its EMPLOYER_SCOPED answer (true) on file; drain7 scanned zero pending
+sessions, so no rerun target exists this cycle.
+
 ## Finding 13 — pre-existing: lever loop test resume read-back flake (not Batch A)
 `lever observed form fills...` in portal-snapshots.test.ts fails at the resume
 bytes assertion (`files[0]` undefined) IDENTICALLY on the stashed pre-Batch-A

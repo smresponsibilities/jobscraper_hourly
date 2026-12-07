@@ -1,0 +1,9 @@
+# Implement the application pipeline backlog
+
+Work in D:\Jobscraper-next using PowerShell. Read HANDOFF.md first, then docs/EIGHT-PILLAR-DELIVERY-20261206.md in full. Execute its implementation checklist, ATS checkpoints, COHORT-01 and CHROME-01. Use docs/LINE-BY-LINE-AUDIT-REPORT.md for T1–T6. Implement and test the fixes. Do not stop at a plan.
+
+1. Create or update docs/WORKHORSE-RESULTS.md. Track P1–P8, T1–T6, Q-01, Q-02, GH-01, FORM-01, ATS-10, COHORT-01 and CHROME-01/C1–C4. Cross-reference shared fixes. Preserve concurrent changes.
+2. Collect the Chrome baseline before editing cleanup. Start functional fixes with durable receipt recovery and the 25/25 unchanged-Next fixture. Follow the checklist dependencies. Complete COHORT-01 before claiming comparative results.
+3. For each subticket reproduce the failure, identify its owning function, implement the correction, rerun the original fixture and its negative control. Use the ticket's primary references where relevant. Cite the section and distinguish documented behavior from measurements.
+4. Start with temporary databases, local fixtures, isolated browser profiles and fake dispatch. Follow ATS-10 for real-page fill-only checks, Greenhouse first. Record each of ten distinct eligible requisitions per supported ATS or report the shortfall. Never submit employer applications as regression tests, guess declarations or bypass human verification. Never clean up an unrelated browser.
+5. Record exact commands, exit status, before/after evidence, remaining limitations and rollback per ticket. For Chrome report owned survivors and retained private bytes separately from machine-wide pressure. If no leak reproduces, say so. Finish independent work when a ticket is blocked. Return the results path, verified outcomes and first unresolved failure. Do not push.

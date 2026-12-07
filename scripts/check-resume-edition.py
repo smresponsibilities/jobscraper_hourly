@@ -21,6 +21,8 @@ def inspect(root):
         with pdf.PdfDocument(final) as rendered:
             if len(rendered) != 1: raise ValueError(f"{role}: expected one page")
             text = normalized(rendered[0].get_textpage().get_text_range())
+        if any(marker in text for marker in ("â€","ã©","ã—","�")):
+            raise ValueError(f"{role}: corrupted punctuation or text encoding in exported PDF")
         section = ""
         verbs = set()
         counts = {}

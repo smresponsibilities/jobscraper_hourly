@@ -1,0 +1,24 @@
+# Independent application pipeline audit
+
+Work in PowerShell. Primary checkout is D:\Jobscraper-next. Inspect D:\REA as a local comparison checkout. First read the applicable AGENTS.md files, the primary HANDOFF.md and the REA README. Determine what REA actually implements. Record both HEADs, dirty paths relevant to findings, timestamp and evidence window. Preserve concurrent edits. Write the audit to D:\Jobscraper-next\docs\LINE-BY-LINE-AUDIT-REPORT.md. Replace its pending marker when findings exist. Edit only that report. Do the audit yourself.
+
+## Evidence and scope
+
+Start from docs/EIGHT-PILLAR-DELIVERY-20261206.md (including Q-01/Q-02), docs/REPEATED-HANDHOLD-AUDIT-20261206.md, docs/SUBMISSION-BLOCKERS-20261206.md and docs/CHATGPT-PROMPT-20261206.md. Treat their claims as leads. Follow actual invoked entry points, including schedules, into producers, consumers, persistence, retries and cleanup. Read each relevant function line by line, including early returns, exception paths and tests. Inventory exact reviewed file and line ranges. Mark unread, unreachable, generated and unavailable paths explicitly. Do not claim repository-wide coverage from keyword searches.
+
+For each pillar P1–P8 use its name from the delivery tickets. Trace one redacted example end to end if available. Record input shape, identifier, transformation, output, durable owner, next consumer and what happens after failure or restart. Cover board discovery, intake, job fit, ownership, liveness, required-field validation, attachments, dispatch, employer receipts, scheduling and resource cleanup. Reconcile counts across handoffs for the same frozen cohort. Distinguish historical logs, current snapshots, code behavior and inferred causes.
+
+Compare each critical behavior with a concrete implementation in D:\REA where comparable. Cite both file:line ranges and an observable invariant or test. Where REA has no counterpart say so. For current best practice consult primary references such as SQLite transaction documentation, Playwright actionability and isolation docs, Chromium's process model and official ATS documentation. Cite exact URL, access date, applicability and limitation. If offline, label external comparisons unverified. A popular tool or a feature in REA alone proves no superiority.
+
+## Checks the report must answer
+
+- Where do eligible requisitions stop? Distinguish field coverage, distinct validated review-ready jobs per 100 frozen eligible requisitions, actual dispatches and distinct employer receipts. Is 90/100 supported? Show numerator, denominator and unknowns.
+- Inspect stale lock takeover, overlapping gate and drain, duplicate queue entries, replay after uncertain dispatch, timeout evidence and deletion order. Check if detailed outcomes survive parking.
+- Compare configured Cline model, actual invocation evidence, cadence, watchdog overlap, next eligible time and stop conditions. Can deterministic local checks replace each model decision? What evidence would justify DeepSeek or GLM? Do not create a schedule.
+- Attribute Chrome processes by owner tree/profile and lane. Separate browser, renderer, GPU and utility processes. Record private memory versus working set, sampling time, idle baseline, peak if available, and remaining owned processes after cleanup. Report unknown attribution. Never kill processes or treat one snapshot as proof of a leak.
+- Replay historical questions using the existing read-only replay after inspecting its side effects. Identify new, repeated, conditional, behavioral and unsupported questions. Inspect personalized answers, consent, option matching and missing facts. Draft only from candidate evidence. Check résumé selection and master fallback, PDF text, source-supported numbers and repeated opening verbs. Do not copy contact details or sensitive answers to the report.
+- Check that human-verification pages pause for user action and preserve state. Do not investigate bypasses, transfer tokens, run solver jobs or submit to employers. Run only non-dispatching checks with temporary fixtures or read-only snapshots. Do not mutate queues or contact anyone.
+
+## Deliverable and stopping rule
+
+Lead with the first verified loss point and highest-impact correction. Include a pillar comparison table, source coverage ledger, reproducible evidence and prioritized tickets. For each ticket include responsible path, failure case, steps and substeps, temporary fixture, command, expected result, negative regression test, metric and rollback. Cross-reference existing tickets instead of duplicating them. Record actual command outcomes separately from proposed tests. Give each pillar a verdict of verified, failed or unknown with rationale. End with remaining blind spots and the next safe single-job proof. Keep logs out of chat. Return only the report path, top three findings and any material blocker.

@@ -122,9 +122,18 @@ what's broken, and report honestly.
 1. Location typeahead quarantine (~14 rows) — ArrowDown+Enter added but
    untested on live. If it doesn't select the suggestion, try clicking
    the .itta-results .itta-item element instead of pressing keys.
-2. Lever visual-grid captcha agent — wired but untested. First live grid
-   will show [captcha-agent] lines. If Gemini vision can't solve it,
-   try model gemini-2.0-flash or increase rounds to 12.
+2. Lever visual-grid captcha agent — chain BUILT and LIVE as of 2026-12-06
+   (was: wired but untested). Every engagement logs to out/captcha-agent.log
+   (self-logging; the gate spawns it with stdio:'ignore' so console output is
+   lost) and every round's screenshot lands in out/captcha-agent-shots/.
+   Root causes found and fixed: bundled chromium missing (popup now uses
+   system Chrome channel), popup form was blank (runner now passes
+   prefillFields so the popup submits and surfaces the grid), title marker
+   wiped on navigation (popup re-tags on framenavigated), GEMINI key in .env
+   was junk-padded (trimmed to the valid 39-char key). Still unproven: an
+   actual grid solve — watch for `round N: clicks>0` in the agent log.
+   NOTE: the MCP native exe lives at D:\computerusemcp\bin\computer-use-native.exe
+   (compiled 2026-10-20), NOT src\native as older notes say.
 3. Omnidian remaining fails — work-auth Yes, live-in-India Yes,
    relocate-Bangalore Yes: the preemptive batch may cover these. Verify
    on the next drain cycle.
@@ -246,7 +255,8 @@ Verify:
 
 If the agent fails:
 - Check if the MCP native exe compiled: computer-use-native.exe in
-  D:\computerusemcp\src\native\
+  D:\computerusemcp\bin\ (correct path as of 2026-12-06; the old
+  src\native path is stale)
 - Check if Gemini vision returned valid JSON or mojibake
 - Check if the window title matched (AUTOAPPLY-HITL prefix)
 - Try increasing rounds from 8 to 12

@@ -1,0 +1,227 @@
+// out/submit-100.cjs — 100-job live submission loop (owner-approved)
+// Processes eligible rows through Q-02 live mode one at a time.
+// Evidence: out/submit-100-results.jsonl + out/submit-100.log
+// Stop conditions: 100 processed, STOP file, or candidate pool exhausted.
+const { execFileSync, spawn } = require('node:child_process');
+const fs = require('node:fs');
+const { DatabaseSync } = require('node:sqlite');
+
+// Operator override (2026-12-07): SUBMIT100_TARGET extends the processed target
+// beyond the original 100 (e.g. 393 = 100 + 200 more) without touching history.
+const TARGET = Number(process.env.SUBMIT100_TARGET || 100);
+const continuing = process.argv.includes('--resume-to-receipts');
+function readProgress(){
+  const rows = fs.existsSync(RESULTS) ? fs.readFileSync(RESULTS,'utf8').trim().split(/\r?\n/).filter(Boolean).map(s=>JSON.parse(s)) : [];
+  if(rows.some(r=>!r.id || typeof r.receiptConfirmed !== 'boolean')) throw Error('Invalid batch ledger');
+  return {seen:new Set(rows.map(r=>r.id)), confirmed:new Set(rows.filter(r=>r.receiptConfirmed).map(r=>r.id)).size};
+}
+const STOP_FILE = process.env.SUBMIT100_STOP || 'out/submit-100.stop';
+const RESULTS = process.env.SUBMIT100_RESULTS || 'out/submit-100-results.jsonl';
+const LOG = process.env.SUBMIT100_LOG || 'out/submit-100.log';
+const DEFERRALS = process.env.SUBMIT100_DEFERRALS || 'out/submit-100-deferrals.jsonl';
+const LOCK_FILE = process.env.SUBMIT100_LOCK || 'out/submit-100.lock';
+// P3 (post-run-100): the resume stop condition is `processed >= TARGET` — the
+// final batch proved `confirmed >= TARGET` unreachable autonomously (confirmed
+// stays at 4 while receipt verification is manual reconciliation), which drove
+// 193 dispatches for the documented 100-processed target. `--resume-to-receipts`
+// still baselines progress from the ledger; it just no longer changes the stop rule.
+const MIN_RAM_GB = Number(process.env.SUBMIT100_MIN_RAM_GB || 1.4);
+// P3 test hooks (defaults unchanged): SUBMIT100_RUNNER swaps the per-row child
+// for a stub dispatcher and SUBMIT100_DB points loadCandidates at a temp queue.
+const RUNNER_SCRIPT = process.env.SUBMIT100_RUNNER || 'scripts/submit-verified-ready-jobs.ts';
+
+// P3: single-owner lock. A second wrapper must not acquire ownership while a
+// live one holds it; a dead owner's lock is reclaimed. Env-overridable for tests.
+function acquireWrapperLock() {
+  try {
+    fs.writeFileSync(LOCK_FILE, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }), { flag: 'wx' });
+    return true;
+  } catch (err) {
+    if (err && err.code === 'EEXIST') {
+      try {
+        const owner = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+        let alive = false;
+        try { process.kill(owner.pid, 0); alive = true; } catch { alive = false; }
+        if (alive) {
+          // P3 (2026-12-07): PID reuse guard — Windows hands the dead wrapper's
+          // PID to unrelated processes within seconds, and process.kill(pid, 0)
+          // then reports a live "owner" that is not ours. The lock owner must
+          // actually be a submit-100 wrapper; anything else reclaims.
+          let ownerCmd = '';
+          try {
+            ownerCmd = String(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${owner.pid}").CommandLine`], { encoding: 'utf8', timeout: 8000, windowsHide: true }));
+          } catch { ownerCmd = ''; }
+          if (/submit-100\.cjs/.test(ownerCmd)) {
+            log(`another wrapper owns the batch (pid=${owner.pid}); exiting without dispatching`);
+            return false;
+          }
+          log(`stale wrapper lock (pid=${owner.pid} reused by another process); reclaiming`);
+        } else {
+          log(`stale wrapper lock (pid=${owner.pid} dead); reclaiming`);
+        }
+      } catch { /* unreadable lock: reclaim */ }
+      try { fs.writeFileSync(LOCK_FILE, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), reclaimed: true })); return true; } catch (err2) { log(`cannot acquire wrapper lock: ${err2 && err2.message}`); return false; }
+    }
+    log(`cannot create wrapper lock: ${err && err.message}`); return false;
+  }
+}
+function releaseWrapperLock() {
+  try {
+    const owner = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+    if (owner.pid === process.pid) fs.unlinkSync(LOCK_FILE);
+  } catch { /* already gone */ }
+}
+// P8: durable deferral record — a RAM-skipped job id must survive the process
+// (the in-memory candidates list is never revisited by this wrapper instance).
+function recordDeferral(id, free) {
+  try { fs.appendFileSync(DEFERRALS, JSON.stringify({ at: new Date().toISOString(), id, freeRamGb: free, reason: 'ram_below_min' }) + '\n'); } catch { /* best-effort */ }
+}
+
+function log(msg) {
+  const line = `[${new Date().toISOString()}] ${msg}`;
+  fs.appendFileSync(LOG, line + '\n');
+  console.log(line);
+}
+function freeRamGb() {
+  try {
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory'], { encoding: 'utf8', timeout: 8000, windowsHide: true });
+    return Math.round((Number(out.trim()) / 1048576) * 100) / 100;
+  } catch { return 0; }
+}
+// P8/P6: hard ceiling on one attempt. The live batch hung twice for 14+ minutes
+// on Zimperium lever rows (HITL popup poll / page freeze under RAM pressure)
+// while the old wrapper awaited child exit with no timeout — the whole serial
+// batch blocked. 480s covers the longest legitimate run observed (304s).
+const ATTEMPT_TIMEOUT_MS = Number(process.env.SUBMIT100_ATTEMPT_TIMEOUT_MS || 480_000);
+function loadCandidates() {
+  // P3 (2026-12-07): SQLITE_BUSY is transient (the hourly intake's write
+  // transactions, a Q-02 child's claim) — retry the read-only snapshot a
+  // bounded three times before giving up; a fatal here killed the whole batch.
+  let rows = [];
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const db = new DatabaseSync(process.env.SUBMIT100_DB || 'state/autoapply/portal-review/queue.sqlite', { readOnly: true });
+      rows = db.prepare("SELECT id, normalized_url, status, payload FROM applications WHERE status IN ('queued','paused_for_review')").all();
+      db.close();
+      break;
+    } catch (err) {
+      if (attempt === 3) throw err;
+      log(`queue read busy (attempt ${attempt}/3): ${err && err.message}`); 
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+    }
+  }
+  const out = [];
+  for (const r of rows) {
+    let p = {};
+    try { p = JSON.parse(r.payload); } catch { continue; }
+    const u = String(p.jobUrl || r.normalized_url || '');
+    if (!/^https?:\/\//.test(u)) continue;
+    let ats = null;
+    if (/greenhouse\.io|gh_jid=/i.test(u)) ats = 'greenhouse';
+    else if (/lever\.co|workable\.com/i.test(u)) ats = 'lever';
+    else if (/ashbyhq\.com/i.test(u)) ats = 'ashby';
+    else if (/breezy\.hr/i.test(u)) ats = 'breezy';
+    if (!ats) continue;
+    const reason = String(p.reason || p.error || '');
+    if (/captcha|challenge|cloudflare|login|sign|password|verification|mailbox|otp|no receipt|reconcile|ambiguous|q02_dispatch/i.test(reason)) continue;
+    if (p.submissionAttempted === true || p.submissionPhase) continue; // already dispatched
+    if (/job_closed|no longer|expired|position.*closed/i.test(reason)) continue;
+    out.push({ id: r.id, company: String(p.company || ''), title: String(p.title || ''), ats, url: u, status: r.status });
+  }
+  // Operator yield override (2026-12-07): deliverable ATS first. Greenhouse
+  // rows hit the recaptcha-enterprise wall (submit click fires, POST never
+  // leaves — no employer acknowledgment mail ever arrives), so they go last;
+  // lever rows route through the HITL popup where the Gemini captcha agent
+  // solves visual grids (the Trackmind confirmed row's path) — lever first.
+  const rank = { lever: 0, ashby: 1, breezy: 2, greenhouse: 3 };
+  // GOAL-AI-ENGINEERING (2026-12-08): AI/ML titles sort above the ATS rank.
+  // Mirrors shared/goal-ai-engineering.ts (plain .cjs cannot import TS).
+  const AI_CORE_TITLE = /\b(?:ai|artificial intelligence|ml|machine learning|deep learning|llm|llms|genai|generative ai|nlp|computer vision|mlops|applied ai|ai\/ml)\b/i;
+  const aiTier = (t) => (AI_CORE_TITLE.test(String(t || '')) ? 0 : 1);
+  out.sort((a, b) => (aiTier(a.title) - aiTier(b.title)) || ((rank[a.ats] ?? 4) - (rank[b.ats] ?? 4)));
+  return out;
+}
+
+(async () => {
+  if (!acquireWrapperLock()) return;
+  try {
+    await runLoop();
+  } finally { releaseWrapperLock(); }
+})().catch(err => { log('fatal: ' + (err && err.stack ? err.stack : String(err))); });
+
+async function runLoop() {
+  log(`submit-100 start: baseline applied count from queue`);
+  const previous = continuing ? readProgress() : {seen:new Set(),confirmed:0};
+  const candidates = loadCandidates().filter(c=>!previous.seen.has(c.id));
+  log(`eligible candidate pool: ${candidates.length} rows`);
+  let processed = previous.seen.size, confirmed = previous.confirmed, unconfirmed = 0, failed = 0, skipped = 0, preSubmit = 0;
+  const startedAt = Date.now();
+  for (const cand of candidates) {
+    // P3: stop on processed (distinct rows through the ledger) in BOTH modes.
+    // The old `continuing ? confirmed : processed` rule never fired on its own
+    // (confirmed requires manual receipt reconciliation) and the final batch
+    // ran to 193 rows against the documented 100-processed target.
+    if (processed >= TARGET) { log('TARGET 100 reached'); break; }
+    if (fs.existsSync(STOP_FILE)) { log('STOP file detected'); break; }
+    const free = freeRamGb();
+    if (free < MIN_RAM_GB) {
+      log(`RAM low (${free} GB); waiting 30s before ${cand.id}`);
+      await new Promise(r => setTimeout(r, 30000));
+      if (freeRamGb() < MIN_RAM_GB) { log(`RAM still low; skipping ${cand.id} this cycle`); recordDeferral(cand.id, freeRamGb()); skipped++; continue; }
+    }
+    const rowFile = `out/submit100-row-${cand.id.replace(/[^a-z0-9_-]/gi, '_')}.log`;
+    log(`[${processed + 1}/${TARGET}] dispatching ${cand.company} (${cand.ats}) ${cand.id}`);
+    const t0 = Date.now();
+    const outcome = await new Promise((resolve) => {
+      const fd = fs.openSync(rowFile,'w');
+      let child;
+      try {
+        child = spawn(process.execPath, ['--import','tsx', RUNNER_SCRIPT, '--job',cand.id], {
+          cwd: process.cwd(), windowsHide:true, stdio:['ignore',fd,fd],
+          env:{...process.env,AUTOAPPLY_Q02_LIVE:'1',AUTOAPPLY_CAPTCHA_AGENT:'1',AUTOAPPLY_STEP_BUDGET_CAP_MS:'480000'}
+        });
+      } finally {fs.closeSync(fd);}
+      // P3/P8: a hung attempt (Zimperium lever rows froze 14+ min past the HITL
+// popup budget) must not block the serial batch forever.
+let timedOut = false;
+const timer = setTimeout(() => {
+  timedOut = true;
+  log(`attempt hard timeout (${ATTEMPT_TIMEOUT_MS / 1000}s); killing child tree for ${cand.id}`);
+  try { execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { timeout: 15000, windowsHide: true }); } catch (e) { log(`taskkill failed for ${child.pid}: ${e && e.message}`); }
+}, ATTEMPT_TIMEOUT_MS);
+child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.message,logText:''}); });
+      child.on('exit', (code) => {
+        let logText = '';
+        try { logText = fs.readFileSync(rowFile, 'utf8'); } catch {}
+        const outcomeLine = logText.split('\n').filter(l => l.includes('runner outcome') || l.includes('no queue row') || l.includes('not claimable') || l.includes('decision=')).pop() || `(exit ${code})`;
+        clearTimeout(timer);
+        resolve({ code, outcomeLine: outcomeLine.trim().slice(0, 250), logText, timedOut });
+      });
+    });
+    const durationMs = Date.now() - t0;
+    const text = outcome.logText || '';
+    const receiptConfirmed = /decision=dispatched_confirmed/.test(text);
+    const receiptUnconfirmed = /decision=dispatched_unconfirmed/.test(text);
+    const preSubmitBlocked = /decision=pre_submit_blocked/.test(text);
+    const reviewReady = /Ready for submission review/.test(text);
+    const validationErrors = /Validation or field errors/.test(text);
+    const challengeWall = /CAPTCHA needs browser review/.test(text);
+    let classification = 'other';
+    if (receiptConfirmed) { classification = 'submitted_confirmed'; confirmed++; }
+    else if (receiptUnconfirmed) { classification = 'submitted_unconfirmed'; unconfirmed++; }
+    else if (preSubmitBlocked) { classification = 'pre_submit_blocked'; preSubmit++; }
+    else if (outcome.timedOut) { classification = 'attempt_timeout'; failed++; }
+    else if (/no queue row|not claimable/.test(outcome.outcomeLine)) { classification = 'skipped_claimed_or_missing'; skipped++; }
+    else if (challengeWall) { classification = 'challenge_wall'; failed++; }
+    else if (validationErrors) { classification = 'validation_errors'; failed++; }
+    else if (/Ready for submission review/.test(outcome.outcomeLine)) { classification = 'review_ready_not_submitted'; failed++; }
+    else { failed++; }
+    processed++;
+    const record = { at: new Date().toISOString(), id: cand.id, company: cand.company, ats: cand.ats, classification, receiptConfirmed, durationMs, outcome: outcome.outcomeLine };
+    fs.appendFileSync(RESULTS, JSON.stringify(record) + '\n');
+    log(`[${processed}/${TARGET}] ${cand.company}: ${classification} (${(durationMs / 1000).toFixed(0)}s) — confirmed=${confirmed} unconfirmed=${unconfirmed} preSubmit=${preSubmit} failed=${failed} skipped=${skipped}`);
+    await new Promise(r => setTimeout(r, 15000));
+  }
+  const minutes = ((Date.now() - startedAt) / 60000).toFixed(0);
+  log(`submit-100 complete: processed=${processed} confirmed=${confirmed} unconfirmed=${unconfirmed} preSubmitBlocked=${preSubmit} failed=${failed} skipped=${skipped} in ${minutes} min`);
+}

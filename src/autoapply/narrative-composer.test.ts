@@ -56,3 +56,15 @@ test('narratives use provided excerpts and leave unsupported personal incidents 
   assert.equal(composeGroundedNarrative('What is your notice period?', profile), null);
   assert.equal(verifyTruthfulNarrative('I have 5 years of professional experience.', profile), false);
 });
+
+test('new behavioral wording retrieves a saved fact only for the matching standalone intent', () => {
+  const candidate = { ...profile, answers: [
+    { scope: 'GLOBAL_FACT' as const, question: 'Tell us about an instance where you identified an opportunity for automation', value: 'I automated access grants with Liquibase.' },
+    { scope: 'GLOBAL_FACT' as const, question: 'Describe your achievements', value: 'I led a four-person team.' },
+  ] };
+  const resolve = (question: string) => resolveCandidateAnswer('unknown', candidate, { question, fieldType: 'textarea' });
+  assert.equal(resolve('Describe a workflow you automated').value, candidate.answers[0].value);
+  assert.equal(resolve('What achievement are you most proud of?').value, candidate.answers[1].value);
+  assert.equal(resolve('Describe a workflow you automated in a hospital').value, undefined);
+  assert.equal(resolve('How do you spend your free time?').value, undefined);
+});

@@ -1,5 +1,6 @@
 import { chromium, type Browser, type BrowserContext, type Page, type Locator, type Frame, type Request } from 'patchright';
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, unlinkSync, utimesSync, appendFileSync } from 'node:fs';
+import { recordOwnerToken } from './owner-token.js';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
@@ -28,7 +29,7 @@ import { captureEvidence, sanitizedDocument } from './evidence.js';
 import { authenticateApplication, hasEmailAuthenticationGate, markWorkdayHostVerified } from './authentication.js';
 import type { CredentialVault } from './vault.js';
 import { attemptAutonomousCaptchaSolve, injectSolvedCaptchaToken, lastCaptchaDeferralCode } from './captcha.js';
-import { comboboxSelection, consumeLastWidgetOpError, isVisibleApplicationControl, harvestControlOptions, stealthClick, fillAsyncLocationCombobox, fillSmartRecruitersCountryCombobox, selectAshbyYesNoOrCheckboxGroup, selectHarvestedOption, translateCanonicalAnswerToOption, fillLeverLocationInput, fillPhoneInputSmart, getActiveFormFrame, waitForReactiveQuiescence, uploadFileWithCdpFallback } from './widgets.js';
+import { comboboxSelection, consumeLastWidgetOpError, isVisibleApplicationControl, harvestControlOptions, stealthClick, fillAsyncLocationCombobox, fillSmartRecruitersCountryCombobox, selectAshbyYesNoOrCheckboxGroup, selectHarvestedOption, translateCanonicalAnswerToOption, fillLeverLocationInput, fillPhoneInputSmart, getActiveFormFrame, waitForReactiveQuiescence, uploadFileWithCdpFallback, isLocationAutocompleteField, recommitControlValue } from './widgets.js';
 import { unwrapDirectAtsApplicationUrl, isOfflineDinoPage, waitForInternetRecoveryIfOffline } from './url-unwrapper.js';
 import { installRamDietRouteFilter, enforceHumanSubmissionPacingFloor } from './ram-and-pacing.js';
 export { stealthClick, getActiveFormFrame } from './widgets.js';
@@ -59,10 +60,10 @@ import { captureElementFingerprint, saveAdaptiveFingerprint, findAdaptiveLocator
 import { loadHostSessionState, saveHostSessionState, markHostOutcome } from './session-pool.js';
 import { checkJobUrlLiveness } from './guardrails/liveness-sweeper.js';
 import { createResilientBrowserContext, getResilientContextTier } from './resilient-context.js';
-import { JobActivityWatchdog, getProviderTimeoutConfig } from './watchdog-timer.js';
+import { JobActivityWatchdog, getProviderTimeoutConfig, MAX_ADAPTIVE_ATTEMPT_MS } from './watchdog-timer.js';
 import { AttemptTimeoutError } from './attempt-deadline.js';
 import { applyClubbedValueTransform } from './clubbing.js';
-import { runOnDemandHumanPopup } from './hitl-popup.js';
+import { runOnDemandHumanPopup, sanitizeMissingQuestionLabels } from './hitl-popup.js';
 import { selectVerifiedResume, verifyResumePair } from '../resume/verified-edition.js';
 import { resolveCoverLetterPdfPath } from '../resume/cover-letter-builder.js';
 import { appendJobRunHistory } from './run-history.js';
@@ -447,6 +448,21 @@ export async function selectIdentifiedResumeInput(pageOrFrame: Page | Frame): Pr
     if (classifyFileUploadSlot(label) === 'resume') matches.push(input);
   }
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+async function collectHitlPrefillFields(page: Page): Promise<Array<{ name: string; value: string; type?: string; checked?: boolean }>> {
+  return page.evaluate(() => {
+    const fields: Array<{ name: string; value: string; type?: string; checked?: boolean }> = [];
+    for (const el of Array.from(document.querySelectorAll('input, textarea, select'))) {
+      const i = el as HTMLInputElement;
+      if (i.type === 'hidden' || i.type === 'file' || i.type === 'password') continue;
+      if ((i.type === 'radio' || i.type === 'checkbox') && !i.checked) continue;
+      const name = i.getAttribute('name') || i.id;
+      if (!name || !i.value) continue;
+      fields.push({ name, value: i.value, type: i.type, checked: i.checked });
+    }
+    return fields;
+  }).catch(() => []);
 }
 
 export async function ensureStepReadyBeforeNext(frame: Frame, resumePath?: string, jobTitle?: string, jdText?: string): Promise<void> {
@@ -893,6 +909,10 @@ export class AutoApplyRunner {
   private attemptedFieldRefs?: Set<string>;
   private readonly fieldAttempts = new FieldAttemptRegistry();
   private stepCircuitBreaker?: StepCircuitBreaker;
+  /** P5 Breezy retention sweep (2026-12-07): routed location fills remembered
+   *  across the fill phase and the validation phase; re-committed right before
+   *  the invalid-scan because later interactions wipe committed values. */
+  private routedLocationRetries: Array<{ name?: string; input: any; value: string }> = [];
   private pendingLlmBatchFields = new Map<string, UnresolvedPageField>();
   private llmBatchDecisions = new Map<string, LlmFieldDecision>();
   private collectLlmBatchPass = false;
@@ -1844,6 +1864,14 @@ export class AutoApplyRunner {
     this.browser = browser;
     this.ownsContext = true;
     this.ownedBrowserProcess = { token };
+    // T5: persist the launch token so a reaper can distinguish this tree's
+    // owner from a PID-reused or unrelated browser. A live worker PID protects
+    // the whole token tree; after exit the token becomes reapable evidence.
+    recordOwnerToken(path.resolve('state/autoapply/browser-owner-registry.jsonl'), {
+      token,
+      workerPid: process.pid,
+      at: new Date().toISOString(),
+    });
     if (this.activeBrowserEngine === 'camoufox') {
       return browser;
     }
@@ -4396,6 +4424,7 @@ return true;
         }
         let trackedAction: { status: string } | undefined;
         let fieldFailed = false;
+        let deferredToLlmBatch = false;
         try {
         let harvestTimedOut = false;
         type HarvestedChoice = Awaited<ReturnType<typeof harvestControlOptions>>;
@@ -4860,7 +4889,12 @@ return true;
                 options: (effectiveHarvested?.options || []).slice(0, 40),
               });
             }
-            action.status = 'needs_review';
+            const pushedIdx = report.actions.indexOf(action);
+            if (pushedIdx >= 0) report.actions.splice(pushedIdx, 1);
+            if (!isAlreadyHandledChoiceGroup) {
+              report.fieldsFound = Math.max(0, report.fieldsFound - 1);
+            }
+            deferredToLlmBatch = true;
             continue;
           }
           const alreadyFailedGroup = (info.type === 'checkbox' || info.type === 'radio') && info.name && report.actions.some(a => a.status === 'failed' && a.question === action.question && (a as any)._groupName === info.name);
@@ -4902,7 +4936,7 @@ return true;
         const fieldDeadlineAt = Date.now() + fieldDeadlineBudgetMs;
         const remainingFieldMs = () => Math.max(250, fieldDeadlineAt - Date.now());
         try {
-          const isSinglePageAts = ['greenhouse', 'ashby', 'lever'].includes(report.ats);
+          const isSinglePageAts = ['greenhouse', 'ashby', 'lever', 'breezy', 'recruitee', 'workable'].includes(report.ats);
           if (this.useHumanizedInput(options, report)) await this.page!.waitForTimeout(isSinglePageAts ? 100 + Math.random() * 150 : 300 + Math.random() * 300);
           if (info.type === 'file' && document) {
             let docToUpload = document;
@@ -5141,13 +5175,14 @@ return true;
                 action.status = 'filled';
                 action.value = countryVal;
                 this.recordFieldFillProgress(report, classification.category || 'country');
+                this.routedLocationRetries.push({ name: String(info.name || nextSk), input, value: String(action.value ?? countryVal) });
                 continue;
               }
               const wErrCountry = consumeLastWidgetOpError();
               if (wErrCountry) action.error = `${wErrCountry.reason}:${wErrCountry.action}:${wErrCountry.detail}`;
             }
             if (Date.now() > fieldDeadlineAt) throw new FieldDeadlineError(nextSk, fieldDeadlineBudgetMs);
-            if (info.tag !== 'button' && (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id))) {
+            if (info.tag !== 'button' && (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location|\(city,\s*country\)|currently\s+based/i.test(info.label || info.name || info.id))) {
               const city = candidate.personal.city || 'Bengaluru';
               const cityFieldRes = await this.boundedFieldAction(nextSk, remainingFieldMs, () =>
                 fillAsyncLocationCombobox(frame, input, city)
@@ -5162,6 +5197,7 @@ return true;
                 action.status = 'filled';
                 action.value = city;
                 this.recordFieldFillProgress(report, classification.category || 'city');
+                this.routedLocationRetries.push({ name: String(info.name || nextSk), input, value: String(action.value ?? city) });
                 continue;
               }
               const wErrCity = consumeLastWidgetOpError();
@@ -5638,13 +5674,14 @@ return true;
                 action.status = 'filled';
                 action.value = countryVal;
                 this.recordFieldFillProgress(report, classification.category || 'country');
+                this.routedLocationRetries.push({ name: String(info.name || nextSk), input, value: String(action.value ?? countryVal) });
                 continue;
               }
               const wErrCountry = consumeLastWidgetOpError();
               if (wErrCountry) action.error = `${wErrCountry.reason}:${wErrCountry.action}:${wErrCountry.detail}`;
             }
             if (Date.now() > fieldDeadlineAt) throw new FieldDeadlineError(nextSk, fieldDeadlineBudgetMs);
-            if (info.tag !== 'button' && (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location/i.test(info.label || info.name || info.id))) {
+            if (info.tag !== 'button' && (classification.category === 'city' || info.id === 'candidate-location' || /location\s*\((?:city|metro|town)\)|candidate-location|\(city,\s*country\)|currently\s+based/i.test(info.label || info.name || info.id))) {
               const city = candidate.personal.city || 'Bengaluru';
               const cityFieldRes = await this.boundedFieldAction(nextSk, remainingFieldMs, () =>
                 fillAsyncLocationCombobox(frame, input, city)
@@ -5659,6 +5696,7 @@ return true;
                 action.status = 'filled';
                 action.value = city;
                 this.recordFieldFillProgress(report, classification.category || 'city');
+                this.routedLocationRetries.push({ name: String(info.name || nextSk), input, value: String(action.value ?? city) });
                 continue;
               }
               const wErrCity = consumeLastWidgetOpError();
@@ -5788,10 +5826,37 @@ return true;
               // ArrowDown path never fires. After committing the value, press
               // ArrowDown+Enter to select the first suggestion — the universal
               // autocomplete pattern that populates the hidden location field.
-              const isLocationField = /location/i.test(String(refKey)) || /location/i.test(String(action.question || ''));
+              // P5/P7 Breezy evidence (Inallmedia question_0, 2026-12-07): the
+              // Breezy adapter passes section-local ids (`section_<ts>_question_<n>`)
+              // with no propagated label at this routing point, so the city
+              // autocomplete never engaged — a free-typed value was cleared by
+              // the page on blur and the run parked on "Please fill out this
+              // field". Read the control's accessible label from the DOM before
+              // deciding whether the ArrowDown+Enter autocomplete select applies.
+              const isLocationField = await isLocationAutocompleteField(frame, input, String(refKey), String(action.question || ''));
+              this.log(`[LOC-ROUTE] ${String(refKey).slice(0, 60)} -> ${isLocationField}`);
               if (isLocationField) {
+                // 2026-12-07 Inallmedia live evidence: Breezy's city widget
+                // discards JS-set values ~24 s after fill ("ok" fill then
+                // "Please fill out this field" at validation), and its
+                // autocomplete mounts only on real keystrokes. Re-type the
+                // committed value through the keyboard before selecting, so
+                // the page's own suggestion flow sees real input events.
+                try {
+                  await input.fill('', { timeout: 2000 });
+                  await input.pressSequentially(stringVal, { timeout: 8000 });
+                } catch { /* keep the committed JS value if typing is refused */ }
                 await input.press('ArrowDown').catch(() => {});
                 await input.press('Enter').catch(() => {});
+                this.routedLocationRetries.push({ name: String(info.name || refKey), input, value: stringVal });
+              } else {
+                // P5 Breezy v4 (2026-12-07): remember EVERY committed text-like
+                // fill, not only routed locations. Inallmedia question_0 is
+                // filled through this generic branch, so the validation-phase
+                // sweep and the name-matched rescue never had an entry for it
+                // and the section re-render wipe survived both. Only text-ish
+                // types are recorded — this branch is the text fill path.
+                this.routedLocationRetries.push({ name: String(info.name || refKey), input, value: stringVal });
               }
               const typedVal = await Promise.race([
                 input.evaluate((el) => String((el as HTMLInputElement).value ?? '')).catch(() => ''),
@@ -5992,7 +6057,7 @@ return true;
           fieldFailed = true;
           throw innerErr;
         } finally {
-          if (refKey) {
+          if (refKey && !deferredToLlmBatch) {
             const outcome: FieldAttemptOutcome = fieldFailed
               ? 'failed'
               : trackedAction
@@ -6137,6 +6202,7 @@ return true;
     let observer = this.submissionObservation?.observer;
     let submitReceiptWatch: SubmitReceiptWatch | undefined;
     const semanticLearnedThisRun: Array<{ questionText: string; category: string; value: string }> = [];
+    this.routedLocationRetries = [];
     let selfHealAttempted = false;
     let preserveExistingCheckpoint = false;
     let prefetchedJd = '';
@@ -6160,6 +6226,7 @@ return true;
       stepBudgetCapMs: Number(process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS || 0) > 0
         ? Number(process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS)
         : /(?:myworkdayjobs\.com|myworkdaysite\.com)/i.test(options.url) ? 240_000 : 180_000,
+      progressingStepCapMs: Number(process.env.AUTOAPPLY_STEP_BUDGET_CAP_MS) > 0 ? undefined : MAX_ADAPTIVE_ATTEMPT_MS,
       idleStallMs: 45_000,
       maxNextClicksPerStep: 2,
       maxStaleFillIterations: 5,
@@ -7195,17 +7262,7 @@ return true;
               this.log('HITL: CAPTCHA encountered after filling fields; requesting quick human assist popup');
               const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
               if (storageStatePath) await this.context?.storageState({ path: storageStatePath }).catch(() => {});
-              const hitlPrefill = await this.page!.evaluate(() => {
-                const fields: Array<{ name: string; value: string }> = [];
-                for (const el of Array.from(document.querySelectorAll('input, textarea, select'))) {
-                  const i = el as HTMLInputElement;
-                  if (i.type === 'hidden' || i.type === 'file' || i.type === 'password') continue;
-                  const name = i.getAttribute('name') || i.id;
-                  if (!name || !i.value) continue;
-                  fields.push({ name, value: i.value });
-                }
-                return fields;
-              }).catch(() => []);
+              const hitlPrefill = await collectHitlPrefillFields(this.page!);
               const res = await runOnDemandHumanPopup({
                 url: this.page!.url(),
                 storageStatePath,
@@ -7218,6 +7275,17 @@ return true;
                 // could finish, guaranteeing visual_grid_unsolved parks.
                 timeoutMs: process.env.AUTOAPPLY_CAPTCHA_AGENT === '1' ? 180_000 : 60_000,
               });
+              if (res.submitted) {
+                report.receipt = {
+                  url: res.submittedUrl || this.page!.url(),
+                  text: 'Submission confirmation observed in HITL popup',
+                  verifiedAt: new Date().toISOString(),
+                  selector: 'hitl_popup_confirmation',
+                };
+                report.status = 'submitted';
+                report.reason = 'Submission confirmation observed';
+                break;
+              }
               if (res.token) {
                 await injectSolvedCaptchaToken(this.page!, res.token).catch(() => {});
               }
@@ -7250,6 +7318,25 @@ return true;
           ).catch(() => 0);
         }
 
+        // P5 Breezy retention sweep: re-commit routed location fills right
+        // before the invalid-scan — no interaction may run between the
+        // re-commit and the check, or Breezy's section re-render wipes them.
+        for (const retry of this.routedLocationRetries) {
+          try {
+            const current = await Promise.race([
+              retry.input.evaluate((el: HTMLInputElement) => String(el.value ?? '')).catch(() => ''),
+              new Promise<string>((resolve) => setTimeout(() => resolve(''), 1500)),
+            ]);
+            if (!current.trim()) {
+              // recommitControlValue guards isConnected/disabled internally and
+              // re-resolves the locator — a re-rendered section input that lost
+              // its injected data-autoapply-* tag resolves empty and fails safe.
+              const ok = await recommitControlValue(retry.input, retry.value).catch(() => false);
+              if (ok) this.log(`[RETENTION-SWEEP] re-committed wiped fill (${String(retry.value).slice(0, 24)})`);
+            }
+          } catch { /* sweep is best-effort */ }
+        }
+
         let invalid = false;
         for (const frame of this.page!.frames()) {
           for (const control of await frame.locator('input:invalid,select:invalid,textarea:invalid,[aria-invalid="true"]').all()) {
@@ -7263,6 +7350,33 @@ return true;
             ).catch(() => false);
             if (shadowSelectInput) continue;
             if (await control.isVisible()) {
+              // P5 Breezy retention rescue: an invalid routed location control
+              // is re-committed from its remembered value and re-checked in
+              // place — Breezy's section re-render wipes committed values
+              // during earlier interactions, faster than any pre-scan sweep.
+              const invalidName = await control.evaluate((el: Element) => String((el as HTMLInputElement).name || '')).catch(() => '');
+              const hit = invalidName ? this.routedLocationRetries.find(r => r.name === invalidName && r.value) : undefined;
+              if (hit) {
+                // The invalid control here is LIVE (resolved by the :invalid
+                // scan), so this path also fixes a re-rendered section input
+                // that the remembered locator can no longer resolve.
+                const ok = await recommitControlValue(control, hit.value, false).catch(() => false);
+                let stillInvalid = await control.evaluate((el: Element) => (el as HTMLInputElement).matches(':invalid')).catch(() => true);
+                if (stillInvalid) {
+                  // P5 Breezy v4 (live evidence 08:49Z): the section re-render
+                  // can land BETWEEN the re-commit and the check — the commit
+                  // is wiped within the same second. Settle one framework
+                  // cycle, re-commit, re-check. Bounded to one retry.
+                  await frame.waitForTimeout(1200).catch(() => {});
+                  await recommitControlValue(control, hit.value, false).catch(() => false);
+                  stillInvalid = await control.evaluate((el: Element) => (el as HTMLInputElement).matches(':invalid')).catch(() => true);
+                }
+                if (!stillInvalid) {
+                  this.log(`[RETENTION-RESCUE] re-committed ${invalidName}${ok ? '' : ' (read-back unconfirmed)'} and it validated`);
+                  continue;
+                }
+                this.log(`[RETENTION-RESCUE] re-committed ${invalidName} but the page still marks it invalid`);
+              }
               invalid = true;
               const ctrlDesc = await control.evaluate((el: Element) => {
                 const name = el.getAttribute('name') || '';
@@ -7371,13 +7485,14 @@ return true;
             invalid = false;
           }
           if (invalid) {
-            if (report.fieldsFilled >= 3 && !process.env.AUTOAPPLY_DISABLE_HITL_POPUP) {
-              const missingQuestions = report.actions
+            if (report.fieldsFilled >= 3 && !process.env.AUTOAPPLY_DISABLE_HITL_POPUP && process.stdin?.isTTY) {
+              const rawMissing = report.actions
                 .filter(a => a.status === 'failed' && a.error === 'Required answer is missing')
                 .map(a => a.question)
                 .filter((q): q is string => typeof q === 'string' && q.length > 0);
-              if (missingQuestions.length > 0 && missingQuestions.length <= 4 && !process.env.AUTOAPPLY_DISABLE_HITL_POPUP) {
-                this.log(`HITL: Form has ${missingQuestions.length} missing required fields; requesting quick human assist popup`);
+              const missingQuestions = sanitizeMissingQuestionLabels(rawMissing);
+              if (rawMissing.length > 0 && rawMissing.length <= 4 && !process.env.AUTOAPPLY_DISABLE_HITL_POPUP) {
+                this.log(`HITL: Form has ${rawMissing.length} missing required fields; requesting quick human assist popup`);
                 const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
                 if (storageStatePath) await this.context?.storageState({ path: storageStatePath }).catch(() => {});
                 const res = await runOnDemandHumanPopup({
@@ -7464,7 +7579,15 @@ return true;
                   }
                 } catch {}
               }
-              break;
+              if (process.env.AUTOAPPLY_FORCE_SUBMIT === '1') {
+                // Operator override (2026-12-07): submit despite unresolved
+                // validation errors. The browser's native constraint
+                // validation may still block the click on :invalid forms —
+                // this flag forces the attempt, not a successful send.
+                this.log('[FORCE-SUBMIT] validation errors present; attempting submit anyway per operator override');
+              } else {
+                break;
+              }
             }
           }
         }
@@ -7475,7 +7598,7 @@ return true;
         watchdog.heartbeat(`before_next_step_${step}`);
         watchdog.checkOrThrow();
         await this.ensurePrivacyConsentCheckboxesChecked(this.page!);
-        const isSinglePageAts = ['greenhouse', 'ashby', 'lever'].includes(report.ats);
+        const isSinglePageAts = ['greenhouse', 'ashby', 'lever', 'breezy', 'recruitee', 'workable'].includes(report.ats);
         let submitControl: Locator | undefined;
         if (isSinglePageAts) {
           submitControl = await this.button(SUBMIT, ATS_STRATEGIES[report.ats]?.submit, 'flow_submit_button');
@@ -7813,7 +7936,11 @@ return true;
             return req && /^(?:select\s+one|select|choose|--)$/i.test(txt);
           });
         }).catch(() => false);
-        if (hasUnansweredRequiredListbox || report.unmappedFields > 0 || report.actions.some(a => a.status === 'failed' || a.status === 'needs_review')) {
+        const forceSubmit = process.env.AUTOAPPLY_FORCE_SUBMIT === '1';
+        if (forceSubmit && (hasUnansweredRequiredListbox || report.unmappedFields > 0 || report.actions.some(a => a.status === 'failed' || a.status === 'needs_review'))) {
+          this.log('[FORCE-SUBMIT] unresolved required fields present; attempting submit anyway per operator override');
+        }
+        if (!forceSubmit && (hasUnansweredRequiredListbox || report.unmappedFields > 0 || report.actions.some(a => a.status === 'failed' || a.status === 'needs_review'))) {
           report.reviewKind = 'answers';
           report.reason = 'Validation or field errors require review';
           break;
@@ -7898,17 +8025,7 @@ return true;
             this.log('HITL: CAPTCHA encountered before submit; requesting quick human assist popup');
             const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
             if (storageStatePath) await this.context?.storageState({ path: storageStatePath }).catch(() => {});
-            const hitlPrefill = await this.page!.evaluate(() => {
-              const fields: Array<{ name: string; value: string }> = [];
-              for (const el of Array.from(document.querySelectorAll('input, textarea, select'))) {
-                const i = el as HTMLInputElement;
-                if (i.type === 'hidden' || i.type === 'file' || i.type === 'password') continue;
-                const name = i.getAttribute('name') || i.id;
-                if (!name || !i.value) continue;
-                fields.push({ name, value: i.value });
-              }
-              return fields;
-            }).catch(() => []);
+            const hitlPrefill = await collectHitlPrefillFields(this.page!);
             const res = await runOnDemandHumanPopup({
               url: this.page!.url(),
               storageStatePath,
@@ -7918,6 +8035,17 @@ return true;
               // Same agent-mode budget as the mid-fill popup above.
               timeoutMs: process.env.AUTOAPPLY_CAPTCHA_AGENT === '1' ? 180_000 : 60_000,
             });
+            if (res.submitted) {
+              report.receipt = {
+                url: res.submittedUrl || this.page!.url(),
+                text: 'Submission confirmation observed in HITL popup',
+                verifiedAt: new Date().toISOString(),
+                selector: 'hitl_popup_confirmation',
+              };
+              report.status = 'submitted';
+              report.reason = 'Submission confirmation observed';
+              break;
+            }
             if (res.token) {
               await injectSolvedCaptchaToken(this.page!, res.token).catch(() => {});
             }
@@ -7994,7 +8122,10 @@ return true;
           const fourTwentyEight =
             (report.submission?.requests || []).some(r => r.status === 428) ||
             submitCapture.some(r => /status of 428|status 428/.test(r));
-          return fourTwentyEight || Date.now() - submitClickedTime >= 10_000;
+          const recaptchaCspRefusal = submitCapture.some(r =>
+            /(?:Content Security Policy|Refused to connect)/i.test(r) && /recaptcha/i.test(r)
+          );
+          return fourTwentyEight || (recaptchaCspRefusal && Date.now() - submitClickedTime >= 10_000);
         };
         this.log(`[SUBMIT-CAPTURE] click dispatched; prior dispatchRequests=${report.submission.requests.length}`);
         if (options.mode === 'stealth') await this.pacedClick(submit);
@@ -8071,6 +8202,14 @@ return true;
           report.reason = 'Submission confirmation observed';
         }
         this.log(`[SUBMIT-CAPTURE] receipt watch settled: verified=${Boolean(receiptResult?.verified)} dispatchRequests=${report.submission.requests.length} elapsedMs=${Math.round(Date.now() - submitClickedTime)}`);
+        if (!receiptResult?.verified && report.submission.requests.length > 0) {
+          // WHY-NOT-CONFIRMED (2026-12-07): a dispatched POST with no verified
+          // receipt is ambiguous — the request identity + HTTP status makes the
+          // outcome (landed vs rejected) readable from the row log alone.
+          for (const req of report.submission.requests.slice(0, 3)) {
+            this.log(`[SUBMIT-CAPTURE] dispatch: status=${(req as { status?: number }).status} url=${String((req as { url?: string }).url || '').slice(0, 140)}`);
+          }
+        }
         const deadline = Date.now() + (isSinglePageAts ? (dispatchedSubmit ? 20_000 : 12_000) : 25_000);
         let lastMailPoll = 0;
         let captchaCheckedAfterSubmit = false;

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JobActivityWatchdog } from './watchdog-timer.js';
 import { runWithHardTimeout } from './attempt-deadline.js';
+import { StepCircuitBreaker } from './guardrails/circuit-breaker.js';
 
 test('long forms extend only after fill progress, with a finite hard cap', context => {
   context.mock.timers.enable({ apis: ['Date'] });
@@ -9,7 +10,7 @@ test('long forms extend only after fill progress, with a finite hard cap', conte
   watchdog.observeForm(80, 0);
   context.mock.timers.tick(60_000);
   watchdog.observeForm(80, 1);
-  assert.equal(watchdog.remainingMs(), 90_000);
+  assert.equal(watchdog.remainingMs(), 120_000);
   for (let index = 0; index < 8; index++) {
     context.mock.timers.tick(60_000);
     watchdog.observeForm(80, index + 2);
@@ -62,7 +63,7 @@ test('unchanged form values cannot authorize another progress runway', context =
   watchdog.observeForm(1, 1);
   context.mock.timers.tick(80_000);
   watchdog.observeForm(1, 1);
-  assert.equal(watchdog.remainingMs(), 10_000);
+  assert.equal(watchdog.remainingMs(), 40_000);
 });
 
 test('outer timer follows the shared progress deadline and cancels at idle expiry', async context => {
@@ -79,4 +80,38 @@ test('outer timer follows the shared progress deadline and cancels at idle expir
   context.mock.timers.tick(51);
   await rejection;
   assert.equal(cancelled, true);
+});
+
+test('58 advancing fields survive 290 seconds, while discovery and inherited counts earn no extra time', context => {
+  context.mock.timers.enable({ apis: ['Date'] });
+  const guard = new StepCircuitBreaker({ progressingStepCapMs: 900_000 });
+  guard.beginStep(1, 'large');
+  guard.recordFieldProgress(58, 0);
+  for (let filled = 1; filled <= 58; filled++) {
+    context.mock.timers.tick(5_000);
+    guard.checkStepTimeout();
+    guard.recordFieldProgress(58, filled);
+  }
+  guard.beginStep(2, 'unchanged');
+  guard.recordFieldProgress(58, 58);
+  for (let i = 0; i < 6; i++) {
+    context.mock.timers.tick(30_000);
+    guard.noteFieldAttempt();
+  }
+  context.mock.timers.tick(1);
+  assert.throws(() => guard.checkStepTimeout(), /STEP_TIMEOUT_EXCEEDED|exceeded 180000ms/);
+});
+
+test('slow large step earns time from retained fills beyond the 322-second estimate', context => {
+  context.mock.timers.enable({ apis: ['Date'] });
+  const guard = new StepCircuitBreaker({ progressingStepCapMs: 900_000 });
+  guard.beginStep(1, 'slow-greenhouse');
+  guard.recordFieldProgress(58, 0);
+  for (let i = 1; i <= 58; i++) {
+    context.mock.timers.tick(8_000);
+    guard.checkStepTimeout();
+    guard.recordFieldProgress(58, i);
+  }
+  context.mock.timers.tick(46_000);
+  assert.throws(() => guard.checkStepTimeout(), /stalled/);
 });

@@ -1,0 +1,23 @@
+// scripts/qa-rules-b2.cjs — technical / experience-honesty rules (part 1).
+module.exports = [
+  [/professional (english )?fluency|business english/i, 'Yes — my English is business-fluent: all Morgan Stanley documentation, code reviews and stand-ups ran in English, and I also speak Hindi.'],
+  [/languages?.*(speak|fluen|know)|what languages/i, 'I speak English and Hindi; my working language is English.'],
+  [/available for 6-months internship|duration of internship/i, 'I am targeting full-time roles; my internship window closed when my apprenticeship completed.'],
+  [/how much time can you contribute each week|hours per day are you available/i, 'Full-time availability — 40+ hours per week.'],
+  [/long term full time.*40 hours/i, 'Yes — that is exactly what I am looking for: a long-term full-time engagement at 40 hours per week.'],
+  [/which kind of engagement|type of employment.*(open to)|what type of employment/i, 'Full-time employment; open to contract-to-hire for the right team.'],
+  [/vendor contracting arrangement|pays within the last week/i, 'Yes — a monthly payment cycle after invoice works for me.'],
+  [/how many years have you been in your current company/i, 'About 1 year — my Morgan Stanley Technology Apprenticeship ran 2025-08 to 2026-08.'],
+  [/size of your latest organization|which industry.*last org|industry your current|in which industry/i, 'My apprenticeship was at Morgan Stanley — a large global financial-services firm (financial industry).'],
+  [/at what company stage/i, 'I have worked at a large established enterprise (Morgan Stanley).'],
+  [/which role category/i, 'Data Engineering / Backend Software Engineering.'],
+  [/pdt\/pst|pacific time/i, 'Yes — I can overlap with PDT/PST hours; my Morgan Stanley team required flexible hours and I am comfortable with late-evening calls from Bengaluru.'],
+  [/have you worked on any query routing or load balancing/i, 'I have not built query routing or load balancing itself. Closest work: at Morgan Stanley I built the CIAM data workflows on Spark and Kafka that move identity events between systems, and I automated the Snowflake access layer (135 Liquibase grants applied by Jenkins) — the surrounding data plumbing, not the routing tier.'],
+  [/describe your experience writing production level code for infrastructure tooling/i, 'At Morgan Stanley I automated our Snowflake access management with Liquibase: 135 role-based grants across 7 schemas, applied by Jenkins at deploy time. That is production infrastructure tooling I owned end to end.'],
+  [/what is your preferred coding language/i, 'Python for data and tooling — my Morgan Stanley ETL work and my load-test automation were Python. I also write Java for REST APIs and SQL daily.'],
+  [/which of the following server-side languages/i, 'Python and Java are my professional server-side languages (Morgan Stanley ETL pipelines and REST APIs).'],
+  [/which types of databases|databases have you worked/i, 'Snowflake (my primary at Morgan Stanley), plus relational databases from university work.'],
+  [/how many years.*sql.*window functions|advanced sql/i, 'About 1 year of production SQL on Snowflake at Morgan Stanley — daily queries and grant management; I would not claim advanced window-function or query-tuning depth beyond that.'],
+  [/how many years.*python.*pyspark|python for data work/i, 'About 1 year of professional Python and PySpark at Morgan Stanley, plus academic use before that.'],
+  [/how many years.*backend.*java.*spring|typed language.*framework/i, 'About 1 year maintaining Java REST APIs at Morgan Stanley; I have not used Spring Boot or FastAPI in production and would say so.'],
+];

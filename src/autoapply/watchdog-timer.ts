@@ -36,7 +36,7 @@ export class JobActivityWatchdog {
   }
 
   public heartbeat(stage: string): void {
-    if (this.remainingMs() > 0 && /^(?:filled_|prefilled_|advanced_step_|step_|submit_click$|inpage_otp$|auth_|step_transition|wait_controls|navigating|widget_fill|field_)/.test(stage)) {
+    if (this.remainingMs() > 0 && /^(?:filled_|prefilled_|advanced_step_|submit_click$|inpage_otp$|auth_|step_transition|wait_controls|navigating|widget_fill|field_)/.test(stage)) {
       this.lastActivityAt = Date.now();
       if (/^filled_/.test(stage)) {
         this.filledFields++;
@@ -81,7 +81,7 @@ export class JobActivityWatchdog {
   }
 
   public getEffectiveMaxIdleMs(): number {
-    return this.filledFields > 0 ? 120_000 : this.maxIdleMs;
+    return this.filledFields > 0 && this.maxIdleMs >= 75_000 ? Math.max(this.maxIdleMs, 120_000) : this.maxIdleMs;
   }
 
   /** Form discovery alone is not progress and cannot renew an expired attempt. */

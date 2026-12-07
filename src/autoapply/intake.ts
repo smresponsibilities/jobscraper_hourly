@@ -98,7 +98,24 @@ export class CatalogueIntake {
     if (!snapshot) throw new Error('Catalogue returned 304 without a cached snapshot');
     const latest = snapshot.jobs.reduce((maximum, job) => Number.isFinite(Date.parse(job.lastSeen || '')) ? Math.max(maximum, Date.parse(job.lastSeen!)) : maximum, -Infinity);
     const latestPollAt = Number.isFinite(latest) ? new Date(latest).toISOString() : undefined;
-    const totals = { fetched, imported: 0, skipped: 0, retry: 0 };
+    const totals = { fetched, imported: 0, skipped: 0, retry: 0, updated: 0 };
+    // P2: per-ATS reconciliation — aggregate import counts cannot explain which
+    // platform lost a posting, so every outcome is also counted per ATS.
+    const atsOf = (rawUrl: string): string => {
+      const u = String(rawUrl || '');
+      if (/greenhouse\.io|gh_jid=/i.test(u)) return 'greenhouse';
+      if (/ashbyhq\.com/i.test(u)) return 'ashby';
+      if (/lever\.co|workable\.com/i.test(u)) return 'lever';
+      if (/breezy\.hr/i.test(u)) return 'breezy';
+      if (/myworkdayjobs\.com|myworkdaysite\.com/i.test(u)) return 'workday';
+      if (/smartrecruiters\.com|smartr\.me/i.test(u)) return 'smartrecruiters';
+      return 'other';
+    };
+    const perAts: Record<string, { decisions: number; imported: number; skipped: number; retry: number }> = {};
+    const atsBucket = (rawUrl: string) => {
+      const ats = atsOf(rawUrl);
+      return perAts[ats] ?? (perAts[ats] = { decisions: 0, imported: 0, skipped: 0, retry: 0 });
+    };
     // Small bounded concurrency avoids turning intake into an employer API flood.
     const unique = new Map<string, IntakeJob>();
     const approved = this.options.approvedUrls ? new Set(this.options.approvedUrls) : undefined;
@@ -123,25 +140,40 @@ export class CatalogueIntake {
           const decision = await preflightJob(job, profile, { latestPollAt, fetcher, signal });
           const updated = this.options.queue.recordFitProbe(known.id, decision.checkedAt, decision.status === 'eligible' ? decision.description : undefined, decision.status === 'skipped' ? decision.reason : undefined);
           decisions.push({ id: job.id, decision });
-          if (decision.status === 'retry') totals.retry++;
-          if (decision.status === 'skipped' && updated) totals.skipped++;
+          atsBucket(job.url!).decisions++;
+          if (decision.status === 'retry') { totals.retry++; atsBucket(job.url!).retry++; }
+          if (decision.status === 'skipped' && updated) { totals.skipped++; atsBucket(job.url!).skipped++; }
           continue;
         }
-        if (known && (known.status !== 'skipped' || !['closed_in_catalogue', 'closed_at_source', 'stale_catalogue_entry', 'experience_recheck_pending', 'unconfirmed_india_remote', 'requisition_identity_mismatch'].includes(known.error || ''))) continue;
+        if (known && (known.status !== 'skipped' || !['closed_in_catalogue', 'closed_at_source', 'stale_catalogue_entry', 'experience_recheck_pending', 'unconfirmed_india_remote', 'requisition_identity_mismatch'].includes(known.error || ''))) {
+          // P2 (post-run-100): an updated requisition keeps ONE identity and
+          // records the field refresh as its own disposition, so every distinct
+          // snapshot input has a recorded outcome (attributable update).
+          const changed = this.options.queue.updateSnapshotFields(known.id, { title: job.title, company: job.company, location: job.location });
+          if (changed) {
+            decisions.push({ id: job.id, decision: { status: 'eligible', reason: 'requisition_fields_updated', checkedAt: latestPollAt || new Date().toISOString() } });
+            atsBucket(job.url!).decisions++;
+            totals.updated++;
+          }
+          continue;
+        }
         const decision = await preflightJob(job, profile, { latestPollAt, fetcher, signal });
         decisions.push({ id: job.id, decision });
-        if (decision.status === 'retry') { totals.retry++; continue; }
+        atsBucket(job.url!).decisions++;
+        if (decision.status === 'retry') { totals.retry++; atsBucket(job.url!).retry++; continue; }
         if (decision.status === 'skipped' && (!job.url || !URL.canParse(job.url) || decision.reason === 'invalid_application_url')) {
           totals.skipped++;
+          atsBucket(job.url!).skipped++;
           continue;
         }
         const queued = this.options.queue.enqueue({ externalJobId: job.id!, jobUrl: job.url!, company: job.company, title: job.title, location: job.location, postedAt: job.postedAt || '', description: decision.description });
         if (decision.status === 'skipped') {
           this.options.queue.skip(queued.id, decision.reason);
           totals.skipped++;
+          atsBucket(job.url!).skipped++;
         } else {
           this.options.queue.reopenAtSource(queued.id);
-          if (!known) totals.imported++;
+          if (!known) { totals.imported++; atsBucket(job.url!).imported++; }
         }
       }
     };
@@ -152,7 +184,7 @@ export class CatalogueIntake {
     renameSync(temporary, path.join(this.options.stateDir, 'intake-report.json'));
     const reasons: Record<string, number> = {};
     for (const { decision } of decisions) reasons[decision.reason] = (reasons[decision.reason] || 0) + 1;
-    appendFileSync(path.join(this.options.stateDir, 'intake-history.jsonl'), `${JSON.stringify({ observedAt, catalogueHash: snapshot.sha256, totals, reasons })}\n`, { mode: 0o600 });
+    appendFileSync(path.join(this.options.stateDir, 'intake-history.jsonl'), `${JSON.stringify({ observedAt, catalogueHash: snapshot.sha256, totals, perAts, reasons })}\n`, { mode: 0o600 });
     return totals;
   }
 }
