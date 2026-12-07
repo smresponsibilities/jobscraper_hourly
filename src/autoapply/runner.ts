@@ -7383,7 +7383,25 @@ return true;
                 const label = (el.closest('label')?.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '').trim().slice(0, 60);
                 const native = (el as HTMLInputElement).validationMessage;
                 const message = native || (el.getAttribute('aria-invalid') === 'true' ? 'marked invalid by the page' : 'invalid');
-                return `${el.tagName}${el.id ? `#${el.id}` : ''}${name ? `[name="${name}"]` : ''}${label ? ` "${label}"` : ''}: ${message}`;
+                // RADIO-OPTIONS (2026-12-08): a required radio group that
+                // rejected every answered value (Marlabs: Yes / No / Not
+                // Currently Employed all invalid, then a 53s idle stall) used
+                // to report only "Please select one of these options" — the
+                // healer had no way to see the DOM's actual option labels.
+                // Enumerate the group's values into the message so coercion
+                // and the validation healer can rematch against real options.
+                let options = '';
+                if (el instanceof HTMLInputElement && el.type === 'radio' && name) {
+                  const values = Array.from(document.querySelectorAll(`input[type="radio"][name="${CSS.escape(name)}"]`))
+                    .map((r) => {
+                      const ri = r as HTMLInputElement;
+                      return `${(ri.closest('label')?.textContent || ri.value || '').trim().slice(0, 40)}|${ri.value}`.replace(/\s+/g, ' ');
+                    })
+                    .filter((v, i, a) => v && a.indexOf(v) === i)
+                    .slice(0, 12);
+                  if (values.length) options = ` options=[${values.join(' ; ')}]`;
+                }
+                return `${el.tagName}${el.id ? `#${el.id}` : ''}${name ? `[name="${name}"]` : ''}${label ? ` "${label}"` : ''}: ${message}${options}`;
               }).catch(() => 'unknown');
               this.log(`Invalid visible control: ${ctrlDesc}`);
               // Ticket GEN-462 & GEN-509: Check if invalid control is a React-Select dropdown (.select__input or role="combobox")
