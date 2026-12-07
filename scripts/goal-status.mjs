@@ -11,9 +11,19 @@ const DB_PATH = 'state/autoapply/portal-review/queue.sqlite';
 
 const db = new DatabaseSync(DB_PATH, { readOnly: true });
 let applied = 0;
-try {
-  applied = Number(db.prepare("SELECT count(*) AS n FROM applications WHERE status = 'applied'").get()?.n ?? 0);
-} finally { db.close(); }
+// SQLITE_BUSY retry (2026-12-08): the gate/wrapper/drain hold write locks in
+// bursts; even read-only opens fail with errcode 261 while a transaction is
+// mid-flight. Same bounded pattern as the reconcile scripts.
+for (let attempt = 1; attempt <= 4; attempt++) {
+  try {
+    applied = Number(db.prepare("SELECT count(*) AS n FROM applications WHERE status = 'applied'").get()?.n ?? 0);
+    break;
+  } catch (err) {
+    if (attempt === 4) throw err;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500);
+  }
+}
+try { db.close(); } catch {}
 
 if (!fs.existsSync(GOAL_FILE)) {
   fs.writeFileSync(GOAL_FILE, JSON.stringify({
