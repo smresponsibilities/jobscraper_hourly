@@ -60990,7 +60990,7 @@
     "token": "honehealth",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-12-08T20:02:08.958Z"
   },
   {
     "name": "Honest Networks",
@@ -61355,7 +61355,7 @@
     "token": "iaamcp",
     "host": "fa.ocs",
     "siteNumber": "CSB",
-    "lastIndiaAt": "2026-12-08T17:02:16.721Z"
+    "lastIndiaAt": "2026-12-08T20:02:08.958Z"
   },
   {
     "name": "iabqiz.fa.ocs.oraclecloud.com",
@@ -66622,7 +66622,7 @@
     "token": "mozilla",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-02T18:02:10.316Z"
+    "lastIndiaAt": "2026-12-08T20:02:08.958Z"
   },
   {
     "name": "MrBeast Contract Jobs",
@@ -66638,7 +66638,7 @@
     "token": "mrbeastyoutube",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-08T20:02:08.958Z"
   },
   {
     "name": "MRI",
@@ -66944,7 +66944,7 @@
     "token": "navapbc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-04T23:01:52.786Z"
+    "lastIndiaAt": "2026-12-08T20:02:08.958Z"
   },
   {
     "name": "Navi",
@@ -73585,7 +73585,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "siliconranch",
-    "lastIndiaAt": "2026-12-06T18:02:03.861Z"
+    "lastIndiaAt": "2026-12-08T20:02:08.958Z"
   },
   {
     "name": "Silna Health",
@@ -95115,7 +95115,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "quantumspacellc"
+    "token": "quantumspacellc",
+    "lastIndiaAt": "2026-12-08T20:02:08.958Z"
   },
   {
     "name": "Quartermaster",
