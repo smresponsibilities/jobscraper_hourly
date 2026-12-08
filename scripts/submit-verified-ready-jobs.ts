@@ -104,6 +104,10 @@ async function runSingleJobMode(jobArg: string): Promise<void> {
             // runner only after a real submit click (and rolled back on a
             // pre-submit captcha defer).
             submissionAttempted: (report as { submissionAttempted?: boolean }).submissionAttempted === true,
+            // PHANTOM-CLICK evidence: browser-level POST/PUT count captured by
+            // observeSubmission after the click. Zero + submissionAttempted
+            // means the click was validation-blocked and nothing left the page.
+            networkDispatchCount: (report as { submission?: { requests?: unknown[] } }).submission?.requests?.length ?? 0,
             status: report.status,
             reason: report.reason || '',
           };

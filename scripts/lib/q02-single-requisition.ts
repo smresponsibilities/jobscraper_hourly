@@ -32,6 +32,11 @@ export interface Q02DispatchResult {
   /** True only when the runner actually clicked a submit control on the main
    *  page (report.submissionAttempted). Undefined = unknown (fail-safe). */
   submissionAttempted?: boolean;
+  /** Browser-level count of POST/PUT/PATCH/DELETE requests captured after the
+   *  click (any endpoint; telemetry-only filtered). Zero with
+   *  submissionAttempted=true proves a phantom click: client-side validation
+   *  blocked the submit and nothing left the page. */
+  networkDispatchCount?: number;
   /** Runner outcome status/reason, used to separate a run that parked before
    *  any submit click from an ambiguous send. */
   status?: string;
@@ -196,6 +201,17 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   const submitClicked = dispatched?.submissionAttempted === true;
   const outcomeText = `${dispatched?.status || ''} ${dispatched?.reason || ''}`;
   const captchaAmbiguous = /captcha|challenge|turnstile|hcaptcha|popup form submitted/i.test(outcomeText);
+  // PHANTOM-CLICK (2026-12-08): observeSubmission captures every POST/PUT/
+  // PATCH/DELETE on the application's pages at the browser level (any endpoint;
+  // only analytics/telemetry filtered). A click with ZERO captured requests
+  // never left the page — client-side validation blocked it (FORCE-SUBMIT with
+  // unresolved required fields; Teachforall evidence: dispatchRequests=0, no
+  // application was created). Counting it as a send stranded the row forever:
+  // marked q02_dispatch_sent, T1-blocked from retry, waiting for acks that can
+  // never come. Roll the intent back instead — the row retries with the
+  // healer/radio fixes, and a real send stays impossible to double.
+  const networkDispatchCount = Number(dispatched?.networkDispatchCount ?? -1);
+  const phantomClick = submitClicked && networkDispatchCount === 0 && !captchaAmbiguous;
   const writeUnconfirmedMarker = (): void => {
     if (!persistIntent) return;
     try {
@@ -207,6 +223,19 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
       }
     } catch { /* marker best-effort; intent marker already prevents redispatch */ }
   };
+  if (phantomClick) {
+    if (persistIntent) {
+      try {
+        const write = new DatabaseSync(options.dbPath);
+        try {
+          write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_phantom_click', '$.reason', ?) WHERE id = ?").run('q02_phantom_click_zero_network_requests', job.jobId);
+        } finally {
+          write.close();
+        }
+      } catch { /* rollback best-effort; the click evidence stays in the runner log */ }
+    }
+    return finish('pre_submit_blocked', 1, `phantom click: submit clicked but zero network requests left the page (client validation blocked it); intent rolled back, row retryable with healed fields`);
+  }
   if (submitClicked || captchaAmbiguous || !isPreSubmitOutcome(dispatched)) {
     writeUnconfirmedMarker();
     if (submitClicked) {

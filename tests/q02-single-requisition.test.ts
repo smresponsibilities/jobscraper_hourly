@@ -176,6 +176,51 @@ test('P6: a run that parks BEFORE any submit click is pre_submit_blocked, not an
   }
 });
 
+test('P6: phantom click (submissionAttempted with zero network requests) rolls back and retries', async () => {
+  const root = tempRoot();
+  try {
+    const dbPath = makeDb(root);
+    insertRow(dbPath, 'phantom-row', 'queued', { company: 'Teachforall' });
+    let sends = 0;
+    const first = await runSingleRequisition(
+      { jobId: 'phantom-row', url: 'https://boards.greenhouse.io/exampleco/jobs/2' },
+      { dbPath, dispatch: async () => { sends++; return { receipt: null, submissionAttempted: true, networkDispatchCount: 0, status: 'submitted', reason: '' }; } }
+    );
+    assert.equal(first.decision, 'pre_submit_blocked', 'a click with zero network requests never dispatched — not an uncertain send');
+    assert.equal(first.sends, 1, 'the runner executed once');
+    const row = readRow(dbPath, 'phantom-row');
+    assert.equal(row.status, 'queued', 'row stays non-applied');
+    assert.equal(row.payload.submissionAttempted, false, 'intent rolled back — nothing left the page');
+    assert.equal(row.payload.submissionPhase, 'q02_pre_submit_phantom_click');
+    assert.equal(row.payload.reason, 'q02_phantom_click_zero_network_requests');
+
+    const second = await runSingleRequisition(
+      { jobId: 'phantom-row', url: 'https://boards.greenhouse.io/exampleco/jobs/2' },
+      { dbPath, dispatch: async () => { sends++; return { receipt: { url: 'https://example.test/ok', verifiedAt: new Date().toISOString() } }; } }
+    );
+    assert.equal(second.decision, 'dispatched_confirmed', 'the row is retryable — healed fields get another attempt');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('P6: a real send with captured requests but no receipt stays uncertain (phantom rule must not swallow it)', async () => {
+  const root = tempRoot();
+  try {
+    const dbPath = makeDb(root);
+    insertRow(dbPath, 'real-send-row', 'queued', { company: 'RealSendCo' });
+    const first = await runSingleRequisition(
+      { jobId: 'real-send-row', url: 'https://jobs.lever.co/exampleco/real-send-row' },
+      { dbPath, dispatch: async () => ({ receipt: null, submissionAttempted: true, networkDispatchCount: 2, status: 'submitted', reason: '' }) }
+    );
+    assert.equal(first.decision, 'dispatched_unconfirmed', 'captured POSTs + no receipt = ambiguous send, T1 marker stays');
+    const row = readRow(dbPath, 'real-send-row');
+    assert.equal(row.payload.submissionAttempted, true, 'intent NOT rolled back for a real send');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('P6: validation-park outcome without a click is pre_submit_blocked; captcha-deferred stays uncertain', async () => {
   const root = tempRoot();
   try {
