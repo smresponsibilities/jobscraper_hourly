@@ -125,6 +125,7 @@ export async function runOnDemandHumanPopup(params: {
     // submitted, so a blank popup never surfaces a grid for the agent. Copy
     // the main page's filled values in, then click submit — the grid appears
     // in the popup where the computer-use agent can solve it.
+    let applyUrlAtSubmit = '';
     if (params.prefillFields?.length || params.resumePath) {
       let resumeAttached = false;
       if (params.resumePath && fs.existsSync(params.resumePath)) {
@@ -170,7 +171,7 @@ export async function runOnDemandHumanPopup(params: {
       }, params.prefillFields || []).catch(() => {});
       // Allow resume upload / React bindings to settle before clicking submit once.
       await page.waitForTimeout(1000).catch(() => {});
-      const applyUrlAtSubmit = page.url();
+      applyUrlAtSubmit = page.url();
       // Only submit when the resume is verifiably attached — a prefilled
       // submission without the resume bounces on lever validation and would
       // send a resume-less application if it did not.
@@ -320,7 +321,7 @@ export async function runOnDemandHumanPopup(params: {
             url: location.href,
             learned: (window as any).__humanLearnedInputs || {},
           };
-        })
+        }, applyUrlAtSubmit)
         .catch(() => ({ hasToken: false, token: '', isSubmitted: false, url: '', learned: {} }));
 
       // Persist any newly typed human answers into semantic-memory.json immediately!
