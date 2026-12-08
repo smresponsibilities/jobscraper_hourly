@@ -110,7 +110,7 @@ function loadCandidates() {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
     }
   }
-  const out = [];
+  let out = [];
   for (const r of rows) {
     let p = {};
     try { p = JSON.parse(r.payload); } catch { continue; }
@@ -160,6 +160,33 @@ function loadCandidates() {
       if (co && recentBlockedCompanies.has(co)) out.splice(i, 1);
     }
     console.log(`stall-class skip: ${before - out.length} rows from ${recentBlockedCompanies.size} recently-blocked companies`);
+  }
+  // SR-DATADOME (2026-12-09): per-company skips did not stop the burn — DataDome
+  // blocks the whole smartrecruiters class on this farm ([SR] DataDome challenge
+  // persisted; 8/8 recent rows pre_submit_blocked, zero sends, ~38s per row at 0%
+  // yield plus a browser spawn's RAM churn each time). If the last 2h of SR
+  // ledger rows show >= 6 blocks and ZERO sends (confirmed or unconfirmed),
+  // exclude every smartrecruiters row from this load. SR re-enters automatically
+  // once a send lands or the window ages out.
+  const SR_WINDOW_MS = 2 * 3600_000;
+  let srSends = 0, srBlocks = 0;
+  for (const ledgerPath of ['out/submit-100-results.jsonl', 'out/submit-100-b-results.jsonl']) {
+    try {
+      const cut = Date.now() - SR_WINDOW_MS;
+      for (const line of fs.readFileSync(ledgerPath, 'utf8').split(/\r?\n/).filter(Boolean)) {
+        let rec;
+        try { rec = JSON.parse(line); } catch { continue; }
+        if (rec.ats !== 'smartrecruiters') continue;
+        if (Date.parse(rec.at || '') < cut) continue;
+        if (rec.classification === 'submitted_confirmed' || rec.classification === 'submitted_unconfirmed') srSends++;
+        else if (rec.classification === 'pre_submit_blocked' || rec.classification === 'challenge_wall') srBlocks++;
+      }
+    } catch { /* ledger absent */ }
+  }
+  if (srSends === 0 && srBlocks >= 6) {
+    const before = out.length;
+    out = out.filter(c => c.ats !== 'smartrecruiters');
+    console.log(`SR-DATADOME class skip: ${before - out.length} smartrecruiters rows excluded (${srBlocks} blocks, 0 sends in 2h)`);
   }
   // Operator yield override (2026-12-07): deliverable ATS first. Greenhouse
   // rows hit the recaptcha-enterprise wall (submit click fires, POST never
