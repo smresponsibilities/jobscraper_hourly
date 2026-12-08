@@ -18,6 +18,7 @@ try {
   else {
     $worker=Join-Path $PSScriptRoot 'submit-100.cjs'
     if (!(Select-String -LiteralPath $worker -SimpleMatch '--resume-to-receipts' -Quiet)) {throw 'Receipt-aware launcher missing'}
+    $env:SUBMIT100_TARGET='800'; $env:AUTOAPPLY_FORCE_SUBMIT='1'; $env:AUTOAPPLY_CAPTCHA_AGENT='1'
     $process=Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList @( ('"{0}"' -f $worker),'--resume-to-receipts') -WorkingDirectory $root -WindowStyle Hidden -PassThru
     $action="continuation launched pid=$($process.Id)"
   }
