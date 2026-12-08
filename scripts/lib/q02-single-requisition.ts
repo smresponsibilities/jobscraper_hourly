@@ -95,11 +95,24 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   };
 
   let row: QueueRow | undefined;
-  const read = new DatabaseSync(options.dbPath, { readOnly: true });
-  try {
-    row = read.prepare('SELECT id, status, payload FROM applications WHERE id = ? OR normalized_url = ? LIMIT 1').get(job.jobId, job.url) as QueueRow | undefined;
-  } finally {
-    read.close();
+  // SQLITE_BUSY (2026-12-09): the read-open at this site had no retry; under
+  // concurrent Q-02 children + drain + gate writes it threw errcode 261 and
+  // killed the whole row child (b6n44q evidence). Same bounded pattern as the
+  // other lock-sensitive reads in this file — the row stays untouched on
+  // failure and the wrapper-classified row simply retries next cycle.
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      const read = new DatabaseSync(options.dbPath, { readOnly: true });
+      try {
+        row = read.prepare('SELECT id, status, payload FROM applications WHERE id = ? OR normalized_url = ? LIMIT 1').get(job.jobId, job.url) as QueueRow | undefined;
+      } finally {
+        read.close();
+      }
+      break;
+    } catch (err) {
+      if (attempt === 4) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    }
   }
   if (row && row.status === 'applied') {
     return finish('skipped_already_applied', 0, 'queue row is already applied; zero outbound submissions');
