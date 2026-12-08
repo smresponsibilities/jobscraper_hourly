@@ -1,5 +1,6 @@
 """Check final DOCX/PDF pairs. --seal records hashes only after every check passes."""
 import argparse
+import os
 import hashlib
 import json
 import re
@@ -36,7 +37,7 @@ def inspect(root):
                 if verb in verbs or not re.search(r"\d",body): raise ValueError(f"{role}: repeated opening or missing metric: {body}")
                 verbs.add(verb)
                 counts[section] = counts.get(section,0)+1
-        if counts.get("EXPERIENCE",0)<4 or counts.get("PROJECTS",0)<3 or "shivammahajan.mail@gmail.com" not in text:
+        if counts.get("EXPERIENCE",0)<4 or counts.get("PROJECTS",0)<3 or os.environ.get("CANDIDATE_EMAIL","") not in text:
             raise ValueError(f"{role}: incomplete résumé")
         for f in (word, final): hashes[f.name]=hashlib.sha256(f.read_bytes()).hexdigest()
     return hashes

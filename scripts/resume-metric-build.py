@@ -1,4 +1,5 @@
-﻿from pathlib import Path
+import os
+from pathlib import Path
 from docx import Document
 from docx.shared import Inches,Pt,RGBColor
 from docx.oxml import OxmlElement
@@ -7,16 +8,16 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 import re,json
 SLOP=['responsible for','duties included','team player','hard worker','detail oriented','results driven','self starter','go getter','think outside the box','leverage','leveraged','synergy','utilize','utilized','spearheaded','delve','tapestry','meticulous','intricate','robust','seamless','elevate','elevating','foster','showcase','showcasing','underscore','testament','pivotal','realm','landscape','passionate','proven track record','dynamic professional','maximize roi','enterprise grade','successfully','extensively','effectively']
 def slop(s):
-  low=' '+re.sub(r'[^a-z0-9%&+Ã—. ]',' ',s.lower())+' '
+  low=' '+re.sub(r'[^a-z0-9%&+×. ]',' ',s.lower())+' '
   return [w for w in SLOP if ' '+w+' ' in low]
 out=Path('state/autoapply/resumes/metric-edition')
 exp=[
 'Streamed 5M+ customer identity events into Snowflake on Azure through 4 PySpark workflows spanning 20+ Spark jobs. Reconciled row counts with 0% tolerance for discrepancies.',
 'Automated 135 role-based grants across 7+ Snowflake schemas with Liquibase and Jenkins, deploying changes through a 3-tier architecture.',
-'Increased Python ETL throughput 3.9Ã— across 4 data types. Load-tested to 1M simulated users and identified contention at 140 workers.',
+'Increased Python ETL throughput 3.9× across 4 data types. Load-tested to 1M simulated users and identified contention at 140 workers.',
 'Maintained Java REST APIs serving 500K+ users across 4 environments, enforcing role-based access control on identity endpoints.']
 P={
-'dex':("SMâ€™s DEX","Astro, TypeScript, SVG","https://shivammahajan.com/projects/sm-dex/",["Designed 9 device-themed PokÃ©dex interfaces around a shared SVG renderer and state reducer, with keyboard navigation and device-specific animations.","Published 1,246+ daily engineering logs and onboarded 10 community profiles through Astro builds, JSON Schema validation and GitHub Actions."]),
+'dex':("SM’s DEX","Astro, TypeScript, SVG","https://shivammahajan.com/projects/sm-dex/",["Designed 9 device-themed Pokédex interfaces around a shared SVG renderer and state reducer, with keyboard navigation and device-specific animations.","Published 1,246+ daily engineering logs and onboarded 10 community profiles through Astro builds, JSON Schema validation and GitHub Actions."]),
 'android':("Productivity Caller","Kotlin, Jetpack Compose, Hilt, Room","https://shivammahajan.com/projects/productivity-caller/",["Implemented full-screen call reminders with Android Telecom and reactive Compose UI state; tracked 192 sessions from 49 internal testers over 28 days.","Tested reminder scheduling, UI state and persistence with 425+ unit and integration tests across MVVM, Hilt and Room."]),
 'chain':("Chaincode","React, TypeScript, Node.js, Solidity","https://shivammahajan.com/projects/chaincode/",["Connected 15+ REST APIs across 7 protected routes with Axios token authentication and HTTP 401 recovery.","Led a 4-person team to 3rd place among 200+ teams at HackIndia Regionals. The Monaco editor took submissions through 3 stages: execution, Gemini verification and NFT minting."]),
 'quiz':("QuizDeck","React, Node.js, WebSockets","https://github.com/smresponsibilities/QuizDeck",["Benchmarked multiplayer quiz sessions at 500 concurrent players and 31 ms average response latency over WebSockets."]),
@@ -50,27 +51,27 @@ for role,(target,order,projects,skills) in roles.items():
  seen=set()
  def bullet(s):
   verb=s.split()[0].lower();assert verb not in seen and re.search(r'\d',s),(role,s);seen.add(verb);assert not slop(s),(role,slop(s),s)
-  p=para('â€¢  '+s);p.paragraph_format.left_indent=Inches(.16);p.paragraph_format.first_line_indent=Inches(-.15)
+  p=para('•  '+s);p.paragraph_format.left_indent=Inches(.16);p.paragraph_format.first_line_indent=Inches(-.15)
  para('Shivam Mahajan',True,20);para(target+'  |  Bengaluru, India',True)
- p=para('shivammahajan.mail@gmail.com  |  +91 70186 26032  |  ');link(p,'LinkedIn','https://www.linkedin.com/in/mahajanshivam');p.add_run('  |  ');link(p,'GitHub','https://github.com/smresponsibilities');p.add_run('  |  ');link(p,'Portfolio','https://shivammahajan.com/projects/')
+ p=para(os.environ.get('CANDIDATE_EMAIL','')+'  |  '+os.environ.get('CANDIDATE_PHONE','')+'  |  ');link(p,'LinkedIn','https://www.linkedin.com/in/mahajanshivam');p.add_run('  |  ');link(p,'GitHub','https://github.com/smresponsibilities');p.add_run('  |  ');link(p,'Portfolio','https://shivammahajan.com/projects/')
   # PASS-3 (ResumeGenius CS-fresher research, 2026-12-05): freshers rank a
- # 2-line summary right after contact. Ours is facts-only â€” role target,
- # Morgan Stanley year, CGPA, DSA count, MediaWiki PR â€” slop-checked before
+ # 2-line summary right after contact. Ours is facts-only — role target,
+ # Morgan Stanley year, CGPA, DSA count, MediaWiki PR — slop-checked before
  # rendering so no "detail-oriented/passionate" filler can ever appear.
  heading('SUMMARY')
  sum1=f'{target} with a completed 1-year Morgan Stanley apprenticeship (data engineering) and a 9.35/10 CGPA in Computer Science.'
  sum2='Built data pipelines, Android apps and web platforms end to end; 2,600+ algorithm problems solved and a merged MediaWiki pull request.'
  bad=slop(sum1+sum2);assert not bad,(role,'SUMMARY SLOP',bad)
  para(sum1);para(sum2)
- heading('EXPERIENCE');para('Morgan Stanley  |  Technology Apprentice',True);para('Bengaluru, India  |  Aug 2025 â€“ Aug 2026')
+ heading('EXPERIENCE');para('Morgan Stanley  |  Technology Apprentice',True);para('Bengaluru, India  |  Aug 2025 – Aug 2026')
  for i in order:bullet(exp[i])
  heading('PROJECTS')
  for key in projects:
   name,stack,url,lines=P[key];p=para(name,True);p.add_run('  |  '+stack+'  |  ');link(p,'Project',url)
   for s in lines:bullet(s.replace(';',' and') if ';' in s else s)
- heading('EDUCATION');para('Chitkara University  |  B.E., Computer Science and Engineering',True);para('Punjab, India  |  Aug 2022 â€“ Aug 2026  |  CGPA 9.35/10  |  Deanâ€™s List, 2022â€“2026')
+ heading('EDUCATION');para('Chitkara University  |  B.E., Computer Science and Engineering',True);para('Punjab, India  |  Aug 2022 – Aug 2026  |  CGPA 9.35/10  |  Dean’s List, 2022–2026')
  heading('SKILLS');para(skills)
- heading('ACHIEVEMENTS');bullet('Merged a pull request into MediaWiki after selection for Wikimediaâ€™s Road to Wiki Cohort 1 from 260+ applicants.');bullet('Solved 2,600+ algorithm problems across LeetCode (1,900+) and Codeforces (700+).');bullet('Co-founded the 1,001 Days of Code challenge; the public log has passed 2,000 days with a 1,246+ day documented streak.')
+ heading('ACHIEVEMENTS');bullet('Merged a pull request into MediaWiki after selection for Wikimedia’s Road to Wiki Cohort 1 from 260+ applicants.');bullet('Solved 2,600+ algorithm problems across LeetCode (1,900+) and Codeforces (700+).');bullet('Co-founded the 1,001 Days of Code challenge; the public log has passed 2,000 days with a 1,246+ day documented streak.')
  d.save(out/(role+'.docx'))
 import subprocess,hashlib
 from pypdf import PdfReader

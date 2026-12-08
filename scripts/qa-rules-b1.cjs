@@ -17,7 +17,7 @@ module.exports = [
   [/gdpr demographic/i, 'Yes, I consent to demographic data processing for recruitment.'],
   [/are you currently participating in other recruitment/i, 'Yes, I am actively interviewing with a few teams; no specifics, and no exploding deadlines.'],
   [/any questions or comments/i, 'No questions at this stage — thank you for reviewing my application.'],
-  [/are you able to check|spam (email )?inbox/i, 'Yes — I check my inbox including spam regularly; my email is shivammahajan.mail@gmail.com.'],
+  [/are you able to check|spam (email )?inbox/i, 'Yes — I check my inbox including spam regularly; my email is ' + (process.env.CANDIDATE_EMAIL || 'the one I applied with') + '.'],
   [/personal computer.*specifications|do you have a personal computer/i, 'Yes, I have my own laptop for work — its specifications are on file with the owner from a previous application.'],
   [/what is your mobility tolerance/i, 'I am based in Bengaluru, open to hybrid work and open to relocation for the right role.'],
 ];
