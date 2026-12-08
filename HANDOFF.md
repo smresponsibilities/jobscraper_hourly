@@ -1,5 +1,94 @@
 # Handoff
 
+## Concurrency +2, browser janitor, SR unlock canary, checkpoint launcher fix, 8 December 2026 (evening)
+
+Session continuation of GOAL-AI-ENGINEERING (baseline 467 → applied 474 at last
+read; goal applied ≥ 667 = +200 confirmed).
+
+### What was built (all committed)
+- **Browser janitor** (`scripts/browser-janitor.ps1`, wired into
+  `out/watchdog.ps1` minute cycle): kills browser trees that are (a) root
+  processes, (b) pipeline-owned profiles (repo state/ dirs or Playwright temp
+  dev profiles — user-profile browsers structurally untouchable), and (c) have
+  NO live pipeline owner node in the parent chain. Live-owner trees are always
+  spared. Heartbeat carries `janitor=N stray tree(s)` every minute. Motivation:
+  the morning gate pass left ~1.4 GB of chrome trees idling for hours —
+  cleanup was reactive until now.
+- **2-lane gate**: `lanes.json` 1 → 2 (operator override) +
+  `out/start-gate-runF.cmd` `--lanes=2`. Watch for the RAM-guard auto-clamp
+  (machine total is 7.36 GB, ~1-2 GB free under load).
+- **2 concurrent wrapper instances**: wrapper A (original lock/ledger) +
+  wrapper B (`SUBMIT100_LOCK/RESULTS/LOG/DEFERRALS` pointed at `-b` files).
+  Double-dispatch is structurally impossible — the Q02 intent write is an
+  optimistic compare-and-set; a lost claim means skip, never send twice.
+- **SmartRecruiters unlock canary** (`submit-100.cjs`): SR rows entered pool
+  selection at the LOWEST rank (after greenhouse). The runner's forceHeadful
+  DataDome path (Nov-13) had no pool selection, stranding ~357 queued SR rows.
+  Wrapper pool went 612 → 969 rows on relaunch. Yield unmeasured — DataDome
+  blocking is probabilistic per profile; audit SR dispositions before
+  investing further.
+- **Checkpoint launcher fix** (`scripts/overnight-job-checkpoint.ps1`): the
+  30-min continuation launcher injected no env → relaunches defaulted to
+  TARGET=100 → instant exit at processed=412 → the wrapper sat DOWN for
+  hours. Now sets `SUBMIT100_TARGET='800'` + agent env via `$env:` (PS 5.1
+  safe — `-Environment` is PS 7.4+ and would crash the poller's
+  powershell.exe).
+- **Requeue campaign completed**: 267+ rows resurrected across 4 statuses —
+  PARKED_CAPTCHA 114 (solver-chain), PARKED_MISSING_FACT 153 (healer/radio
+  fixes), UNKNOWN/null 10 (triaged), failed-transient 60+. Veins drained to
+  0; script now parametrized (`--code=`, `--limit=`) with ATS-eligibility
+  filter, pre-submit phase allowance, and a bind-order bugfix. Remaining
+  stranded: ~350 SR (DataDome) + workday (camoufox) — ticket-gated.
+
+### How the RAM mechanics work now (the operator asked)
+- **Janitor effect**: dead-worker browser trees (the morning leak class,
+  ~1-1.4 GB per incident) are reaped ≤1 min after their owner dies instead of
+  idling for hours. This is the difference between "RAM leaks every hard
+  kill" and "RAM returns automatically".
+- **Concurrency cost**: 2 wrappers + 2 gate lanes ≈ 3-4 browser trees alive ≈
+  0.9-1.2 GB free at steady state on 7.36 GB total. The RAM-guard staggers
+  dispatches below 1.4 GB free (30s waits), so real concurrency fluctuates
+  with what the OS frees. Closing desktop apps (msedgewebview2 ~325 MB,
+  browser tabs) directly raises dispatch rate.
+- **Janitor + guard interaction**: the janitor frees RAM; the guard spends it
+  on dispatches. They are complementary, not redundant.
+
+### Problems observed this session (open)
+- **Vision quota dead**: all three captcha-agent providers (gemini direct,
+  openrouter/nemotron free, omniroute pool) sustained 429s from ~19:40Z Dec 7
+  through 21:56Z. Pattern suggests daily quota, not RPM — the 12s interval fix
+  (`hitl-popup.ts`, committed) halves pressure but cannot fix an empty quota.
+  Free-tier reset ≈ 13:30 IST. A paid solver key (CapSolver/2Captcha) drops
+  into .env and engages the existing Bucket-6 wiring with no code changes.
+- **Confirmation bottleneck**: ~25 unconfirmed sends awaiting employer acks
+  (ashby ack latency observed 1-11 h; some boards never ack). Dispatches are
+  real (T1 markers) but applied moves only on ack or live receipt. The
+  ack-autoreconciler (`scratch/ack-autoreconcile.mjs`, validated against the
+  manual audit set with zero false positives) converts mechanically on
+  `--apply`; the poller runs it DRY-RUN every 2 h.
+- **SR yield unknown** (canary just started); **workday camoufox** still
+  broken (PASS-3) — both gate further volume.
+
+### Stats at last read (17:2x IST)
+- applied 474 (baseline 467; +3 conversions +1 write-lost recovery during the
+  day; +4 during the unattended gap — writer unidentified, likely poller
+  reconciliation).
+- Wrapper A: 445/800 processed, confirmed 12, unconfirmed 25, skipped 69.
+- Wrapper B: 3/800 (heavy MF forms run ~6 min each).
+- Gate: 38-46-row passes, ~38/39 evaluation pattern, lanes=2 from next
+  relaunch.
+- Requeue economy: 317 rows carrying `REQUEUED_CAPTCHA_RETRY` (both classes),
+  recycle loop self-sustaining (park → requeue → claim → park, bounded by
+  retryCount < 3).
+- Janitor: 0 strays at last sweep (all trees live-owned).
+- Free RAM: 0.87-1.2 GB under 3-way concurrency.
+
+### Typecheck note
+`tsc -p tsconfig.build.json --noEmit` exits 2 with 7 pre-existing errors in 4
+files with prior-session edits (canary-cloakbrowser, canary-soak,
+handhold-job, answers.ts). Everything from this session contributes zero
+errors; tsx does not typecheck at runtime so the loop is unaffected.
+
 ## GOAL-AI-ENGINEERING campaign wired into both submit paths, 8 December 2026
 
 User goal: loop keeps running until **+200 confirmed applications from the
