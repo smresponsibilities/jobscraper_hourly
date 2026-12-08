@@ -133,6 +133,34 @@ function loadCandidates() {
     if (/job_closed|no longer|expired|position.*closed/i.test(reason)) continue;
     out.push({ id: r.id, company: String(p.company || ''), title: String(p.title || ''), ats, url: u, status: r.status });
   }
+  // STALL-CLASS SKIP (2026-12-08): companies whose rows repeatedly
+  // pre-submit-blocked in the last 3 hours (DH Pace class: greenhouse forms
+  // stalling ~365s per attempt at 0% conversion) are parked to the end of the
+  // pool selection — the wrapper was burning its processed target on them
+  // while convertible rows waited behind the block. Excluded rows stay queued
+  // and retry via the gate/next campaigns; the block is time-bounded (3h).
+  const recentBlockedCompanies = new Set();
+  for (const ledgerPath of ['out/submit-100-results.jsonl', 'out/submit-100-b-results.jsonl']) {
+    try {
+      const cut = Date.now() - 3 * 3600_000;
+      for (const line of fs.readFileSync(ledgerPath, 'utf8').split(/\r?\n/).filter(Boolean)) {
+        let rec;
+        try { rec = JSON.parse(line); } catch { continue; }
+        if (rec.classification !== 'pre_submit_blocked') continue;
+        if (Date.parse(rec.at || '') < cut) continue;
+        const co = String(rec.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        if (co) recentBlockedCompanies.add(co);
+      }
+    } catch { /* ledger absent — skip */ }
+  }
+  if (recentBlockedCompanies.size > 0) {
+    const before = out.length;
+    for (let i = out.length - 1; i >= 0; i--) {
+      const co = out[i].company.toLowerCase().replace(/[^a-z0-9]+/g, '');
+      if (co && recentBlockedCompanies.has(co)) out.splice(i, 1);
+    }
+    console.log(`stall-class skip: ${before - out.length} rows from ${recentBlockedCompanies.size} recently-blocked companies`);
+  }
   // Operator yield override (2026-12-07): deliverable ATS first. Greenhouse
   // rows hit the recaptcha-enterprise wall (submit click fires, POST never
   // leaves — no employer acknowledgment mail ever arrives), so they go last;
