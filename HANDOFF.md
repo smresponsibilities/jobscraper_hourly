@@ -1,5 +1,46 @@
 # Handoff
 
+## Phantom-click root cause + rollback fix — the unconfirmed-pile issue found, 8 December 2026 (night)
+
+The operator asked why 8 of 11 dispatches went `submitted_unconfirmed`. Root
+cause found in the row evidence and fixed:
+
+- **Phantom dispatches**: `[FORCE-SUBMIT] unresolved required fields present;
+  attempting submit any` → `[SUBMIT-CAPTURE] click dispatched; prior
+  dispatchRequests=0` → `receipt watch settled: verified=false
+  dispatchRequests=` (empty). The FORCE-SUBMIT path clicks submit with
+  unresolved required fields; **client-side validation blocks the click and
+  zero network requests leave the page** — no application is created. The P6
+  decision then treated any click as a possible send (fail-safe), stranding
+  the row as `q02_dispatch_sent` with T1 blocking retry, waiting for acks
+  that can never come.
+- **Why zero-count is definitive**: `observeSubmission`
+  (`src/autoapply/submission.ts`) captures every POST/PUT/PATCH/DELETE on the
+  application's pages at the browser-context level — any endpoint, only
+  analytics/telemetry filtered. Greenhouse's own docs confirm embedded forms
+  validate client-side (first_name/last_name/email required) before the JS
+  calls the boards-api POST — an unfilled required field means no request.
+  Web-corroborated.
+- **The fix** (`scripts/lib/q02-single-requisition.ts` +
+  `scripts/submit-verified-ready-jobs.ts`): the dispatch result now carries
+  `networkDispatchCount` (browser-level POST/PUT count after the click). P6:
+  `submissionAttempted && networkDispatchCount === 0 && !captchaAmbiguous` →
+  **phantom click** → intent rolled back
+  (`q02_pre_submit_phantom_click` / `q02_phantom_click_zero_network_requests`)
+  → `pre_submit_blocked`, row retryable with the healer/radio fixes. A real
+  send (captured requests ≥1, no receipt) still classifies
+  `dispatched_unconfirmed` — locked by a contrast test.
+- **Tests**: `tests/q02-single-requisition.test.ts` 10/10 (added phantom
+  rollback+retry case and the real-send contrast case).
+- **Effect on the pile**: NEW phantom clicks recycle automatically instead of
+  stranding. ALREADY-stranded `q02_dispatch_sent` rows stay on the ack path —
+  per-row capture evidence is thin for retroactive classification, and
+  rolling back a possibly-real send would risk double-sends (T1 correctly
+  conservative). They convert on employer acks via the autoreconciler.
+- **Corollary**: `AUTOAPPLY_FORCE_SUBMIT=1` (wrapper env) is now safe to keep
+  — a forced click that gets validation-blocked rolls back and retries with
+  healed fields instead of burning the row.
+
 ## Concurrency +2, browser janitor, SR unlock canary, checkpoint launcher fix, 8 December 2026 (evening)
 
 Session continuation of GOAL-AI-ENGINEERING (baseline 467 → applied 474 at last
