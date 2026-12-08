@@ -170,6 +170,7 @@ export async function runOnDemandHumanPopup(params: {
       }, params.prefillFields || []).catch(() => {});
       // Allow resume upload / React bindings to settle before clicking submit once.
       await page.waitForTimeout(1000).catch(() => {});
+      const applyUrlAtSubmit = page.url();
       // Only submit when the resume is verifiably attached — a prefilled
       // submission without the resume bounces on lever validation and would
       // send a resume-less application if it did not.
@@ -292,7 +293,7 @@ export async function runOnDemandHumanPopup(params: {
         break;
       }
       const status = await page
-        .evaluate(() => {
+        .evaluate((applyUrl) => {
           if (!document.title.startsWith('AUTOAPPLY-HITL')) {
             document.title = 'AUTOAPPLY-HITL | ' + document.title;
           }
@@ -302,11 +303,16 @@ export async function runOnDemandHumanPopup(params: {
           const hasToken = Boolean(cap && cap.value && cap.value.trim().length > 20);
           const bodyTxt = (document.body?.innerText || '').toLowerCase();
           const hasSubmitBtn = Boolean(document.querySelector('form button[type="submit"], #application-form button[type="submit"]'));
+          // CONFIRM-WIDE (2026-12-08): the old pattern missed lever's actual
+          // confirmation text ("thanks for applying" — no "thank you"). Use the
+          // proven submit-receipt regex breadth + navigation: after the popup's
+          // submit click, a redirect away from the apply URL means the POST was
+          // accepted (headed clean-context clients pass reCAPTCHA scoring
+          // silently — the grid often never renders at all).
+          const CONFIRM_TEXT_RE = /thank(?:s| you)? for (?:applying|your application|submitting|your interest)|your application (?:has been|was) (?:submitted|received)|application (?:received|submitted successfully)|we (?:have |'ve )?received your application|we got your application|application submitted|successfully submitted/i;
+          const navigatedAway = !!applyUrl && location.href.split('#')[0] !== String(applyUrl).split('#')[0];
           const isSubmitted =
-            !hasSubmitBtn &&
-            /\b(thank you for applying|application submitted|we have received your application|your application has been received|your application has been sent)\b/i.test(
-              bodyTxt
-            );
+            (!hasSubmitBtn && CONFIRM_TEXT_RE.test(bodyTxt)) || navigatedAway;
           return {
             hasToken,
             token: hasToken && cap ? cap.value : '',
