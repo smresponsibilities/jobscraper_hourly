@@ -63591,7 +63591,7 @@
     "site": "kraftheinz.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-08T18:03:31.428Z"
+    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
   },
   {
     "name": "kraftonindia",
@@ -66307,7 +66307,7 @@
     "site": "India_Career_Site",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-01T00:02:04.640Z"
+    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
   },
   {
     "name": "modulrfinance",
@@ -69371,7 +69371,7 @@
     "token": "pathward",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-08T19:01:48.442Z"
+    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
   },
   {
     "name": "Patrick J McGovern Foundation",
@@ -75175,7 +75175,7 @@
     "token": "sulzer",
     "host": "wd502",
     "site": "SulzerJobs",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
   },
   {
     "name": "Summation",
@@ -77637,7 +77637,7 @@
     "site": "Uniphore",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-04T20:02:05.301Z"
+    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
   },
   {
     "name": "unispace",
@@ -88381,7 +88381,7 @@
     "token": "nichecom",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-01T16:02:00.140Z"
+    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
   },
   {
     "name": "Nordicnaturals",
@@ -91857,7 +91857,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "nectar",
-    "lastIndiaAt": "2026-11-27T03:01:56.322Z"
+    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
   },
   {
     "name": "Marks & Spencer Reliance India",
@@ -92057,7 +92057,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "thermaxglobal",
-    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
+    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
   },
   {
     "name": "Times Internet",
@@ -109154,7 +109154,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.thalesgroup.com",
-    "lastIndiaAt": "2026-12-06T12:01:53.162Z"
+    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
   },
   {
     "name": "The Children's Investment Fund Foundation",
@@ -126957,7 +126957,8 @@
     "source": "discovered",
     "token": "takeda",
     "host": "wd502",
-    "site": "external"
+    "site": "external",
+    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
   },
   {
     "name": "tkcholdingsjob",
