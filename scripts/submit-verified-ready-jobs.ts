@@ -108,6 +108,9 @@ async function runSingleJobMode(jobArg: string): Promise<void> {
             // observeSubmission after the click. Zero + submissionAttempted
             // means the click was validation-blocked and nothing left the page.
             networkDispatchCount: (report as { submission?: { requests?: unknown[] } }).submission?.requests?.length ?? 0,
+            // Whether a HITL popup was opened this run: captcha defers without
+            // a popup have no send channel (workday entry fast-exits).
+            hitlPopupOpened: (report as { hitlPopupOpened?: boolean }).hitlPopupOpened === true,
             status: report.status,
             reason: report.reason || '',
           };

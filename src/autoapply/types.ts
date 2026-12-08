@@ -265,6 +265,9 @@ export interface BotRunReport {
   reconcileAfter?: string;
   preflightAfter?: string;
   submissionAttempted?: boolean;
+  /** True only when a HITL popup was actually opened this run. Captcha
+   *  defers WITHOUT a popup (entry fast-exits) cannot have submitted. */
+  hitlPopupOpened?: boolean;
   recoveryGuardVersion?: 1;
   credentialAttempts?: Array<'signup' | 'signin'>;
   verificationRequestedAt?: string;

@@ -236,15 +236,39 @@ test('P6: validation-park outcome without a click is pre_submit_blocked; captcha
     insertRow(dbPath, 'captcha-row', 'queued', { company: 'CaptchaCo' });
     const captcha = await runSingleRequisition(
       { jobId: 'captcha-row', url: 'https://jobs.lever.co/exampleco/captcha-row' },
-      { dbPath, dispatch: async () => ({ receipt: null, submissionAttempted: false, status: 'paused_for_review', reason: 'captcha_deferred:solver_unreachable' }) }
+      { dbPath, dispatch: async () => ({ receipt: null, submissionAttempted: false, hitlPopupOpened: true, networkDispatchCount: 0, status: 'paused_for_review', reason: 'captcha_deferred:solver_unreachable' }) }
     );
-    assert.equal(captcha.decision, 'dispatched_unconfirmed', 'captcha-deferred is ambiguous (the HITL popup may have submitted)');
+    assert.equal(captcha.decision, 'dispatched_unconfirmed', 'captcha-deferred WITH a popup is ambiguous (the popup may have submitted)');
     assert.equal(readRow(dbPath, 'captcha-row').payload.submissionAttempted, true, 'intent marker stays for reconciliation');
     const repeat = await runSingleRequisition(
       { jobId: 'captcha-row', url: 'https://jobs.lever.co/exampleco/captcha-row' },
       { dbPath, dispatch: async () => { throw new Error('must not dispatch'); } }
     );
     assert.equal(repeat.decision, 'skipped_uncertain_dispatch');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('P6: captcha deferred with NO popup, no click, zero requests is pre_submit_blocked (workday entry fast-exit class)', async () => {
+  const root = tempRoot();
+  try {
+    const dbPath = makeDb(root);
+    insertRow(dbPath, 'wd-challenge-row', 'queued', { company: 'Ncr' });
+    let sends = 0;
+    const first = await runSingleRequisition(
+      { jobId: 'wd-challenge-row', url: 'https://ncr.myworkdayjobs.com/exampleco/job/1' },
+      { dbPath, dispatch: async () => { sends++; return { receipt: null, submissionAttempted: false, hitlPopupOpened: false, networkDispatchCount: 0, status: 'paused_for_review', reason: 'CAPTCHA needs browser review' }; } }
+    );
+    assert.equal(first.decision, 'pre_submit_blocked', 'entry fast-exit with no popup and zero requests never dispatched');
+    const row = readRow(dbPath, 'wd-challenge-row');
+    assert.equal(row.payload.submissionAttempted, false, 'intent rolled back');
+    assert.equal(row.payload.submissionPhase, 'q02_pre_submit_captcha_deferred');
+    const second = await runSingleRequisition(
+      { jobId: 'wd-challenge-row', url: 'https://ncr.myworkdayjobs.com/exampleco/job/1' },
+      { dbPath, dispatch: async () => { sends++; return { receipt: { url: 'https://example.test/ok', verifiedAt: new Date().toISOString() } }; } }
+    );
+    assert.equal(second.decision, 'dispatched_confirmed', 'row is retryable');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

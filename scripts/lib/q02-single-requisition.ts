@@ -37,6 +37,9 @@ export interface Q02DispatchResult {
    *  submissionAttempted=true proves a phantom click: client-side validation
    *  blocked the submit and nothing left the page. */
   networkDispatchCount?: number;
+  /** True only when a HITL popup was actually opened this run — captcha
+   *  defers WITHOUT a popup cannot have submitted (no send channel). */
+  hitlPopupOpened?: boolean;
   /** Runner outcome status/reason, used to separate a run that parked before
    *  any submit click from an ambiguous send. */
   status?: string;
@@ -212,6 +215,13 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   // healer/radio fixes, and a real send stays impossible to double.
   const networkDispatchCount = Number(dispatched?.networkDispatchCount ?? -1);
   const phantomClick = submitClicked && networkDispatchCount === 0 && !captchaAmbiguous;
+  // CAPTCHA-DEFER-NO-SEND (2026-12-08): a captcha/challenge defer with NO HITL
+  // popup opened, NO click, and ZERO captured requests cannot have submitted
+  // (workday entry fast-exit class: "Challenge interstitial intercepted
+  // <500ms"). The old reason-text fail-safe classified these
+  // dispatched_unconfirmed — same stranding as phantom clicks. Roll back.
+  const hitlPopupOpened = dispatched?.hitlPopupOpened === true;
+  const captchaDeferredNoSend = captchaAmbiguous && !hitlPopupOpened && networkDispatchCount === 0 && !submitClicked;
   const writeUnconfirmedMarker = (): void => {
     if (!persistIntent) return;
     try {
@@ -235,6 +245,19 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
       } catch { /* rollback best-effort; the click evidence stays in the runner log */ }
     }
     return finish('pre_submit_blocked', 1, `phantom click: submit clicked but zero network requests left the page (client validation blocked it); intent rolled back, row retryable with healed fields`);
+  }
+  if (captchaDeferredNoSend) {
+    if (persistIntent) {
+      try {
+        const write = new DatabaseSync(options.dbPath);
+        try {
+          write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_captcha_deferred', '$.reason', ?) WHERE id = ?").run('captcha deferred before any send (no popup, zero requests)', job.jobId);
+        } finally {
+          write.close();
+        }
+      } catch { /* rollback best-effort */ }
+    }
+    return finish('pre_submit_blocked', 1, 'captcha deferred before any send (no popup opened, zero network requests); intent rolled back, row retryable');
   }
   if (submitClicked || captchaAmbiguous || !isPreSubmitOutcome(dispatched)) {
     writeUnconfirmedMarker();

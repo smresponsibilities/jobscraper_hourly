@@ -7284,6 +7284,7 @@ return true;
               this.log('HITL: CAPTCHA encountered after filling fields; requesting quick human assist popup');
               const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
               if (storageStatePath) await this.context?.storageState({ path: storageStatePath }).catch(() => {});
+              report.hitlPopupOpened = true;
               const hitlPrefill = await collectHitlPrefillFields(this.page!);
               const res = await runOnDemandHumanPopup({
                 url: this.page!.url(),
@@ -8066,6 +8067,7 @@ return true;
             const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
             if (storageStatePath) await this.context?.storageState({ path: storageStatePath }).catch(() => {});
             const hitlPrefill = await collectHitlPrefillFields(this.page!);
+            report.hitlPopupOpened = true;
             const res = await runOnDemandHumanPopup({
               url: this.page!.url(),
               storageStatePath,
