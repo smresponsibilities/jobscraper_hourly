@@ -121,6 +121,11 @@ function loadCandidates() {
     else if (/lever\.co|workable\.com/i.test(u)) ats = 'lever';
     else if (/ashbyhq\.com/i.test(u)) ats = 'ashby';
     else if (/breezy\.hr/i.test(u)) ats = 'breezy';
+    // SR-UNLOCK (2026-12-08): SmartRecruiters rows were excluded by omission —
+    // the runner's forceHeadful path (Nov-13 DataDome evidence: warm profile +
+    // headful loads the form) never got pool selection. Canary them at the
+    // lowest rank so they only run after every known-converting ATS row.
+    else if (/smartrecruiters\.com|smartr\.me/i.test(u)) ats = 'smartrecruiters';
     if (!ats) continue;
     const reason = String(p.reason || p.error || '');
     if (/captcha|challenge|cloudflare|login|sign|password|verification|mailbox|otp|no receipt|reconcile|ambiguous|q02_dispatch/i.test(reason)) continue;
@@ -133,7 +138,7 @@ function loadCandidates() {
   // leaves — no employer acknowledgment mail ever arrives), so they go last;
   // lever rows route through the HITL popup where the Gemini captcha agent
   // solves visual grids (the Trackmind confirmed row's path) — lever first.
-  const rank = { lever: 0, ashby: 1, breezy: 2, greenhouse: 3 };
+  const rank = { lever: 0, ashby: 1, breezy: 2, greenhouse: 3, smartrecruiters: 4 };
   // GOAL-AI-ENGINEERING (2026-12-08): AI/ML titles sort above the ATS rank.
   // Mirrors shared/goal-ai-engineering.ts (plain .cjs cannot import TS).
   const AI_CORE_TITLE = /\b(?:ai|artificial intelligence|ml|machine learning|deep learning|llm|llms|genai|generative ai|nlp|computer vision|mlops|applied ai|ai\/ml)\b/i;
