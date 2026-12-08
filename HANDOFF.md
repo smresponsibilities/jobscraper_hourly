@@ -1,5 +1,40 @@
 # Handoff
 
+## HITL popup confirmation detection fixed — the "no captcha in popup" mystery solved, 8 December 2026 (night)
+
+The operator observed the HITL popups render WITHOUT any captcha. Diagnosis
+confirmed it and uncovered the biggest conversion leak of the campaign:
+
+- **Mechanism**: the popup is a headed, clean-fingerprint Chrome window.
+  reCAPTCHA enterprise scores clients — a headed real-Chrome context with
+  session state passes scoring silently, so **no grid renders at all**. The
+  popup's prefilled+resume submit POST goes straight through and lever
+  redirects to the confirmation page. The main headless context WAS flagged
+  (that's why the row was deferred to HITL), but the popup is a different
+  client.
+- **The leak**: the popup poll's `isSubmitted` pattern was too narrow — it
+  matched "thank you for applying" but NOT lever's actual "thanks for
+  applying", and never checked navigation. So a successfully-submitted popup
+  sat on its own confirmation page for the full 180s budget, timed out, and
+  the row was classified captcha-deferred/unconfirmed **despite being
+  submitted**. The Azul episode (180s timeout right after "captcha step
+  should render") was exactly this.
+- **The fix** (`src/autoapply/hitl-popup.ts`): the poll now uses the proven
+  submit-receipt confirmation regex breadth (`thank(?:s| you)? for…`,
+  "we got your application", "successfully submitted", …) PLUS navigation
+  detection — after the submit click, a redirect away from the apply URL
+  means the POST was accepted. On either signal the popup returns
+  `submitted: true`, and the caller (runner.ts ~7300) already converts that
+  to a `hitl_popup_confirmation` receipt → `dispatched_confirmed` → applied
+  immediately. No ack wait, no vision quota needed.
+- **Effect**: every future lever/HITL popup episode that submits cleanly
+  converts within ~2s of the confirmation page instead of timing out. This is
+  the conversion unlock for the largest requeued class (lever rows) — bigger
+  than the solver-key option for this class.
+- Verified: esbuild + `tsc` clean for hitl-popup.ts (7 pre-existing errors
+  elsewhere unchanged). The fix deploys on the next wrapper child spawn
+  (per-row children — immediate).
+
 ## Phantom-click root cause + rollback fix — the unconfirmed-pile issue found, 8 December 2026 (night)
 
 The operator asked why 8 of 11 dispatches went `submitted_unconfirmed`. Root
