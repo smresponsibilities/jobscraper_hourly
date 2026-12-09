@@ -299,3 +299,21 @@ test('gate cannot claim Q02 intents and parked gate intents cannot be reclaimed'
   assert.equal(releaseGateClaim(dbPath,'gate','gate-1','queued'),false);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('handhold claim rejects a stale ledger URL even when the row ID matches',()=>{
+ const root=tempRoot();
+ try{
+  const dbPath=makeQueueDb(root);
+  insertQueueRow(dbPath,'handhold','queued');
+  const db=new DatabaseSync(dbPath);
+  try{
+    db.prepare("UPDATE applications SET normalized_url=?,payload=json_set(payload,'$.jobUrl',?) WHERE id=?").run('https://example.test/new','https://example.test/new','handhold');
+  }finally{db.close();}
+  assert.equal(claimJobForGate(dbPath,'handhold','owner-a','https://example.test/old').claimed,false);
+  assert.deepEqual(rowStatus(dbPath,'handhold'),{status:'queued',owner:null});
+  assert.equal(claimJobForGate(dbPath,'handhold','owner-a','https://example.test/new').claimed,true);
+  assert.equal(claimJobForGate(dbPath,'handhold','owner-b','https://example.test/new').claimed,false);
+  assert.equal(parkGateClaim(dbPath,'handhold','owner-a'),true);
+  assert.equal(claimJobForGate(dbPath,'handhold','owner-b','https://example.test/new').claimed,false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
