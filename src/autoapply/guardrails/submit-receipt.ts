@@ -88,12 +88,12 @@ export function attachSubmitReceiptInterceptor(page: Page, ats: string): SubmitR
               // typename under a submit-named key (draft-save mutations must
               // NOT verify, so the typename alone is not enough). Any non-empty
               // validationErrors still rejects the receipt.
-              const findApplicationId = (node: unknown, key: string, depth: number): unknown => {
+              const findApplicationId = (node: unknown, key: string, depth: number): string | number | undefined => {
                 if (!node || typeof node !== 'object' || depth > 5) return undefined;
                 const rec = node as Record<string, unknown>;
-                if (rec.applicationId) return rec.applicationId;
+                if ((typeof rec.applicationId === 'string' && rec.applicationId.trim()) || (typeof rec.applicationId === 'number' && Number.isFinite(rec.applicationId))) return rec.applicationId;
                 const app = rec.application as Record<string, unknown> | undefined;
-                if (app && typeof app === 'object' && app.id) return app.id;
+                if (app && typeof app === 'object' && ((typeof app.id === 'string' && app.id.trim()) || (typeof app.id === 'number' && Number.isFinite(app.id)))) return app.id;
                 if (typeof rec.__typename === 'string' && /formsubmitsuccess/i.test(rec.__typename) && /submit/i.test(key)) return 'form_submit_success';
                 for (const [k, v] of Object.entries(rec)) {
                   const hit = findApplicationId(v, `${key}.${k}`, depth + 1);

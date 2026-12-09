@@ -136,7 +136,7 @@ test('AP-TIMEOUT-02: phase micro-timings and lastVerifiedProgress eliminate opaq
 
     const history = readJobRunHistory(10, historyFile);
     assert.equal(history.length, 1);
-    const entry = history[0];
+    const entry = required(history[0]);
 
     // Verify opaque "Job timed out" is eliminated and replaced with phase attribution
     assert.notEqual(entry.reason, 'Job timed out', 'Opaque "Job timed out" must be eliminated');
@@ -214,3 +214,8 @@ test('FIX 4: watchdog allows 120s idle runway when filledFields > 0, keeping 90s
   context.mock.timers.tick(21_000);
   assert.throws(() => activeWatchdog.checkOrThrow(), /WATCHDOG_IDLE_TIMEOUT/);
 });
+
+function required<T>(value: T | undefined | null): T {
+  assert.ok(value !== undefined && value !== null, 'Expected fixture value to exist');
+  return value;
+}
