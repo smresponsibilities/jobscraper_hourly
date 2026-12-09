@@ -155,12 +155,13 @@ export interface OwnedMemoryReservation {
   readonly lanes: number;
   readonly workerBirth?: string;
 }
+let selfBirth: string | undefined;
 export function reserveOwnedMemoryConsumer(
   registryPath: string, id: string, machineLanes: number, requested: number,
   freeMem: () => number = os.freemem
 ): OwnedMemoryReservation | null {
   if (!id || !Number.isInteger(machineLanes) || !Number.isInteger(requested) || machineLanes < 1 || requested < 1) return null;
-  const workerBirth = readProcessBirth(process.pid);
+  const workerBirth = selfBirth ??= readProcessBirth(process.pid);
   try {
     return withRegistryLock(registryPath, () => {
       const bytes = freeMem();
