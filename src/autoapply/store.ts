@@ -8,7 +8,7 @@ import { recoverStaleInProgressJobs } from './stale-recovery.js';
 
 // Q02 leaves an explicit marker before external dispatch. Treat it as a
 // cross-worker fence until Q02 or independent reconciliation settles it.
-const Q02_CLEAR = `json_valid(payload) AND COALESCE(json_extract(payload, '$.submissionPhase'), '') NOT IN ('q02_dispatch_sent','q02_dispatch_unconfirmed') AND NOT (json_extract(payload, '$.q02IntentId') IS NOT NULL AND COALESCE(json_extract(payload, '$.submissionAttempted'), 0) = 1)`;
+const Q02_CLEAR = `json_valid(payload) AND json_extract(payload,'$.gateDispatchIntent') IS NULL AND COALESCE(json_extract(payload, '$.submissionPhase'), '') NOT IN ('q02_dispatch_sent','q02_dispatch_unconfirmed','gate_dispatch_unconfirmed') AND NOT (json_extract(payload, '$.q02IntentId') IS NOT NULL AND COALESCE(json_extract(payload, '$.submissionAttempted'), 0) = 1)`;
 
 /** SQLite owns durable state. Legacy JSON is imported once and retained unchanged. */
 export class ApplicationStore {
@@ -232,7 +232,7 @@ export class ApplicationStore {
       if (!previous) return;
       if (previous.owner && previous.owner !== this.owner) throw new Error('Application is owned by another worker');
       const oldPayload = JSON.parse(previous.payload);
-      if (previous.status !== 'applied' && (['q02_dispatch_sent','q02_dispatch_unconfirmed'].includes(oldPayload.submissionPhase) || (oldPayload.q02IntentId && oldPayload.submissionAttempted === true))) throw new Error('Application has unresolved Q02 dispatch; reconcile independently');
+      if (previous.status !== 'applied' && (oldPayload.gateDispatchIntent || ['q02_dispatch_sent','q02_dispatch_unconfirmed','gate_dispatch_unconfirmed'].includes(oldPayload.submissionPhase) || (oldPayload.q02IntentId && oldPayload.submissionAttempted === true))) throw new Error('Application has unresolved Q02 dispatch; reconcile independently');
       if (previous.status === 'applied' && job.status !== 'applied') throw new Error('Cannot downgrade an applied application');
       const errorReason = job.error || (job as any).reason || (job as any).lastStatusReason || null;
       try {
