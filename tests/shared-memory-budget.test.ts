@@ -10,6 +10,9 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
   registerMemoryConsumer,
+  reserveOwnedMemoryConsumer,
+  releaseOwnedMemoryConsumer,
+  MIN_SHARED_FREE_RAM_BYTES,
   reserveMemoryConsumer,
   releaseMemoryConsumer,
   summarizeSharedMemoryBudget,
@@ -145,4 +148,44 @@ test('independent processes compete for one lane without over-admission', {timeo
     assert.equal(current.admittedLanes,0);
     assert.equal(current.consumers[0]?.pid,results.find(r=>r.admitted===1)?.pid);
   } finally {fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('owned admission enforces fresh RAM floor and unique release capability',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'owned-ram-'));
+ try{
+  const file=path.join(root,'ram.json');
+  assert.equal(reserveOwnedMemoryConsumer(file,'low',4,1,()=>MIN_SHARED_FREE_RAM_BYTES-1),null);
+  assert.equal(reserveOwnedMemoryConsumer(file,'unknown',4,1,()=>NaN),null);
+  const high=()=>4*1024**3;
+  const first=reserveOwnedMemoryConsumer(file,'owned',1,1,high);
+  assert.ok(first);
+  assert.equal(reserveOwnedMemoryConsumer(file,'owned',4,1,high),null);
+  assert.equal(reserveOwnedMemoryConsumer(file,'other',1,1,high),null);
+  assert.equal(releaseOwnedMemoryConsumer({...first,ownerToken:'00000000-0000-0000-0000-000000000000'}),false);
+  releaseMemoryConsumer(file,'owned',process.pid);
+  registerMemoryConsumer(file,'owned',process.pid,1);
+  assert.equal(summarizeSharedMemoryBudget(file,1,{registryPath:file,isPidAlive:()=>false}).admittedLanes,0);
+  assert.equal(releaseOwnedMemoryConsumer(first),true);
+  const second=reserveOwnedMemoryConsumer(file,'owned',1,1,high);
+  assert.ok(second);
+  assert.notEqual(second.ownerToken,first.ownerToken);
+  assert.equal(releaseOwnedMemoryConsumer(first),false);
+  assert.equal(releaseOwnedMemoryConsumer(second),true);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('owned crash reservation remains charged after actual subprocess exits', {timeout:30000}, async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'owned-ram-crash-'));
+ try{
+  const file=path.join(root,'ram.json');
+  const moduleUrl=new URL('../src/autoapply/shared-memory-budget.ts',import.meta.url).href;
+  const script='import { reserveOwnedMemoryConsumer } from '+JSON.stringify(moduleUrl)+'; const r=reserveOwnedMemoryConsumer(process.argv[1],"crashed-worker",1,1,()=>4*1024**3); if(!r)process.exit(2); console.log(JSON.stringify(r)); process.exit(0);';
+  const result=await promisify(execFile)(process.execPath,['--import','tsx','--input-type=module','-e',script,file],{timeout:15000});
+  const reservation=JSON.parse(result.stdout.trim());
+  assert.equal(reservation.lanes,1);
+  assert.notEqual(reservation.pid,process.pid);
+  assert.equal(releaseOwnedMemoryConsumer(reservation),false);
+  assert.equal(reserveOwnedMemoryConsumer(file,'replacement',1,1,()=>4*1024**3),null);
+  assert.equal(summarizeSharedMemoryBudget(file,1,{registryPath:file,isPidAlive:()=>false}).admittedLanes,0);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
