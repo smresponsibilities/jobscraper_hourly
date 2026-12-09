@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import readline from 'node:readline';
+import { execFileSync } from 'node:child_process';
 
 import { classifyAtsField } from '../src/autoapply/classifier.js';
 import { resolveCandidateAnswer } from '../src/autoapply/answers.js';
@@ -142,10 +142,12 @@ const REPLAY_PROFILE: CandidateExtendedProfile = {
 // Skills explicitly NOT in REPLAY_PROFILE.skills — must never resolve to "Yes"
 const ABSENT_SKILLS = ['kubernetes', 'rust', 'cobol', 'sap abap', 'salesforce apex'];
 
-function sha256File(filePath: string): string {
-  const hash = crypto.createHash('sha256');
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest('hex');
+const evidenceOnly = process.argv.includes('--private-evidence');
+
+function evidenceCommit(): string {
+  // A report must identify the checked-out implementation, not a dirty worktree.
+  execFileSync('git', ['diff', '--quiet', 'HEAD', '--'], {stdio:'ignore'});
+  return execFileSync('git', ['rev-parse', 'HEAD'], {encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();
 }
 
 function normalizeQuestionText(text: string): string {
@@ -225,27 +227,21 @@ function expandRowToRequiredFailures(rec: FieldGapLogRow): NormalizedGapItem[] {
   ];
 }
 
-async function readJsonl(filePath: string): Promise<FieldGapLogRow[]> {
+function readJsonl(filePath: string): {rows: FieldGapLogRow[]; sourceSha256: string} {
   if (!fs.existsSync(filePath)) {
     throw new Error(`Field gaps log not found at ${filePath}. Run at least one baseline batch first.`);
   }
+  // Hash and parse the same immutable byte snapshot, never re-read an active log.
+  const bytes = fs.readFileSync(filePath);
   const rows: FieldGapLogRow[] = [];
-  const rl = readline.createInterface({
-    input: fs.createReadStream(filePath, { encoding: 'utf8' }),
-    crlfDelay: Infinity,
-  });
-  let lineNo = 0;
-  for await (const line of rl) {
-    lineNo++;
-    const trimmed = line.trim();
+  const lines = bytes.toString('utf8').split(/\r?\n/);
+  for (let index=0; index<lines.length; index++) {
+    const trimmed = lines[index]?.trim();
     if (!trimmed) continue;
-    try {
-      rows.push(JSON.parse(trimmed) as FieldGapLogRow);
-    } catch (err) {
-      throw new Error(`Malformed JSONL at ${filePath}:${lineNo}: ${(err as Error).message}`);
-    }
+    try { rows.push(JSON.parse(trimmed) as FieldGapLogRow); }
+    catch { throw new Error(`Malformed JSONL at row ${index+1}`); }
   }
-  return rows;
+  return {rows, sourceSha256: crypto.createHash('sha256').update(bytes).digest('hex')};
 }
 
 function normalizeControlTypeForLlm(rawType: string): ResolverControlType {
@@ -261,6 +257,8 @@ function normalizeControlTypeForLlm(rawType: string): ResolverControlType {
 
 async function main(): Promise<void> {
   const args = new Set(process.argv.slice(2));
+  if (evidenceOnly && (args.size !== 2 || !args.has('--min-rate=91'))) throw new Error('Private evidence requires exactly --private-evidence --min-rate=91');
+  const commit = evidenceOnly ? evidenceCommit() : null;
   const freezeMode = args.has('--freeze');
   const dumpUnresolved = args.has('--dump-unresolved');
   const useLlm = args.has('--use-llm');
@@ -271,7 +269,7 @@ async function main(): Promise<void> {
   const minTargetRate = minResolutionArg ? Number(minResolutionArg.split('=')[1]) : null;
 
   if (minTargetRate !== null && (!Number.isFinite(minTargetRate) || minTargetRate < 0 || minTargetRate > 100)) throw new Error('Invalid minimum replay rate');
-  const rows = await readJsonl(GAPS_PATH);
+  const {rows, sourceSha256} = readJsonl(GAPS_PATH);
   if (!rows.length) throw new Error('Empty replay corpus cannot certify recovery');
   const byAts: BaselineMetrics['byAts'] = {};
   const unresolvedCounts = new Map<string, number>();
@@ -447,7 +445,7 @@ async function main(): Promise<void> {
   const current: BaselineMetrics = {
     generatedAt: new Date().toISOString(),
     sourceFile: path.relative(process.cwd(), GAPS_PATH).replace(/\\/g, '/'),
-    sourceSha256: sha256File(GAPS_PATH),
+    sourceSha256,
     totalRows: rows.length,
     requiredFailures,
     unknownRequiredFailures,
@@ -457,6 +455,7 @@ async function main(): Promise<void> {
     topUnresolvedQuestions,
   };
 
+  if (!evidenceOnly) {
   console.log('\n=== Offline field-gaps.jsonl Replay Report ===');
   console.table(
     Object.entries(byAts).map(([ats, stats]) => ({
@@ -477,6 +476,7 @@ async function main(): Promise<void> {
     `Total required failures: ${requiredFailures} | Historical unknown: ${unknownRequiredFailures} | Resolved now: ${resolvedByReplay} (${replayResolutionRate}%) | Human-only paused: ${humanOnlyCount} | Auto-answerable recovery: ${resolvedByReplay}/${autoAnswerable} (${autoRecoveryRate}%)`
   );
 
+  }
   if (dumpUnresolved) {
     console.log('\n=== Unresolved Required Fields by ATS ===');
     for (const [ats, items] of [...unresolvedByAts.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
@@ -491,7 +491,7 @@ async function main(): Promise<void> {
 
   if (fabrications.length > 0) {
     console.error('\n[FAIL] Anti-fabrication violation(s) detected:');
-    for (const f of fabrications) console.error(`  - ${f}`);
+    if (!evidenceOnly) for (const f of fabrications) console.error(`  - ${f}`);
     process.exit(1);
   }
 
@@ -512,7 +512,7 @@ async function main(): Promise<void> {
     throw new Error('Replay corpus differs from frozen baseline; compare the same dataset, or explicitly review and freeze a new baseline locally');
   }
   const delta = current.resolvedByReplay - baseline.resolvedByReplay;
-  console.log(
+  if (!evidenceOnly) console.log(
     `Baseline comparison: ${baseline.resolvedByReplay} -> ${current.resolvedByReplay} (${delta >= 0 ? '+' : ''}${delta} fields)`
   );
 
@@ -523,17 +523,21 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  if (minTargetRate !== null && current.replayResolutionRate < minTargetRate) {
+  if (minTargetRate !== null && current.resolvedByReplay * 100 < minTargetRate * current.requiredFailures) {
     console.error(
       `[FAIL] Replay recovery rate ${current.replayResolutionRate}% is below gate ${minTargetRate}%.`
     );
     process.exit(1);
   }
 
-  console.log('[PASS] Offline replay gate passed with zero regressions and zero fabrications.');
+  if (evidenceOnly) {
+    if (commit !== evidenceCommit()) throw new Error('Worktree changed during benchmark');
+    console.log(JSON.stringify({schema:1, kind:'private-frozen-field-gap-replay', commit, sourceSha256, totalRows:current.totalRows, requiredFailures, baselineResolved:baseline.resolvedByReplay, resolvedByReplay, replayResolutionRate, minimumRate:91, fabrications:0, verdict:'PASS'}));
+  } else console.log('[PASS] Offline replay gate passed with zero regressions and zero fabrications.');
 }
 
 main().catch((err) => {
-  console.error('[ERROR]', err);
+  if (evidenceOnly) console.error('[ERROR] Private replay not certified; inspect locally without --private-evidence. Do not share raw logs.');
+  else console.error('[ERROR]', err);
   process.exit(1);
 });
