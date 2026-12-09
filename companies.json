@@ -38248,7 +38248,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "juvare"
+    "token": "juvare",
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "JVS Boston",
@@ -55551,7 +55552,7 @@
     "token": "dynata",
     "host": "wd108",
     "site": "careers",
-    "lastIndiaAt": "2026-12-09T15:02:06.931Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "dynetherapeutics",
@@ -59454,7 +59455,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "gofasti",
-    "lastIndiaAt": "2026-12-03T01:02:52.360Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "GoFibre",
@@ -63073,7 +63074,7 @@
     "token": "kardfinancialinc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-03T18:14:32.387Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "Kargo",
@@ -68179,7 +68180,7 @@
     "token": "olsson",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-08T18:03:31.428Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "Oma Fertility",
@@ -75603,7 +75604,7 @@
     "token": "systemstechnologyresearch",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-04T22:02:13.766Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "T-Systems ICT India Pvt. Ltd.",
@@ -77617,7 +77618,7 @@
     "site": "Uniphore",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "unispace",
@@ -78866,7 +78867,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "wmg",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "Warp",
@@ -79502,7 +79503,7 @@
     "token": "worldquant",
     "industry": "quant",
     "source": "curated",
-    "lastIndiaAt": "2026-12-01T15:02:23.646Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "Worldwide",
@@ -82683,7 +82684,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "Trintech",
-    "lastIndiaAt": "2026-12-08T13:02:07.775Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "Tryzens Global",
@@ -87393,7 +87394,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "cimmyt-1",
-    "lastIndiaAt": "2026-12-08T16:02:22.043Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "Crop.photo",
@@ -107604,7 +107605,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.thecignagroup.com",
-    "lastIndiaAt": "2026-12-09T15:02:06.931Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "CIP Terra Technologies",
@@ -125431,7 +125432,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.reckitt.com",
-    "lastIndiaAt": "2026-12-07T07:02:13.460Z"
+    "lastIndiaAt": "2026-12-09T19:02:01.312Z"
   },
   {
     "name": "THRIWE CONSULTING PRIVATE LIMITED",
