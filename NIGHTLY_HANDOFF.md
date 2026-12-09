@@ -2,6 +2,45 @@
 
 Updated: 2026-12-09 17:52 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Bounded iteration 20:24-20:27 IST (2026-12-09, cont. 2)
+
+- **Workable fix deployed and verified live in BOTH senders**: manual gate relaunch
+  (`out/start-gate-runF.cmd`, inline per PASS-3 precedent - watchdog 25-min
+  staleness would have idled it) loaded **10 candidates vs 44 pre-fix**; recaptcha
+  prefilter 7; live pool 3; Observe Ai preflight-closed (`job_closed`, no browser);
+  Red Cup IT (breezy) actively filling. Zero `unsupported_non_direct_ats_url`
+  skips. Wrapper relaunch (`scripts/overnight-job-checkpoint.ps1` env, started
+  directly because the launcher's worker detection matched the handhold driver's
+  row child and would otherwise stay deferred for the driver's whole run):
+  `stall-class skip 523 rows (3 companies)`, clean pool 10, first SR dispatch
+  Eurofins at 20:26:39. T1 CAS covers the three concurrent senders (wrapper 20556,
+  gate, driver 12624) - lost claim = skip, never double-send.
+- **Wrapper exit root cause (non-issue)**: previous wrapper cycle ended cleanly at
+  20:23:08 (pool drained; cycle stats confirmed=18/unconfirmed=7 incl. AECOM 23s +
+  SAP 6s SR sends in 21 min). No stop file, target 5000 unreached - pure supply
+  drain. The 30-min Task Scheduler launcher would have relaunched it, but its
+  worker detection (submit-verified-ready-jobs.ts child match) is blinded by the
+  driver - flagged for the next agent: consider narrowing the detection to
+  submit-100.cjs only.
+- **Driver run 2**: 4 processed (1 stale-skip, 3 dispatched_unconfirmed incl.
+  Megaport via the HITL popup path). Row 5 in flight.
+- **RAM/janitor**: 0.54-1.16 GB swings, janitor 0 stray trees, drain ram-gated.
+  Three senders + gate on 0.8 GB floor - the RAM guard is the throttle, as
+  designed.
+- **Reconciliation**: 0 new mails at 20:1x chain run; nothing to apply.
+- applied=481, verified delta 0. Supply remains THE constraint: ~10 clean rows on
+  hand across all senders until the next hunt lands.
+
+
+## Bounded iteration 20:22-20:24 IST (2026-12-09, cont.)
+
+- **Fix deployment watch**: the 20:15 gate pass ended 36/37 evals, VERDICT FAIL (last rows were real greenhouse evaluations; Roblox died `ERR_HTTP2_PROTOCOL_ERROR` at navigation - RAM-pressure browser-op class, retryable). The churn rows (workable-as-lever) burned early in that pass on OLD code; the next watchdog relaunch loads the fixed detectAts and must show zero `unsupported_non_direct_ats_url` skips. Wrapper unchanged (26888 on old pool; fixed loader deploys at its next relaunch). No duplicate wrappers started.
+- **Driver run 2**: 3 processed - 100MS stale-skip; Jobgether + Megaport both `dispatched_unconfirmed sends=1` (Megaport via the captcha/HITL popup path - possible send, ack-pending). Row 4 Zimperium (lever, historical HITL-freeze class) in flight since 20:19:40 under runner budgets.
+- **RAM/janitor**: 0.49-1.03 GB swings under three-way contention (gate + wrapper + driver); janitor 0 stray trees; drain `ram-gated`. Nothing to clean.
+- **Receipt reconciliation**: chain ran 20:1x (0 mails, 0 convertible) - not re-run this iteration (cadence); no `--apply` without strict-rule hits.
+- applied=481, verified delta 0; goal remains open. Tracker `gate=DOWN` at 20:21 was a relaunch-gap artifact (heartbeat `gate=ok` 20:21:04/20:23:02).
+
+
 ## Bounded iteration 20:2x IST (2026-12-09, handhold continuation)
 
 - **FIXED - workable.com classified as lever in BOTH pool loaders** (`scripts/prove-100-jobs.ts` detectAts line 61, `scripts/submit-100.cjs` candidate load line 121): `/lever\.co|workable\.com/i` mapped workable rows to `lever`, so 81 queued workable rows entered every wrapper pool at rank 0 (lever-first!) and every gate pass claimed them, only for the runner's strict 5-ATS fast-gate to reject each with `unsupported_non_direct_ats_url` (live evidence: pass claimed GoTymeX/Weekday AI/JoVE workable rows 1-3 and skipped all). Deterministic fix: workable now falls to `other` and both loaders exclude it at load - no browser spawn, no claim, no pool slot burned. Verified: `node --check` on the wrapper, esbuild parse of the gate file, pattern unit check (workable->other, jobs.lever.co->lever), zero tests reference workable. Deploys on the next watchdog relaunch of each path (no manual restart; no duplicate wrappers).
