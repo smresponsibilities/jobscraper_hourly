@@ -1,5 +1,6 @@
 // src/autoapply/health-and-ram-watchdog.ts
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
@@ -7,7 +8,7 @@ import { promisify } from 'node:util';
 import { readJobRunHistory } from './run-history.js';
 import { assessSystemMemoryPressure, isSafeToReapChromeCommandLine } from './memory-guard.js';
 import { loadOwnerTokens, extractOwnerToken, selectOwnedOrphans, OWNER_TOKEN_REGISTRY_PATH } from './owner-token.js';
-import { reserveMemoryConsumer, releaseMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH } from './shared-memory-budget.js';
+import { reserveOwnedMemoryConsumer, releaseOwnedMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH, type OwnedMemoryReservation } from './shared-memory-budget.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -584,8 +585,8 @@ export class ContinuousRamAndHealthWatchdog {
   private latestSnapshot: SystemRamAndHealthSnapshot;
   // P8: this drain process registers its lane count in the shared budget so a
   // concurrently running gate cannot double-admit on the same RAM reading.
-  private readonly sharedBudgetConsumerId = `drain-${process.pid}`;
-  private reservedLanes: number | null = null;
+  private reservation: OwnedMemoryReservation | null = null;
+  private reservationUncertain = false;
 
   constructor(private readonly intervalMs = 45_000) {
     this.latestSnapshot = evaluateSystemHealthAndAdaptiveLanes(false);
@@ -608,32 +609,39 @@ export class ContinuousRamAndHealthWatchdog {
       clearInterval(this.timer);
       this.timer = null;
     }
-    this.endChunkReservation();
+    // Stopping the health timer does not prove browser shutdown.
+    if (this.reservation) this.retainChunkReservation();
   }
 
-  /** Reserve once before starting a chunk. Capacity never expands while that chunk is active. */
+  /** One token-owned reservation per chunk. Never re-admit an uncertain chunk. */
   public beginChunkReservation(requested: number): number {
-    if (this.reservedLanes !== null) return this.reservedLanes;
-    const capacity = this.localRecommendedLanes();
-    if (os.freemem() < 1.4 * 1024 ** 3) return 0;
-    const lanes = reserveMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, this.sharedBudgetConsumerId, process.pid, capacity, requested, pid => {
-      try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
-    });
-    if (lanes > 0) this.reservedLanes = lanes;
-    return lanes;
+    if (this.reservationUncertain) return 0;
+    if (this.reservation) return this.reservation.lanes;
+    this.reservation = reserveOwnedMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH,
+      `drain-${process.pid}-${randomUUID()}`,this.localRecommendedLanes(),requested);
+    return this.reservation?.lanes ?? 0;
   }
 
-  public endChunkReservation(): void {
-    if (this.reservedLanes !== null) {
-      releaseMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, this.sharedBudgetConsumerId);
-      this.reservedLanes = null;
+  public retainChunkReservation(): void {
+    if (!this.reservation) return;
+    this.reservationUncertain = true;
+    console.warn('[RAM] Chunk cleanup unresolved; reservation retained and new admission blocked.');
+  }
+
+  public endChunkReservation(cleanupAcknowledged = false): boolean {
+    if (!this.reservation) return !this.reservationUncertain;
+    if (!cleanupAcknowledged || this.reservationUncertain || !releaseOwnedMemoryConsumer(this.reservation)) {
+      this.retainChunkReservation();
+      return false;
     }
+    this.reservation = null;
+    return true;
   }
 
   public getRecommendedLanes(): number {
+    if (this.reservationUncertain || os.freemem() < 1.4 * 1024 ** 3) return 0;
     const local = this.localRecommendedLanes();
-    if (this.reservedLanes === null) return local;
-    return os.freemem() < 1.4 * 1024 ** 3 ? 0 : Math.min(local, this.reservedLanes);
+    return this.reservation ? Math.min(local,this.reservation.lanes) : local;
   }
 
   private localRecommendedLanes(): number {
