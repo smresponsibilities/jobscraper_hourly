@@ -21,7 +21,7 @@ const chrome = (pid: number, ppid: number, commandLine: string) => ({ pid, paren
 test('T5: token-bearing orphan of a dead worker is reapable; live-worker token is protected', () => {
   const deadWorker = chrome(101, 99999999, '"chrome.exe" --headless=new --autoapply-owner=aaaaaaaa-1111-2222-3333-444444444444 --user-data-dir=C:\\tmp\\p1');
   const liveWorker = chrome(102, 99999999, '"chrome.exe" --headless=new --autoapply-owner=bbbbbbbb-1111-2222-3333-444444444444 --user-data-dir=C:\\tmp\\p2');
-  const decision = selectOwnedOrphans([deadWorker, liveWorker], new Set([5000]), new Set(['bbbbbbbb-1111-2222-3333-444444444444']));
+  const decision = selectOwnedOrphans([deadWorker, liveWorker], new Set([5000]), new Set(['bbbbbbbb-1111-2222-3333-444444444444']), new Set(['aaaaaaaa-1111-2222-3333-444444444444']));
   assert.deepEqual(decision.reapable, [101]);
   assert.deepEqual(decision.protectedLiveOwner, [102]);
 });
@@ -35,13 +35,13 @@ test('T5: PID reuse fails safe — a reused owner pid protects the tree', () => 
   assert.deepEqual(decision.protectedLiveOwner, [103]);
 });
 
-test('T5: untracked browsers — automation markers reapable, unrelated headless chrome and personal profile survive', () => {
+test('T5: untracked browsers survive even with automation markers', () => {
   const untrackedOurs = chrome(201, 99999999, '"chrome.exe" --headless=new --user-data-dir=D:\\Jobscraper-next\\state\\autoapply\\browser-profile-lane-1');
   const unrelated = chrome(202, 99999999, '"chrome.exe" --headless=new --selenium-grid-tool=C:\\other-app');
   const personal = chrome(203, 99999999, '"chrome.exe" --profile-directory="Default" --homepage=https://mail.google.com');
   const child = chrome(204, 201, '"chrome.exe" --type=renderer');
   const decision = selectOwnedOrphans([untrackedOurs, unrelated, personal, child], new Set([201, 202, 203]), new Set());
-  assert.deepEqual(decision.reapable, [201]);
+  assert.deepEqual(decision.reapable, []);
   assert.deepEqual(decision.protectedLiveParent, [204]);
   assert.deepEqual(decision.protectedPersonalProfile, [203]);
   assert.ok(!decision.reapable.includes(202), 'unrelated headless chrome must survive');
@@ -68,4 +68,12 @@ test('T5: registry round-trip — record, load latest, live filter', () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('unknown token is not a registered dead owner; live owner always wins', () => {
+  const token = 'dddddddd-0000-0000-0000-000000000004';
+  const browser = chrome(401, 999999, 'chrome --autoapply-owner=' + token);
+  assert.deepEqual(selectOwnedOrphans([browser], new Set(), new Set()).reapable, []);
+  assert.deepEqual(selectOwnedOrphans([browser], new Set(), new Set([token]), new Set([token])).reapable, []);
+  assert.deepEqual(selectOwnedOrphans([browser], new Set(), new Set(), new Set([token])).reapable, [401]);
 });

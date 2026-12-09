@@ -3,8 +3,7 @@
 // --autoapply-owner=<token> and the launch appends {token, workerPid} to the
 // registry JSONL. A reaper may only terminate a browser when BOTH hold:
 //   - its parent is dead (orphan), and
-//   - its owner token maps to a dead worker (positively owned), or it carries
-//     no token and matches the legacy automation-marker heuristic.
+//   - its owner token is explicitly registered to a dead worker.
 // A live worker's token always protects its browser tree (active handoff,
 // in-flight attempt). Exit is counted only after verification.
 import fs from 'node:fs';
@@ -75,20 +74,7 @@ export function liveOwnerTokens(registryPath: string, isPidAlive: (pid: number) 
   return live;
 }
 
-const AUTOMATION_META_RE = /playwright|ms-playwright|camoufox|rust_mozprofile|autoapply-tmp|browser-profile-|autoapply-owner|jobscraper-next/i;
 const PERSONAL_PROFILE_RE = /Profile\s+\d+|--profile-directory="?Default"?/i;
-// T5/C3: `--headless=new` alone is NOT ownership evidence (any unrelated
-// headless Chrome carries it). Untracked browsers need a path- or tool-based
-// marker; tracked browsers carry --autoapply-owner.
-const AUTOMATION_CHROME_RE = /--user-data-dir=|--remote-debugging|--automation|--test-type|--autoapply-owner|jobscraper-next|autoapply-tmp|browser-profile-|ms-playwright/i;
-
-function isLegacyAutomationCandidate(proc: BrowserCandidate): boolean {
-  const name = proc.name.toLowerCase();
-  if (name === 'camoufox.exe') return true;
-  if (!AUTOMATION_META_RE.test(proc.commandLine)) return false;
-  if (name === 'chrome.exe') return AUTOMATION_CHROME_RE.test(proc.commandLine) && !PERSONAL_PROFILE_RE.test(proc.commandLine);
-  return true;
-}
 
 export interface ReaperDecision {
   reapable: number[];
@@ -101,7 +87,8 @@ export interface ReaperDecision {
 export function selectOwnedOrphans(
   candidates: BrowserCandidate[],
   livePids: Set<number>,
-  liveTokens: Set<string>
+  liveTokens: Set<string>,
+  registeredDeadTokens: Set<string> = new Set<string>()
 ): ReaperDecision {
   const decision: ReaperDecision = { reapable: [], protectedLiveOwner: [], protectedLiveParent: [], protectedPersonalProfile: [] };
   for (const proc of candidates) {
@@ -112,10 +99,8 @@ export function selectOwnedOrphans(
     const token = extractOwnerToken(proc.commandLine);
     if (token) {
       if (liveTokens.has(token)) { decision.protectedLiveOwner.push(proc.pid); continue; }
-      decision.reapable.push(proc.pid);
-      continue;
+      if (registeredDeadTokens.has(token)) decision.reapable.push(proc.pid);
     }
-    if (isLegacyAutomationCandidate(proc)) decision.reapable.push(proc.pid);
   }
   return decision;
 }

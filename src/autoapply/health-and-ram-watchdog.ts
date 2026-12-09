@@ -6,7 +6,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readJobRunHistory } from './run-history.js';
 import { assessSystemMemoryPressure, isSafeToReapChromeCommandLine } from './memory-guard.js';
-import { liveOwnerTokens, selectOwnedOrphans, OWNER_TOKEN_REGISTRY_PATH } from './owner-token.js';
+import { loadOwnerTokens, extractOwnerToken, selectOwnedOrphans, OWNER_TOKEN_REGISTRY_PATH } from './owner-token.js';
 import { reserveMemoryConsumer, releaseMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH } from './shared-memory-budget.js';
 
 const execFileAsync = promisify(execFile);
@@ -230,12 +230,13 @@ export function selectDeadParentAutomationPids(
   processes: DeadParentBrowserCandidate[],
   livePids: Set<number>,
   protectedPids: Set<number> = ActiveBrowserRegistry,
-  liveTokens: Set<string> = new Set<string>()
+  liveTokens: Set<string> = new Set<string>(),
+  registeredDeadTokens: Set<string> = new Set<string>()
 ): number[] {
   // T5: delegate to the owner-token selector. Token-bearing browsers are only
   // reaped when their owning worker is dead; live-token trees are protected.
   const candidates = processes.map(proc => ({ pid: proc.pid, parentPid: proc.parentPid, name: proc.name, commandLine: proc.commandLine }));
-  const decision = selectOwnedOrphans(candidates, livePids, liveTokens);
+  const decision = selectOwnedOrphans(candidates, livePids, liveTokens, registeredDeadTokens);
   return decision.reapable.filter(pid => !protectedPids.has(pid));
 }
 
@@ -256,10 +257,17 @@ export async function reapOrphanedAutomationBrowsersAsync(_repoRoot = process.cw
     const livePids = new Set<number>(Array.isArray(parsed.liveIds) ? parsed.liveIds : []);
     const candidates = Array.isArray(parsed.targets) ? parsed.targets : [];
     // T5: a live worker's owner token protects its browser tree from reaping.
-    const liveTokens = liveOwnerTokens(OWNER_TOKEN_REGISTRY_PATH, pid => {
-      try { process.kill(pid, 0); return true; } catch (error: any) { return error?.code !== 'ESRCH'; }
-    });
-    const deadParentPids = selectDeadParentAutomationPids(candidates, livePids, ActiveBrowserRegistry, liveTokens);
+    const owners = loadOwnerTokens(OWNER_TOKEN_REGISTRY_PATH);
+    const alive = (pid: number): boolean => {
+      try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+    };
+    const liveTokens = new Set<string>();
+    const registeredDeadTokens = new Set<string>();
+    for (const [token, owner] of owners) {
+      if (livePids.has(owner) || alive(owner)) liveTokens.add(token);
+      else registeredDeadTokens.add(token);
+    }
+    const deadParentPids = selectDeadParentAutomationPids(candidates, livePids, ActiveBrowserRegistry, liveTokens, registeredDeadTokens);
 
     // Local idle status does not prove other workers are idle. Never infer
     // orphan ownership from a repository profile path alone.
@@ -268,8 +276,21 @@ export async function reapOrphanedAutomationBrowsersAsync(_repoRoot = process.cw
     let reaped = 0;
     for (const pid of toKill) {
       try {
-        await execFileAsync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, timeout: 6000 });
-        reaped++;
+        const candidate = candidates.find(item => item.pid === pid);
+        if (!candidate) continue;
+        const token = extractOwnerToken(candidate.commandLine);
+        if (!token) continue;
+        const owner = loadOwnerTokens(OWNER_TOKEN_REGISTRY_PATH).get(token);
+        if (owner === undefined || alive(owner) || alive(candidate.parentPid)) continue;
+        // Recheck process identity and ownership immediately before termination.
+        // Never terminate an entire tree whose descendants were not inspected.
+        const verifyScript = `$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" -ErrorAction Stop; if ($p) { [pscustomobject]@{ name=[string]$p.Name; parentPid=[int]$p.ParentProcessId; commandLine=[string]$p.CommandLine } | ConvertTo-Json -Compress }`;
+        const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(verifyScript, 'utf16le').toString('base64')], { encoding: 'utf8', windowsHide: true, timeout: 6000 });
+        if (!stdout.trim()) continue;
+        const current = JSON.parse(stdout) as DeadParentBrowserCandidate;
+        if (current.name !== candidate.name || current.parentPid !== candidate.parentPid || current.commandLine !== candidate.commandLine || alive(owner) || alive(candidate.parentPid)) continue;
+        await execFileAsync('taskkill', ['/F', '/PID', String(pid)], { windowsHide: true, timeout: 6000 });
+        if (!alive(pid)) reaped++;
       } catch (err) {
         console.warn(`[WATCHDOG] taskkill failed for pid=${pid}:`, err instanceof Error ? err.message : String(err));
       }
