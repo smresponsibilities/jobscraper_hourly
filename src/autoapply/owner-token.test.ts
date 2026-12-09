@@ -41,7 +41,7 @@ test('T5: untracked browsers survive even with automation markers', () => {
   const personal = chrome(203, 99999999, '"chrome.exe" --profile-directory="Default" --homepage=https://mail.google.com');
   const child = chrome(204, 201, '"chrome.exe" --type=renderer');
   const decision = selectOwnedOrphans([untrackedOurs, unrelated, personal, child], new Set([201, 202, 203]), new Set());
-  assert.deepEqual(decision.reapable, []);
+  assert.equal(decision.reapable.length, 0);
   assert.deepEqual(decision.protectedLiveParent, [204]);
   assert.deepEqual(decision.protectedPersonalProfile, [203]);
   assert.ok(!decision.reapable.includes(202), 'unrelated headless chrome must survive');
