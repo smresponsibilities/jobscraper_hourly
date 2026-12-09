@@ -23,6 +23,8 @@ test('GEN-524: selectDiversifiedMultiLaneChunk caps Workday at max 2 and SmartRe
     // 5 Fast-ATS Greenhouse
     ...Array.from({ length: 5 }, (_, i) => ({
       id: `gh_${i}`,
+      externalJobId: `gh_${i}`,
+      postedAt: '',
       company: `GHCompany_${i}`,
       title: 'Software Engineer',
       jobUrl: `https://boards.greenhouse.io/gh_${i}/jobs/100${i}`,
@@ -33,6 +35,8 @@ test('GEN-524: selectDiversifiedMultiLaneChunk caps Workday at max 2 and SmartRe
     // 5 Fast-ATS Ashby
     ...Array.from({ length: 5 }, (_, i) => ({
       id: `ashby_${i}`,
+      externalJobId: `ashby_${i}`,
+      postedAt: '',
       company: `AshbyCompany_${i}`,
       title: 'Backend Engineer',
       jobUrl: `https://jobs.ashbyhq.com/ashby_${i}/job_${i}`,
@@ -43,6 +47,8 @@ test('GEN-524: selectDiversifiedMultiLaneChunk caps Workday at max 2 and SmartRe
     // 6 Workday
     ...Array.from({ length: 6 }, (_, i) => ({
       id: `wd_${i}`,
+      externalJobId: `wd_${i}`,
+      postedAt: '',
       company: `WDCompany_${i}`,
       title: 'Data Engineer',
       jobUrl: `https://wd${i}.myworkdayjobs.com/en-US/careers/job/job_${i}`,
@@ -53,6 +59,8 @@ test('GEN-524: selectDiversifiedMultiLaneChunk caps Workday at max 2 and SmartRe
     // 4 SmartRecruiters
     ...Array.from({ length: 4 }, (_, i) => ({
       id: `sr_${i}`,
+      externalJobId: `sr_${i}`,
+      postedAt: '',
       company: `SRCompany_${i}`,
       title: 'Fullstack Engineer',
       jobUrl: `https://jobs.smartrecruiters.com/sr_${i}/job_${i}`,

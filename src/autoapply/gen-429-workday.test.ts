@@ -235,7 +235,7 @@ test('GEN-429: checkWorkdayStepLoopAndRecover detects stuck steps and recovers e
   assert.equal(res2.healed, false, 'Zero-fill loop must not claim healed without DOM change');
 
   // Step 3: advance to next step
-  mockPage.locator = (selector: string) => {
+  const advancedPage = { ...mockPage, locator: (selector: string) => {
     if (selector.includes('pageHeader')) {
       return {
         allInnerTexts: async () => ['My Experience'],
@@ -246,9 +246,9 @@ test('GEN-429: checkWorkdayStepLoopAndRecover detects stuck steps and recovers e
       first: () => ({ isVisible: async () => false }),
       filter: () => ({ count: async () => 0, first: () => ({ isVisible: async () => false }) }),
     };
-  };
+  } };
 
-  const res3 = await checkWorkdayStepLoopAndRecover(mockPage as any, loopState);
+  const res3 = await checkWorkdayStepLoopAndRecover(advancedPage as any, loopState);
   assert.equal(res3.loopDetected, false, 'Moving to a new step resets loop state');
   assert.equal(loopState.consecutiveCount, 1);
 });

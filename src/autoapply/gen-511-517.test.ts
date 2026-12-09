@@ -56,13 +56,13 @@ test('GEN-511-517: isStrictIndiaLocation rejects foreign-restricted locations an
 test('GEN-511-517: U.S. Person status resolves to non-US selection', () => {
   const profile = loadProfile('state/autoapply/portal-review/candidate.json');
   const res = resolveCandidateAnswer('custom', profile, {
-    question: 'A “U.S. person” is a citizen, legal permanent resident, or legal temporary resident of the United States. Which best describes your “U.S. person” status?',
+    url: 'https://example.test/jobs/fixture', question: 'A “U.S. person” is a citizen, legal permanent resident, or legal temporary resident of the United States. Which best describes your “U.S. person” status?',
     options: ['U.S. Citizen', 'U.S. Permanent Resident', 'I am not a U.S. person'],
   });
   assert.equal(res.value, 'I am not a U.S. person');
 
   const resText = resolveCandidateAnswer('custom', profile, {
-    question: 'Are you a U.S. person under ITAR / export control regulations?',
+    url: 'https://example.test/jobs/fixture', question: 'Are you a U.S. person under ITAR / export control regulations?',
   });
   assert.equal(resText.value, 'No');
 });

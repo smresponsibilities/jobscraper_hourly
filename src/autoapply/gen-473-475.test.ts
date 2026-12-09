@@ -91,6 +91,7 @@ test('GEN-473.1: healInvalidFieldsAndRetrySubmit ignores maxLength === 1 and sec
 test('GEN-474: filterUnattemptedJobs treats SQLite status = "queued" as authoritative', () => {
   const mockQueuedJob: AutoaplyJobItem = {
     id: 'test-queued-job-123',
+    externalJobId: 'fixture-queued', jobBoard: 'direct_ats', postedAt: '',
     company: 'Test Company',
     title: 'Software Engineer',
     jobUrl: 'https://boards.greenhouse.io/test/jobs/12345',
@@ -99,6 +100,7 @@ test('GEN-474: filterUnattemptedJobs treats SQLite status = "queued" as authorit
 
   const mockAppliedJob: AutoaplyJobItem = {
     id: 'test-applied-job-456',
+    externalJobId: 'fixture-applied', jobBoard: 'direct_ats', postedAt: '',
     company: 'Test Company 2',
     title: 'Full Stack Engineer',
     jobUrl: 'https://boards.greenhouse.io/test2/jobs/67890',
@@ -120,10 +122,10 @@ test('GEN-474: partitionJobsIntoProviderLanes routes workable.com and preserves 
   ];
 
   const lanes = partitionJobsIntoProviderLanes(sampleJobs);
-  assert.equal(lanes.greenhouse.length, 1);
-  assert.equal(lanes.ashby.length, 1);
-  assert.equal(lanes.lever.length, 2, 'Lever lane must contain both lever and workable jobs');
-  assert.equal(lanes.workday.length, 1);
+  assert.equal(lanes.greenhouse?.length, 1);
+  assert.equal(lanes.ashby?.length, 1);
+  assert.equal(lanes.lever?.length, 2, 'Lever lane must contain both lever and workable jobs');
+  assert.equal(lanes.workday?.length, 1);
 });
 
 test('GEN-473.2: decodeQuotedPrintableMime normalizes &nbsp; before OTP token extraction', () => {
