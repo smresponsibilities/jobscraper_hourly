@@ -18,7 +18,7 @@ import {
   claimJobForGate,
   renewGateClaim,
   releaseGateClaim,
-  clearGateLease,
+  parkGateClaim,
 } from '../scripts/lib/gate-receipts.js';
 
 function tempRoot(): string {
@@ -67,26 +67,28 @@ test('T1: unwritable receipt root returns undefined instead of throwing', () => 
   }
 });
 
-test('T1: markAppliedStrict commits on a writable temp DB and fails visibly on an unwritable one', () => {
-  const root = tempRoot();
-  try {
-    const dbPath = path.join(root, 'queue.sqlite');
-    const setup = new DatabaseSync(dbPath);
-    setup.exec("CREATE TABLE applications (id TEXT PRIMARY KEY, status TEXT)");
-    setup.prepare("INSERT INTO applications (id, status) VALUES ('job-1', 'submitted')").run();
-    setup.close();
-    const ok = markAppliedStrict(dbPath, 'job-1');
-    assert.deepEqual(ok, { committed: true });
-    const check = new DatabaseSync(dbPath, { readOnly: true });
-    assert.equal((check.prepare('SELECT status FROM applications WHERE id = ?').get('job-1') as any).status, 'applied');
-    check.close();
-
-    const bad = markAppliedStrict(path.join(root, 'missing-dir', 'queue.sqlite'), 'job-1');
-    assert.equal(bad.committed, false);
-    assert.ok(bad.error && bad.error.length > 0);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+const fixtureReceipt={url:'https://example.test/confirmation',text:'Application submitted',verifiedAt:'2026-12-09T00:00:00Z'};
+test('T1: strict receipt commit requires observed receipt and exact gate ownership',()=>{
+  const root=tempRoot();
+  try{
+    const dbPath=makeQueueDb(root);
+    insertQueueRow(dbPath,'job-1','queued');
+    assert.equal(claimJobForGate(dbPath,'job-1','gate-1').claimed,true);
+    assert.equal(markAppliedStrict(dbPath,'job-1','gate-2',fixtureReceipt).committed,false);
+    assert.equal(markAppliedStrict(dbPath,'job-1','gate-1',undefined).committed,false);
+    assert.equal(markAppliedStrict(dbPath,'job-1','gate-1',{...fixtureReceipt,existing:true}).committed,false);
+    assert.equal(markAppliedStrict(dbPath,'absent','gate-1',fixtureReceipt).committed,false);
+    assert.equal(markAppliedStrict(dbPath,'job-1','gate-1',fixtureReceipt).committed,true);
+    const check=new DatabaseSync(dbPath,{readOnly:true});
+    try{
+      const row=check.prepare('SELECT status,payload,owner FROM applications WHERE id=?').get('job-1') as {status:string;payload:string;owner:string|null};
+      assert.equal(row.status,'applied');assert.equal(row.owner,null);
+      assert.deepEqual(JSON.parse(row.payload).receipt,fixtureReceipt);
+      assert.equal(JSON.parse(row.payload).gateDispatchIntent,undefined);
+    }finally{check.close();}
+    assert.equal(markAppliedStrict(dbPath,'job-1','gate-1',fixtureReceipt).committed,false);
+    assert.equal(markAppliedStrict(path.join(root,'missing-dir','queue.sqlite'),'job-1','gate-1',fixtureReceipt).committed,false);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
 test('T2: same-attempt partial merges into a synthesized zero-field timeout report', () => {
@@ -244,9 +246,8 @@ test('P3: release never clobbers a committed applied write; lease clearing works
     insertQueueRow(dbPath, 'job-c', 'queued');
     assert.equal(claimJobForGate(dbPath, 'job-c', 'gate-1').claimed, true);
     // The applied write (markAppliedStrict) runs while the claim is held.
-    const committed = markAppliedStrict(dbPath, 'job-c');
+    const committed = markAppliedStrict(dbPath, 'job-c', 'gate-1', fixtureReceipt);
     assert.deepEqual(committed, { committed: true });
-    clearGateLease(dbPath, 'job-c');
     const row = rowStatus(dbPath, 'job-c');
     assert.equal(row.status, 'applied');
     assert.equal(row.owner, null);
@@ -278,4 +279,23 @@ test('P3: lease renewal extends expires and registers a live worker', () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('gate cannot claim Q02 intents and parked gate intents cannot be reclaimed',()=>{
+ const root=tempRoot();
+ try{
+  const dbPath=makeQueueDb(root);
+  insertQueueRow(dbPath,'q02','queued');
+  const db=new DatabaseSync(dbPath);
+  try{db.prepare("UPDATE applications SET payload=json_set(payload,'$.q02IntentId','q02-op','$.submissionPhase','q02_dispatch_sent','$.submissionAttempted',json('true')) WHERE id=?").run('q02');}finally{db.close();}
+  assert.equal(claimJobForGate(dbPath,'q02','gate-1').claimed,false);
+  insertQueueRow(dbPath,'gate','queued');
+  assert.equal(claimJobForGate(dbPath,'gate','gate-1').claimed,true);
+  assert.equal(parkGateClaim(dbPath,'gate','gate-2'),false);
+  assert.equal(parkGateClaim(dbPath,'gate','gate-1'),true);
+  assert.deepEqual(rowStatus(dbPath,'gate'),{status:'paused_for_review',owner:null});
+  assert.equal(claimJobForGate(dbPath,'gate','gate-2').claimed,false);
+  assert.equal(renewGateClaim(dbPath,'gate-1'),false);
+  assert.equal(releaseGateClaim(dbPath,'gate','gate-1','queued'),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
