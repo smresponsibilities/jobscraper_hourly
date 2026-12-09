@@ -19,6 +19,7 @@ import {
   renewGateClaim,
   releaseGateClaim,
   parkGateClaim,
+  settlePreDispatch,
 } from '../scripts/lib/gate-receipts.js';
 
 function tempRoot(): string {
@@ -315,5 +316,24 @@ test('handhold claim rejects a stale ledger URL even when the row ID matches',()
   assert.equal(claimJobForGate(dbPath,'handhold','owner-b','https://example.test/new').claimed,false);
   assert.equal(parkGateClaim(dbPath,'handhold','owner-a'),true);
   assert.equal(claimJobForGate(dbPath,'handhold','owner-b','https://example.test/new').claimed,false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('drain pre-dispatch settlement requires exact owner and consumes claim once',()=>{
+ const root=tempRoot();
+ try{
+  const dbPath=makeQueueDb(root);
+  insertQueueRow(dbPath,'drain','queued');
+  assert.equal(claimJobForGate(dbPath,'drain','drain-a').claimed,true);
+  assert.equal(settlePreDispatch(dbPath,'drain','drain-b','queued','wrong worker'),false);
+  assert.equal(rowStatus(dbPath,'drain').status,'applying');
+  assert.equal(settlePreDispatch(dbPath,'drain','drain-a','queued','verified pre-dispatch deferral'),true);
+  assert.deepEqual(rowStatus(dbPath,'drain'),{status:'queued',owner:null});
+  assert.equal(settlePreDispatch(dbPath,'drain','drain-a','failed','stale callback'),false);
+  assert.equal(claimJobForGate(dbPath,'drain','drain-b').claimed,true);
+  assert.equal(settlePreDispatch(dbPath,'drain','drain-a','skipped','stale callback'),false);
+  assert.equal(parkGateClaim(dbPath,'drain','drain-b'),true);
+  assert.equal(settlePreDispatch(dbPath,'drain','drain-b','queued','ambiguous replay'),false);
+  assert.equal(claimJobForGate(dbPath,'drain','drain-c').claimed,false);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
