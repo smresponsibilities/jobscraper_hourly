@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { readJobRunHistory } from './run-history.js';
 import { assessSystemMemoryPressure, isSafeToReapChromeCommandLine } from './memory-guard.js';
 import { liveOwnerTokens, selectOwnedOrphans, OWNER_TOKEN_REGISTRY_PATH } from './owner-token.js';
-import { registerMemoryConsumer, releaseMemoryConsumer, summarizeSharedMemoryBudget, DEFAULT_RAM_CONSUMERS_PATH } from './shared-memory-budget.js';
+import { reserveMemoryConsumer, releaseMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH } from './shared-memory-budget.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -564,7 +564,7 @@ export class ContinuousRamAndHealthWatchdog {
   // P8: this drain process registers its lane count in the shared budget so a
   // concurrently running gate cannot double-admit on the same RAM reading.
   private readonly sharedBudgetConsumerId = `drain-${process.pid}`;
-  private lastSharedBudgetRegisterMs = 0;
+  private reservedLanes: number | null = null;
 
   constructor(private readonly intervalMs = 45_000) {
     this.latestSnapshot = evaluateSystemHealthAndAdaptiveLanes(false);
@@ -587,42 +587,45 @@ export class ContinuousRamAndHealthWatchdog {
       clearInterval(this.timer);
       this.timer = null;
     }
+    this.endChunkReservation();
   }
 
-  /** P8: subtract other live consumers' lanes from this drain's own
-   *  recommendation and register/renew this process (throttled to 1 write/min —
-   *  getRecommendedLanes is called per lane-slot evaluation). */
-  private applySharedBudget(lanes: number): number {
-    try {
-      const now = Date.now();
-      if (now - this.lastSharedBudgetRegisterMs > 60_000) {
-        registerMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, this.sharedBudgetConsumerId, process.pid, lanes);
-        this.lastSharedBudgetRegisterMs = now;
-      }
-      const summary = summarizeSharedMemoryBudget(DEFAULT_RAM_CONSUMERS_PATH, lanes, {
-        registryPath: DEFAULT_RAM_CONSUMERS_PATH,
-        isPidAlive: pid => {
-          try { process.kill(pid, 0); return true; } catch (error: any) { return error?.code !== 'ESRCH'; }
-        },
-        selfId: this.sharedBudgetConsumerId,
-      });
-      return Math.max(1, summary.admittedLanes);
-    } catch {
-      return lanes;
+  /** Reserve once before starting a chunk. Capacity never expands while that chunk is active. */
+  public beginChunkReservation(requested: number): number {
+    if (this.reservedLanes !== null) return this.reservedLanes;
+    const capacity = this.localRecommendedLanes();
+    if (os.freemem() < 1.4 * 1024 ** 3) return 0;
+    const lanes = reserveMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, this.sharedBudgetConsumerId, process.pid, capacity, requested, pid => {
+      try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+    });
+    if (lanes > 0) this.reservedLanes = lanes;
+    return lanes;
+  }
+
+  public endChunkReservation(): void {
+    if (this.reservedLanes !== null) {
+      releaseMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, this.sharedBudgetConsumerId);
+      this.reservedLanes = null;
     }
   }
 
   public getRecommendedLanes(): number {
+    const local = this.localRecommendedLanes();
+    if (this.reservedLanes === null) return local;
+    return os.freemem() < 1.4 * 1024 ** 3 ? 0 : Math.min(local, this.reservedLanes);
+  }
+
+  private localRecommendedLanes(): number {
     const isSleep = isSleepModeEnabled();
     // Daytime (sleepMode=false) -> strict 1 lane
     if (!isSleep) {
-      return this.applySharedBudget(1);
+      return 1;
     }
 
     const rawOverride = process.env.AUTOAPPLY_LANES || process.env.LANES;
     if (rawOverride) {
       const parsed = parseInt(rawOverride, 10);
-      if (Number.isInteger(parsed) && parsed > 0) return this.applySharedBudget(Math.min(parsed, 3, this.latestSnapshot.recommendedLaneCount));
+      if (Number.isInteger(parsed) && parsed > 0) return Math.min(parsed, 3, this.latestSnapshot.recommendedLaneCount);
     }
     for (const checkDir of ['state/autoapply/portal-review/lanes.json', 'state/autoapply/lanes.json']) {
       try {
@@ -631,14 +634,14 @@ export class ContinuousRamAndHealthWatchdog {
           const data = JSON.parse(fs.readFileSync(lanesFile, 'utf8'));
           const fileLanes = Number(data?.lanes || data?.recommendedLaneCount);
           if (Number.isInteger(fileLanes) && fileLanes > 0) {
-            return this.applySharedBudget(Math.min(fileLanes, 3, this.latestSnapshot.recommendedLaneCount));
+            return Math.min(fileLanes, 3, this.latestSnapshot.recommendedLaneCount);
           }
         }
       } catch (err) {
         console.warn('[RAM] Failed reading lanes.json:', err instanceof Error ? err.message : String(err));
       }
     }
-    return this.applySharedBudget(Math.min(this.latestSnapshot.recommendedLaneCount, 3));
+    return Math.min(this.latestSnapshot.recommendedLaneCount, 3);
   }
 
   public getSnapshot(): SystemRamAndHealthSnapshot {

@@ -15,3 +15,7 @@ The focused incident, Q02 and gate receipt fixtures reached the subsequent produ
 ## Read-only uncertain-dispatch audit
 
 Run locally with `node --import tsx scripts/audit-dispatch-evidence.ts` (optional positional DB and fresh output path). This scans the full queue, not just rows marked submitted, includes durable Q02 intent markers, reports hashed row IDs and does not export profile, URLs, messages, tokens or receipts. A recorded receipt is only a review candidate. A status string or form disappearance is not independent proof. No queue writes or applications are made. Actual employer or independently matched email receipt reconciliation remains local; do not replay ambiguous requests. The previous reconciliation script's broad substring inference is not a verification authority.
+
+## Atomic tracked-worker memory admission
+
+The JSON registry's updated writers coordinate with a short SQLite transaction; gate, drain and marathon reserve fixed lane counts before browser work and release at chunk boundaries. A full or corrupt registry defers new work, and live PID records never expire just because they are old. All three updated worker processes must be restarted together; mixed-version workers and unregistered direct handhold paths are not covered. The reservation controls browser lane counts, not actual per-process memory; real Windows concurrency and low-RAM tests remain required.

@@ -1098,7 +1098,14 @@ export async function runOvernightMarathon(config: {
       };
 
       // Ticket GEN-283: Launch 4 shared work-stealing lanes in parallel with staggered starts
-      const lanePromises = laneKeys.map(async (laneKey, idx) => {
+      const reserved = ramWatchdog.beginChunkReservation(laneKeys.length);
+      if (reserved === 0) {
+        console.log('[MARATHON] No shared RAM slots; deferring without starting browser work');
+        queue.close();
+        await new Promise(r => setTimeout(r, 30_000));
+        continue;
+      }
+      const lanePromises = laneKeys.slice(0, reserved).map(async (laneKey, idx) => {
         if (idx > 0) {
           await new Promise(r => setTimeout(r, idx * 3500));
         }
@@ -1116,10 +1123,8 @@ export async function runOvernightMarathon(config: {
           await laneRunner.initBrowser(headless, undefined, laneProfileDir).catch(() => {});
           while (sharedCursor < chunkJobs.length) {
             if (totalProcessedOverall >= maxJobs || Date.now() - marathonStartMs >= maxDurationMs) break;
-            while (idx >= ramWatchdog.getRecommendedLanes() && sharedCursor < chunkJobs.length) {
-              if (totalProcessedOverall >= maxJobs || Date.now() - marathonStartMs >= maxDurationMs) break;
-              await new Promise(r => setTimeout(r, 4000));
-            }
+            // Retire at a job boundary rather than retaining an idle browser under RAM pressure.
+            if (idx >= ramWatchdog.getRecommendedLanes()) break;
             if (sharedCursor >= chunkJobs.length) break;
             const jobIndex = sharedCursor++;
             if (jobIndex >= chunkJobs.length) break;
@@ -1145,7 +1150,10 @@ export async function runOvernightMarathon(config: {
         }
       });
 
-      await Promise.all(lanePromises);
+      const settledLanes = await Promise.allSettled(lanePromises);
+      ramWatchdog.endChunkReservation();
+      const laneFailure = settledLanes.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+      if (laneFailure) throw laneFailure.reason;
 
       // Ticket GEN-314: Inter-chunk full cleanup to guarantee 0 leaked chrome.exe processes
       ramWatchdog.performInterChunkFullCleanup();

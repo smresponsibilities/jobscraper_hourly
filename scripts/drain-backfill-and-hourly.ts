@@ -1275,7 +1275,13 @@ async function main(): Promise<void> {
         continue;
       }
       const candidatePool = verifiedChunkJobs;
-      const targetLanes = Math.min(configuredLanes || ramWatchdog.getRecommendedLanes(), ramWatchdog.getRecommendedLanes());
+      const targetLanes = ramWatchdog.beginChunkReservation(configuredLanes || 3);
+      if (targetLanes === 0) {
+        console.log('[DRAIN] No shared RAM slots; deferring without claiming jobs');
+        if (batchNumber >= maxCycles || stopping()) break;
+        await waitForDaemonWake(stateDir, getCycleSleepMs(idleWaitMs), stopping);
+        continue;
+      }
       const lanes = createExecutionLanes(candidatePool, targetLanes);
       const activeLanes = (Object.keys(lanes) as Array<keyof typeof lanes>).filter(k => (lanes[k]?.length ?? 0) > 0);
       console.log(
@@ -2167,6 +2173,8 @@ async function main(): Promise<void> {
       } catch (cycleErr: any) {
         console.error(`[INFINITE-DAEMON] ⚠️ Cycle #${batchNumber} error (recovering in 8s): ${cycleErr?.message || cycleErr}`);
         await new Promise(r => setTimeout(r, 8000)); // actual recovery pause promised in the log
+      } finally {
+        ramWatchdog.endChunkReservation();
       }
 
       if (stopping() || batchNumber >= maxCycles) {

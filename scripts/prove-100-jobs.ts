@@ -35,7 +35,7 @@ import {
   releaseGateClaim,
   clearGateLease,
 } from './lib/gate-receipts.js';
-import { registerMemoryConsumer, releaseMemoryConsumer, summarizeSharedMemoryBudget, DEFAULT_RAM_CONSUMERS_PATH } from '../src/autoapply/shared-memory-budget.js';
+import { reserveMemoryConsumer, releaseMemoryConsumer, summarizeSharedMemoryBudget, DEFAULT_RAM_CONSUMERS_PATH } from '../src/autoapply/shared-memory-budget.js';
 
 const RAM_CONSUMERS_PATH = DEFAULT_RAM_CONSUMERS_PATH;
 
@@ -1131,16 +1131,13 @@ async function main(): Promise<void> {
     },
     selfId: gateConsumerId,
   });
-  const laneCount = args.mode === 'live'
-    ? Math.min(args.target, gateAdmission(os.freemem(), machineRecommendedLanes, sharedBudget.activeLanesFromOtherConsumers, args.lanes))
-    : Math.max(1, Math.min(args.target, args.lanes, sharedBudget.admittedLanes));
-  if (args.mode === 'live' && laneCount === 0) { parkGate('memory_pressure'); return; }
-  registerMemoryConsumer(RAM_CONSUMERS_PATH, gateConsumerId, process.pid, laneCount);
-  const budgetRenewal = setInterval(() => {
-    registerMemoryConsumer(RAM_CONSUMERS_PATH, gateConsumerId, process.pid, laneCount);
-  }, 5 * 60_000);
-  budgetRenewal.unref?.();
-  console.log(`[PROVE-100] lanes=${laneCount} (machine=${sharedBudget.machineRecommendedLanes}, other consumers=${sharedBudget.activeLanesFromOtherConsumers} lanes)`);
+  const requested = Math.min(args.target, args.lanes);
+  const laneCount = os.freemem() < 1.4 * 1024 ** 3 ? 0 : reserveMemoryConsumer(
+    RAM_CONSUMERS_PATH, gateConsumerId, process.pid, machineRecommendedLanes, requested, pid => {
+      try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+    });
+  if (laneCount === 0) { parkGate('memory_pressure'); return; }
+  console.log(`[PROVE-100] atomically reserved lanes=${laneCount} (machine=${sharedBudget.machineRecommendedLanes})`);
 
   // PASS-3 watch-item fix: lever visual-grid deferrals cluster (6+ in run L's
   // first minutes because stringent-first ordering pulls lever boards to the
@@ -1206,7 +1203,6 @@ async function main(): Promise<void> {
   try {
     writeReport(buildReportData(args, results, acc, startedAtIso, manifest));
   } finally {
-    clearInterval(budgetRenewal);
     releaseMemoryConsumer(RAM_CONSUMERS_PATH, gateConsumerId);
   }
   if (rejectedLane) throw rejectedLane.reason;

@@ -8,13 +8,14 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   registerMemoryConsumer,
+  reserveMemoryConsumer,
   releaseMemoryConsumer,
   summarizeSharedMemoryBudget,
 } from '../src/autoapply/shared-memory-budget.js';
 
 const alive = (pid: number): boolean => pid > 0;
 
-test('P8: admission subtracts other live consumers, floors at 1, ignores self', () => {
+test('P8: admission subtracts other live consumers, allows zero, ignores self', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-budget-'));
   try {
     const registry = path.join(root, 'ram-consumers.json');
@@ -28,7 +29,7 @@ test('P8: admission subtracts other live consumers, floors at 1, ignores self', 
       selfId: 'worker-3',
     });
     assert.equal(summary.activeLanesFromOtherConsumers, 3);
-    assert.equal(summary.admittedLanes, 1, '4 recommended - 3 active elsewhere, floored at 1');
+    assert.equal(summary.admittedLanes, 1, '4 recommended - 3 active elsewhere, ');
     assert.equal(summary.consumers.length, 2);
 
     // Self-exclusion: the gate registered 2 lanes and must not subtract itself.
@@ -44,7 +45,7 @@ test('P8: admission subtracts other live consumers, floors at 1, ignores self', 
   }
 });
 
-test('P8: dead consumers are ignored; release removes; floor never drops below 1', () => {
+test('P8: dead consumers are ignored; release removes; zero admission allowed', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-budget-'));
   try {
     const registry = path.join(root, 'ram-consumers.json');
@@ -62,7 +63,7 @@ test('P8: dead consumers are ignored; release removes; floor never drops below 1
       isPidAlive: pid => pid === process.pid,
       selfId: 'someone-else',
     });
-    assert.equal(overSubscribed.admittedLanes, 1, 'floor of 1: admission never reaches 0');
+    assert.equal(overSubscribed.admittedLanes, 0, 'no spare lane must mean zero admission');
 
     releaseMemoryConsumer(registry, 'live-worker');
     const released = summarizeSharedMemoryBudget(registry, 3, {
@@ -84,4 +85,18 @@ test('P8: dead consumers are ignored; release removes; floor never drops below 1
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('atomic reservation cannot over-admit and corrupt state fails closed', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atomic-budget-'));
+  try {
+    const file = path.join(root,'ram.json');
+    assert.equal(reserveMemoryConsumer(file,'first',101,1,1,alive),1);
+    assert.equal(reserveMemoryConsumer(file,'second',102,1,1,alive),0);
+    assert.equal(reserveMemoryConsumer(file,'first',102,3,1,alive),0);
+    releaseMemoryConsumer(file,'first');
+    assert.equal(reserveMemoryConsumer(file,'second',102,2,2,alive),2);
+    fs.writeFileSync(file,'broken');
+    assert.equal(reserveMemoryConsumer(file,'third',103,3,3,alive),0);
+  } finally { fs.rmSync(root,{recursive:true,force:true}); }
 });
