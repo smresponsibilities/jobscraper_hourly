@@ -1824,10 +1824,8 @@ async function main(): Promise<void> {
         activeAttempts.delete(job.id);
         if (/timed out|runner closed|browser page closed/i.test(report?.reason || '')) {
           await closeForChunk(laneRunner);
-          if (isOvernight) reapOrphanedAutomationBrowsers();
-          for (const lockFile of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
-            try { fs.unlinkSync(path.join(laneProfileDir, lockFile)); } catch {}
-          }
+          // Never remove profile locks or restart a browser after an uncertain attempt.
+          parkUncertainChunk();
         }
       }
 
@@ -1883,8 +1881,12 @@ async function main(): Promise<void> {
       if (isConfirmedApplied) {
         recordClusterOutcome(job.jobUrl, 'success', hostHealthPath);
         report.status = 'submitted';
+        // Count only a successful durable queue write, not an observed status.
+        if (!queue.markApplied(job.id, report.receipt!)) {
+          parkUncertainChunk();
+          throw Error('Observed receipt was not committed; reconcile before continuing');
+        }
         appliedCount++;
-        queue.markApplied(job.id, report.receipt!);
         try {
           const domain = await resolveEmployerDomain(job.company, job.jobUrl);
           const lead = await findFreeCompanyLeads({
