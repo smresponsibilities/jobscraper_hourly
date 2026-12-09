@@ -4,6 +4,10 @@ import { AutoApplyRunner } from '../src/autoapply/runner.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
 import fs from 'node:fs';
+import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { assessSystemMemoryPressure } from '../src/autoapply/memory-guard.js';
+import { DEFAULT_RAM_CONSUMERS_PATH, reserveMemoryConsumer, releaseMemoryConsumer } from '../src/autoapply/shared-memory-budget.js';
 
 interface JobResult {
   index: number;
@@ -22,7 +26,12 @@ interface JobResult {
 }
 
 async function main() {
-  const db = new DatabaseSync('state/autoapply/portal-review/queue.sqlite');
+  if (!process.argv.includes('--diagnostic-only')) {
+    console.error('Legacy direct live submission disabled. Use the fenced Q02 single-job launcher after reviewing the requisition. For fill diagnostics only, pass --diagnostic-only.');
+    process.exitCode = 75;
+    return;
+  }
+  const db = new DatabaseSync('state/autoapply/portal-review/queue.sqlite', {readOnly:true});
   const profile = loadProfile('state/autoapply/portal-review/candidate.json');
   const mailbox = mailboxFromEnvironment();
 
@@ -64,7 +73,7 @@ async function main() {
     if (rows.length >= 100) break;
   }
 
-  console.log(`Starting handhold execution of ${rows.length} relevant tech jobs (live submit mode)...\n`);
+  console.log(`Starting handhold execution of ${rows.length} relevant tech jobs (diagnostic-only mode; no queue writes or submission)...\n`);
 
   const results: JobResult[] = [];
   const unmappedFrequency: Record<string, number> = {};
@@ -87,6 +96,14 @@ async function main() {
     console.log(`URL: ${url}`);
     console.log(`========================================`);
 
+    const consumer = `handhold-100-${process.pid}-${randomUUID()}`;
+    if (os.freemem() < 1.4 * 1024 ** 3 || !reserveMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer, process.pid, assessSystemMemoryPressure().recommendedLaneCount, 1, pid => {
+      try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+    })) {
+      console.log('[HANDHOLD-100] RAM admission deferred; no browser started.');
+      process.exitCode = 75;
+      break;
+    }
     const runner = new AutoApplyRunner();
     try {
       const report = await runner.run({
@@ -94,8 +111,8 @@ async function main() {
         jobId: row.id,
         profile,
         mailbox,
-        dryRun: false,
-        submit: true, // LIVE SUBMISSION
+        dryRun: true,
+        submit: false, // Diagnostic only; never authorize a submission
         mode: 'stealth',
         timeoutMs: 300000,
         onPhase: (phase, step) => console.log(`  [Phase] ${phase} ${step ?? ''}`),
@@ -140,12 +157,10 @@ async function main() {
 
       console.log(`  -> Result: status=${report.status} | fieldsFilled=${report.fieldsFilled}/${report.fieldsFound} | unmapped=${unmapped.length} (${durationMs}ms)`);
       if (report.status === 'submitted') {
-        try {
-          db.prepare("UPDATE applications SET status = 'applied' WHERE id = ?").run(row.id);
-          console.log(`  -> [DB] Job ${row.id} marked status='applied' in queue.sqlite!`);
-        } catch (e: any) {
-          console.error(`  -> [DB] Update failed: ${e.message}`);
-        }
+        // Treat an unexpected submission signal as a stop, not confirmation.
+        console.error('[HANDHOLD-100] Unexpected submitted status; reconcile before continuing.');
+        process.exitCode = 1;
+        break;
       }
       if (unmapped.length > 0) {
         console.log(`     Unmapped:`, unmapped);
@@ -171,7 +186,9 @@ async function main() {
         durationMs: Date.now() - startTime,
       });
     } finally {
-      await runner.close().catch(() => {});
+      // Never release admission while the browser close is unresolved.
+      await runner.close();
+      releaseMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer);
     }
 
     // Save checkpoint after EVERY job
