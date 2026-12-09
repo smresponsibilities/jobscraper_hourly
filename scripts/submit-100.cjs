@@ -48,7 +48,7 @@ function releaseWrapperLock(lockPath=LOCK_FILE,pid=process.pid,token=ownerToken)
   } catch { /* Missing or corrupt ownership cannot authorize removal. */ }
 }
 function parkBatch(reason,stopPath=STOP_FILE) {
-  try {fs.writeFileSync(stopPath,reason+'\\n',{flag:'wx'});}
+  try {fs.writeFileSync(stopPath,reason+'\n',{flag:'wx'});}
   catch(error){if(error?.code!=='EEXIST')throw error;}
 }
 // P8: durable deferral record — a RAM-skipped job id must survive the process
@@ -236,6 +236,7 @@ child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.mes
     const challengeWall = /CAPTCHA needs browser review/.test(text);
     let classification = 'other';
     if (outcome.timedOut) { classification = 'attempt_timeout'; failed++; }
+    else if (outcome.code === 76) { classification = 'cleanup_unconfirmed'; unconfirmed++; }
     else if (receiptConfirmed) { classification = 'submitted_confirmed'; confirmed++; }
     else if (receiptUnconfirmed) { classification = 'submitted_unconfirmed'; unconfirmed++; }
     else if (preSubmitBlocked) { classification = 'pre_submit_blocked'; preSubmit++; }
@@ -248,7 +249,7 @@ child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.mes
     const record = { at: new Date().toISOString(), id: cand.id, company: cand.company, ats: cand.ats, classification, receiptConfirmed, durationMs, outcome: outcome.outcomeLine };
     fs.appendFileSync(RESULTS, JSON.stringify(record) + '\n');
     log(`[${processed}/${TARGET}] ${cand.company}: ${classification} (${(durationMs / 1000).toFixed(0)}s) — confirmed=${confirmed} unconfirmed=${unconfirmed} preSubmit=${preSubmit} failed=${failed} skipped=${skipped}`);
-    if (outcome.timedOut) {parkBatch('attempt timeout; reconcile before resuming');break;}
+    if (outcome.timedOut || outcome.code === 76) {parkBatch('attempt or cleanup uncertain; reconcile before resuming');break;}
     await new Promise(r => setTimeout(r, 15000));
   }
   const minutes = ((Date.now() - startedAt) / 60000).toFixed(0);
