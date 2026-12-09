@@ -10,6 +10,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { readProcessBirth, observeProcessBirth, type BirthStatus } from './process-birth.js';
 
 export interface SharedMemoryBudgetOptions {
   registryPath: string;
@@ -24,6 +25,7 @@ export interface BudgetConsumer {
   at: string;
   // Unique reservation identity; a reused PID is never sufficient to release it.
   ownerToken?: string;
+  workerBirth?: string;
 }
 
 export interface SharedBudgetSummary {
@@ -151,12 +153,14 @@ export interface OwnedMemoryReservation {
   readonly pid: number;
   readonly ownerToken: string;
   readonly lanes: number;
+  readonly workerBirth?: string;
 }
 export function reserveOwnedMemoryConsumer(
   registryPath: string, id: string, machineLanes: number, requested: number,
   freeMem: () => number = os.freemem
 ): OwnedMemoryReservation | null {
   if (!id || !Number.isInteger(machineLanes) || !Number.isInteger(requested) || machineLanes < 1 || requested < 1) return null;
+  const workerBirth = readProcessBirth(process.pid);
   try {
     return withRegistryLock(registryPath, () => {
       const bytes = freeMem();
@@ -166,8 +170,8 @@ export function reserveOwnedMemoryConsumer(
       const occupied = consumers.reduce((sum,c) => sum+c.lanes,0);
       const lanes = Math.max(0, Math.min(4,requested,machineLanes-occupied));
       if (!lanes) return null;
-      const reservation = {registryPath,id,pid:process.pid,ownerToken:randomUUID(),lanes};
-      writeConsumers(registryPath,[...consumers,{id,pid:reservation.pid,ownerToken:reservation.ownerToken,lanes,at:new Date().toISOString()}]);
+      const reservation = {registryPath,id,pid:process.pid,ownerToken:randomUUID(),lanes,workerBirth};
+      writeConsumers(registryPath,[...consumers,{id,pid:reservation.pid,ownerToken:reservation.ownerToken,workerBirth,lanes,at:new Date().toISOString()}]);
       return Object.freeze(reservation);
     });
   } catch {
@@ -184,7 +188,7 @@ export function releaseOwnedMemoryConsumer(reservation: OwnedMemoryReservation):
   try {
     return withRegistryLock(reservation.registryPath, () => {
       const current = readConsumers(reservation.registryPath);
-      const owned = current.find(c => c.id === reservation.id && c.pid === reservation.pid && c.ownerToken === reservation.ownerToken && c.lanes === reservation.lanes);
+      const owned = current.find(c => c.id === reservation.id && c.pid === reservation.pid && c.ownerToken === reservation.ownerToken && c.workerBirth === reservation.workerBirth && c.lanes === reservation.lanes);
       if (!owned) return false;
       writeConsumers(reservation.registryPath,current.filter(c => c !== owned));
       return true;
@@ -193,4 +197,16 @@ export function releaseOwnedMemoryConsumer(reservation: OwnedMemoryReservation):
     console.warn('[RAM budget] owned release unavailable; reservation retained');
     return false;
   }
+}
+
+/** Read-only diagnostic. No classification grants permission to clear a lane:
+ * browser descendants and submission evidence may still be unresolved.
+ * Reports contain no owner tokens, URLs, browser command lines or raw profile data.
+ */
+export function inspectMemoryReservations(registryPath:string, observe:(pid:number,birth:string|undefined)=>BirthStatus=observeProcessBirth): {state:'observed'|'unavailable'; reservations:Array<{pid:number;lanes:number;owned:boolean;birthStatus:BirthStatus;action:'retain'}>} {
+  try {
+    return {state:'observed',reservations:readConsumers(registryPath).map(c=>({
+      pid:c.pid,lanes:c.lanes,owned:!!c.ownerToken,birthStatus:observe(c.pid,c.workerBirth),action:'retain'
+    }))};
+  }catch{return {state:'unavailable',reservations:[]};}
 }
