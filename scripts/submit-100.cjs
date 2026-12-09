@@ -30,46 +30,27 @@ const MIN_RAM_GB = Number(process.env.SUBMIT100_MIN_RAM_GB || 1.4);
 // for a stub dispatcher and SUBMIT100_DB points loadCandidates at a temp queue.
 const RUNNER_SCRIPT = process.env.SUBMIT100_RUNNER || 'scripts/submit-verified-ready-jobs.ts';
 
-// P3: single-owner lock. A second wrapper must not acquire ownership while a
-// live one holds it; a dead owner's lock is reclaimed. Env-overridable for tests.
+// A stale or unreadable lock is not a grant of ownership. A crash can leave
+// an application request in flight even when its wrapper PID no longer exists.
+const ownerToken = require('node:crypto').randomUUID();
 function acquireWrapperLock() {
   try {
-    fs.writeFileSync(LOCK_FILE, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }), { flag: 'wx' });
+    fs.writeFileSync(LOCK_FILE, JSON.stringify({pid:process.pid,token:ownerToken,at:new Date().toISOString()}), {flag:'wx'});
     return true;
   } catch (err) {
-    if (err && err.code === 'EEXIST') {
-      try {
-        const owner = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
-        let alive = false;
-        try { process.kill(owner.pid, 0); alive = true; } catch { alive = false; }
-        if (alive) {
-          // P3 (2026-12-07): PID reuse guard — Windows hands the dead wrapper's
-          // PID to unrelated processes within seconds, and process.kill(pid, 0)
-          // then reports a live "owner" that is not ours. The lock owner must
-          // actually be a submit-100 wrapper; anything else reclaims.
-          let ownerCmd = '';
-          try {
-            ownerCmd = String(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${owner.pid}").CommandLine`], { encoding: 'utf8', timeout: 8000, windowsHide: true }));
-          } catch { ownerCmd = ''; }
-          if (/submit-100\.cjs/.test(ownerCmd)) {
-            log(`another wrapper owns the batch (pid=${owner.pid}); exiting without dispatching`);
-            return false;
-          }
-          log(`stale wrapper lock (pid=${owner.pid} reused by another process); reclaiming`);
-        } else {
-          log(`stale wrapper lock (pid=${owner.pid} dead); reclaiming`);
-        }
-      } catch { /* unreadable lock: reclaim */ }
-      try { fs.writeFileSync(LOCK_FILE, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), reclaimed: true })); return true; } catch (err2) { log(`cannot acquire wrapper lock: ${err2 && err2.message}`); return false; }
-    }
-    log(`cannot create wrapper lock: ${err && err.message}`); return false;
+    log(err?.code==='EEXIST'?'Batch ownership unresolved; inspect previous worker and dispatch evidence before manual recovery.':'Cannot establish batch ownership.');
+    return false;
   }
 }
 function releaseWrapperLock() {
   try {
-    const owner = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
-    if (owner.pid === process.pid) fs.unlinkSync(LOCK_FILE);
-  } catch { /* already gone */ }
+    const owner=JSON.parse(fs.readFileSync(LOCK_FILE,'utf8'));
+    if(owner.pid===process.pid && owner.token===ownerToken)fs.unlinkSync(LOCK_FILE);
+  } catch { /* Missing or corrupt ownership cannot authorize removal. */ }
+}
+function parkBatch(reason) {
+  try {fs.writeFileSync(STOP_FILE,reason+'\\n',{flag:'wx'});}
+  catch(error){if(error?.code!=='EEXIST')throw error;}
 }
 // P8: durable deferral record — a RAM-skipped job id must survive the process
 // (the in-memory candidates list is never revisited by this wrapper instance).
@@ -178,15 +159,17 @@ function loadCandidates() {
 }
 
 (async () => {
-  if (!acquireWrapperLock()) return;
-  try {
-    await runLoop();
-  } finally { releaseWrapperLock(); }
-})().catch(err => { log('fatal: ' + (err && err.stack ? err.stack : String(err))); });
+  if (fs.existsSync(STOP_FILE) || !acquireWrapperLock()) {process.exitCode=75;return;}
+  // Release only after the loop exits normally. Fatal I/O leaves ownership
+  // unresolved until an operator reconciles the prior attempt.
+  await runLoop();
+  releaseWrapperLock();
+})().catch(err => { process.exitCode=1;log('fatal: ' + (err && err.stack ? err.stack : String(err))); });
 
 async function runLoop() {
   log(`submit-100 start: baseline applied count from queue`);
-  const previous = continuing ? readProgress() : {seen:new Set(),confirmed:0};
+  // Preserve distinct-row progress even on an ordinary relaunch.
+  const previous = readProgress();
   const candidates = loadCandidates().filter(c=>!previous.seen.has(c.id));
   log(`eligible candidate pool: ${candidates.length} rows`);
   let processed = previous.seen.size, confirmed = previous.confirmed, unconfirmed = 0, failed = 0, skipped = 0, preSubmit = 0;
@@ -204,6 +187,7 @@ async function runLoop() {
       await new Promise(r => setTimeout(r, 30000));
       if (freeRamGb() < MIN_RAM_GB) { log(`RAM still low; skipping ${cand.id} this cycle`); recordDeferral(cand.id, freeRamGb()); skipped++; continue; }
     }
+    if (fs.existsSync(STOP_FILE)) break;
     const rowFile = `out/submit100-row-${cand.id.replace(/[^a-z0-9_-]/gi, '_')}.log`;
     log(`[${processed + 1}/${TARGET}] dispatching ${cand.company} (${cand.ats}) ${cand.id}`);
     const t0 = Date.now();
@@ -221,10 +205,15 @@ async function runLoop() {
 let timedOut = false;
 const timer = setTimeout(() => {
   timedOut = true;
-  log(`attempt hard timeout (${ATTEMPT_TIMEOUT_MS / 1000}s); killing child tree for ${cand.id}`);
-  try { execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { timeout: 15000, windowsHide: true }); } catch (e) { log(`taskkill failed for ${child.pid}: ${e && e.message}`); }
+  log('Attempt timed out; parking batch for receipt reconciliation.');
+  // Never target a discovered or recycled PID, and never start another child
+  // while the current attempt may still be submitting.
+  try { parkBatch('attempt timeout; reconcile before resuming'); }
+  catch { log('Cannot persist stop marker; ownership will remain unresolved if the process fails.'); }
+  try { if(child.exitCode===null && child.signalCode===null) child.kill(); }
+  catch { log('Owned child did not terminate; no next attempt will be admitted.'); }
 }, ATTEMPT_TIMEOUT_MS);
-child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.message,logText:''}); });
+child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.message,logText:'',timedOut}); });
       child.on('exit', (code) => {
         let logText = '';
         try { logText = fs.readFileSync(rowFile, 'utf8'); } catch {}
@@ -240,17 +229,17 @@ child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.mes
       break;
     }
     const text = outcome.logText || '';
-    const receiptConfirmed = /decision=dispatched_confirmed/.test(text);
+    const receiptConfirmed = !outcome.timedOut && outcome.code===0 && /decision=dispatched_confirmed/.test(text);
     const receiptUnconfirmed = /decision=dispatched_unconfirmed/.test(text);
     const preSubmitBlocked = /decision=pre_submit_blocked/.test(text);
     const reviewReady = /Ready for submission review/.test(text);
     const validationErrors = /Validation or field errors/.test(text);
     const challengeWall = /CAPTCHA needs browser review/.test(text);
     let classification = 'other';
-    if (receiptConfirmed) { classification = 'submitted_confirmed'; confirmed++; }
+    if (outcome.timedOut) { classification = 'attempt_timeout'; failed++; }
+    else if (receiptConfirmed) { classification = 'submitted_confirmed'; confirmed++; }
     else if (receiptUnconfirmed) { classification = 'submitted_unconfirmed'; unconfirmed++; }
     else if (preSubmitBlocked) { classification = 'pre_submit_blocked'; preSubmit++; }
-    else if (outcome.timedOut) { classification = 'attempt_timeout'; failed++; }
     else if (/no queue row|not claimable/.test(outcome.outcomeLine)) { classification = 'skipped_claimed_or_missing'; skipped++; }
     else if (challengeWall) { classification = 'challenge_wall'; failed++; }
     else if (validationErrors) { classification = 'validation_errors'; failed++; }
@@ -260,6 +249,7 @@ child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.mes
     const record = { at: new Date().toISOString(), id: cand.id, company: cand.company, ats: cand.ats, classification, receiptConfirmed, durationMs, outcome: outcome.outcomeLine };
     fs.appendFileSync(RESULTS, JSON.stringify(record) + '\n');
     log(`[${processed}/${TARGET}] ${cand.company}: ${classification} (${(durationMs / 1000).toFixed(0)}s) — confirmed=${confirmed} unconfirmed=${unconfirmed} preSubmit=${preSubmit} failed=${failed} skipped=${skipped}`);
+    if (outcome.timedOut) {parkBatch('attempt timeout; reconcile before resuming');break;}
     await new Promise(r => setTimeout(r, 15000));
   }
   const minutes = ((Date.now() - startedAt) / 60000).toFixed(0);
