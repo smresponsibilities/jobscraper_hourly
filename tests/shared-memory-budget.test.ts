@@ -94,9 +94,33 @@ test('atomic reservation cannot over-admit and corrupt state fails closed', () =
     assert.equal(reserveMemoryConsumer(file,'first',101,1,1,alive),1);
     assert.equal(reserveMemoryConsumer(file,'second',102,1,1,alive),0);
     assert.equal(reserveMemoryConsumer(file,'first',102,3,1,alive),0);
-    releaseMemoryConsumer(file,'first');
+    releaseMemoryConsumer(file,'first',101);
     assert.equal(reserveMemoryConsumer(file,'second',102,2,2,alive),2);
     fs.writeFileSync(file,'broken');
     assert.equal(reserveMemoryConsumer(file,'third',103,3,3,alive),0);
   } finally { fs.rmSync(root,{recursive:true,force:true}); }
+});
+
+test('reservation ownership prevents a stale worker from replacing or releasing a different PID',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ram-owner-'));
+  try {
+    const file=path.join(root,'ram.json');
+    assert.equal(reserveMemoryConsumer(file,'owner',101,1,1,alive),1);
+    registerMemoryConsumer(file,'owner',102,1);
+    releaseMemoryConsumer(file,'owner',102);
+    const current=summarizeSharedMemoryBudget(file,1,{registryPath:file,isPidAlive:alive});
+    assert.equal(current.consumers[0]?.pid,101);
+    assert.equal(current.admittedLanes,0);
+    releaseMemoryConsumer(file,'owner',101);
+    assert.equal(reserveMemoryConsumer(file,'next',102,1,1,alive),1);
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
+});
+test('duplicate registry IDs fail closed',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ram-duplicate-'));
+  try {
+    const file=path.join(root,'ram.json');
+    fs.writeFileSync(file,JSON.stringify({version:1,consumers:[{id:'same',pid:101,lanes:1,at:''},{id:'same',pid:102,lanes:1,at:''}]}));
+    assert.equal(reserveMemoryConsumer(file,'new',103,4,1,alive),0);
+    assert.equal(summarizeSharedMemoryBudget(file,4,{registryPath:file,isPidAlive:alive}).admittedLanes,0);
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
 });

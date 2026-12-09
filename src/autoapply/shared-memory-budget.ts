@@ -46,6 +46,7 @@ function readConsumers(registryPath: string): BudgetConsumer[] {
       parsed.consumers.some(c => !c || typeof c.id !== 'string' || !Number.isInteger(c.pid) || c.pid <= 0 || !Number.isInteger(c.lanes) || c.lanes < 1 || c.lanes > 4)) {
     throw new Error('Invalid shared memory registry');
   }
+  if (new Set(parsed.consumers.map(c => c.id)).size !== parsed.consumers.length) throw new Error('Duplicate RAM consumer identities');
   return parsed.consumers;
 }
 
@@ -74,18 +75,22 @@ function writeConsumers(registryPath: string, consumers: BudgetConsumer[]): void
 export function registerMemoryConsumer(registryPath: string, id: string, pid: number, lanes: number): void {
   try {
     withRegistryLock(registryPath, () => {
-      const consumers = readConsumers(registryPath).filter(c => c.id !== id);
-      consumers.push({ id, pid, lanes: Math.max(1, Math.min(4, lanes)), at: new Date().toISOString() });
+      if (!id || !Number.isInteger(pid) || pid <= 0 || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new Error('Invalid RAM registration');
+      const existing = readConsumers(registryPath);
+      if (existing.some(c => c.id === id && c.pid !== pid)) throw new Error('RAM consumer belongs to a different PID');
+      const consumers = existing.filter(c => c.id !== id);
+      consumers.push({ id, pid, lanes, at: new Date().toISOString() });
       writeConsumers(registryPath, consumers);
     });
   } catch { console.warn('[RAM budget] consumer registration failed'); }
 }
 
-export function releaseMemoryConsumer(registryPath: string, id: string): void {
+export function releaseMemoryConsumer(registryPath: string, id: string, ownerPid = process.pid): void {
   try {
     withRegistryLock(registryPath, () => {
-      const consumers = readConsumers(registryPath).filter(c => c.id !== id);
-      writeConsumers(registryPath, consumers);
+      const current = readConsumers(registryPath);
+      const consumers = current.filter(c => c.id !== id || c.pid !== ownerPid);
+      if (consumers.length !== current.length) writeConsumers(registryPath, consumers);
     });
   } catch { console.warn('[RAM budget] consumer release failed'); }
 }
