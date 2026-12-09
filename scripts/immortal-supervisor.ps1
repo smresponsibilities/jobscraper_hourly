@@ -148,22 +148,25 @@ function Stop-OrphanedAutomationBrowsers {
             $cmd = [string]$p.CommandLine
             if ($p.Name -eq 'chrome.exe' -and ($cmd -match 'Profile\s+\d+|--profile-directory="Default"')) { continue }
             $tokenMatch = [regex]::Match($cmd, '--autoapply-owner=([0-9a-fA-F-]{8,})')
-            if ($tokenMatch.Success) {
-                $token = $tokenMatch.Groups[1].Value
-                $ownerPid = 0
-                if ($liveTokens.ContainsKey($token)) { $ownerPid = [int]$liveTokens[$token] }
-                # A dead worker pid can be reused by any process; if the pid is
-                # live at all we fail safe and protect the tree (no false kill).
-                if ($ownerPid -gt 0 -and $liveIds.ContainsKey($ownerPid)) {
-                    $protected++
-                    continue
-                }
-            } else {
-                # Untracked browser: legacy heuristics only — automation markers,
-                # never a personal default-profile browser.
-                $isAuto = ($cmd -match 'Jobscraper-next|ms-playwright|playwright-browsers|camoufox|rust_mozprofile|autoapply-tmp|browser-profile-|autoapply-owner') -or ($p.Name -eq 'camoufox.exe')
-                if (-not $isAuto) { continue }
+            # Only an explicitly registered owner with a dead worker and dead
+            # parent is sufficient evidence. An unknown token or a generic
+            # automation/browser path is not proof of this project's ownership.
+            if (-not $tokenMatch.Success) { continue }
+            $token = $tokenMatch.Groups[1].Value
+            if (-not $liveTokens.ContainsKey($token)) { continue }
+            $ownerPid = [int]$liveTokens[$token]
+            if ($ownerPid -le 0 -or $liveIds.ContainsKey($ownerPid)) {
+                $protected++
+                continue
             }
+            # Recheck PID, parent and command line immediately before action.
+            $current = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$p.ProcessId)" -ErrorAction SilentlyContinue
+            if (-not $current -or $current.Name -ne $p.Name -or
+                $current.CommandLine -ne $p.CommandLine -or
+                $current.ParentProcessId -ne $p.ParentProcessId -or
+                $current.CreationDate -ne $p.CreationDate) { continue }
+            if ((Get-CimInstance Win32_Process -Filter "ProcessId = $ownerPid" -ErrorAction SilentlyContinue) -or
+                (Get-CimInstance Win32_Process -Filter "ProcessId = $ppid" -ErrorAction SilentlyContinue)) { continue }
             try {
                 Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop
                 # Count the exit only after verification, keep diagnostics otherwise.

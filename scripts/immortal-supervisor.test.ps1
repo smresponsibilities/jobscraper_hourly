@@ -105,8 +105,10 @@ try {
         ('{"token":"' + $tokenLive + '","workerPid":12,"at":"2026-12-06T00:00:00Z"}'),
         '{"token":"cccccccc-0000-0000-0000-000000000003","workerPid":12,"at":"2026-12-06T00:00:00Z"}'
     ) -join "`n")
-    $global:cimProcesses = @($markedOrphan, $protectedLive, $pidReuse, $rendererChild, $unrelatedHead, $personal, $deniedTarget, $nodeWorker)
-    $script:denyPid = 307
+    $unknownToken = [pscustomobject]@{ Name = 'chrome.exe'; ProcessId = 308; ParentProcessId = 99999998; CommandLine = 'chrome --autoapply-owner=dddddddd-0000-0000-0000-000000000004' }
+    $legacyMarker = [pscustomobject]@{ Name = 'chrome.exe'; ProcessId = 309; ParentProcessId = 99999998; CommandLine = 'chrome --user-data-dir=C:\playwright-browsers\other' }
+    $global:cimProcesses = @($markedOrphan, $protectedLive, $pidReuse, $rendererChild, $unrelatedHead, $personal, $deniedTarget, $nodeWorker, $unknownToken, $legacyMarker)
+    $script:denyPid = 0
     $repoRoot2 = $repoRoot
     Stop-OrphanedAutomationBrowsers
     Assert ($script:killedPids.Count -eq 1 -and $script:killedPids[0] -eq 301) "Only the marked orphan (301) may be targeted; got: $($script:killedPids -join ',')"
@@ -115,6 +117,9 @@ try {
     Assert (-not ($script:killedPids -contains 304)) 'Renderer child of a live parent must never be directly targeted'
     Assert (-not ($script:killedPids -contains 305)) 'Unrelated headless Chrome must survive'
     Assert (-not ($script:killedPids -contains 306)) 'Personal default-profile Chrome must survive'
+    Assert (-not ($script:killedPids -contains 307)) 'Unregistered Camoufox must survive'
+    Assert (-not ($script:killedPids -contains 308)) 'Unknown token must survive'
+    Assert (-not ($script:killedPids -contains 309)) 'Legacy path alone is not ownership'
 
     $global:cimProcesses = @()
     & $testSupervisor | Out-Null
