@@ -265,6 +265,21 @@ export function releaseGateClaim(dbPath: string, jobId: string, owner: string, o
   }
 }
 
+/** Atomic settlement only for a positively established pre-dispatch outcome.
+ * Callers must establish runner settlement and closure before invoking this.
+ * The claim is never cleared by an unqualified status write.
+ */
+export function settlePreDispatch(dbPath:string,jobId:string,owner:string,status:'queued'|'failed'|'paused_for_review'|'skipped',reason:string):boolean {
+  if(!['queued','failed','paused_for_review','skipped'].includes(status))return false;
+  try {
+    const db=openQueueDatabase(dbPath);
+    try {
+      const result=db.prepare("UPDATE applications SET status=?,owner=NULL,expires=NULL,payload=json_set(json_remove(payload,'$.gateDispatchIntent'),'$.status',?,'$.error',?) WHERE id=? AND owner=? AND status='applying' AND json_extract(payload,'$.gateDispatchIntent')=?").run(status,status,reason,jobId,owner,owner);
+      return result.changes===1;
+    }finally{db.close();}
+  }catch{return false;}
+}
+
 /** Preserve ambiguity durably. The original intent remains a cross-worker
  *  fence even after the active lease is relinquished. */
 export function parkGateClaim(dbPath:string,jobId:string,owner:string):boolean {
