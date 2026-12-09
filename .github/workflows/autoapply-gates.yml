@@ -16,6 +16,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium firefox
       - run: node --import tsx --test tests/nightly-incident-recovery.test.ts tests/dispatch-evidence-audit.test.ts tests/shared-memory-budget.test.ts tests/q02-single-requisition.test.ts tests/gate-receipts.test.ts
+      - run: node --test tests/private-field-gap-launcher.test.cjs
       - run: npm run typecheck
       - run: npm run lint:hardened
       - run: npm run lint:invariants
