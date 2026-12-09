@@ -1,76 +1,53 @@
-// scripts/loop-watch.cjs — 10-minute detached watcher (2026-12-07):
-// polls the batch loop every 30s; auto-kills a frozen Q-02 child (row log
-// silent >150s while the node is alive); relaunches the wrapper via the
-// checkpoint script if it dies without a stop file. Writes one status
-// snapshot per poll to out/loop-watch.jsonl (rewritten as JSON each cycle).
+// Legacy diagnostic entry point: strictly observation-only.
+// PID/command-line matches and stale log times cannot establish ownership,
+// prove a child is frozen, or authorize a new application submission.
 const fs = require('node:fs');
-const { execFileSync, spawn } = require('node:child_process');
-
-const ROOT = process.cwd();
-const LOG = 'out/submit-100.log';
-const STOP = 'out/submit-100.stop';
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 const STATUS = 'out/loop-watch.json';
-const CYCLE_MS = 10 * 60 * 1000;
-const POLL_MS = 30 * 1000;
+const POLL_MS = 30_000;
+const CYCLE_MS = 10 * 60_000;
 
-function tail(file, n) {
-  try { return fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).filter(Boolean).slice(-n); } catch { return []; }
+function age(file, now = Date.now()) {
+  try { return Math.max(0, Math.round((now - fs.statSync(file).mtimeMs)/1000)); }
+  catch { return null; }
 }
-function frozenSec(file) {
-  try { return Math.round((Date.now() - fs.statSync(file).mtime.getTime()) / 1000); } catch { return -1; }
-}
-function activeChild() {
-  const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'submit-verified-ready-jobs' } | ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }"],
-    { encoding: 'utf8', timeout: 15000, windowsHide: true });
-  return out.trim().split(/\r?\n/).filter(Boolean).map(l => { const [pid, ...rest] = l.split('|'); return { pid: Number(pid), cmd: rest.join('|') }; });
-}
-function wrapperAlive() {
+function discover() {
+  // This is a coarse diagnostic only; never persist command lines.
+  const script = "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | ForEach-Object { if ($_.CommandLine -match 'submit-verified-ready-jobs') { 'child' } elseif ($_.CommandLine -match 'submit-100') { 'wrapper' } }";
   try {
-    const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'submit-100' -and $_.CommandLine -notmatch 'submit-verified-ready-jobs' } | ForEach-Object { \"$($_.ProcessId)\" }"],
-      { encoding: 'utf8', timeout: 15000, windowsHide: true });
-    return out.trim();
-  } catch { return ''; }
+    const output = execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',timeout:15000,windowsHide:true});
+    const lines = output.trim().split(/\r?\n/).filter(Boolean);
+    if (lines.some(line => !['child','wrapper'].includes(line))) return null;
+    return {children:lines.filter(line=>line==='child').length, wrappers:lines.filter(line=>line==='wrapper').length};
+  } catch { return null; }
 }
-function killPid(pid, reason) {
-  try { execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], { timeout: 15000, windowsHide: true }); console.log(`killed ${pid}: ${reason}`); return true; }
-  catch (e) { console.log(`kill failed ${pid}: ${e.message}`); return false; }
+function observation({workers, logAgeSec, stop, freeRamMiB}) {
+  let state = 'observed';
+  if (stop) state = 'operator_stop';
+  else if (!workers) state = 'discovery_unavailable';
+  else if (workers.wrappers === 0) state = 'wrapper_not_observed';
+  else if (logAgeSec === null || logAgeSec > 900) state = 'progress_unverified';
+  return {state, workers, logAgeSec, freeRamMiB, actions:[], mode:'observe_only'};
 }
-
-const snapshots = [];
-(async () => {
-const deadline = Date.now() + CYCLE_MS;
-let actions = [];
-while (Date.now() < deadline) {
-  const snap = { at: new Date().toISOString(), logTail: tail(LOG, 2), children: [], wrapperPid: '', freeRamGb: null, actions: [] };
-  try {
-    const os = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory'], { encoding: 'utf8', timeout: 15000, windowsHide: true });
-    snap.freeRamGb = Math.round((Number(os.trim()) / 1048576) * 100) / 100;
-  } catch {}
-  snap.wrapperPid = wrapperAlive();
-  snap.children = activeChild();
-  if (!fs.existsSync(STOP) && !snap.wrapperPid) {
-    actions.push('wrapper dead; relaunching via checkpoint');
-    try {
-      spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/overnight-job-checkpoint.ps1'], { cwd: ROOT, detached: true, stdio: 'ignore' }).unref();
-    } catch (e) { actions.push('relaunch spawn failed: ' + e.message); }
+async function main() {
+  const deadline = performance.now() + CYCLE_MS;
+  const snapshots = [];
+  fs.mkdirSync('out',{recursive:true});
+  while (performance.now() < deadline) {
+    const snap = {at:new Date().toISOString(), ...observation({
+      workers:discover(),logAgeSec:age('out/submit-100.log'),
+      stop:fs.existsSync('out/submit-100.stop'),freeRamMiB:Math.floor(os.freemem()/1048576)
+    })};
+    snapshots.push(snap);
+    if(snapshots.length>6) snapshots.shift();
+    const temp = STATUS + '.' + process.pid + '.tmp';
+    fs.writeFileSync(temp,JSON.stringify({at:snap.at,snapshots,last:snap},null,1));
+    fs.renameSync(temp,STATUS);
+    if(snap.state==='operator_stop') break;
+    const wait = Math.min(POLL_MS, deadline-performance.now());
+    if(wait>0) await new Promise(resolve=>setTimeout(resolve,wait));
   }
-  for (const child of snap.children) {
-    const job = (child.cmd.match(/--job (\S+)/) || [])[1] || '';
-    const rowFile = job ? `out/submit100-row-${job.replace(/[^a-z0-9_-]/gi, '_')}.log` : '';
-    const frozen = rowFile ? frozenSec(rowFile) : -1;
-    snap.children[snap.children.indexOf(child)].frozenSec = frozen;
-    // The hardened wrapper kills at 480s; this watcher only acts above 560s
-    // (i.e. when the wrapper itself has stalled) or on a wrapper-less orphan.
-    if (frozen > 560 && !snap.wrapperPid) { if (killPid(child.pid, `orphan frozen ${frozen}s`)) actions.push(`killed orphan ${child.pid} (${frozen}s frozen)`); }
-    else if (frozen > 900) { if (killPid(child.pid, `frozen ${frozen}s beyond wrapper`)) actions.push(`killed frozen child ${child.pid} (${frozen}s)`); }
-  }
-  snap.actions = actions;
-  snapshots.push(snap);
-  fs.writeFileSync(STATUS, JSON.stringify({ at: snap.at, snapshots: snapshots.slice(-6), last: snap }, null, 1));
-  actions = [];
-  if (Date.now() + POLL_MS <= deadline) await new Promise(r => setTimeout(r, POLL_MS));
 }
-console.log('watch cycle complete; snapshots=' + snapshots.length);
-})().catch(e => { console.error('watch fatal: ' + (e && e.message || e)); process.exit(1); });
+module.exports={observation,age};
+if(require.main===module) main().catch(()=>{console.error('Observation unavailable; no worker action taken.');process.exitCode=1;});
