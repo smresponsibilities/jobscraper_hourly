@@ -194,7 +194,7 @@ export function isStruckResult(report: StruckCandidateReport, replaced: boolean)
 
 export const GATE_LEASE_MS = 120_000;
 
-export function claimJobForGate(dbPath: string, jobId: string, owner: string): { claimed: boolean; originalStatus?: string; error?: string } {
+export function claimJobForGate(dbPath: string, jobId: string, owner: string, expectedUrl?: string): { claimed: boolean; originalStatus?: string; error?: string } {
   let db: DatabaseSync;
   try {
     db = openQueueDatabase(dbPath);
@@ -204,9 +204,9 @@ export function claimJobForGate(dbPath: string, jobId: string, owner: string): {
   try {
     db.exec('BEGIN IMMEDIATE;');
     if (!owner) throw Error('Missing gate owner');
-    const row = db.prepare('SELECT status,owner,payload FROM applications WHERE id = ?').get(jobId) as {status:string;owner:string|null;payload:string} | undefined;
+    const row = db.prepare('SELECT status,owner,payload,normalized_url FROM applications WHERE id = ?').get(jobId) as {status:string;owner:string|null;payload:string;normalized_url:string|null} | undefined;
     const payload=row ? JSON.parse(row.payload) : null;
-    if (!row || row.owner || !payload || typeof payload!=='object' || Array.isArray(payload) || payload.gateDispatchIntent || payload.submissionAttempted===true || ['q02_dispatch_sent','q02_dispatch_unconfirmed','gate_dispatch_unconfirmed'].includes(payload.submissionPhase) || !['queued', 'paused_for_review'].includes(row.status)) {
+    if (!row || (expectedUrl !== undefined && (!expectedUrl || (payload?.jobUrl || row.normalized_url) !== expectedUrl)) || row.owner || !payload || typeof payload!=='object' || Array.isArray(payload) || payload.gateDispatchIntent || payload.submissionAttempted===true || ['q02_dispatch_sent','q02_dispatch_unconfirmed','gate_dispatch_unconfirmed'].includes(payload.submissionPhase) || !['queued', 'paused_for_review'].includes(row.status)) {
       db.exec('COMMIT;');
       return { claimed: false, originalStatus: row?.status };
     }
