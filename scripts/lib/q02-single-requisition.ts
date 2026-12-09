@@ -326,7 +326,7 @@ function historyUnchanged(before: string | undefined, after: string | undefined)
 }
 
 function isUncertainPriorDispatch(payload: Record<string, unknown>): boolean {
-  if (payload.submissionAttempted === true) return true;
+  if (payload.submissionAttempted === true || payload.gateDispatchIntent || ['q02_dispatch_sent','q02_dispatch_unconfirmed','gate_dispatch_unconfirmed'].includes(String(payload.submissionPhase || ''))) return true;
   const phase = String((payload.submission as Record<string, unknown> | undefined)?.phase || '');
   if (/clicked|dispatched/i.test(phase)) return true;
   return /no receipt|unconfirmed|verify manually|verify the employer receipt|q02_dispatch_unconfirmed/i.test(
