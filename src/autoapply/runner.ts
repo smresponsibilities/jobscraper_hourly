@@ -1907,20 +1907,41 @@ export class AutoApplyRunner {
     } catch { console.warn('[RUNNER] ownership-checked close not confirmed'); }
   }
 
+  // A timeout/error remains sticky for this runner, including repeated closes.
+  // Clearing JS handles is not proof that a browser shut down.
+  private cleanupUnconfirmed = false;
+  private closingPromise: Promise<void> | undefined;
+  public hasAcknowledgedBrowserCleanup(): boolean {
+    return !this.cleanupUnconfirmed && !this.closingPromise && !this.browser && !this.context && !this.page && this.applicationPages.size === 0;
+  }
+
   async close(timeoutMs = 3500): Promise<void> {
+    if (this.closingPromise) return this.closingPromise;
+    const closing = this.closeInternal(timeoutMs);
+    this.closingPromise = closing;
+    try { await closing; }
+    catch (error) { this.cleanupUnconfirmed = true; throw error; }
+    finally { if (this.closingPromise === closing) this.closingPromise = undefined; }
+  }
+
+  private async closeInternal(timeoutMs: number): Promise<void> {
     this.isClosing = true;
     this.submissionObservation?.observer.close();
     this.submissionObservation = undefined;
 
     const closeWithTimeout = async (action: () => Promise<any>) => {
-      let timer: NodeJS.Timeout;
-      const timeoutPromise = new Promise((resolve) => {
-        timer = setTimeout(resolve, timeoutMs);
-      });
+      let timer: NodeJS.Timeout | undefined;
       try {
-        await Promise.race([Promise.resolve().then(action).catch(() => {}), timeoutPromise]);
+        const confirmed = await Promise.race([
+          Promise.resolve().then(action).then(() => true, () => false),
+          new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), timeoutMs); }),
+        ]);
+        if (!confirmed) {
+          this.cleanupUnconfirmed = true;
+          console.warn('[RUNNER] Browser cleanup not acknowledged; retain associated RAM reservation.');
+        }
       } finally {
-        clearTimeout(timer!);
+        clearTimeout(timer);
       }
     };
 
