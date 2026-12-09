@@ -337,3 +337,21 @@ test('drain pre-dispatch settlement requires exact owner and consumes claim once
   assert.equal(claimJobForGate(dbPath,'drain','drain-c').claimed,false);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('receipt preservation rejects an existing incomplete bundle or sanitized identity collision',()=>{
+  const root=tempRoot();
+  try{
+    const session=path.join(root,'session');
+    seedSession(session,{'checkpoint.json':'{}'});
+    const receipts=path.join(root,'receipts');
+    seedSession(path.join(receipts,'job-1'),{'checkpoint.json':'partial'});
+    assert.equal(preserveReceiptEvidence(session,receipts,'job:1'),undefined);
+    assert.equal(fs.readFileSync(path.join(receipts,'job-1','checkpoint.json'),'utf8'),'partial');
+    const complete=preserveReceiptEvidence(session,receipts,'job:2');
+    assert.ok(complete);
+    assert.equal(preserveReceiptEvidence(session,receipts,'job:2'),complete);
+    assert.equal(preserveReceiptEvidence(session,receipts,'job-2'),undefined);
+    assert.equal(preserveReceiptEvidence(session,receipts,'..'),undefined);
+    assert.ok(!fs.readdirSync(receipts).some(name=>name.startsWith('.receipt-stage-')));
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
