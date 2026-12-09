@@ -1895,18 +1895,6 @@ export class AutoApplyRunner {
     return browser;
   }
 
-  private async terminateOwnedBrowser(): Promise<void> {
-    const owned = this.ownedBrowserProcess;
-    this.ownedBrowserProcess = undefined;
-    if (!this.ownsContext || !owned || process.platform !== 'win32') return;
-    // A per-launch token prevents PID reuse or a shared browser from authorizing cleanup.
-    const filter = owned.pid ? `ProcessId = ${owned.pid}` : `Name = 'chrome.exe' AND ParentProcessId = ${process.pid}`;
-    const script = `$p = @(Get-CimInstance Win32_Process -Filter "${filter}" | Where-Object { $_.Name -eq 'chrome.exe' -and $_.ParentProcessId -eq ${process.pid} -and ([string]$_.CommandLine).Contains('--autoapply-owner=${owned.token}') }); if ($p.Count -eq 1) { & taskkill.exe /F /T /PID $p[0].ProcessId | Out-Null }`;
-    try {
-      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { timeout: 5000, windowsHide: true });
-    } catch { console.warn('[RUNNER] ownership-checked close not confirmed'); }
-  }
-
   // A timeout/error remains sticky for this runner, including repeated closes.
   // Clearing JS handles is not proof that a browser shut down.
   private cleanupUnconfirmed = false;
@@ -1948,7 +1936,9 @@ export class AutoApplyRunner {
     if (this.ownsContext) {
       await closeWithTimeout(() => this.context?.close() ?? Promise.resolve());
       await closeWithTimeout(() => this.browser?.close() ?? Promise.resolve());
-      await this.terminateOwnedBrowser();
+      // No snapshot-based taskkill fallback: SDK failure leaves cleanup
+      // unconfirmed and the caller retains its RAM reservation.
+      if (!this.cleanupUnconfirmed) this.ownedBrowserProcess = undefined;
     } else if (this.ownsIsolatedContext) {
       await closeWithTimeout(() => this.context?.close() ?? Promise.resolve());
     } else {
