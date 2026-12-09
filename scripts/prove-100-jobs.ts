@@ -58,7 +58,7 @@ function hardCapMs(atsOrUrl: string): number {
 function detectAts(url: string): string {
   if (/greenhouse\.io|gh_jid=/i.test(url)) return 'greenhouse';
   if (/ashbyhq\.com/i.test(url)) return 'ashby';
-  if (/lever\.co|workable\.com/i.test(url)) return 'lever';
+  if (/lever\.co/i.test(url)) return 'lever'; // workable.com removed (2026-12-09): runner fast-gate rejects workable (unsupported_non_direct_ats_url) — mapping it to lever loaded guaranteed-reject rows into every gate pass. Now 'other' → excluded at load.
   if (/breezy\.hr/i.test(url)) return 'breezy';
   if (WORKDAY_URL_RE.test(url)) return 'workday';
   if (/smartrecruiters\.com|smartr\.me/i.test(url)) return 'smartrecruiters';

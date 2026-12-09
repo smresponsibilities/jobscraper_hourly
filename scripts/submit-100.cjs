@@ -118,7 +118,7 @@ function loadCandidates() {
     if (!/^https?:\/\//.test(u)) continue;
     let ats = null;
     if (/greenhouse\.io|gh_jid=/i.test(u)) ats = 'greenhouse';
-    else if (/lever\.co|workable\.com/i.test(u)) ats = 'lever';
+    else if (/lever\.co/i.test(u)) ats = 'lever'; // workable.com removed (2026-12-09): the runner's strict 5-ATS gate rejects workable URLs (unsupported_non_direct_ats_url) after the pool claimed them — workable rows burned claims at rank 0 every cycle. They now fall through to the !ats exclusion at load.
     else if (/ashbyhq\.com/i.test(u)) ats = 'ashby';
     else if (/breezy\.hr/i.test(u)) ats = 'breezy';
     // SR-UNLOCK (2026-12-08): SmartRecruiters rows were excluded by omission —
@@ -139,27 +139,39 @@ function loadCandidates() {
   // pool selection — the wrapper was burning its processed target on them
   // while convertible rows waited behind the block. Excluded rows stay queued
   // and retry via the gate/next campaigns; the block is time-bounded (3h).
-  const recentBlockedCompanies = new Set();
+  // TIGHTENED (2026-12-09 17:55 IST): the original >=1-block rule grew the
+  // blocked set until it removed 515 of 534 eligible rows (next-cycle pool
+  // would have been 19 rows, 15 of them SR churn) AND excluded converting
+  // companies — NielsenIQ had 1 block but 2 sends in the same window. With the
+  // in-cycle company burn-cap now bounding any wall at 5 attempts, the load-
+  // time skip only needs to catch REAL walls: >=3 blocks in 3h AND zero sends
+  // in the same window (a converting company is never excluded).
+  const stallWindow = new Map(); // normalized company -> { blocks, sends }
   for (const ledgerPath of ['out/submit-100-results.jsonl', 'out/submit-100-b-results.jsonl']) {
     try {
       const cut = Date.now() - 3 * 3600_000;
       for (const line of fs.readFileSync(ledgerPath, 'utf8').split(/\r?\n/).filter(Boolean)) {
         let rec;
         try { rec = JSON.parse(line); } catch { continue; }
-        if (rec.classification !== 'pre_submit_blocked') continue;
-        if (Date.parse(rec.at || '') < cut) continue;
         const co = String(rec.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-        if (co) recentBlockedCompanies.add(co);
+        if (!co || Date.parse(rec.at || '') < cut) continue;
+        if (!stallWindow.has(co)) stallWindow.set(co, { blocks: 0, sends: 0 });
+        const s = stallWindow.get(co);
+        if (rec.classification === 'pre_submit_blocked') s.blocks++;
+        else if (rec.classification === 'submitted_confirmed' || rec.classification === 'submitted_unconfirmed') s.sends++;
       }
     } catch { /* ledger absent — skip */ }
   }
+  const recentBlockedCompanies = new Set();
+  for (const [co, s] of stallWindow) if (s.blocks >= 3 && s.sends === 0) recentBlockedCompanies.add(co);
   if (recentBlockedCompanies.size > 0) {
     const before = out.length;
     for (let i = out.length - 1; i >= 0; i--) {
       const co = out[i].company.toLowerCase().replace(/[^a-z0-9]+/g, '');
       if (co && recentBlockedCompanies.has(co)) out.splice(i, 1);
     }
-    console.log(`stall-class skip: ${before - out.length} rows from ${recentBlockedCompanies.size} recently-blocked companies`);
+    console.log(`stall-class skip: ${before - out.length} rows from ${recentBlockedCompanies.size} recently-blocked companies (>=3 blocks, 0 sends in 3h)`);
+    log(`stall-class skip: ${before - out.length} rows from ${recentBlockedCompanies.size} recently-blocked companies (>=3 blocks, 0 sends in 3h)`);
   }
   // SR-DATADOME (2026-12-09): per-company skips did not stop the burn — DataDome
   // blocks the whole smartrecruiters class on this farm ([SR] DataDome challenge
@@ -187,6 +199,7 @@ function loadCandidates() {
     const before = out.length;
     out = out.filter(c => c.ats !== 'smartrecruiters');
     console.log(`SR-DATADOME class skip: ${before - out.length} smartrecruiters rows excluded (${srBlocks} blocks, 0 sends in 2h)`);
+    log(`SR-DATADOME class skip: ${before - out.length} smartrecruiters rows excluded (${srBlocks} blocks, 0 sends in 2h)`);
   }
   // Operator yield override (2026-12-07): deliverable ATS first. Greenhouse
   // rows hit the recaptcha-enterprise wall (submit click fires, POST never
@@ -216,6 +229,22 @@ async function runLoop() {
   log(`eligible candidate pool: ${candidates.length} rows`);
   let processed = previous.seen.size, confirmed = previous.confirmed, unconfirmed = 0, failed = 0, skipped = 0, preSubmit = 0;
   const startedAt = Date.now();
+  // COMPANY BURN CAP (2026-12-09): within a single cycle the candidate pool is
+  // frozen (loadCandidates runs once at start), so a company whose sibling rows
+  // all hit the same pre-submit wall (Endeavor IT: 56 pre_submit_blocked rows
+  // in 2h, 0 sends, ~40s plus a browser spawn each) keeps burning the serial
+  // batch until the pool is exhausted. Track per-company outcomes during the
+  // cycle; once a company shows >= 5 wall-shaped blocks and ZERO sends, skip
+  // its remaining rows this cycle. Skipped rows stay queued and retryable
+  // (they are not marked seen), and a converting company (sends > 0) is never
+  // burned. Wall-shaped = pre_submit_blocked / challenge_wall; attempt_timeout
+  // is excluded because it is usually RAM pressure, not a company wall.
+  const cycleCompanyStats = new Map(); // normalized company -> { sends, blocks }
+  const coKey = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const companyBurned = (key) => {
+    const s = cycleCompanyStats.get(key);
+    return !!s && s.blocks >= 5 && s.sends === 0;
+  };
   for (const cand of candidates) {
     // P3: stop on processed (distinct rows through the ledger) in BOTH modes.
     // The old `continuing ? confirmed : processed` rule never fired on its own
@@ -223,6 +252,11 @@ async function runLoop() {
     // ran to 193 rows against the documented 100-processed target.
     if (processed >= TARGET) { log('TARGET 100 reached'); break; }
     if (fs.existsSync(STOP_FILE)) { log('STOP file detected'); break; }
+    const candKey = coKey(cand.company);
+    if (companyBurned(candKey)) {
+      log(`burn-cap skip: ${cand.company} (${cand.ats}) ${cand.id} — >=5 wall blocks, 0 sends this cycle`);
+      continue;
+    }
     const free = freeRamGb();
     if (free < MIN_RAM_GB) {
       log(`RAM low (${free} GB); waiting 30s before ${cand.id}`);
@@ -276,6 +310,12 @@ child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.mes
     else if (validationErrors) { classification = 'validation_errors'; failed++; }
     else if (/Ready for submission review/.test(outcome.outcomeLine)) { classification = 'review_ready_not_submitted'; failed++; }
     else { failed++; }
+    {
+      const s = cycleCompanyStats.get(coKey(cand.company)) || { sends: 0, blocks: 0 };
+      if (classification === 'submitted_confirmed' || classification === 'submitted_unconfirmed') s.sends++;
+      else if (classification === 'pre_submit_blocked' || classification === 'challenge_wall') s.blocks++;
+      cycleCompanyStats.set(coKey(cand.company), s);
+    }
     processed++;
     const record = { at: new Date().toISOString(), id: cand.id, company: cand.company, ats: cand.ats, classification, receiptConfirmed, durationMs, outcome: outcome.outcomeLine };
     fs.appendFileSync(RESULTS, JSON.stringify(record) + '\n');

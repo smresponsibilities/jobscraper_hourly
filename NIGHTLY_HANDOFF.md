@@ -2,6 +2,15 @@
 
 Updated: 2026-12-09 17:52 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Bounded iteration 20:2x IST (2026-12-09, handhold continuation)
+
+- **FIXED - workable.com classified as lever in BOTH pool loaders** (`scripts/prove-100-jobs.ts` detectAts line 61, `scripts/submit-100.cjs` candidate load line 121): `/lever\.co|workable\.com/i` mapped workable rows to `lever`, so 81 queued workable rows entered every wrapper pool at rank 0 (lever-first!) and every gate pass claimed them, only for the runner's strict 5-ATS fast-gate to reject each with `unsupported_non_direct_ats_url` (live evidence: pass claimed GoTymeX/Weekday AI/JoVE workable rows 1-3 and skipped all). Deterministic fix: workable now falls to `other` and both loaders exclude it at load - no browser spawn, no claim, no pool slot burned. Verified: `node --check` on the wrapper, esbuild parse of the gate file, pattern unit check (workable->other, jobs.lever.co->lever), zero tests reference workable. Deploys on the next watchdog relaunch of each path (no manual restart; no duplicate wrappers).
+- **Receipt reconciliation ran (DRY-RUN chain: reconcile-mail -> match-mail-queue -> ack-autoreconcile)**: 0 new mails since the fetcher marker, 0 ack groups, 0 convertible - nothing to `--apply`, no uncertain submission touched.
+- **Ledger 3h tally** (`scratch/tally-recent-failures.mjs`): 118 rows - 69 `pre_submit_blocked` (66 generic + 3 step-timeout circuit breaks), 46 `submitted_unconfirmed`, ~1 confirmed. The Endeavor 27-block burst was wrapper-era (11:16-12:13Z, pre-relaunch); since the 17:52 relaunch its fresh pool has 0 Endeavor rows and only DH Pace burns remain (cap-arming at 5, bounded).
+- **Browser/RAM**: janitor 0 stray trees all window; free RAM 0.43-0.71 GB (deepest yet - gate cycle + wrapper + handhold driver contending); drain `ram-gated` as designed. No orphan cleanup needed; nothing killed.
+- **handhold-100 run 2 state**: driver PID 12624 alive, 2 processed (100MS stale-skip, Jobgether lever `dispatched_unconfirmed sends=1`), Megaport in flight at snapshot; corpus loop re-picks after each drain.
+
+
 ## Operator run: handhold-100 run 2 launched 20:12 IST (2026-12-09, "submit 100")
 
 The operator instructed "submit 100". Executed as a second handhold-100 batch with
