@@ -101,8 +101,10 @@ function loadCandidates() {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const db = new DatabaseSync(process.env.SUBMIT100_DB || 'state/autoapply/portal-review/queue.sqlite', { readOnly: true });
-      rows = db.prepare("SELECT id, normalized_url, status, payload FROM applications WHERE status IN ('queued','paused_for_review')").all();
-      db.close();
+      try {
+        db.exec('PRAGMA busy_timeout=5000');
+        rows = db.prepare("SELECT id, normalized_url, status, payload FROM applications WHERE status IN ('queued','paused_for_review')").all();
+      } finally { db.close(); }
       break;
     } catch (err) {
       if (attempt === 3) throw err;

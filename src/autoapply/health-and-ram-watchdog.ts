@@ -242,7 +242,7 @@ export function selectDeadParentAutomationPids(
 /**
  * Asynchronously kills automation Chrome/Firefox/Camoufox trees whose owning parent is gone.
  */
-export async function reapOrphanedAutomationBrowsersAsync(repoRoot = process.cwd()): Promise<number> {
+export async function reapOrphanedAutomationBrowsersAsync(_repoRoot = process.cwd()): Promise<number> {
   if (process.platform !== 'win32') return 0;
   try {
     const script = `$all = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine); $liveIds = @($all | ForEach-Object { [int]$_.ProcessId }); $targets = @($all | Where-Object { $_.Name -in @('chrome.exe','firefox.exe','camoufox.exe') } | ForEach-Object { [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; name=[string]$_.Name; commandLine=[string]$_.CommandLine } }); [pscustomobject]@{ liveIds = $liveIds; targets = $targets } | ConvertTo-Json -Compress -Depth 4`;
@@ -261,21 +261,9 @@ export async function reapOrphanedAutomationBrowsersAsync(repoRoot = process.cwd
     });
     const deadParentPids = selectDeadParentAutomationPids(candidates, livePids, ActiveBrowserRegistry, liveTokens);
 
-    // Also include older unowned repo-profile chrome processes when no jobs are in flight
-    const normalize = (value: string) => value.replace(/\\/g, '/').toLowerCase();
-    const root = normalize(repoRoot);
+    // Local idle status does not prove other workers are idle. Never infer
+    // orphan ownership from a repository profile path alone.
     const toKill = new Set<number>(deadParentPids);
-    if (!hasJobsInFlight()) {
-      for (const proc of candidates) {
-        if (proc.name.toLowerCase() !== 'chrome.exe') continue;
-        const commandLine = normalize(proc.commandLine || '');
-        if (!commandLine.includes('--user-data-dir=')) continue;
-        const ownedProfile = commandLine.includes(`${root}/out/test-temp/`) || commandLine.includes(`${root}/state/autoapply/`);
-        if (ownedProfile && !ActiveBrowserRegistry.has(proc.pid)) {
-          toKill.add(proc.pid);
-        }
-      }
-    }
 
     let reaped = 0;
     for (const pid of toKill) {

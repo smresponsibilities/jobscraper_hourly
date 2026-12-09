@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { openQueueDatabase } from '../src/autoapply/queue-connection.js';
 import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { AutoaplyQueueManager } from '../src/autoapply/autoaply.js';
@@ -35,12 +35,13 @@ async function runSingleJobMode(jobArg: string): Promise<void> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= 4; attempt++) {
     try {
-      const db = new DatabaseSync(sqlitePath, { readOnly: true });
+      const db = openQueueDatabase(sqlitePath, true);
       try {
         row = db.prepare('SELECT id, normalized_url, status, payload FROM applications WHERE id = ? OR normalized_url = ? LIMIT 1').get(jobArg, jobArg) as typeof row;
       } finally {
         db.close();
       }
+      lastError = undefined;
       break;
     } catch (err) {
       lastError = err;
@@ -129,7 +130,7 @@ async function runSingleJobMode(jobArg: string): Promise<void> {
 
 
 function getConfirmedAppliedCount(sqlitePath: string): number {
-  const db = new DatabaseSync(sqlitePath, { readOnly: true });
+  const db = openQueueDatabase(sqlitePath, true);
   try {
     const row = db.prepare("SELECT COUNT(*) as cnt FROM applications WHERE status = 'applied'").get() as { cnt: number };
     return row?.cnt ?? 0;
@@ -210,7 +211,7 @@ async function main() {
   readyPool.sort((a, b) => (priorityOrder[a.ats] || 9) - (priorityOrder[b.ats] || 9));
 
   // 3. Fallback: Pull top is_hourly_fresh >= 2 Ashby, Lever, Greenhouse jobs from queue.sqlite
-  const db = new DatabaseSync(sqlitePath, { readOnly: true });
+  const db = openQueueDatabase(sqlitePath, true);
   try {
     const freshRows = db.prepare(`
       SELECT id, normalized_url, json_extract(payload, '$.company') as company, json_extract(payload, '$.title') as title, json_extract(payload, '$.location') as location
@@ -266,7 +267,7 @@ async function main() {
       if (!candidate) break;
 
       // Check if candidate already applied in DB
-      const checkDb = new DatabaseSync(sqlitePath, { readOnly: true });
+      const checkDb = openQueueDatabase(sqlitePath, true);
       let isAlreadyDone = false;
       try {
         const row = checkDb.prepare("SELECT status FROM applications WHERE id = ? OR normalized_url = ?").get(candidate.jobId, candidate.url) as { status: string } | undefined;
@@ -319,7 +320,7 @@ async function main() {
           if (!marked) {
             // Direct SQLite fallback guarantee
             try {
-              const writeDb = new DatabaseSync(sqlitePath);
+              const writeDb = openQueueDatabase(sqlitePath);
               writeDb.prepare(`
                 UPDATE applications
                 SET status = 'applied',

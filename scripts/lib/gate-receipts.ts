@@ -17,7 +17,8 @@
 // the struck predicate recognizes timeouts so the replayable session survives.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
+import { openQueueDatabase } from '../../src/autoapply/queue-connection.js';
 
 /** Copy a receipt-bearing session dir into the durable receipts area before
  *  any deletion can run. Returns the destination, or undefined when the copy
@@ -44,7 +45,7 @@ export function preserveReceiptEvidence(sessionDir: string, receiptsRoot: string
 export function markAppliedStrict(dbPath: string, jobId: string): { committed: boolean; error?: string } {
   let db: DatabaseSync;
   try {
-    db = new DatabaseSync(dbPath);
+    db = openQueueDatabase(dbPath);
   } catch (err) {
     return { committed: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -194,12 +195,11 @@ export const GATE_LEASE_MS = 120_000;
 export function claimJobForGate(dbPath: string, jobId: string, owner: string): { claimed: boolean; originalStatus?: string; error?: string } {
   let db: DatabaseSync;
   try {
-    db = new DatabaseSync(dbPath);
+    db = openQueueDatabase(dbPath);
   } catch (err) {
     return { claimed: false, error: err instanceof Error ? err.message : String(err) };
   }
   try {
-    db.exec('PRAGMA busy_timeout=5000;');
     db.exec('BEGIN IMMEDIATE;');
     const row = db.prepare('SELECT status FROM applications WHERE id = ?').get(jobId) as { status: string } | undefined;
     if (!row || !['queued', 'paused_for_review'].includes(row.status)) {
@@ -221,10 +221,9 @@ export function claimJobForGate(dbPath: string, jobId: string, owner: string): {
 
 export function renewGateClaim(dbPath: string, owner: string): boolean {
   try {
-    const db = new DatabaseSync(dbPath);
+    const db = openQueueDatabase(dbPath);
     try {
-      db.exec('PRAGMA busy_timeout=5000;');
-      const expires = Date.now() + GATE_LEASE_MS;
+        const expires = Date.now() + GATE_LEASE_MS;
       db.prepare('UPDATE applications SET expires = ? WHERE owner = ? AND status = ?').run(expires, owner, 'applying');
       db.prepare('UPDATE workers SET expires = ? WHERE owner = ?').run(expires, owner);
       db.prepare('INSERT OR REPLACE INTO workers(owner, pid, expires) VALUES(?, ?, ?)').run(owner, process.pid, expires);
@@ -241,10 +240,9 @@ export function renewGateClaim(dbPath: string, owner: string): boolean {
  *  (applied / skipped_closed / another writer's transition). */
 export function releaseGateClaim(dbPath: string, jobId: string, owner: string, originalStatus: string): boolean {
   try {
-    const db = new DatabaseSync(dbPath);
+    const db = openQueueDatabase(dbPath);
     try {
-      db.exec('PRAGMA busy_timeout=5000;');
-      const result = db.prepare("UPDATE applications SET status = ?, owner = NULL, expires = NULL WHERE id = ? AND owner = ? AND status = 'applying'")
+        const result = db.prepare("UPDATE applications SET status = ?, owner = NULL, expires = NULL WHERE id = ? AND owner = ? AND status = 'applying'")
         .run(originalStatus, jobId, owner);
       return result.changes === 1;
     } finally {
@@ -259,7 +257,7 @@ export function releaseGateClaim(dbPath: string, jobId: string, owner: string, o
  *  not look like an in-flight claim to the recovery sweeps. */
 export function clearGateLease(dbPath: string, jobId: string): void {
   try {
-    const db = new DatabaseSync(dbPath);
+    const db = openQueueDatabase(dbPath);
     try {
       db.prepare("UPDATE applications SET owner = NULL, expires = NULL WHERE id = ? AND status = 'applied'").run(jobId);
     } finally {
