@@ -33,9 +33,9 @@ import {
   claimJobForGate,
   renewGateClaim,
   releaseGateClaim,
-  clearGateLease,
+  parkGateClaim,
 } from './lib/gate-receipts.js';
-import { reserveMemoryConsumer, releaseMemoryConsumer, summarizeSharedMemoryBudget, DEFAULT_RAM_CONSUMERS_PATH } from '../src/autoapply/shared-memory-budget.js';
+import { reserveOwnedMemoryConsumer, releaseOwnedMemoryConsumer, summarizeSharedMemoryBudget, DEFAULT_RAM_CONSUMERS_PATH } from '../src/autoapply/shared-memory-budget.js';
 
 const RAM_CONSUMERS_PATH = DEFAULT_RAM_CONSUMERS_PATH;
 
@@ -872,6 +872,7 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
       : {}),
   };
   let report: BotRunReport;
+  let runSettled = false;
   try {
     report = await runWithHardTimeout(
       runner.run(options),
@@ -884,6 +885,7 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
       () => watchdog.remainingMs(),
       () => runner.getLastVerifiedProgress()
     );
+    runSettled = true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     report = {
@@ -931,10 +933,10 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
   // session deletion. The old order (rmSync in the struck branch, then
   // markApplied in the lane loop with errors swallowed) could leave evidence
   // deleted and the row re-selectable after a crash or SQLITE_BUSY.
-  if (args.mode === 'live' && hasObservedApplicationReceipt(report)) {
+  if (args.mode === 'live' && gateOwner && hasObservedApplicationReceipt(report)) {
     const receiptsRoot = path.join(path.dirname(SESSION_ROOT), 'receipts');
     const receiptDir = preserveReceiptEvidence(sessionDir, receiptsRoot, attemptId);
-    const committed = markAppliedStrict(DB_PATH, job.id);
+    const committed = receiptDir ? markAppliedStrict(DB_PATH, job.id, gateOwner, report.receipt) : {committed:false,error:'Receipt evidence copy failed'};
     if (!committed.committed) {
       receiptForceUnverified = true;
       console.warn(`[PROVE-100] markApplied FAILED for ${job.id} (${committed.error}); receipt evidence retained at ${receiptDir ?? 'n/a — session retained below'}`);
@@ -953,7 +955,7 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
     }
   }
   const struck = isStruckResult({ status: report.status, reason: report.reason, fieldsFilled: report.fieldsFilled }, replaced);
-  if (!struck) {
+  if (!struck && (args.mode !== 'live' || receiptCommitted || (runSettled && report.submissionAttempted === false && !report.submission && !report.receipt && runner.hasAcknowledgedBrowserCleanup()))) {
     if (hasCurrentPartial(sessionDir, attemptId)) {
       // T2: retain the replayable session when a same-attempt partial exists —
       // the drain reads it instead of reporting synthetic zeros.
@@ -988,13 +990,15 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
   // queue exactly as it found it (the runner never mutated the row).
   if (claimRenewal) clearInterval(claimRenewal);
   if (gateOwner && claimOriginalStatus) {
-    if (receiptCommitted) {
-      clearGateLease(DB_PATH, job.id);
-    } else {
-      const released = releaseGateClaim(DB_PATH, job.id, gateOwner, claimOriginalStatus);
-      if (!released) console.log(`[PROVE-100] ${job.id} left its post-claim status (another writer moved it)`);
+    if (!receiptCommitted) {
+      const preDispatch = runSettled && report.submissionAttempted === false && !report.submission && !report.receipt && runner.hasAcknowledgedBrowserCleanup() && (report as {hitlPopupOpened?:boolean}).hitlPopupOpened !== true;
+      const released = preDispatch
+        ? releaseGateClaim(DB_PATH, job.id, gateOwner, claimOriginalStatus)
+        : parkGateClaim(DB_PATH, job.id, gateOwner);
+      if (!released) console.log(`[PROVE-100] ${job.id} remains fenced; independent review required`);
     }
   }
+  if (!runSettled || !runner.hasAcknowledgedBrowserCleanup()) throw Error('Gate browser cleanup or attempt completion unconfirmed; retain shared RAM reservation');
   return toJobResult(job, report, gapMs, replaced, profileText, receiptForceUnverified);
 }
 
@@ -1132,11 +1136,9 @@ async function main(): Promise<void> {
     selfId: gateConsumerId,
   });
   const requested = Math.min(args.target, args.lanes);
-  const laneCount = os.freemem() < 1.4 * 1024 ** 3 ? 0 : reserveMemoryConsumer(
-    RAM_CONSUMERS_PATH, gateConsumerId, process.pid, machineRecommendedLanes, requested, pid => {
-      try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
-    });
-  if (laneCount === 0) { parkGate('memory_pressure'); return; }
+  const reservation=reserveOwnedMemoryConsumer(RAM_CONSUMERS_PATH,gateConsumerId,machineRecommendedLanes,requested);
+  if (!reservation) { parkGate('memory_pressure'); return; }
+  const laneCount=reservation.lanes;
   console.log(`[PROVE-100] atomically reserved lanes=${laneCount} (machine=${sharedBudget.machineRecommendedLanes})`);
 
   // PASS-3 watch-item fix: lever visual-grid deferrals cluster (6+ in run L's
@@ -1150,7 +1152,7 @@ async function main(): Promise<void> {
   const hostCooldownCap = (host: string): number => (SHARED_ATS_HOST_RE.test(host) ? 6 : 2);
   const laneWorker = async (lane: number): Promise<void> => {
     while (acc.eligibleEvaluated < args.target) {
-      if ((args.mode === 'live' && os.freemem() < 1.4 * 1024 ** 3) || lane >= assessSystemMemoryPressure().recommendedLaneCount) {
+      if (os.freemem() < 1.4 * 1024 ** 3 || lane >= assessSystemMemoryPressure().recommendedLaneCount) {
         console.log(`[PROVE-100] lane ${lane} retired before claiming another job due to memory pressure`);
         return;
       }
@@ -1203,7 +1205,7 @@ async function main(): Promise<void> {
   try {
     writeReport(buildReportData(args, results, acc, startedAtIso, manifest));
   } finally {
-    releaseMemoryConsumer(RAM_CONSUMERS_PATH, gateConsumerId);
+    if (!rejectedLane && !releaseOwnedMemoryConsumer(reservation)) throw Error('Gate RAM reservation release unconfirmed');
   }
   if (rejectedLane) throw rejectedLane.reason;
   const passed = JSON.parse(fs.readFileSync(REPORT_JSON, 'utf8')).passed === true;
