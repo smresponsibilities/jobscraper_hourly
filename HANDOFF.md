@@ -1,5 +1,52 @@
 # Handoff
 
+## Handhold-100 run 2 — operator "submit 100", 9 December 2026 (evening)
+
+Operator instruction executed as a second handhold-100 batch. Supply audit first
+(`scratch/probe-pool-100.mjs`, `scratch/probe-parked-mix.mjs`): the queued
+gh/lever/ashby/breezy pool was exhausted by run 1 — only 10 clean non-wall rows
+remained (267 wall-sibling rows incl. DH Pace's 62-block wall, 338 rows with
+dispatch evidence, rest workday/SR). The parked PARKED_MISSING_FACT/PARKED_CAPTCHA
+ATS classes are all `q02_dispatch_sent` — guarded requeue correctly requeued 0;
+do not retry it. Changes:
+
+- **Picker** (`scratch/handhold-100-ids.mjs`): admits rolled-back
+  `q02_pre_submit*` phases, adds deep-wall exclusion (>=20 blocks/24h regardless
+  of sends — DH Pace carries 2 lucky sends that defeated the 0-send wall rule),
+  5-per-company cap, retryCount<3.
+- **Driver** (`scratch/handhold-100-driver.ps1`, PID 12624): loops picker →
+  process until 100 rows processed or 12 empty 30-min passes; state file
+  `out/handhold-100-run2-state.txt`; log `out/handhold-100-run2.log`; env now
+  includes `AUTOAPPLY_STEP_BUDGET_CAP_MS=480000` (wrapper parity).
+- T1/CAS safety unchanged — no double-send against the concurrent wrapper/gate.
+  Early outcomes: 100MS stale-skip; Jobgether (lever, Video Gen AI Engineer)
+  `dispatched_unconfirmed sends=1`. Volume expectation: ~10 rows now, then
+  hourly-hunt cadence; wrapper/gate remain primary senders. Night-shift notes in
+  NIGHTLY_HANDOFF.md (same timestamp).
+
+
+## Goal raised to applied>=1000 ("fill 1000"), 9 December 2026
+
+Operator instruction: keep filling until 1000 applied. Changes (tracker verified
+live: `GOAL applied=481 target=1000 progress=14/533 remaining=519`):
+
+- `out/goal-campaign.json`: targetApplied 667 → **1000**, goalDelta 200 → 533
+  (startApplied 467 unchanged, plus raisedAt/raisedBy markers).
+- `scripts/goal-status.mjs`: goalDelta/target now read from the goal file
+  (`GOAL_DELTA_FALLBACK=200` only for first-creation), so future target changes
+  need no code edit. GOAL_REACHED fires at +533.
+- Wrapper relaunch env `SUBMIT100_TARGET` 800 → **5000** in BOTH launchers
+  (`scripts/handhold-liveness.ps1`, `scripts/overnight-job-checkpoint.ps1`) so
+  the wrapper doesn't exit at processed=800 mid-campaign. Note: an ALREADY-
+  RUNNING wrapper keeps its old 800 env — it exits at 800 and the next liveness
+  tick relaunches with 5000; no manual kill needed.
+- Gate target 200 → **500** evaluations in `out/start-gate-runF.cmd` (pool-short
+  runs clamp instead of crashing per d5e1c0a, so a high target is safe); takes
+  effect on the watchdog's next relaunch.
+- Poller schedule prompt updated to the same numbers. Schedule itself was left
+  DISABLED (it was already disabled before this change — re-enabling is an
+  operator call).
+
 ## HITL popup confirmation detection fixed — the "no captcha in popup" mystery solved, 8 December 2026 (night)
 
 The operator observed the HITL popups render WITHOUT any captcha. Diagnosis
