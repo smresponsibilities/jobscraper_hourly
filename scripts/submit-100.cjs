@@ -9,7 +9,6 @@ const { DatabaseSync } = require('node:sqlite');
 // Operator override (2026-12-07): SUBMIT100_TARGET extends the processed target
 // beyond the original 100 (e.g. 393 = 100 + 200 more) without touching history.
 const TARGET = Number(process.env.SUBMIT100_TARGET || 100);
-const continuing = process.argv.includes('--resume-to-receipts');
 function readProgress(){
   const rows = fs.existsSync(RESULTS) ? fs.readFileSync(RESULTS,'utf8').trim().split(/\r?\n/).filter(Boolean).map(s=>JSON.parse(s)) : [];
   if(rows.some(r=>!r.id || typeof r.receiptConfirmed !== 'boolean')) throw Error('Invalid batch ledger');
@@ -33,23 +32,23 @@ const RUNNER_SCRIPT = process.env.SUBMIT100_RUNNER || 'scripts/submit-verified-r
 // A stale or unreadable lock is not a grant of ownership. A crash can leave
 // an application request in flight even when its wrapper PID no longer exists.
 const ownerToken = require('node:crypto').randomUUID();
-function acquireWrapperLock() {
+function acquireWrapperLock(lockPath=LOCK_FILE,pid=process.pid,token=ownerToken,report=log) {
   try {
-    fs.writeFileSync(LOCK_FILE, JSON.stringify({pid:process.pid,token:ownerToken,at:new Date().toISOString()}), {flag:'wx'});
+    fs.writeFileSync(lockPath, JSON.stringify({pid,token,at:new Date().toISOString()}), {flag:'wx'});
     return true;
   } catch (err) {
-    log(err?.code==='EEXIST'?'Batch ownership unresolved; inspect previous worker and dispatch evidence before manual recovery.':'Cannot establish batch ownership.');
+    report(err?.code==='EEXIST'?'Batch ownership unresolved; inspect previous worker and dispatch evidence before manual recovery.':'Cannot establish batch ownership.');
     return false;
   }
 }
-function releaseWrapperLock() {
+function releaseWrapperLock(lockPath=LOCK_FILE,pid=process.pid,token=ownerToken) {
   try {
-    const owner=JSON.parse(fs.readFileSync(LOCK_FILE,'utf8'));
-    if(owner.pid===process.pid && owner.token===ownerToken)fs.unlinkSync(LOCK_FILE);
+    const owner=JSON.parse(fs.readFileSync(lockPath,'utf8'));
+    if(owner.pid===pid && owner.token===token)fs.unlinkSync(lockPath);
   } catch { /* Missing or corrupt ownership cannot authorize removal. */ }
 }
-function parkBatch(reason) {
-  try {fs.writeFileSync(STOP_FILE,reason+'\\n',{flag:'wx'});}
+function parkBatch(reason,stopPath=STOP_FILE) {
+  try {fs.writeFileSync(stopPath,reason+'\\n',{flag:'wx'});}
   catch(error){if(error?.code!=='EEXIST')throw error;}
 }
 // P8: durable deferral record — a RAM-skipped job id must survive the process
@@ -158,7 +157,7 @@ function loadCandidates() {
   return out;
 }
 
-(async () => {
+if(require.main===module) (async () => {
   if (fs.existsSync(STOP_FILE) || !acquireWrapperLock()) {process.exitCode=75;return;}
   // Release only after the loop exits normally. Fatal I/O leaves ownership
   // unresolved until an operator reconciles the prior attempt.
@@ -255,3 +254,5 @@ child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.mes
   const minutes = ((Date.now() - startedAt) / 60000).toFixed(0);
   log(`submit-100 complete: processed=${processed} confirmed=${confirmed} unconfirmed=${unconfirmed} preSubmitBlocked=${preSubmit} failed=${failed} skipped=${skipped} in ${minutes} min`);
 }
+
+module.exports={acquireWrapperLock,releaseWrapperLock,parkBatch};
