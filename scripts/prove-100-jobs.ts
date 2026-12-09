@@ -1150,8 +1150,9 @@ async function main(): Promise<void> {
   const hostOf = (url: string): string => { try { return new URL(url).hostname.toLowerCase(); } catch { return url; } };
   const SHARED_ATS_HOST_RE = /^(?:jobs\.lever\.co|jobs\.ashbyhq\.com|boards(?:\.eu)?\.greenhouse\.io|job-boards(?:\.eu)?\.greenhouse\.io|jobs\.smartrecruiters\.com)$/i;
   const hostCooldownCap = (host: string): number => (SHARED_ATS_HOST_RE.test(host) ? 6 : 2);
+  let haltForUncertainty=false;
   const laneWorker = async (lane: number): Promise<void> => {
-    while (acc.eligibleEvaluated < args.target) {
+    while (!haltForUncertainty && acc.eligibleEvaluated < args.target) {
       if (os.freemem() < 1.4 * 1024 ** 3 || lane >= assessSystemMemoryPressure().recommendedLaneCount) {
         console.log(`[PROVE-100] lane ${lane} retired before claiming another job due to memory pressure`);
         return;
@@ -1164,7 +1165,9 @@ async function main(): Promise<void> {
         console.log(`[PROVE-100] in-run captcha cooldown: skip ${job.company} (${jobHost})`);
         continue;
       }
-      const result = await runJob(job, args, 0, profileText);
+      let result: JobResult | undefined;
+      try { result=await runJob(job,args,0,profileText); }
+      catch(error){haltForUncertainty=true;throw error;}
       if (!result) {
         // P3: the row was claimed by another worker or terminal — skip without
         // counting it as evaluated.
