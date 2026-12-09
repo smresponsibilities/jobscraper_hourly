@@ -29,9 +29,10 @@ void test('TKT-602: Workday engine defaults to camoufox and resolves per-lane pr
 });
 
 void test('TKT-603: runtime tailored resume PDF builds cleanly on decoupled Chromium helper', async () => {
-  // CI must not depend on or read a private applicant profile.
+  // CI uses the public catalogue owner's name (required by the identity guard),
+  // with synthetic contacts. Never load a private applicant profile.
   const profile: CandidateExtendedProfile = {
-    personal: { firstName: 'Fixture', lastName: 'Applicant', email: 'fixture@example.test', phone: '9000000000', country: 'India' },
+    personal: { firstName: 'Shivam', lastName: 'Mahajan', email: 'fixture@example.test', phone: '9000000000', country: 'India' },
     professional: { totalYearsExperience: 0, noticePeriodDays: 0, willingToRelocate: false, workPreference: 'hybrid' },
     education: [], experience: [],
     workAuthorization: { authorizedInCountry: true, requiresSponsorshipNowOrFuture: false, formerEmployee: false, hasNonCompete: false, hasSecurityClearance: false, felonyConviction: false },
