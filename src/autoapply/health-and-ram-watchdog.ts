@@ -7,7 +7,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readJobRunHistory } from './run-history.js';
 import { assessSystemMemoryPressure, isSafeToReapChromeCommandLine } from './memory-guard.js';
-import { loadOwnerTokens, extractOwnerToken, selectOwnedOrphans, OWNER_TOKEN_REGISTRY_PATH } from './owner-token.js';
+import { selectOwnedOrphans } from './owner-token.js';
 import { reserveOwnedMemoryConsumer, releaseOwnedMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH, type OwnedMemoryReservation } from './shared-memory-budget.js';
 
 const execFileAsync = promisify(execFile);
@@ -158,39 +158,11 @@ export async function reapZombieChromeProcessesAsync(
   maxAgeSeconds = 180,
   forceKillAll = false
 ): Promise<{ remainingChromeCount: number; chromeWorkingSetMb: number; reapedCount: number }> {
-  const empty = { remainingChromeCount: 0, chromeWorkingSetMb: 0, reapedCount: 0 };
-  if (process.platform !== 'win32') return empty;
-  const jobsInFlight = hasJobsInFlight();
-  if (jobsInFlight) {
-    const sample = await sampleChromeProcessesAsync();
-    return { ...sample, reapedCount: 0 };
-  }
-  try {
-    const script = `$now = Get-Date; @(Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | ForEach-Object { [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; commandLine=[string]$_.CommandLine; ageSeconds=($now - $_.CreationDate).TotalSeconds; workingSetMb=[double]$_.WorkingSetSize / 1MB } }) | ConvertTo-Json -Compress`;
-    const wrapped = `$ProgressPreference = 'SilentlyContinue'; ${script}`;
-    const { stdout: raw } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(wrapped, 'utf16le').toString('base64')], {
-      encoding: 'utf8',
-      timeout: 8000,
-      windowsHide: true,
-    });
-    const data = raw.trim() ? JSON.parse(raw) : [];
-    const processes: ChromeProcessSnapshot[] = Array.isArray(data) ? data : [data];
-    const reaped = new Set<number>();
-    for (const pid of selectOwnedChromeForReaping(processes, process.pid, forceKillAll ? 0 : maxAgeSeconds)) {
-      try {
-        await execFileAsync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, timeout: 6000 });
-        reaped.add(pid);
-      } catch (err) {
-        console.warn(`[RAM] taskkill failed for pid ${pid}:`, err instanceof Error ? err.message : String(err));
-      }
-    }
-    totalZombiesReaped += reaped.size;
-    const remaining = processes.filter(proc => !reaped.has(proc.pid));
-    lastChromeSample = { remainingChromeCount: remaining.length, chromeWorkingSetMb: remaining.reduce((sum, proc) => sum + proc.workingSetMb, 0) };
-    return { ...lastChromeSample, reapedCount: reaped.size };
-  } catch {
-    return { ...lastChromeSample, reapedCount: 0 };
-  }
+  // Age, profile path and a PID snapshot cannot establish safe termination.
+  // Keep compatibility with callers but only sample until process-handle based
+  // termination and descendant ownership have been certified on Windows.
+  const sample=await sampleChromeProcessesAsync();
+  return {...sample,reapedCount:0};
 }
 
 export function reapZombieChromeProcesses(maxAgeSeconds = 180, forceKillAll = false): {
@@ -245,63 +217,9 @@ export function selectDeadParentAutomationPids(
  * Asynchronously kills automation Chrome/Firefox/Camoufox trees whose owning parent is gone.
  */
 export async function reapOrphanedAutomationBrowsersAsync(_repoRoot = process.cwd()): Promise<number> {
-  if (process.platform !== 'win32') return 0;
-  try {
-    const script = `$all = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine); $liveIds = @($all | ForEach-Object { [int]$_.ProcessId }); $targets = @($all | Where-Object { $_.Name -in @('chrome.exe','firefox.exe','camoufox.exe') } | ForEach-Object { [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; name=[string]$_.Name; commandLine=[string]$_.CommandLine } }); [pscustomobject]@{ liveIds = $liveIds; targets = $targets } | ConvertTo-Json -Compress -Depth 4`;
-    const wrapped = `$ProgressPreference = 'SilentlyContinue'; ${script}`;
-    const { stdout: raw } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(wrapped, 'utf16le').toString('base64')], {
-      encoding: 'utf8',
-      timeout: 8000,
-      windowsHide: true,
-    });
-    const parsed = raw.trim() ? JSON.parse(raw) as { liveIds?: number[]; targets?: DeadParentBrowserCandidate[] } : {};
-    const livePids = new Set<number>(Array.isArray(parsed.liveIds) ? parsed.liveIds : []);
-    const candidates = Array.isArray(parsed.targets) ? parsed.targets : [];
-    // T5: a live worker's owner token protects its browser tree from reaping.
-    const owners = loadOwnerTokens(OWNER_TOKEN_REGISTRY_PATH);
-    const alive = (pid: number): boolean => {
-      try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
-    };
-    const liveTokens = new Set<string>();
-    const registeredDeadTokens = new Set<string>();
-    for (const [token, owner] of owners) {
-      if (livePids.has(owner) || alive(owner)) liveTokens.add(token);
-      else registeredDeadTokens.add(token);
-    }
-    const deadParentPids = selectDeadParentAutomationPids(candidates, livePids, ActiveBrowserRegistry, liveTokens, registeredDeadTokens);
-
-    // Local idle status does not prove other workers are idle. Never infer
-    // orphan ownership from a repository profile path alone.
-    const toKill = new Set<number>(deadParentPids);
-
-    let reaped = 0;
-    for (const pid of toKill) {
-      try {
-        const candidate = candidates.find(item => item.pid === pid);
-        if (!candidate) continue;
-        const token = extractOwnerToken(candidate.commandLine);
-        if (!token) continue;
-        const owner = loadOwnerTokens(OWNER_TOKEN_REGISTRY_PATH).get(token);
-        if (owner === undefined || alive(owner) || alive(candidate.parentPid)) continue;
-        // Recheck process identity and ownership immediately before termination.
-        // Never terminate an entire tree whose descendants were not inspected.
-        const verifyScript = `$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" -ErrorAction Stop; if ($p) { [pscustomobject]@{ name=[string]$p.Name; parentPid=[int]$p.ParentProcessId; commandLine=[string]$p.CommandLine } | ConvertTo-Json -Compress }`;
-        const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(verifyScript, 'utf16le').toString('base64')], { encoding: 'utf8', windowsHide: true, timeout: 6000 });
-        if (!stdout.trim()) continue;
-        const current = JSON.parse(stdout) as DeadParentBrowserCandidate;
-        if (current.name !== candidate.name || current.parentPid !== candidate.parentPid || current.commandLine !== candidate.commandLine || alive(owner) || alive(candidate.parentPid)) continue;
-        await execFileAsync('taskkill', ['/F', '/PID', String(pid)], { windowsHide: true, timeout: 6000 });
-        if (!alive(pid)) reaped++;
-      } catch (err) {
-        console.warn(`[WATCHDOG] taskkill failed for pid=${pid}:`, err instanceof Error ? err.message : String(err));
-      }
-    }
-    if (reaped > 0) console.warn(`[WATCHDOG] Reaped ${reaped} orphaned automation browser process(es)`);
-    return reaped;
-  } catch (err) {
-    console.warn('[WATCHDOG] reapOrphanedAutomationBrowsersAsync error:', err instanceof Error ? err.message : String(err));
-    return 0;
-  }
+  // The previous snapshot/recheck/taskkill sequence still had a PID reuse
+  // race. Do not execute a destructive operation on an unpinned process.
+  return 0;
 }
 
 export function reapOrphanedAutomationBrowsers(repoRoot = process.cwd()): number {
