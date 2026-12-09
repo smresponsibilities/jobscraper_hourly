@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openQueueDatabase } from '../../src/autoapply/queue-connection.js';
+import type { BotRunReport } from '../../src/autoapply/types.js';
 
 /** Copy a receipt-bearing session dir into the durable receipts area before
  *  any deletion can run. Returns the destination, or undefined when the copy
@@ -42,7 +43,8 @@ export function preserveReceiptEvidence(sessionDir: string, receiptsRoot: string
 
 /** Strict applied-write. Never swallows the error: the caller must be able to
  *  distinguish "committed" from "warned and continued". */
-export function markAppliedStrict(dbPath: string, jobId: string): { committed: boolean; error?: string } {
+export function markAppliedStrict(dbPath: string, jobId: string, owner: string, receipt: BotRunReport['receipt']): { committed: boolean; error?: string } {
+  if (!owner || !receipt || receipt.existing === true || !receipt.text?.trim() || !receipt.url || !Number.isFinite(Date.parse(receipt.verifiedAt))) return {committed:false,error:'Owner and observed receipt required'};
   let db: DatabaseSync;
   try {
     db = openQueueDatabase(dbPath);
@@ -50,8 +52,8 @@ export function markAppliedStrict(dbPath: string, jobId: string): { committed: b
     return { committed: false, error: err instanceof Error ? err.message : String(err) };
   }
   try {
-    db.prepare("UPDATE applications SET status = 'applied' WHERE id = ? AND status != 'applied'").run(jobId);
-    return { committed: true };
+    const saved=db.prepare("UPDATE applications SET status='applied', payload=json_set(json_remove(payload,'$.gateDispatchIntent'),'$.status','applied','$.receipt',json(?),'$.appliedAt',?),owner=NULL,expires=NULL WHERE id=? AND status='applying' AND owner=? AND json_extract(payload,'$.gateDispatchIntent')=?").run(JSON.stringify(receipt),new Date().toISOString(),jobId,owner,owner);
+    return saved.changes===1 ? {committed:true} : {committed:false,error:'Owned dispatch intent not found'};
   } catch (err) {
     return { committed: false, error: err instanceof Error ? err.message : String(err) };
   } finally {
@@ -201,14 +203,20 @@ export function claimJobForGate(dbPath: string, jobId: string, owner: string): {
   }
   try {
     db.exec('BEGIN IMMEDIATE;');
-    const row = db.prepare('SELECT status FROM applications WHERE id = ?').get(jobId) as { status: string } | undefined;
-    if (!row || !['queued', 'paused_for_review'].includes(row.status)) {
+    if (!owner) throw Error('Missing gate owner');
+    const row = db.prepare('SELECT status,owner,payload FROM applications WHERE id = ?').get(jobId) as {status:string;owner:string|null;payload:string} | undefined;
+    const payload=row ? JSON.parse(row.payload) : null;
+    if (!row || row.owner || !payload || typeof payload!=='object' || Array.isArray(payload) || payload.gateDispatchIntent || payload.submissionAttempted===true || ['q02_dispatch_sent','q02_dispatch_unconfirmed','gate_dispatch_unconfirmed'].includes(payload.submissionPhase) || !['queued', 'paused_for_review'].includes(row.status)) {
       db.exec('COMMIT;');
       return { claimed: false, originalStatus: row?.status };
     }
     const originalStatus = row.status;
-    db.prepare("UPDATE applications SET status = 'applying', owner = ?, expires = ? WHERE id = ? AND status = ?")
-      .run(owner, Date.now() + GATE_LEASE_MS, jobId, originalStatus);
+    const expires=Date.now()+GATE_LEASE_MS;
+    const claimed=db.prepare("UPDATE applications SET status='applying', owner=?, expires=?, payload=json_set(payload,'$.gateDispatchIntent',?) WHERE id=? AND status=? AND owner IS NULL AND payload=?").run(owner,expires,owner,jobId,originalStatus,row.payload);
+    if(claimed.changes!==1){db.exec('ROLLBACK;');return {claimed:false,originalStatus};}
+    const worker=db.prepare('SELECT pid FROM workers WHERE owner=?').get(owner) as {pid:number}|undefined;
+    if(worker && worker.pid!==process.pid)throw Error('Gate owner belongs to another worker');
+    db.prepare('INSERT INTO workers(owner,pid,expires) VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET expires=excluded.expires').run(owner,process.pid,expires);
     db.exec('COMMIT;');
     return { claimed: true, originalStatus };
   } catch (err) {
@@ -223,11 +231,15 @@ export function renewGateClaim(dbPath: string, owner: string): boolean {
   try {
     const db = openQueueDatabase(dbPath);
     try {
-        const expires = Date.now() + GATE_LEASE_MS;
-      db.prepare('UPDATE applications SET expires = ? WHERE owner = ? AND status = ?').run(expires, owner, 'applying');
-      db.prepare('UPDATE workers SET expires = ? WHERE owner = ?').run(expires, owner);
-      db.prepare('INSERT OR REPLACE INTO workers(owner, pid, expires) VALUES(?, ?, ?)').run(owner, process.pid, expires);
-      return true;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const expires=Date.now()+GATE_LEASE_MS;
+        const renewed=db.prepare('UPDATE workers SET expires=? WHERE owner=? AND pid=?').run(expires,owner,process.pid);
+        if(renewed.changes!==1){db.exec('ROLLBACK');return false;}
+        const active=db.prepare("UPDATE applications SET expires=? WHERE owner=? AND status='applying' AND json_extract(payload,'$.gateDispatchIntent')=?").run(expires,owner,owner);
+        db.exec('COMMIT');
+        return active.changes>0;
+      }catch(error){db.exec('ROLLBACK');throw error;}
     } finally {
       db.close();
     }
@@ -242,8 +254,8 @@ export function releaseGateClaim(dbPath: string, jobId: string, owner: string, o
   try {
     const db = openQueueDatabase(dbPath);
     try {
-        const result = db.prepare("UPDATE applications SET status = ?, owner = NULL, expires = NULL WHERE id = ? AND owner = ? AND status = 'applying'")
-        .run(originalStatus, jobId, owner);
+      if (!['queued','paused_for_review'].includes(originalStatus)) return false;
+      const result = db.prepare("UPDATE applications SET status=?,owner=NULL,expires=NULL,payload=json_remove(payload,'$.gateDispatchIntent') WHERE id=? AND owner=? AND status='applying' AND json_extract(payload,'$.gateDispatchIntent')=?").run(originalStatus,jobId,owner,owner);
       return result.changes === 1;
     } finally {
       db.close();
@@ -253,16 +265,14 @@ export function releaseGateClaim(dbPath: string, jobId: string, owner: string, o
   }
 }
 
-/** After a committed applied write, clear the lease columns so the row does
- *  not look like an in-flight claim to the recovery sweeps. */
-export function clearGateLease(dbPath: string, jobId: string): void {
+/** Preserve ambiguity durably. The original intent remains a cross-worker
+ *  fence even after the active lease is relinquished. */
+export function parkGateClaim(dbPath:string,jobId:string,owner:string):boolean {
   try {
-    const db = openQueueDatabase(dbPath);
+    const db=openQueueDatabase(dbPath);
     try {
-      db.prepare("UPDATE applications SET owner = NULL, expires = NULL WHERE id = ? AND status = 'applied'").run(jobId);
-    } finally {
-      db.close();
-    }
-  } catch { /* best-effort */ }
+      const result=db.prepare("UPDATE applications SET status='paused_for_review',owner=NULL,expires=NULL,payload=json_set(payload,'$.submissionPhase','gate_dispatch_unconfirmed','$.reason','gate dispatch requires independent reconciliation') WHERE id=? AND owner=? AND status='applying' AND json_extract(payload,'$.gateDispatchIntent')=?").run(jobId,owner,owner);
+      return result.changes===1;
+    } finally {db.close();}
+  } catch {return false;}
 }
-
