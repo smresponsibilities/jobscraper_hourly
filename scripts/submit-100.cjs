@@ -111,7 +111,7 @@ function loadCandidates() {
     if (!ats) continue;
     const reason = String(p.reason || p.error || '');
     if (/captcha|challenge|cloudflare|login|sign|password|verification|mailbox|otp|no receipt|reconcile|ambiguous|q02_dispatch/i.test(reason)) continue;
-    if (p.submissionAttempted === true || p.submissionPhase) continue; // already dispatched
+    if (p.submissionAttempted === true || p.submissionPhase || p.gateDispatchIntent) continue; // already dispatched
     if (/job_closed|no longer|expired|position.*closed/i.test(reason)) continue;
     out.push({ id: r.id, company: String(p.company || ''), title: String(p.title || ''), ats, url: u, status: r.status });
   }
