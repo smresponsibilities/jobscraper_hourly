@@ -448,6 +448,15 @@ export async function runWithDynamicActivityTimeout<T>(
   }
 }
 
+/** The legacy marathon is quarantined until its queue mutations, browser
+ * ownership and receipts use the same fenced protocol as the proof gate.
+ * Dry-run historically also mutated queue state. Refuse both modes before
+ * starting the watchdog, dashboard, browser, network or queue recovery.
+ */
+export function assertMarathonAvailable(): never {
+  throw new Error('Legacy marathon disabled pending fenced-worker migration; use a reviewed, admitted worker entry point instead.');
+}
+
 export async function runOvernightMarathon(config: {
   profilePath: string;
   stateDir: string;
@@ -457,6 +466,7 @@ export async function runOvernightMarathon(config: {
   submit?: boolean;
   headless?: boolean;
 }): Promise<void> {
+  assertMarathonAvailable();
   process.env.AUTOAPPLY_DISABLE_HITL_POPUP = '1';
   process.env.AUTOAPPLY_NO_MODEL = '1';
   const stateDir = path.resolve(config.stateDir);
