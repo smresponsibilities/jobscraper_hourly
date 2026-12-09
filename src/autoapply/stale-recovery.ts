@@ -32,6 +32,7 @@ export function recoverStaleInProgressJobs(dbPath = path.resolve('state/autoappl
       if (!dead) continue;
       let payload: Record<string, any>;
       try { payload = JSON.parse(row.payload); } catch { continue; }
+      if (!payload || payload.gateDispatchIntent || payload.submissionAttempted === true || ['q02_dispatch_sent','q02_dispatch_unconfirmed','gate_dispatch_unconfirmed'].includes(String(payload.submissionPhase || ''))) continue;
       const url = typeof payload.jobUrl === 'string' ? payload.jobUrl : row.normalized_url;
       if (!url || isStrictlyIsolatedTenant(String(payload.company || ''), url) || payload.receipt) continue;
       const dispatched = db.prepare("SELECT 1 FROM application_events WHERE candidate_id=? AND job_id=? AND phase IN ('submit_clicked','submit_dispatched','submit_confirmed') LIMIT 1").get(row.candidate_id, row.id);
