@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import {
   registerMemoryConsumer,
   reserveMemoryConsumer,
@@ -122,5 +124,25 @@ test('duplicate registry IDs fail closed',()=>{
     fs.writeFileSync(file,JSON.stringify({version:1,consumers:[{id:'same',pid:101,lanes:1,at:''},{id:'same',pid:102,lanes:1,at:''}]}));
     assert.equal(reserveMemoryConsumer(file,'new',103,4,1,alive),0);
     assert.equal(summarizeSharedMemoryBudget(file,4,{registryPath:file,isPidAlive:alive}).admittedLanes,0);
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('independent processes compete for one lane without over-admission', {timeout:30_000}, async()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ram-process-race-'));
+  try {
+    const file=path.join(root,'ram.json');
+    const moduleUrl=new URL('../src/autoapply/shared-memory-budget.ts',import.meta.url).href;
+    const script='import { reserveMemoryConsumer } from '+JSON.stringify(moduleUrl)+'; const [file,id]=process.argv.slice(1); console.log(JSON.stringify({pid:process.pid,admitted:reserveMemoryConsumer(file,id,process.pid,1,1,()=>true)}));';
+    const run=promisify(execFile);
+    // Synthetic liveness keeps reservations visible after child exit. No production
+    // process inspection or application launch is performed.
+    const children=await Promise.all(Array.from({length:4},(_,i)=>
+      run(process.execPath,['--import','tsx','--input-type=module','-e',script,file,'worker-'+i],{timeout:20_000})));
+    const results=children.map(child=>JSON.parse(child.stdout.trim()) as {pid:number;admitted:number});
+    assert.equal(results.reduce((sum,r)=>sum+r.admitted,0),1);
+    const current=summarizeSharedMemoryBudget(file,1,{registryPath:file,isPidAlive:alive});
+    assert.equal(current.consumers.length,1);
+    assert.equal(current.admittedLanes,0);
+    assert.equal(current.consumers[0]?.pid,results.find(r=>r.admitted===1)?.pid);
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
