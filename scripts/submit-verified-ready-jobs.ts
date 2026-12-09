@@ -1,9 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import os from 'node:os';
 import { assessSystemMemoryPressure } from '../src/autoapply/memory-guard.js';
-import { reserveMemoryConsumer, releaseMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH } from '../src/autoapply/shared-memory-budget.js';
+import { reserveOwnedMemoryConsumer, releaseOwnedMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH } from '../src/autoapply/shared-memory-budget.js';
 import { openQueueDatabase } from '../src/autoapply/queue-connection.js';
 import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.js';
 import { loadProfile } from '../src/autoapply/profile.js';
@@ -27,18 +26,29 @@ interface ReadyJob {
  *  the real runner exactly once when the guards pass. */
 async function runSingleJobMode(jobArg: string): Promise<boolean> {
   const consumer = `q02-${process.pid}-${randomUUID()}`;
-  if (os.freemem() < 1.4 * 1024 ** 3 || !reserveMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer, process.pid, assessSystemMemoryPressure().recommendedLaneCount, 1, pid => {
-    try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
-  })) {
+  const reservation = reserveOwnedMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer, assessSystemMemoryPressure().recommendedLaneCount, 1);
+  if (!reservation) {
     console.log('[Q02] DEFERRED memory_pressure; zero browser starts or dispatch intent writes');
     process.exitCode = 75;
     return false;
   }
-  try { await runAdmittedSingleJob(jobArg); return true; }
-  finally { releaseMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer); }
+  let cleanupAcknowledged = true;
+  try {
+    await runAdmittedSingleJob(jobArg, confirmed => { cleanupAcknowledged = confirmed; });
+  } catch (error) {
+    cleanupAcknowledged = false;
+    throw error;
+  } finally {
+    if (cleanupAcknowledged) cleanupAcknowledged = releaseOwnedMemoryConsumer(reservation);
+    if (!cleanupAcknowledged) {
+      console.error('[Q02] Cleanup or reservation release unconfirmed; lane remains reserved. Stop and reconcile before new work.');
+      process.exitCode = 75;
+    }
+  }
+  return cleanupAcknowledged;
 }
 
-async function runAdmittedSingleJob(jobArg: string): Promise<void> {
+async function runAdmittedSingleJob(jobArg: string, onCleanup: (confirmed: boolean) => void): Promise<void> {
   const sqlitePath = path.resolve('state/autoapply/portal-review/queue.sqlite');
   const stateDir = path.resolve('state/autoapply/portal-review');
   const profilePath = path.resolve(stateDir, 'candidate.json');
@@ -94,6 +104,8 @@ async function runAdmittedSingleJob(jobArg: string): Promise<void> {
       persistIntent: liveDispatch,
       dispatch: async (job) => {
         const runner = new AutoApplyRunner();
+        onCleanup(false);
+        let runSettled = false;
         const t0 = Date.now();
         try {
           await runner.initBrowser(true, sessionDir, path.resolve(stateDir, 'submit-profiles', `q02-${process.pid}-${randomUUID()}`));
@@ -110,6 +122,7 @@ async function runAdmittedSingleJob(jobArg: string): Promise<void> {
             applicationCountry: 'India',
             requisition: canonicalRequisition(job.url),
           });
+          runSettled = true;
           console.log(`[Q02] runner outcome: ${report.status} (${report.reason || 'no reason'}) in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
           return {
             receipt: (report as { receipt?: { url?: string; text?: string; verifiedAt?: string } }).receipt ?? null,
@@ -129,7 +142,8 @@ async function runAdmittedSingleJob(jobArg: string): Promise<void> {
             reason: report.reason || '',
           };
         } finally {
-          try { await runner.forceKillBrowser(); } catch { /* already closed */ }
+          try { await runner.forceKillBrowser(); onCleanup(runSettled && runner.hasAcknowledgedBrowserCleanup()); }
+          catch { onCleanup(false); }
         }
       },
     }
