@@ -106,6 +106,7 @@ test('confirmed preferences answer only the matching language, geography and pai
   assert.equal(answer('Comment évalueriez-vous votre maîtrise du français?', { options: ['Aucune connaissance – Je ne parle pas le français.', 'Natif – Le français est ma langue maternelle.'] }), 'Aucune connaissance – Je ne parle pas le français.');
   assert.equal(answer('Comment évalueriez-vous votre maîtrise de l’anglais?', { options: ['Aucune connaissance – Je ne parle pas anglais.', 'Natif – L’anglais est ma langue maternelle.'] }), 'Natif – L’anglais est ma langue maternelle.');
   assert.equal(answer('What is your English proficiency?', { options: ['Native / Bilingual', 'Beginner'] }), 'Native / Bilingual');
+  assert.equal(resolveCandidateAnswer('unknown', profile, { ...context, question: 'What is your English proficiency?', options: ['Native / Bilingual', 'Beginner'] }).value, undefined);
   assert.equal(answer('Can you speak French?'), false);
   assert.equal(answer('What is your citizenship?'), 'Indian');
   assert.equal(answer('Are you willing to work night shifts?'), true);

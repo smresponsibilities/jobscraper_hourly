@@ -1161,10 +1161,13 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
     }))),
     new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 1500)),
   ]);
-  const probed = probe as { tag: string; value: string } | undefined;
+  const probed = probe?.ok ? probe.value : undefined;
   if (probed) {
     if (probed.tag === 'button') return false;
-    if (String(probed.value ?? '').trim().length > 1) {
+    const existing = probed.value.trim().toLowerCase();
+    const expected = city.trim().toLowerCase();
+    const cityHead = (value: string) => (value.split(',')[0] || '').trim().replace(/^bangalore$/, 'bengaluru');
+    if (existing && (existing === expected || cityHead(existing) === cityHead(expected))) {
       await safeOp(() => control.first().evaluate((el) => (el as HTMLElement).blur?.()), onWidgetErr('location_existing_blur'));
       return true;
     }
