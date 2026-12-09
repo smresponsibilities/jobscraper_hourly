@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import { resolveCandidateAnswer } from './answers.js';
 import type { CandidateExtendedProfile, ExtendedFieldCategory } from './types.js';
 
-const profile = { personal: { firstName: 'Fixture', email: 'fixture@example.test', country: 'India' }, professional: {}, workAuthorization: {}, eeo: {}, education: [], experience: [], applicationPreferences: {}, declarations: {} } as CandidateExtendedProfile;
+// Deliberately sparse fixture tests missing-fact handling at runtime.
+
+const profile = { personal: { firstName: 'Fixture', email: 'fixture@example.test', country: 'India' }, professional: {}, workAuthorization: {}, eeo: {}, education: [], experience: [], applicationPreferences: {}, declarations: {} } as unknown as CandidateExtendedProfile;
 const resolve = (question: string, category: ExtendedFieldCategory = 'unknown') => resolveCandidateAnswer(category, profile, { url: 'https://example.test/job', question });
 
 test('unprovided compensation, consent, address and outcomes stay unresolved', () => {

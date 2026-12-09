@@ -1123,7 +1123,7 @@ export async function recommitControlValue(input: Locator, value: string, dispat
       try {
         const tracker = (target as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
         if (tracker && typeof tracker.setValue === 'function') tracker.setValue('');
-      } catch { /* non-React page: tracker absent */ }
+      } catch { return false; } // Tracker access failed; do not claim the value was committed.
       if (descriptor?.set) descriptor.set.call(target, opts.val);
       else target.value = opts.val;
       target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
