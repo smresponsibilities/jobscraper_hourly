@@ -58,6 +58,15 @@ test('T1: unwritable receipt root returns undefined instead of throwing', () => 
   try {
     const session = path.join(root, 'session');
 
+    seedSession(session, { 'checkpoint.json': '{}' });
+    const notADir = path.join(root, 'blocker.txt');
+    fs.writeFileSync(notADir, 'x', 'utf8');
+    assert.equal(preserveReceiptEvidence(session, notADir, 'job-1:1700000000000'), undefined);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('T1: markAppliedStrict commits on a writable temp DB and fails visibly on an unwritable one', () => {
   const root = tempRoot();
   try {
@@ -266,15 +275,6 @@ test('P3: lease renewal extends expires and registers a live worker', () => {
     } finally {
       db.close();
     }
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-    seedSession(session, { 'checkpoint.json': '{}' });
-    const notADir = path.join(root, 'blocker.txt');
-    fs.writeFileSync(notADir, 'x', 'utf8');
-    assert.equal(preserveReceiptEvidence(session, notADir, 'job-1:1700000000000'), undefined);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
