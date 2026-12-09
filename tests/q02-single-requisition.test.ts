@@ -16,7 +16,7 @@ function tempRoot(): string {
 function makeDb(root: string): string {
   const dbPath = path.join(root, 'queue.sqlite');
   const db = new DatabaseSync(dbPath);
-  db.exec('CREATE TABLE applications (id TEXT PRIMARY KEY, normalized_url TEXT, status TEXT, payload TEXT)');
+  db.exec('CREATE TABLE applications (id TEXT PRIMARY KEY, normalized_url TEXT, status TEXT, payload TEXT, owner TEXT)');
   db.close();
   return dbPath;
 }

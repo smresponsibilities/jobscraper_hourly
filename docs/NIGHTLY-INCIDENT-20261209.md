@@ -23,3 +23,7 @@ The JSON registry's updated writers coordinate with a short SQLite transaction; 
 ## December 9 follow-up
 
 Both the PowerShell supervisor and TypeScript orphan selector now require a registered dead owner rather than a path or unknown token. The overnight startup script no longer indiscriminately terminates browser processes. Legacy unregistered browsers require manual review; do not assume zero leaked browsers. The separate local gate watchdog still needs exit-75 integration. Browser ownership changes do not make mixed-version processes safe.
+
+## Q02 and benchmark hardening
+
+The Q02 single-job launcher reserves one shared lane before opening a browser or writing dispatch intent. Exit 75 defers without advancing submit-100's distinct-row count. Legacy batch submission is routed through Q02 with explicit live authorization, no history deletion or synthesized receipts. Intent writes refuse owned or terminal rows; receipt and rollback writes are fenced to the unique Q02 intent and unowned row. This is not a universal lease protocol: other writers must be audited before claiming complete cross-worker fencing. Missing network observation is unknown rather than zero. The field-gap benchmark rejects empty corpora and requires the original frozen corpus hash and counts; the 91% live benchmark remains blocked until that corpus is provided privately on the local machine. No synthetic corpus is substituted.

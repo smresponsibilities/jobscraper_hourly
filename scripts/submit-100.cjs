@@ -234,6 +234,11 @@ child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.mes
       });
     });
     const durationMs = Date.now() - t0;
+    if (outcome.code === 75 && !outcome.timedOut) {
+      log(`Q02 RAM admission deferred ${cand.id}; not consuming campaign count`);
+      recordDeferral(cand.id, freeRamGb());
+      break;
+    }
     const text = outcome.logText || '';
     const receiptConfirmed = /decision=dispatched_confirmed/.test(text);
     const receiptUnconfirmed = /decision=dispatched_unconfirmed/.test(text);

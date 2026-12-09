@@ -270,7 +270,9 @@ async function main(): Promise<void> {
   const minResolutionArg = [...args].find((a) => a.startsWith('--min-rate='));
   const minTargetRate = minResolutionArg ? Number(minResolutionArg.split('=')[1]) : null;
 
+  if (minTargetRate !== null && (!Number.isFinite(minTargetRate) || minTargetRate < 0 || minTargetRate > 100)) throw new Error('Invalid minimum replay rate');
   const rows = await readJsonl(GAPS_PATH);
+  if (!rows.length) throw new Error('Empty replay corpus cannot certify recovery');
   const byAts: BaselineMetrics['byAts'] = {};
   const unresolvedCounts = new Map<string, number>();
   const unresolvedByAts = new Map<string, Map<string, { category: string; controlType: string; options: string[]; count: number }>>();
@@ -434,8 +436,8 @@ async function main(): Promise<void> {
     console.log(`[bench:gaps --use-llm] cacheHits=${llmCacheHits}, llmCalls=${llmCalls}, provider=${llmProviderUsed ?? 'none'}`);
   }
 
-  const replayResolutionRate =
-    requiredFailures > 0 ? Number(((resolvedByReplay / requiredFailures) * 100).toFixed(2)) : 100;
+  if (requiredFailures === 0) throw new Error('No required failures in replay corpus; cannot certify recovery');
+  const replayResolutionRate = Number(((resolvedByReplay / requiredFailures) * 100).toFixed(2));
 
   const topUnresolvedQuestions = [...unresolvedCounts.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -506,6 +508,9 @@ async function main(): Promise<void> {
   }
 
   const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8')) as BaselineMetrics;
+  if (current.sourceSha256 !== baseline.sourceSha256 || current.requiredFailures !== baseline.requiredFailures || current.totalRows !== baseline.totalRows) {
+    throw new Error('Replay corpus differs from frozen baseline; compare the same dataset, or explicitly review and freeze a new baseline locally');
+  }
   const delta = current.resolvedByReplay - baseline.resolvedByReplay;
   console.log(
     `Baseline comparison: ${baseline.resolvedByReplay} -> ${current.resolvedByReplay} (${delta >= 0 ? '+' : ''}${delta} fields)`
