@@ -513,7 +513,7 @@ export async function ensureStepReadyBeforeNext(frame: Frame, resumePath?: strin
             } catch {}
           };
           frame.page().on('response', uploadListener);
-          await uploadFileWithCdpFallback(frame.page(), firstInput, uploadFile).catch(() => {});
+          await uploadFileWithCdpFallback(frame.page(), firstInput, uploadFile).catch(() => { console.warn('[RUNNER] upload not confirmed'); });
           await frame.waitForTimeout(600);
           frame.page().off('response', uploadListener);
 
@@ -530,7 +530,7 @@ export async function ensureStepReadyBeforeNext(frame: Frame, resumePath?: strin
   // 4. Wait for any in-flight upload progress bars / spinners to finish mounting
   const progressBars = frame.locator('[role="progressbar"], progress, [data-automation-id*="upload-progress"], .file-upload-progress');
   if ((await progressBars.count().catch(() => 0)) > 0) {
-    await progressBars.first().waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    await progressBars.first().waitFor({ state: 'detached', timeout: 5000 }).catch(() => { console.warn('[RUNNER] progress indicator did not detach'); });
   }
 
   // 5. Click any inline sub-section "Save" / "Done" buttons (not the main page Next/Submit)
@@ -551,7 +551,7 @@ export async function ensureStepReadyBeforeNext(frame: Frame, resumePath?: strin
   try {
     const { healDomValidationErrors } = await import('./validation-healer.js');
     const profile = JSON.parse(readFileSync(path.resolve('state/autoapply/portal-review/candidate.json'), 'utf8'));
-    await healDomValidationErrors(frame.page() || frame, profile).catch(() => {});
+    await healDomValidationErrors(frame.page() || frame, profile).catch(() => { console.warn('[RUNNER] validation repair failed'); });
   } catch {}
 }
 
@@ -1559,7 +1559,7 @@ export class AutoApplyRunner {
     page
       .route(
         /(?:fullstory\.com|hotjar\.com|datadoghq-browser-agent|doubleclick\.net|google-analytics\.com|analytics\.tiktok\.com|connect\.facebook\.net|bat\.bing\.com|clarity\.ms|mouseflow\.com|logrocket\.io)/i,
-        (route) => route.abort().catch(() => {})
+        (route) => route.abort().catch(() => { console.warn('[RUNNER] optional route abort failed'); })
       )
       .catch(() => {});
 
@@ -1721,7 +1721,7 @@ export class AutoApplyRunner {
               await headlessPage.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>body{font:11pt Arial;line-height:1.5;white-space:pre-wrap}</style><body>${escaped}</body>`);
               return await headlessPage.pdf({ format: 'A4', margin: { top: '16mm', bottom: '16mm', left: '16mm', right: '16mm' } });
             } finally {
-              await headlessPage.close().catch(() => {});
+              await headlessPage.close().catch(() => { console.warn('[RUNNER] PDF page close failed'); });
             }
           });
         }
@@ -1890,7 +1890,7 @@ export class AutoApplyRunner {
         })(),
         new Promise<void>(resolve => { timer = setTimeout(() => { timedOut = true; resolve(); }, 2000); }),
       ]);
-    } catch { /* The unique launch token still permits ownership-checked cleanup. */ }
+    } catch { console.warn('[RUNNER] browser launch ownership probe incomplete'); }
     finally { clearTimeout(timer); }
     return browser;
   }
@@ -1904,7 +1904,7 @@ export class AutoApplyRunner {
     const script = `$p = @(Get-CimInstance Win32_Process -Filter "${filter}" | Where-Object { $_.Name -eq 'chrome.exe' -and $_.ParentProcessId -eq ${process.pid} -and ([string]$_.CommandLine).Contains('--autoapply-owner=${owned.token}') }); if ($p.Count -eq 1) { & taskkill.exe /F /T /PID $p[0].ProcessId | Out-Null }`;
     try {
       await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { timeout: 5000, windowsHide: true });
-    } catch { /* The browser may have already exited during graceful close. */ }
+    } catch { console.warn('[RUNNER] ownership-checked close not confirmed'); }
   }
 
   async close(timeoutMs = 3500): Promise<void> {
@@ -2162,7 +2162,7 @@ export class AutoApplyRunner {
     if (browserProfileDir) {
       mkdirSync(browserProfileDir, { recursive: true });
       for (const lockFile of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
-        try { unlinkSync(path.join(browserProfileDir, lockFile)); } catch {}
+        try { unlinkSync(path.join(browserProfileDir, lockFile)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[RUNNER] profile lock cleanup failed'); }
       }
       if (process.platform !== 'win32') {
         try {
@@ -2180,7 +2180,7 @@ export class AutoApplyRunner {
         } catch (err: any) {
           console.warn(`[RUNNER] Persistent launch failed on ${browserProfileDir}: ${err?.message || err}. Falling back to clean isolated browser.`);
           for (const lockFile of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
-            try { unlinkSync(path.join(browserProfileDir, lockFile)); } catch {}
+            try { unlinkSync(path.join(browserProfileDir, lockFile)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[RUNNER] profile lock cleanup failed'); }
           }
           this.browser = await this.launchOwnedBrowser(effectiveHeadless, args);
           const storageStatePath = sessionDir ? path.join(sessionDir, 'storage-state.json') : undefined;
@@ -2212,9 +2212,9 @@ export class AutoApplyRunner {
 
   async rotateToResilientTier(tier: 1 | 2 | 3 = 3, storageStatePath?: string): Promise<void> {
     try {
-      if (this.page) await this.page.close().catch(() => {});
+      if (this.page) await this.page.close().catch(() => { console.warn('[RUNNER] page close failed'); });
       if (this.context && (this.ownsContext || this.ownsIsolatedContext)) {
-        await this.context.close().catch(() => {});
+        await this.context.close().catch(() => { console.warn('[RUNNER] context close failed'); });
       }
     } catch {}
 
@@ -8707,9 +8707,9 @@ return true;
       if (this.page && !preserveExistingCheckpoint) await this.checkpoint(options, report);
       if ((options.headless !== false && !options.keepOpen) || /^captcha_deferred/.test(report.reason || '') || report.status === 'skipped' || report.status === 'submitted') {
         if (this.ownsContext) {
-          await this.close().catch(() => {});
+          await this.close().catch(() => { console.warn('[RUNNER] runner close failed'); });
         } else if (this.page) {
-          await this.page.close({ runBeforeUnload: false }).catch(() => {});
+          await this.page.close({ runBeforeUnload: false }).catch(() => { console.warn('[RUNNER] owned page close failed'); });
           this.page = null;
         }
       }

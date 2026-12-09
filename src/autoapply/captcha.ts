@@ -206,7 +206,7 @@ async function injectCaptchaToken(page: Page, value: string, callback?: string):
           })(${JSON.stringify(tok)}, ${JSON.stringify(cb || '')});`;
           document.documentElement.appendChild(s);
           s.remove();
-        } catch {}
+        } catch { console.warn('[captcha] optional page operation failed'); }
         return count;
       },
       [value, callback ?? ''] as const
@@ -379,7 +379,7 @@ export async function solveViaLocalSolver(
         if (token) return { token, turnstile: widget.turnstile };
         if (payload?.value === 'CAPTCHA_FAIL') break;
       }
-    } catch {}
+    } catch { console.warn('[captcha] helper request failed; challenge remains unresolved'); }
   }
   // The local helper accepts a JSON body on GET /solve and a secret header.
   const secret = localSolverSecret();

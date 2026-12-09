@@ -32,7 +32,7 @@ const mockProfile: CandidateExtendedProfile = {
     {
       school: 'Chitkara University',
       degree: 'B.Tech',
-      field: 'Computer Science and Engineering',
+      fieldOfStudy: 'Computer Science and Engineering',
       graduationYear: '2026',
       gpa: '9.35',
     },
@@ -227,7 +227,7 @@ test('GEN-96: All 10 Section-4 questions resolve deterministically', () => {
   const yoeAnswer = resolveCandidateAnswer(
     'total_experience',
     mockProfile,
-    { question: 'How many years of full time experience do you have?*' }
+    { url: 'https://example.test/jobs/fixture', question: 'How many years of full time experience do you have?*' }
   );
   assert.equal(yoeAnswer.value, '1', 'Candidate answer must be 1');
 
@@ -337,7 +337,7 @@ test('GEN-96: All 10 Section-4 questions resolve deterministically', () => {
   const phoneAnswer = resolveCandidateAnswer(
     'phone',
     mockProfile,
-    { question: 'Phone' }
+    { url: 'https://example.test/jobs/fixture', question: 'Phone' }
   );
   assert.equal(phoneAnswer.value, mockProfile.personal.phone);
 

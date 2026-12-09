@@ -42,11 +42,9 @@ export function recordOwnerToken(registryPath: string, record: OwnerTokenRecord)
         const lines = fs.readFileSync(registryPath, 'utf8').split('\n').filter(Boolean).slice(-2000);
         fs.writeFileSync(registryPath, lines.join('\n') + '\n', 'utf8');
       }
-    } catch { /* first write */ }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[ownership] registry compaction unavailable'); }
     fs.appendFileSync(registryPath, JSON.stringify(record) + '\n', 'utf8');
-  } catch {
-    // Registry is an ownership aid; a failed append must never break a launch.
-  }
+  } catch { console.warn('[ownership] registry append failed; unregistered browser must not be reaped'); }
 }
 
 /** token → workerPid of the most recent launch carrying that token. */
@@ -63,9 +61,9 @@ export function loadOwnerTokens(registryPath: string): Map<string, number> {
         if (record?.token && Number.isInteger(record.workerPid) && record.workerPid > 0) {
           tokens.set(record.token, record.workerPid);
         }
-      } catch { /* skip malformed line */ }
+      } catch { console.warn('[ownership] malformed registry record ignored'); }
     }
-  } catch { /* unreadable registry: no token protection available */ }
+  } catch { console.warn('[ownership] registry unavailable'); }
   return tokens;
 }
 

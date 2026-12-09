@@ -59,16 +59,14 @@ export function registerMemoryConsumer(registryPath: string, id: string, pid: nu
     const consumers = readConsumers(registryPath).filter(c => c.id !== id);
     consumers.push({ id, pid, lanes: Math.max(1, Math.min(4, lanes)), at: new Date().toISOString() });
     writeConsumers(registryPath, consumers);
-  } catch {
-    // The budget is advisory; a failed registration must not stop the worker.
-  }
+  } catch { console.warn('[RAM budget] consumer registration failed'); }
 }
 
 export function releaseMemoryConsumer(registryPath: string, id: string): void {
   try {
     const consumers = readConsumers(registryPath).filter(c => c.id !== id);
     writeConsumers(registryPath, consumers);
-  } catch { /* advisory */ }
+  } catch { console.warn('[RAM budget] consumer release failed'); }
 }
 
 /** Live consumers only (dead pid ignored); stale entries older than 30 minutes
