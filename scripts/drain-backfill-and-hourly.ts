@@ -2,7 +2,8 @@ import { stopFlagPath, isStopRequested, waitForDaemonWake, hasObservedApplicatio
 process.env.ENABLE_SMARTRECRUITERS ||= '1';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { claimJobForGate, renewGateClaim, settlePreDispatch, parkGateClaim, markAppliedStrict, preserveReceiptEvidence } from './lib/gate-receipts.js';
 import { execSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { acquireWorkerLock, releaseWorkerLock } from '../src/autoapply/worker-lock.js';
@@ -82,6 +83,7 @@ const STOP_FLAG_PATH = path.resolve('state/autoapply/portal-review/STOP_AUTOAPPL
 export interface ActiveJobContext {
   id: string;
   attemptId?: string;
+  dispatchOwner?: string;
   company: string;
   jobUrl: string;
   sessionDir: string;
@@ -680,52 +682,11 @@ async function main(): Promise<void> {
       attempt.status = 'fatal_reviewed';
     }
 
-    // 2. Conservative review for ALL in-flight active attempts
+    // A crash is not receipt evidence. Preserve each owned dispatch intent;
+    // no automatic applied write or requeue from an old checkpoint.
+    parkUncertainChunk();
     for (const attempt of activeAttempts.values()) {
-      const { id, company, sessionDir, jobUrl } = attempt;
-      let cpReport: any = null;
-      let cpReadable = false;
-      let cpMissing = false;
-      try {
-        const cpFile = path.join(sessionDir, 'checkpoint.json');
-        if (fs.existsSync(cpFile)) {
-          const raw = fs.readFileSync(cpFile, 'utf8');
-          const saved = JSON.parse(raw);
-          cpReport = saved?.report;
-          cpReadable = !!cpReport && typeof cpReport === 'object' && saved.applicationUrl === jobUrl;
-        } else {
-          cpMissing = true;
-        }
-      } catch {
-        cpReadable = false;
-      }
-
-      let hasSubmitEvents = false;
-      try {
-        hasSubmitEvents = !!queue.submissionClickAt(id);
-      } catch {}
-
-      const assessment = evaluateAttemptEvidence({
-        checkpointReport: cpReport,
-        isCheckpointReadable: cpReadable,
-        isCheckpointMissing: cpMissing,
-        hasPersistedSubmitEvents: hasSubmitEvents,
-      });
-
-      try {
-        if (assessment.isConfirmedReceipt && assessment.receipt) {
-          console.error(`[FATAL-RECOVERY] In-flight job ${id} (${company}) has confirmed receipt; preserving applied.`);
-          queue.markApplied(id, assessment.receipt as any);
-        } else if (assessment.isAmbiguous) {
-          console.error(`[FATAL-RECOVERY] In-flight job ${id} (${company}) outcome ambiguous / submit dispatched / corrupt checkpoint; preserving review semantics (paused_for_review).`);
-          queue.pauseForReview(id, 'Fatal worker crash during execution; ambiguous outcome, verify employer receipt before retrying');
-        } else {
-          console.error(`[FATAL-RECOVERY] In-flight job ${id} (${company}) had trustworthy evidence of no submit; marking failed for supervisor retry.`);
-          queue.markFailed(id, `Fatal worker crash (${type}): ${error?.message || 'unknown error'}`);
-        }
-      } catch (qErr) {
-        console.error(`[FATAL-RECOVERY] Failed to record queue status for ${id}:`, qErr);
-      }
+      if (attempt.dispatchOwner) parkGateClaim(dbPath,attempt.id,attempt.dispatchOwner);
     }
 
     // Never yield into normal job continuations after an uncaught exception.
@@ -1653,11 +1614,17 @@ async function main(): Promise<void> {
       };
 
       // Claim before opening the application; a failed claim must not navigate the employer site.
-      if (!queue.markApplying(job.id, attemptId)) {
+      const dispatchOwner=`drain-${process.pid}-${randomUUID()}`;
+      const claim=claimJobForGate(dbPath,job.id,dispatchOwner,job.jobUrl);
+      if (!claim.claimed) {
         await closeForChunk(childRunner);
         activeAttempts.delete(job.id);
         return;
       }
+      attemptCtx.dispatchOwner=dispatchOwner;
+      const renewal=setInterval(()=>{renewGateClaim(dbPath,dispatchOwner);},30_000);
+      renewal.unref();
+      try {
       startedJobs++;
       // RUNNER-HANG-01: pre-fork RAM gate. Measure Windows available RAM via
       // Win32_OperatingSystem (5s cache), reap orphans once, and if the host is
@@ -1668,15 +1635,16 @@ async function main(): Promise<void> {
         console.warn(`[DRAIN] deferred_low_ram only ${ramGate.freeMb}MB free before browser fork for ${job.company}; moving to next job.`);
         await closeForChunk(childRunner);
         activeAttempts.delete(job.id);
-        queue.markFailed(job.id, `deferred_low_ram: only ${ramGate.freeMb}MB available before browser fork; safe to retry`);
+        if (!childRunner.hasAcknowledgedBrowserCleanup() || !settlePreDispatch(dbPath,job.id,dispatchOwner,'queued','deferred_low_ram')) {parkGateClaim(dbPath,job.id,dispatchOwner);parkUncertainChunk();}
         startedJobs--;
         return;
       }
       // No additional shared browser root: each admitted lane owns its browser.
-      if (stopping()) { await closeForChunk(childRunner); queue.pauseForReview(job.id,'Worker stopping before application navigation'); activeAttempts.delete(job.id); return; }
+      if (stopping()) { await closeForChunk(childRunner); if(!childRunner.hasAcknowledgedBrowserCleanup() || !settlePreDispatch(dbPath,job.id,dispatchOwner,'queued','Stopped before navigation')) {parkGateClaim(dbPath,job.id,dispatchOwner);parkUncertainChunk();} activeAttempts.delete(job.id); return; }
       const jobStartedAt = new Date().toISOString();
       const jobStartMs = Date.now();
       let report: BotRunReport | undefined;
+      let runSettled=false;
 
       // FIX 3: Pre-Browser Bootstrap Checkpoint to prevent false paused_for_review on early timeout
       const cpFile = path.join(sessionDir, 'checkpoint.json');
@@ -1739,6 +1707,7 @@ async function main(): Promise<void> {
           () => activityWatchdog.remainingMs(),
           () => (childRunner as any).getLastVerifiedProgress?.(),
         );
+        runSettled=true;
       } catch (err: any) {
         // The promise race cannot establish that the runner stopped.
         parkUncertainChunk();
@@ -1842,7 +1811,7 @@ async function main(): Promise<void> {
       const isChallenge = report.logs.some(l => /challenge|captcha|cloudflare/i.test(l)) || /challenge|captcha/i.test(report.reason || '') || report.reason === 'captcha_deferred';
       // Status routing compares against the full string: the 'queued' normalization
       // above narrows the union, which made the later retry branch look unreachable.
-      const statusForRouting: string = report.status;
+      let statusForRouting: string = report.status;
 
       try {
         if (isRateLimited) recordTenantHttpOutcome(rateLimitKey, /\b503\b/.test(`${report.reason || ''} ${report.logs.join(' ')}`) ? 503 : 429);
@@ -1873,45 +1842,36 @@ async function main(): Promise<void> {
         report.status = 'paused_for_review';
         report.reason ||= 'Browser run interrupted; review before retrying';
       }
-      const isConfirmedApplied = hasObservedApplicationReceipt(report);
-      if ((report.status === 'submitted' || (report.status as string) === 'applied') && !isConfirmedApplied) {
-        report.status = 'paused_for_review';
-        report.reason = 'Submission lacks observed receipt; reconcile before retrying';
-      }
-      if (isConfirmedApplied) {
-        recordClusterOutcome(job.jobUrl, 'success', hostHealthPath);
-        report.status = 'submitted';
-        // Count only a successful durable queue write, not an observed status.
-        if (!queue.markApplied(job.id, report.receipt!)) {
-          parkUncertainChunk();
-          throw Error('Observed receipt was not committed; reconcile before continuing');
-        }
+      const cleanupAcknowledged=runSettled && childRunner.hasAcknowledgedBrowserCleanup();
+      const observed=shouldSubmit && cleanupAcknowledged && hasObservedApplicationReceipt(report);
+      const evidence=observed ? preserveReceiptEvidence(sessionDir,path.join(stateDir,'receipts'),dispatchOwner) : undefined;
+      const preDispatch=cleanupAcknowledged && report.submissionAttempted===false && !report.submission && !report.receipt && (report as {hitlPopupOpened?:boolean}).hitlPopupOpened!==true;
+      let outcomeCommitted=false;
+      if (observed && evidence && markAppliedStrict(dbPath,job.id,dispatchOwner,report.receipt).committed) {
+        outcomeCommitted=true;
+        report.status='submitted';
         appliedCount++;
+        recordClusterOutcome(job.jobUrl,'success',hostHealthPath);
         try {
-          const domain = await resolveEmployerDomain(job.company, job.jobUrl);
-          const lead = await findFreeCompanyLeads({
-            company: job.company,
-            domain,
-          });
-          const draft = generateColdOutreachDraft(job.company, job.title, lead, profile);
-          recordOutreachLead(draft);
+          const domain=await resolveEmployerDomain(job.company,job.jobUrl);
+          const lead=await findFreeCompanyLeads({company:job.company,domain});
+          recordOutreachLead(generateColdOutreachDraft(job.company,job.title,lead,profile));
         } catch {}
-      } else if (report.status === 'paused_for_review') {
-        queue.pauseForReview(job.id, report.reason);
-      } else if (report.status === 'skipped') {
-        queue.skip(job.id, report.reason);
-      } else if (statusForRouting === 'queued' || report.reason === 'service_temporarily_unavailable' || report.reason === 'wifi_drop_requeued') {
-        if (report.reason === 'service_temporarily_unavailable') {
-          markHostOutcome(job.jobUrl, 'rate_limited', hostHealthPath);
-          const clusterRes = recordClusterOutcome(job.jobUrl, 'service_temporarily_unavailable', hostHealthPath);
-          if (clusterRes?.backoffUntil && clusterRes.backoffUntil > Date.now()) {
-            console.warn(`[DRAIN] Cluster ${clusterRes.cluster} entered 15-minute cooldown (${clusterRes.consecutiveFailures} consecutive service_temporarily_unavailable). Rotating to healthy clusters.`);
-          }
-        }
-        console.log(`[DRAIN] Maintenance/network retry on ${job.company}; kept queued with 0 attempt penalty.`);
+      } else if (preDispatch) {
+        const next=report.status==='skipped'?'skipped':report.status==='failed'?'failed':report.status==='queued'?'queued':'paused_for_review';
+        outcomeCommitted=settlePreDispatch(dbPath,job.id,dispatchOwner,next,report.reason||'Pre-dispatch attempt completed');
+        report.status=next;
       } else {
-        queue.markFailed(job.id, report.reason || 'Unknown error');
+        outcomeCommitted=parkGateClaim(dbPath,job.id,dispatchOwner);
+        report.status='paused_for_review';
+        report.reason='Dispatch or receipt requires independent reconciliation';
+        if (!cleanupAcknowledged || observed) parkUncertainChunk();
       }
+      if (!outcomeCommitted) {
+        parkUncertainChunk();
+        throw Error('Drain outcome was not durably settled');
+      }
+      statusForRouting=report.status;
 
       const statusMap: Record<string, 'applied' | 'failed' | 'paused_for_review' | 'skipped' | 'queued'> = {
         submitted: 'applied',
@@ -2068,6 +2028,7 @@ async function main(): Promise<void> {
       console.log(
         `[DRAIN ${processedCount}/${maxJobs}] ${report.status === 'submitted' ? 'Applied' : 'Processed'}: ${job.company} (${report.status}${report.reason ? ': ' + report.reason : ''}) | Duration: ${(durationMs / 1000).toFixed(1)}s | Remaining Backfill: ${remainingBackfill}`
       );
+      } finally { clearInterval(renewal); }
       } finally {
         if (heldWorkdayEgressLock && activeAtsGate) {
           activeAtsGate.releaseExclusiveLock();
