@@ -1213,7 +1213,7 @@ async function main(): Promise<void> {
   const passed = JSON.parse(fs.readFileSync(REPORT_JSON, 'utf8')).passed === true;
   console.log(`[PROVE-100] Report: ${REPORT_MD}`);
   console.log(`[PROVE-100] VERDICT: ${passed ? 'PASS' : 'FAIL'}`);
-  if (args.mode === 'live' && !passed && acc.readyToSubmit === 0 && acc.receiptVerified === 0 && acc.fieldsFilled === 0) {
+  if (args.mode === 'live' && !passed && acc.readyToSubmit === 0 && acc.receiptVerified === 0 && acc.totalFieldsFilled === 0) {
     parkGate('no_progress');
     return;
   }
