@@ -13,6 +13,7 @@ import {
   reserveOwnedMemoryConsumer,
   releaseOwnedMemoryConsumer,
   MIN_SHARED_FREE_RAM_BYTES,
+  inspectMemoryReservations,
   reserveMemoryConsumer,
   releaseMemoryConsumer,
   summarizeSharedMemoryBudget,
@@ -188,4 +189,41 @@ test('owned crash reservation remains charged after actual subprocess exits', {t
   assert.equal(reserveOwnedMemoryConsumer(file,'replacement',1,1,()=>4*1024**3),null);
   assert.equal(summarizeSharedMemoryBudget(file,1,{registryPath:file,isPidAlive:()=>false}).admittedLanes,0);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+import { classifyProcessBirth, readProcessBirth, observeProcessBirth } from '../src/autoapply/process-birth.js';
+test('process birth comparison does not confuse a recycled PID or unavailable probe with a matching process',()=>{
+  assert.equal(classifyProcessBirth('win:100','win:100',false),'same_process');
+  assert.equal(classifyProcessBirth('win:100','win:101',false),'pid_reused');
+  assert.equal(classifyProcessBirth(undefined,'win:101',false),'unknown');
+  assert.equal(classifyProcessBirth('win:100',undefined,false),'unknown');
+  assert.equal(classifyProcessBirth('win:100',undefined,true),'pid_absent');
+  assert.equal(classifyProcessBirth('win:100','win:100',true),'unknown');
+  if(process.platform==='win32'||process.platform==='linux'){
+    const birth=readProcessBirth(process.pid);
+    assert.ok(birth,'current process creation identity must be readable on supported CI');
+    assert.equal(observeProcessBirth(process.pid,birth),'same_process');
+    assert.equal(observeProcessBirth(process.pid,birth+'-wrong'),'pid_reused');
+  }
+});
+test('reservation reconciliation is read-only even when owner PID is absent or reused',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ram-inspect-'));
+  try{
+    const file=path.join(root,'registry.json');
+    const reservation=reserveOwnedMemoryConsumer(file,'worker-private-id',1,1,()=>4*1024**3);
+    assert.ok(reservation);
+    const original=fs.readFileSync(file,'utf8');
+    for(const status of ['same_process','pid_reused','pid_absent','unknown'] as const){
+      const result=inspectMemoryReservations(file,()=>status);
+      assert.equal(result.state,'observed');
+      assert.deepEqual(result.reservations,[{pid:process.pid,lanes:1,owned:true,birthStatus:status,action:'retain'}]);
+      assert.equal(fs.readFileSync(file,'utf8'),original);
+      assert.ok(!JSON.stringify(result).includes(reservation.ownerToken));
+      assert.ok(!JSON.stringify(result).includes('worker-private-id'));
+    }
+    assert.equal(releaseOwnedMemoryConsumer(reservation),true);
+    fs.writeFileSync(file,'corrupt');
+    assert.equal(inspectMemoryReservations(file).state,'unavailable');
+    assert.equal(fs.readFileSync(file,'utf8'),'corrupt');
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
