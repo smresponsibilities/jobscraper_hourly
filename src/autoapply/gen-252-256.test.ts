@@ -22,8 +22,8 @@ test('GEN-252: companies.json has >= 13,500 verified boards, 0 isolated tenants,
 });
 
 test('GEN-253: select-boards.ts prioritizes healthy boards over failing streaks, and fetchers extract multi-location', () => {
-  const healthy: Company = { token: 'healthyCo', ats: 'greenhouse', name: 'HealthyCo' };
-  const failing: Company = { token: 'failingCo', ats: 'greenhouse', name: 'FailingCo' };
+  const healthy: Company = { token: 'healthyCo', ats: 'greenhouse', name: 'HealthyCo', industry: 'tech' };
+  const failing: Company = { token: 'failingCo', ats: 'greenhouse', name: 'FailingCo', industry: 'tech' };
 
   const boardState: BoardState = {
     'greenhouse:healthyco:': { lastPolledAt: '2026-08-01T00:00:00Z' },

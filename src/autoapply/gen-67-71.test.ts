@@ -36,16 +36,21 @@ describe('Tickets GEN-67 through GEN-71 Implementation Suite', () => {
       state: 'Karnataka',
       country: 'India',
     },
+    experience: [],
     education: [
       {
         school: 'Chitkara University',
         degree: 'Bachelor of Engineering',
-        field: 'Computer Science',
+        fieldOfStudy: 'Computer Science',
         graduationYear: '2026',
         gpa: '9.35',
       },
     ],
+    workAuthorization: { authorizedInCountry: true, requiresSponsorshipNowOrFuture: false, formerEmployee: false, hasNonCompete: false, hasSecurityClearance: false, felonyConviction: false },
+    eeo: { gender: 'Prefer not to say', raceOrEthnicity: 'Prefer not to say', isHispanicLatino: false, veteranStatus: 'Prefer not to say', disabilityStatus: 'Prefer not to say' },
     professional: {
+      willingToRelocate: false,
+      workPreference: 'hybrid',
       totalYearsExperience: 1,
       expectedSalary: 1200000,
       noticePeriodDays: 0,

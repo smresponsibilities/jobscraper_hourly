@@ -11,7 +11,7 @@ import {
 } from '../browser-launcher.js';
 import { selectDeadParentAutomationPids } from '../health-and-ram-watchdog.js';
 import { compileRuntimeTailoredResumeForJob } from '../../resume/deterministic-builder.js';
-import { loadProfile } from '../profile.js';
+import type { CandidateExtendedProfile } from '../types.js';
 
 void test('TKT-602: Workday engine defaults to camoufox and resolves per-lane profile dir', () => {
   const prev = process.env.WORKDAY_BROWSER_ENGINE;
@@ -29,7 +29,15 @@ void test('TKT-602: Workday engine defaults to camoufox and resolves per-lane pr
 });
 
 void test('TKT-603: runtime tailored resume PDF builds cleanly on decoupled Chromium helper', async () => {
-  const profile = loadProfile('state/autoapply/portal-review/candidate.json');
+  // CI uses the public catalogue owner's name (required by the identity guard),
+  // with synthetic contacts. Never load a private applicant profile.
+  const profile: CandidateExtendedProfile = {
+    personal: { firstName: 'Shivam', lastName: 'Mahajan', email: 'fixture@example.test', phone: '9000000000', country: 'India' },
+    professional: { totalYearsExperience: 0, noticePeriodDays: 0, willingToRelocate: false, workPreference: 'hybrid' },
+    education: [], experience: [],
+    workAuthorization: { authorizedInCountry: true, requiresSponsorshipNowOrFuture: false, formerEmployee: false, hasNonCompete: false, hasSecurityClearance: false, felonyConviction: false },
+    eeo: { gender: 'Prefer not to say', raceOrEthnicity: 'Prefer not to say', isHispanicLatino: false, veteranStatus: 'Prefer not to say', disabilityStatus: 'Prefer not to say' },
+  };
   const helperBrowser = await chromium.launch({
     channel: 'chrome',
     headless: true,
@@ -82,11 +90,11 @@ void test('TKT-801: withPdfBrowser auto-disposes idle Chromium helper and select
   const reaped = selectDeadParentAutomationPids(
     [
       { pid: 201, parentPid: 99999, name: 'camoufox.exe', commandLine: 'camoufox.exe -profile D:\\Jobscraper-next\\state\\autoapply\\portal-review' },
-      { pid: 202, parentPid: 99999, name: 'chrome.exe', commandLine: 'chrome.exe --headless=new --user-data-dir=D:\\Jobscraper-next\\state\\autoapply\\browser-profile-lane-0 --autoapply-owner=1' },
+      { pid: 202, parentPid: 99999, name: 'chrome.exe', commandLine: 'chrome.exe --headless=new --user-data-dir=D:\\Jobscraper-next\\state\\autoapply\\browser-profile-lane-0 --autoapply-owner=aaaaaaaa-0000-0000-0000-000000000001' },
       { pid: 203, parentPid: 99999, name: 'chrome.exe', commandLine: 'chrome.exe --profile-directory="Default"' },
       { pid: 204, parentPid: 100, name: 'firefox.exe', commandLine: 'firefox.exe -profile D:\\Jobscraper-next\\state\\autoapply' },
     ],
-    livePids
+    livePids, new Set(), new Set(), new Set(['aaaaaaaa-0000-0000-0000-000000000001'])
   );
-  assert.deepEqual(reaped, [201, 202]);
+  assert.deepEqual(reaped, [202]);
 });

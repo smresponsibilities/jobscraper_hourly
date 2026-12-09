@@ -1119,12 +1119,12 @@ export async function recommitControlValue(input: Locator, value: string, dispat
       const target = el as HTMLInputElement | HTMLTextAreaElement;
       if (!target.isConnected || (target as HTMLInputElement).disabled) return false;
       const proto = target instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
       try {
         const tracker = (target as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
         if (tracker && typeof tracker.setValue === 'function') tracker.setValue('');
-      } catch { /* non-React page: tracker absent */ }
-      if (setter) setter.call(target, opts.val);
+      } catch { return false; } // Tracker access failed; do not claim the value was committed.
+      if (descriptor?.set) descriptor.set.call(target, opts.val);
       else target.value = opts.val;
       target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       target.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
@@ -1161,10 +1161,13 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
     }))),
     new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 1500)),
   ]);
-  const probed = probe as { tag: string; value: string } | undefined;
+  const probed = probe?.ok ? probe.value : undefined;
   if (probed) {
     if (probed.tag === 'button') return false;
-    if (String(probed.value ?? '').trim().length > 1) {
+    const existing = probed.value.trim().toLowerCase();
+    const expected = city.trim().toLowerCase();
+    const cityHead = (value: string) => (value.split(',')[0] || '').trim().replace(/^bangalore$/, 'bengaluru');
+    if (existing && (existing === expected || cityHead(existing) === cityHead(expected))) {
       await safeOp(() => control.first().evaluate((el) => (el as HTMLElement).blur?.()), onWidgetErr('location_existing_blur'));
       return true;
     }

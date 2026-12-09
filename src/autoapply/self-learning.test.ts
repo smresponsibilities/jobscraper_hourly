@@ -33,6 +33,8 @@ const mockProfile: CandidateExtendedProfile = {
     },
   ],
   experience: [],
+  workAuthorization: { authorizedInCountry: true, requiresSponsorshipNowOrFuture: false, formerEmployee: false, hasNonCompete: false, hasSecurityClearance: false, felonyConviction: false },
+  eeo: { gender: 'Prefer not to say', raceOrEthnicity: 'Prefer not to say', isHispanicLatino: false, veteranStatus: 'Prefer not to say', disabilityStatus: 'Prefer not to say' },
   professional: {
     totalYearsExperience: 1,
     noticePeriodDays: 0,
@@ -213,8 +215,10 @@ test('recordLearnedSuccess persists and loads from semantic memory file', () => 
   );
 
   const updatedMem = loadSemanticMemory(testMemoryFile);
-  assert.equal(updatedMem['what is your earliest joining date'].successCount, 2);
-  assert.ok(updatedMem['what is your earliest joining date'].confidence > 0.85);
+  const learned = updatedMem['what is your earliest joining date'];
+  assert.ok(learned);
+  assert.equal(learned.successCount, 2);
+  assert.ok(learned.confidence > 0.85);
 
   // resolveBySemanticSelfLearning picks up saved memory
   const resolved = resolveBySemanticSelfLearning(

@@ -117,9 +117,9 @@ export async function runOnDemandHumanPopup(params: {
         if (!document.title.startsWith('AUTOAPPLY-HITL')) {
           document.title = 'AUTOAPPLY-HITL | ' + document.title;
         }
-      }).catch(() => {});
+      }).catch(() => { console.warn('[hitl] title marker unavailable'); });
     });
-    await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 25_000 }).catch(() => {});
+    await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 25_000 }).catch(() => { console.warn('[hitl] navigation not confirmed'); });
 
     // 2026-12-05: lever renders its captcha only after a FILLED form is
     // submitted, so a blank popup never surfaces a grid for the agent. Copy
@@ -153,7 +153,7 @@ export async function runOnDemandHumanPopup(params: {
                 target.dispatchEvent(new Event('change', { bubbles: true }));
               }
               filled++;
-            } catch {}
+            } catch { console.warn('[hitl] optional field operation failed'); }
             continue;
           }
           const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[name="${esc(f.name)}"], #${esc(f.name)}`);
@@ -165,12 +165,12 @@ export async function runOnDemandHumanPopup(params: {
             el.dispatchEvent(new Event('input', { bubbles: true }));
             el.dispatchEvent(new Event('change', { bubbles: true }));
             filled++;
-          } catch {}
+          } catch { console.warn('[hitl] prefill field operation failed'); }
         }
         (window as any).__hitlPrefilled = filled;
-      }, params.prefillFields || []).catch(() => {});
+      }, params.prefillFields || []).catch(() => { console.warn('[hitl] prefill evaluation failed'); });
       // Allow resume upload / React bindings to settle before clicking submit once.
-      await page.waitForTimeout(1000).catch(() => {});
+      await page.waitForTimeout(1000).catch(() => { console.warn('[hitl] popup wait interrupted'); });
       applyUrlAtSubmit = page.url();
       // Only submit when the resume is verifiably attached — a prefilled
       // submission without the resume bounces on lever validation and would
@@ -182,7 +182,7 @@ export async function runOnDemandHumanPopup(params: {
         await page.evaluate(() => {
           const submit = document.querySelector('button[type="submit"], input[type="submit"], button[class*="submit" i], .apply-btn');
           if (submit) (submit as HTMLElement).click();
-        }).catch(() => {});
+        }).catch(() => { console.warn('[hitl] submit outcome uncertain'); });
         console.log('[hitl] popup form submitted (prefilled' + (resumeAttached ? '+resume' : '') + ') — captcha step should render');
       }
     }
@@ -199,7 +199,7 @@ export async function runOnDemandHumanPopup(params: {
           const agent = spawn(process.execPath, [agentPath, '--title-hint', 'autoapply-hitl', '--rounds', '20', '--interval', '12000'], { cwd: path.resolve('.'), detached: true, stdio: 'ignore' });
           agent.unref();
         }
-      } catch {}
+      } catch { console.warn('[hitl] optional helper unavailable'); }
     }
 
     // Dismiss blocking cookie/privacy banners in the popup so the form/captcha stays clear.
@@ -361,7 +361,7 @@ export async function runOnDemandHumanPopup(params: {
           }
         } catch {}
       }
-      await (popupBrowser as any).close().catch(() => {});
+      await (popupBrowser as any).close().catch(() => { console.warn('[hitl] popup close failed'); });
     }
     activeHitlPopupOpen = false;
   }

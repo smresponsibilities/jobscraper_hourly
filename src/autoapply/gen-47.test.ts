@@ -211,9 +211,9 @@ test('GEN-47: Overnight error logging & Morning Improvement Report generation', 
   assert.equal(reportJson.topFailureCategories.length, 2);
   assert.equal(reportJson.topUnknownQuestions.length >= 3, true);
   assert.equal(reportJson.missedButtonStalls.length, 2);
-  assert.equal(reportJson.missedButtonStalls[0].company, 'Acme AI');
-  assert.equal(reportJson.missedButtonStalls[0].visibleButtons[0].dataAutomationId, 'wizardNextButton');
-  assert.equal(reportJson.missedButtonStalls[1].visibleButtons[0].inShadowDom, true);
+  assert.equal(required(reportJson.missedButtonStalls[0]).company, 'Acme AI');
+  assert.equal(required(required(reportJson.missedButtonStalls[0]).visibleButtons[0]).dataAutomationId, 'wizardNextButton');
+  assert.equal(required(required(reportJson.missedButtonStalls[1]).visibleButtons[0]).inShadowDom, true);
 });
 
 test('GEN-47: reapStrayChrome and countAutomationChrome run safely without throwing', () => {
@@ -235,3 +235,8 @@ test('GEN-47: getOvernightErrorsData returns compiled report JSON for /api/overn
   assert.ok(Array.isArray(data.topUnknownQuestions));
   assert.ok(Array.isArray(data.missedButtonStalls));
 });
+
+function required<T>(value: T | undefined | null): T {
+  assert.ok(value !== undefined && value !== null, 'Expected fixture value to exist');
+  return value;
+}

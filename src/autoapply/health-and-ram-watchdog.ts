@@ -1,13 +1,14 @@
 // src/autoapply/health-and-ram-watchdog.ts
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readJobRunHistory } from './run-history.js';
 import { assessSystemMemoryPressure, isSafeToReapChromeCommandLine } from './memory-guard.js';
-import { liveOwnerTokens, selectOwnedOrphans, OWNER_TOKEN_REGISTRY_PATH } from './owner-token.js';
-import { registerMemoryConsumer, releaseMemoryConsumer, summarizeSharedMemoryBudget, DEFAULT_RAM_CONSUMERS_PATH } from './shared-memory-budget.js';
+import { selectOwnedOrphans } from './owner-token.js';
+import { reserveOwnedMemoryConsumer, releaseOwnedMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH, type OwnedMemoryReservation } from './shared-memory-budget.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -157,39 +158,11 @@ export async function reapZombieChromeProcessesAsync(
   maxAgeSeconds = 180,
   forceKillAll = false
 ): Promise<{ remainingChromeCount: number; chromeWorkingSetMb: number; reapedCount: number }> {
-  const empty = { remainingChromeCount: 0, chromeWorkingSetMb: 0, reapedCount: 0 };
-  if (process.platform !== 'win32') return empty;
-  const jobsInFlight = hasJobsInFlight();
-  if (jobsInFlight) {
-    const sample = await sampleChromeProcessesAsync();
-    return { ...sample, reapedCount: 0 };
-  }
-  try {
-    const script = `$now = Get-Date; @(Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | ForEach-Object { [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; commandLine=[string]$_.CommandLine; ageSeconds=($now - $_.CreationDate).TotalSeconds; workingSetMb=[double]$_.WorkingSetSize / 1MB } }) | ConvertTo-Json -Compress`;
-    const wrapped = `$ProgressPreference = 'SilentlyContinue'; ${script}`;
-    const { stdout: raw } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(wrapped, 'utf16le').toString('base64')], {
-      encoding: 'utf8',
-      timeout: 8000,
-      windowsHide: true,
-    });
-    const data = raw.trim() ? JSON.parse(raw) : [];
-    const processes: ChromeProcessSnapshot[] = Array.isArray(data) ? data : [data];
-    const reaped = new Set<number>();
-    for (const pid of selectOwnedChromeForReaping(processes, process.pid, forceKillAll ? 0 : maxAgeSeconds)) {
-      try {
-        await execFileAsync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, timeout: 6000 });
-        reaped.add(pid);
-      } catch (err) {
-        console.warn(`[RAM] taskkill failed for pid ${pid}:`, err instanceof Error ? err.message : String(err));
-      }
-    }
-    totalZombiesReaped += reaped.size;
-    const remaining = processes.filter(proc => !reaped.has(proc.pid));
-    lastChromeSample = { remainingChromeCount: remaining.length, chromeWorkingSetMb: remaining.reduce((sum, proc) => sum + proc.workingSetMb, 0) };
-    return { ...lastChromeSample, reapedCount: reaped.size };
-  } catch {
-    return { ...lastChromeSample, reapedCount: 0 };
-  }
+  // Age, profile path and a PID snapshot cannot establish safe termination.
+  // Keep compatibility with callers but only sample until process-handle based
+  // termination and descendant ownership have been certified on Windows.
+  const sample=await sampleChromeProcessesAsync();
+  return {...sample,reapedCount:0};
 }
 
 export function reapZombieChromeProcesses(maxAgeSeconds = 180, forceKillAll = false): {
@@ -230,68 +203,23 @@ export function selectDeadParentAutomationPids(
   processes: DeadParentBrowserCandidate[],
   livePids: Set<number>,
   protectedPids: Set<number> = ActiveBrowserRegistry,
-  liveTokens: Set<string> = new Set<string>()
+  liveTokens: Set<string> = new Set<string>(),
+  registeredDeadTokens: Set<string> = new Set<string>()
 ): number[] {
   // T5: delegate to the owner-token selector. Token-bearing browsers are only
   // reaped when their owning worker is dead; live-token trees are protected.
   const candidates = processes.map(proc => ({ pid: proc.pid, parentPid: proc.parentPid, name: proc.name, commandLine: proc.commandLine }));
-  const decision = selectOwnedOrphans(candidates, livePids, liveTokens);
+  const decision = selectOwnedOrphans(candidates, livePids, liveTokens, registeredDeadTokens);
   return decision.reapable.filter(pid => !protectedPids.has(pid));
 }
 
 /**
  * Asynchronously kills automation Chrome/Firefox/Camoufox trees whose owning parent is gone.
  */
-export async function reapOrphanedAutomationBrowsersAsync(repoRoot = process.cwd()): Promise<number> {
-  if (process.platform !== 'win32') return 0;
-  try {
-    const script = `$all = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine); $liveIds = @($all | ForEach-Object { [int]$_.ProcessId }); $targets = @($all | Where-Object { $_.Name -in @('chrome.exe','firefox.exe','camoufox.exe') } | ForEach-Object { [pscustomobject]@{ pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; name=[string]$_.Name; commandLine=[string]$_.CommandLine } }); [pscustomobject]@{ liveIds = $liveIds; targets = $targets } | ConvertTo-Json -Compress -Depth 4`;
-    const wrapped = `$ProgressPreference = 'SilentlyContinue'; ${script}`;
-    const { stdout: raw } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(wrapped, 'utf16le').toString('base64')], {
-      encoding: 'utf8',
-      timeout: 8000,
-      windowsHide: true,
-    });
-    const parsed = raw.trim() ? JSON.parse(raw) as { liveIds?: number[]; targets?: DeadParentBrowserCandidate[] } : {};
-    const livePids = new Set<number>(Array.isArray(parsed.liveIds) ? parsed.liveIds : []);
-    const candidates = Array.isArray(parsed.targets) ? parsed.targets : [];
-    // T5: a live worker's owner token protects its browser tree from reaping.
-    const liveTokens = liveOwnerTokens(OWNER_TOKEN_REGISTRY_PATH, pid => {
-      try { process.kill(pid, 0); return true; } catch (error: any) { return error?.code !== 'ESRCH'; }
-    });
-    const deadParentPids = selectDeadParentAutomationPids(candidates, livePids, ActiveBrowserRegistry, liveTokens);
-
-    // Also include older unowned repo-profile chrome processes when no jobs are in flight
-    const normalize = (value: string) => value.replace(/\\/g, '/').toLowerCase();
-    const root = normalize(repoRoot);
-    const toKill = new Set<number>(deadParentPids);
-    if (!hasJobsInFlight()) {
-      for (const proc of candidates) {
-        if (proc.name.toLowerCase() !== 'chrome.exe') continue;
-        const commandLine = normalize(proc.commandLine || '');
-        if (!commandLine.includes('--user-data-dir=')) continue;
-        const ownedProfile = commandLine.includes(`${root}/out/test-temp/`) || commandLine.includes(`${root}/state/autoapply/`);
-        if (ownedProfile && !ActiveBrowserRegistry.has(proc.pid)) {
-          toKill.add(proc.pid);
-        }
-      }
-    }
-
-    let reaped = 0;
-    for (const pid of toKill) {
-      try {
-        await execFileAsync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, timeout: 6000 });
-        reaped++;
-      } catch (err) {
-        console.warn(`[WATCHDOG] taskkill failed for pid=${pid}:`, err instanceof Error ? err.message : String(err));
-      }
-    }
-    if (reaped > 0) console.warn(`[WATCHDOG] Reaped ${reaped} orphaned automation browser process(es)`);
-    return reaped;
-  } catch (err) {
-    console.warn('[WATCHDOG] reapOrphanedAutomationBrowsersAsync error:', err instanceof Error ? err.message : String(err));
-    return 0;
-  }
+export async function reapOrphanedAutomationBrowsersAsync(_repoRoot = process.cwd()): Promise<number> {
+  // The previous snapshot/recheck/taskkill sequence still had a PID reuse
+  // race. Do not execute a destructive operation on an unpinned process.
+  return 0;
 }
 
 export function reapOrphanedAutomationBrowsers(repoRoot = process.cwd()): number {
@@ -575,8 +503,8 @@ export class ContinuousRamAndHealthWatchdog {
   private latestSnapshot: SystemRamAndHealthSnapshot;
   // P8: this drain process registers its lane count in the shared budget so a
   // concurrently running gate cannot double-admit on the same RAM reading.
-  private readonly sharedBudgetConsumerId = `drain-${process.pid}`;
-  private lastSharedBudgetRegisterMs = 0;
+  private reservation: OwnedMemoryReservation | null = null;
+  private reservationUncertain = false;
 
   constructor(private readonly intervalMs = 45_000) {
     this.latestSnapshot = evaluateSystemHealthAndAdaptiveLanes(false);
@@ -599,42 +527,52 @@ export class ContinuousRamAndHealthWatchdog {
       clearInterval(this.timer);
       this.timer = null;
     }
+    // Stopping the health timer does not prove browser shutdown.
+    if (this.reservation) this.retainChunkReservation();
   }
 
-  /** P8: subtract other live consumers' lanes from this drain's own
-   *  recommendation and register/renew this process (throttled to 1 write/min —
-   *  getRecommendedLanes is called per lane-slot evaluation). */
-  private applySharedBudget(lanes: number): number {
-    try {
-      const now = Date.now();
-      if (now - this.lastSharedBudgetRegisterMs > 60_000) {
-        registerMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, this.sharedBudgetConsumerId, process.pid, lanes);
-        this.lastSharedBudgetRegisterMs = now;
-      }
-      const summary = summarizeSharedMemoryBudget(DEFAULT_RAM_CONSUMERS_PATH, lanes, {
-        registryPath: DEFAULT_RAM_CONSUMERS_PATH,
-        isPidAlive: pid => {
-          try { process.kill(pid, 0); return true; } catch (error: any) { return error?.code !== 'ESRCH'; }
-        },
-        selfId: this.sharedBudgetConsumerId,
-      });
-      return Math.max(1, summary.admittedLanes);
-    } catch {
-      return lanes;
+  /** One token-owned reservation per chunk. Never re-admit an uncertain chunk. */
+  public beginChunkReservation(requested: number): number {
+    if (this.reservationUncertain) return 0;
+    if (this.reservation) return this.reservation.lanes;
+    this.reservation = reserveOwnedMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH,
+      `drain-${process.pid}-${randomUUID()}`,this.localRecommendedLanes(),requested);
+    return this.reservation?.lanes ?? 0;
+  }
+
+  public retainChunkReservation(): void {
+    if (!this.reservation) return;
+    this.reservationUncertain = true;
+    console.warn('[RAM] Chunk cleanup unresolved; reservation retained and new admission blocked.');
+  }
+
+  public endChunkReservation(cleanupAcknowledged = false): boolean {
+    if (!this.reservation) return !this.reservationUncertain;
+    if (!cleanupAcknowledged || this.reservationUncertain || !releaseOwnedMemoryConsumer(this.reservation)) {
+      this.retainChunkReservation();
+      return false;
     }
+    this.reservation = null;
+    return true;
   }
 
   public getRecommendedLanes(): number {
+    if (this.reservationUncertain || os.freemem() < 1.4 * 1024 ** 3) return 0;
+    const local = this.localRecommendedLanes();
+    return this.reservation ? Math.min(local,this.reservation.lanes) : local;
+  }
+
+  private localRecommendedLanes(): number {
     const isSleep = isSleepModeEnabled();
     // Daytime (sleepMode=false) -> strict 1 lane
     if (!isSleep) {
-      return this.applySharedBudget(1);
+      return 1;
     }
 
     const rawOverride = process.env.AUTOAPPLY_LANES || process.env.LANES;
     if (rawOverride) {
       const parsed = parseInt(rawOverride, 10);
-      if (Number.isInteger(parsed) && parsed > 0) return this.applySharedBudget(Math.min(parsed, 3, this.latestSnapshot.recommendedLaneCount));
+      if (Number.isInteger(parsed) && parsed > 0) return Math.min(parsed, 3, this.latestSnapshot.recommendedLaneCount);
     }
     for (const checkDir of ['state/autoapply/portal-review/lanes.json', 'state/autoapply/lanes.json']) {
       try {
@@ -643,14 +581,14 @@ export class ContinuousRamAndHealthWatchdog {
           const data = JSON.parse(fs.readFileSync(lanesFile, 'utf8'));
           const fileLanes = Number(data?.lanes || data?.recommendedLaneCount);
           if (Number.isInteger(fileLanes) && fileLanes > 0) {
-            return this.applySharedBudget(Math.min(fileLanes, 3, this.latestSnapshot.recommendedLaneCount));
+            return Math.min(fileLanes, 3, this.latestSnapshot.recommendedLaneCount);
           }
         }
       } catch (err) {
         console.warn('[RAM] Failed reading lanes.json:', err instanceof Error ? err.message : String(err));
       }
     }
-    return this.applySharedBudget(Math.min(this.latestSnapshot.recommendedLaneCount, 3));
+    return Math.min(this.latestSnapshot.recommendedLaneCount, 3);
   }
 
   public getSnapshot(): SystemRamAndHealthSnapshot {

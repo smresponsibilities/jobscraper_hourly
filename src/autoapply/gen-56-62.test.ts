@@ -111,9 +111,9 @@ describe('GEN-56 to GEN-62 Moonshot Architecture', () => {
         options: null,
         profileEmail: 'test@example.com',
       });
-      assert.match(openText, /Morgan Stanley/);
-      assert.match(openText, /CIAM/);
-      assert.match(openText, /Kafka/);
+      assert.match(required(openText), /Morgan Stanley/);
+      assert.match(required(openText), /CIAM/);
+      assert.match(required(openText), /Kafka/);
     });
 
     it('tracks and increments job attempt counts', () => {
@@ -196,3 +196,8 @@ describe('GEN-56 to GEN-62 Moonshot Architecture', () => {
     });
   });
 });
+
+function required<T>(value: T | undefined | null): T {
+  assert.ok(value !== undefined && value !== null, 'Expected fixture value to exist');
+  return value;
+}

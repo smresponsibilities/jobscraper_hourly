@@ -6,6 +6,10 @@ import type { AutoaplyJobItem } from './types.js';
 import { canonicalRequisition } from './identity.js';
 import { recoverStaleInProgressJobs } from './stale-recovery.js';
 
+// Q02 leaves an explicit marker before external dispatch. Treat it as a
+// cross-worker fence until Q02 or independent reconciliation settles it.
+const Q02_CLEAR = `json_valid(payload) AND json_extract(payload,'$.gateDispatchIntent') IS NULL AND COALESCE(json_extract(payload, '$.submissionPhase'), '') NOT IN ('q02_dispatch_sent','q02_dispatch_unconfirmed','gate_dispatch_unconfirmed') AND NOT (json_extract(payload, '$.q02IntentId') IS NOT NULL AND COALESCE(json_extract(payload, '$.submissionAttempted'), 0) = 1)`;
+
 /** SQLite owns durable state. Legacy JSON is imported once and retained unchanged. */
 export class ApplicationStore {
   readonly filename: string;
@@ -224,7 +228,12 @@ export class ApplicationStore {
   save(job: AutoaplyJobItem): void {
     if (!job || !job.id) return;
     this.transaction(() => {
-      const previous = this.db.prepare('SELECT status,payload FROM applications WHERE candidate_id=? AND id=?').get(this.candidateId, job.id) as { status: string; payload: string } | undefined;
+      const previous = this.db.prepare('SELECT status,payload,owner FROM applications WHERE candidate_id=? AND id=?').get(this.candidateId, job.id) as { status: string; payload: string; owner: string | null } | undefined;
+      if (!previous) return;
+      if (previous.owner && previous.owner !== this.owner) throw new Error('Application is owned by another worker');
+      const oldPayload = JSON.parse(previous.payload);
+      if (previous.status !== 'applied' && (oldPayload.gateDispatchIntent || ['q02_dispatch_sent','q02_dispatch_unconfirmed','gate_dispatch_unconfirmed'].includes(oldPayload.submissionPhase) || (oldPayload.q02IntentId && oldPayload.submissionAttempted === true))) throw new Error('Application has unresolved Q02 dispatch; reconcile independently');
+      if (previous.status === 'applied' && job.status !== 'applied') throw new Error('Cannot downgrade an applied application');
       const errorReason = job.error || (job as any).reason || (job as any).lastStatusReason || null;
       try {
         this.db.prepare('UPDATE applications SET canonical_key=?,status=?,payload=?,last_error=COALESCE(?, last_error),owner=CASE WHEN ?=? THEN owner ELSE NULL END,expires=CASE WHEN ?=? THEN expires ELSE NULL END WHERE candidate_id=? AND id=?').run(job.canonicalKey || null, job.status, JSON.stringify(job), errorReason, job.status, 'applying', job.status, 'applying', this.candidateId, job.id);
@@ -240,22 +249,22 @@ export class ApplicationStore {
       if (skipReason) {
         const code = /closed/i.test(skipReason) ? 'SKIPPED_CLOSED' : skipReason === 'ineligible_jd_experience' ? 'SKIPPED_YOE' : 'UNKNOWN';
         try {
-          const result = this.db.prepare(`UPDATE applications SET status='skipped', last_error=?, payload=json_set(payload, '$.status', 'skipped', '$.fitCheckedAt', ?, '$.error', ?, '$.reasonCode', ?) WHERE candidate_id=? AND id=? AND status='queued' AND COALESCE(TRIM(json_extract(payload, '$.description')), '')=''`).run(skipReason, checkedAt, skipReason, code, this.candidateId, id);
+          const result = this.db.prepare(`UPDATE applications SET status='skipped', last_error=?, payload=json_set(payload, '$.status', 'skipped', '$.fitCheckedAt', ?, '$.error', ?, '$.reasonCode', ?) WHERE candidate_id=? AND id=? AND status='queued' AND owner IS NULL AND ${Q02_CLEAR} AND COALESCE(TRIM(json_extract(payload, '$.description')), '')=''`).run(skipReason, checkedAt, skipReason, code, this.candidateId, id);
           if (result.changes) this.recordEvent(id, 'skipped', code);
           return result.changes === 1;
         } catch {
-          const result = this.db.prepare(`UPDATE applications SET status='skipped', payload=json_set(payload, '$.status', 'skipped', '$.fitCheckedAt', ?, '$.error', ?, '$.reasonCode', ?) WHERE candidate_id=? AND id=? AND status='queued' AND COALESCE(TRIM(json_extract(payload, '$.description')), '')=''`).run(checkedAt, skipReason, code, this.candidateId, id);
+          const result = this.db.prepare(`UPDATE applications SET status='skipped', payload=json_set(payload, '$.status', 'skipped', '$.fitCheckedAt', ?, '$.error', ?, '$.reasonCode', ?) WHERE candidate_id=? AND id=? AND status='queued' AND owner IS NULL AND ${Q02_CLEAR} AND COALESCE(TRIM(json_extract(payload, '$.description')), '')=''`).run(checkedAt, skipReason, code, this.candidateId, id);
           if (result.changes) this.recordEvent(id, 'skipped', code);
           return result.changes === 1;
         }
       }
-      return this.db.prepare(`UPDATE applications SET payload=json_set(payload, '$.fitCheckedAt', ?, '$.description', COALESCE(?, json_extract(payload, '$.description'))) WHERE candidate_id=? AND id=? AND status='queued' AND COALESCE(TRIM(json_extract(payload, '$.description')), '')=''`).run(checkedAt, description?.trim() || null, this.candidateId, id).changes === 1;
+      return this.db.prepare(`UPDATE applications SET payload=json_set(payload, '$.fitCheckedAt', ?, '$.description', COALESCE(?, json_extract(payload, '$.description'))) WHERE candidate_id=? AND id=? AND status='queued' AND owner IS NULL AND ${Q02_CLEAR} AND COALESCE(TRIM(json_extract(payload, '$.description')), '')=''`).run(checkedAt, description?.trim() || null, this.candidateId, id).changes === 1;
     });
   }
 
   claim(id: string, attemptId?: string): boolean {
     return this.transaction(() => {
-      const result = this.db.prepare('UPDATE applications SET status=?,owner=?,expires=? WHERE candidate_id=? AND id=? AND status=?').run('applying', this.owner, Date.now() + 120000, this.candidateId, id, 'queued');
+      const result = this.db.prepare(`UPDATE applications SET status=?,owner=?,expires=? WHERE candidate_id=? AND id=? AND status=? AND owner IS NULL AND ${Q02_CLEAR}`).run('applying', this.owner, Date.now() + 120000, this.candidateId, id, 'queued');
       if (result.changes === 1) this.recordEvent(id, 'claimed', undefined, undefined, attemptId);
       return result.changes === 1;
     });

@@ -28,12 +28,14 @@ describe('Tickets GEN-72 through GEN-78 Test Suite', () => {
       {
         school: 'Chitkara University',
         degree: 'Bachelor of Engineering',
-        field: 'Computer Science',
+        fieldOfStudy: 'Computer Science',
         graduationYear: '2026',
         gpa: '9.35',
       },
     ],
     professional: {
+      willingToRelocate: false,
+      workPreference: 'hybrid',
       totalYearsExperience: 1,
       expectedSalary: 1200000,
       noticePeriodDays: 0,

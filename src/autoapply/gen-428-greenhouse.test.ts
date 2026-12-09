@@ -185,6 +185,7 @@ test('GEN-428: Regional Greenhouse domains preserve EU host, referrers, and quer
   origUrl.searchParams.forEach((v, k) => {
     if (k !== 'for' && k !== 'token') extraQuery += `&${encodeURIComponent(k)}=${encodeURIComponent(v)}`;
   });
+  assert.ok(match[1] && match[2]);
   const embedUrl = `https://${ghHost}/embed/job_app?for=${encodeURIComponent(match[1])}&token=${encodeURIComponent(match[2])}${extraQuery}`;
   assert.equal(embedUrl, 'https://job-boards.eu.greenhouse.io/embed/job_app?for=deliveroo&token=12345&b=1');
 });

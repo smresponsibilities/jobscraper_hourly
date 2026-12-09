@@ -9,6 +9,9 @@
 // Exit codes: 0 = submitted / receipt verified; 1 = struck again (printed
 //   failed actions are the next fix list); 2 = permanent wall (give up).
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { assessSystemMemoryPressure } from '../src/autoapply/memory-guard.js';
+import { reserveOwnedMemoryConsumer, releaseOwnedMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH } from '../src/autoapply/shared-memory-budget.js';
 import path from 'node:path';
 import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.js';
 import type { BotRunReport } from '../src/autoapply/types.js';
@@ -19,6 +22,7 @@ import { loadProfile } from '../src/autoapply/profile.js';
 import { canonicalRequisition } from '../src/autoapply/identity.js';
 import { loadDotenv } from './lib/load-dotenv.js';
 import { hasObservedApplicationReceipt } from '../src/autoapply/daemon-control.js';
+import { claimJobForGate, renewGateClaim, releaseGateClaim, parkGateClaim, markAppliedStrict, preserveReceiptEvidence } from './lib/gate-receipts.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
 import { CredentialVault } from '../src/autoapply/vault.js';
 
@@ -49,6 +53,42 @@ function optionsEnvMailboxOff(): boolean {
 }
 
 export async function handholdOne(entry: StruckEntry): Promise<number> {
+  // A struck ledger is not authorization to repeat an uncertain application.
+  if (!entry.id || !entry.url || /submit clicked|no receipt|unconfirmed|verify manually|ambiguous.dispatch|timed out|deadline/i.test(entry.reason || '') ||
+      fs.existsSync(path.join(entry.sessionDir,'HANDHELD-OUTCOME.json'))) {
+    console.log('[HANDHOLD] Missing identity or prior outcome requires independent review.');
+    return 76;
+  }
+  const consumer = 'handhold-' + process.pid + '-' + randomUUID();
+  const reservation=reserveOwnedMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH,consumer,assessSystemMemoryPressure().recommendedLaneCount,1);
+  if (!reservation) {
+    console.log('[HANDHOLD] DEFERRED memory_pressure; no browser started');
+    return 75;
+  }
+  const dbPath=path.join(STATE_DIR,'queue.sqlite');
+  const claim=claimJobForGate(dbPath,entry.id,consumer,entry.url);
+  if(!claim.claimed || !claim.originalStatus) {
+    if(!releaseOwnedMemoryConsumer(reservation)) return 77;
+    console.log('[HANDHOLD] Queue identity or dispatch ownership unavailable; no browser started.');
+    return 76;
+  }
+  const renewal=setInterval(()=>{renewGateClaim(dbPath,consumer);},30_000);
+  renewal.unref();
+  let cleanup=false;
+  try {
+    const result=await runAdmittedHandhold(entry,dbPath,consumer,claim.originalStatus,confirmed=>{cleanup=confirmed;});
+    if(!cleanup) return 77;
+    if(!releaseOwnedMemoryConsumer(reservation)) return 77;
+    return result;
+  } catch {
+    parkGateClaim(dbPath,entry.id,consumer);
+    // Keep the reservation charged when attempt settlement is unknown.
+    console.error('[HANDHOLD] Attempt or cleanup uncertain; independent review required.');
+    return 77;
+  } finally {clearInterval(renewal);}
+}
+
+async function runAdmittedHandhold(entry: StruckEntry,dbPath:string,owner:string,originalStatus:string,onCleanup:(confirmed:boolean)=>void): Promise<number> {
   const capMs = hardCapMs(entry.url);
   const sessionDir = entry.sessionDir;
   const attemptId = `${entry.id || entry.url}:handhold:${Date.now()}`;
@@ -120,6 +160,7 @@ export async function handholdOne(entry: StruckEntry): Promise<number> {
     vault,
   };
   let report: BotRunReport;
+  let runSettled=false;
   try {
     report = await runWithHardTimeout(
       runner.run(options),
@@ -132,6 +173,7 @@ export async function handholdOne(entry: StruckEntry): Promise<number> {
       () => watchdog.remainingMs(),
       () => runner.getLastVerifiedProgress()
     );
+    runSettled=true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     report = {
@@ -151,7 +193,7 @@ export async function handholdOne(entry: StruckEntry): Promise<number> {
       reachesReviewStep: false,
       isFullyCompleted: false,
       stepsTraversed: 0,
-      submissionAttempted: false,
+      submissionAttempted: true, // unknown on timeout; never advertise a safe retry
       humanInterventionRequired: false,
       actions: [],
       logs: [],
@@ -160,8 +202,13 @@ export async function handholdOne(entry: StruckEntry): Promise<number> {
   } finally {
     await runner.close().catch(() => 0);
   }
-
-  const submitted = hasObservedApplicationReceipt(report);
+  const cleanup=runSettled && runner.hasAcknowledgedBrowserCleanup();
+  onCleanup(cleanup);
+  const observed=hasObservedApplicationReceipt(report);
+  const evidence=observed ? preserveReceiptEvidence(sessionDir,path.join(STATE_DIR,'receipts'),owner) : undefined;
+  const submitted=!!(observed && evidence && entry.id && markAppliedStrict(dbPath,entry.id,owner,report.receipt).committed);
+  const preDispatch=cleanup && report.submissionAttempted===false && !report.submission && !report.receipt && (report as {hitlPopupOpened?:boolean}).hitlPopupOpened!==true;
+  const settled=submitted || !!(entry.id && (preDispatch ? releaseGateClaim(dbPath,entry.id,owner,originalStatus) : parkGateClaim(dbPath,entry.id,owner)));
   const failures = (report.actions || []).filter(a => a.status === 'failed' || a.status === 'needs_review');
   const outcome = {
     at: new Date().toISOString(),
@@ -187,6 +234,8 @@ export async function handholdOne(entry: StruckEntry): Promise<number> {
     console.log(`HANDHOLD-FAIL ${f.question} (${f.category || 'unknown'}) [${f.status}] ${f.error || ''}`);
   }
   console.log(`HANDHOLD-RESULT submitted=${submitted} status=${report.status} fields=${report.fieldsFilled}/${report.fieldsFound} reason=${String(report.reason || '').slice(0, 200)}`);
+  if (!cleanup || !settled) return 77;
+  if (!submitted && !preDispatch) return 76;
   return submitted ? 0 : /captcha|challenge|cloudflare|login|sign.?in|mailbox|otp|account/i.test(`${report.status} ${report.reason || ''}`) ? 2 : 1;
 }
 async function main(): Promise<void> {

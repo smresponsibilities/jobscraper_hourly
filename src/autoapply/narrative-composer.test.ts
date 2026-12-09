@@ -62,7 +62,8 @@ test('new behavioral wording retrieves a saved fact only for the matching standa
     { scope: 'GLOBAL_FACT' as const, question: 'Tell us about an instance where you identified an opportunity for automation', value: 'I automated access grants with Liquibase.' },
     { scope: 'GLOBAL_FACT' as const, question: 'Describe your achievements', value: 'I led a four-person team.' },
   ] };
-  const resolve = (question: string) => resolveCandidateAnswer('unknown', candidate, { question, fieldType: 'textarea' });
+  const resolve = (question: string) => resolveCandidateAnswer('unknown', candidate, { url: 'https://example.test/jobs/fixture', question, fieldType: 'textarea' });
+  assert.ok(candidate.answers[0] && candidate.answers[1]);
   assert.equal(resolve('Describe a workflow you automated').value, candidate.answers[0].value);
   assert.equal(resolve('What achievement are you most proud of?').value, candidate.answers[1].value);
   assert.equal(resolve('Describe a workflow you automated in a hospital').value, undefined);

@@ -231,3 +231,37 @@ test('AP-MEASURE-01: Terminal outcome deduplication guarantees exactly one write
   }
 });
 
+
+test('ApplicationStore refuses stale saves and claims across a live Q02 intent',()=>{
+  const statePath=path.join(mkdtempSync(path.join(tmpdir(),'q02-store-fence-')),'queue.sqlite');
+  const first=new AutoaplyQueueManager({statePath,candidateId:'fixture'});
+  const second=new AutoaplyQueueManager({statePath,candidateId:'fixture'});
+  try {
+    const job=first.enqueue(item);
+    const db=new DatabaseSync(statePath);
+    try {
+      db.prepare("UPDATE applications SET payload=json_set(payload,'$.q02IntentId','fixture-op','$.submissionPhase','q02_dispatch_sent','$.submissionAttempted',json('true')) WHERE id=?").run(job.id);
+    } finally {db.close();}
+    assert.equal(second.markApplying(job.id),false);
+    assert.throws(()=>first.pauseForReview(job.id,'stale state'),/unresolved Q02/);
+    const reader=new DatabaseSync(statePath,{readOnly:true});
+    try {
+      const row=reader.prepare('SELECT status,payload,owner FROM applications WHERE id=?').get(job.id) as {status:string;payload:string;owner:string|null};
+      assert.equal(row.status,'queued');
+      assert.equal(row.owner,null);
+      assert.equal(JSON.parse(row.payload).q02IntentId,'fixture-op');
+    }finally{reader.close();}
+  }finally{first.close();second.close();}
+});
+test('ApplicationStore refuses another worker overwriting an active claim',()=>{
+  const statePath=path.join(mkdtempSync(path.join(tmpdir(),'store-owner-fence-')),'queue.sqlite');
+  const first=new AutoaplyQueueManager({statePath,candidateId:'fixture'});
+  const second=new AutoaplyQueueManager({statePath,candidateId:'fixture'});
+  try{
+    const job=first.enqueue(item);
+    assert.equal(first.markApplying(job.id),true);
+    assert.throws(()=>second.pauseForReview(job.id,'stale writer'),/owned by another worker/);
+    assert.equal(first.list()[0]?.status,'applying');
+    assert.equal(first.pauseForReview(job.id,'operator review'),true);
+  }finally{first.close();second.close();}
+});

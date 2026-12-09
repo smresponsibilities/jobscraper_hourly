@@ -22,16 +22,16 @@ test('GEN-45: partitionJobsIntoProviderLanes partitions jobs into 4 isolated pro
   ];
 
   const lanes = partitionJobsIntoProviderLanes(sampleJobs);
-  assert.equal(lanes.greenhouse.length, 2);
-  assert.equal(lanes.ashby.length, 2);
-  assert.equal(lanes.workday.length, 1);
-  assert.equal(lanes.other.length, 1);
-  assert.equal(lanes.greenhouse[0].company, 'Datadog');
-  assert.equal(lanes.greenhouse[1].company, 'CustomGH');
-  assert.equal(lanes.ashby[0].company, 'Tekion');
-  assert.equal(lanes.ashby[1].company, 'CustomAshby');
-  assert.equal(lanes.workday[0].company, 'Fugro');
-  assert.equal(lanes.other[0].company, 'Example');
+  assert.equal(required(lanes.greenhouse).length, 2);
+  assert.equal(required(lanes.ashby).length, 2);
+  assert.equal(required(lanes.workday).length, 1);
+  assert.equal(required(lanes.other).length, 1);
+  assert.equal(required(required(lanes.greenhouse)[0]).company, 'Datadog');
+  assert.equal(required(required(lanes.greenhouse)[1]).company, 'CustomGH');
+  assert.equal(required(required(lanes.ashby)[0]).company, 'Tekion');
+  assert.equal(required(required(lanes.ashby)[1]).company, 'CustomAshby');
+  assert.equal(required(required(lanes.workday)[0]).company, 'Fugro');
+  assert.equal(required(required(lanes.other)[0]).company, 'Example');
 });
 
 test('GEN-44: Resume generator populates dynamic candidate data without any auto-apply bot text', () => {
@@ -46,8 +46,8 @@ test('GEN-44: Resume generator populates dynamic candidate data without any auto
 
   // Ensure FULLSTACK bullet starts with fullstack engineering
   const bullets = getArchetypeOrderedBullets('FULLSTACK');
-  assert.ok(bullets[0].includes('Developed full-stack web interfaces'));
-  assert.ok(bullets[0].includes('React, TypeScript, JavaScript, Node.js, Express.js'));
+  assert.ok(required(bullets[0]).includes('Developed full-stack web interfaces'));
+  assert.ok(required(bullets[0]).includes('React, TypeScript, JavaScript, Node.js, Express.js'));
 
   // Ensure no forbidden terms
   assert.equal(/anti-bot|job board automation|jobscraper|stealth traversal/i.test(html), false);
@@ -88,3 +88,8 @@ test('GEN-43: Stale worker lock detection detects dead PID and cleans up', () =>
   releaseLock(tmpLock);
   assert.equal(fs.existsSync(tmpLock), false, 'releaseLock must remove lock file');
 });
+
+function required<T>(value: T | undefined | null): T {
+  assert.ok(value !== undefined && value !== null, 'Expected fixture value to exist');
+  return value;
+}

@@ -470,7 +470,7 @@ test('GEN-462.1: penalizeLearnedRuleOnValidationFailure decays confidence and pr
     let mem = loadSemanticMemory(tempMemoryPath);
     const key = Object.keys(mem)[0];
     assert.ok(key);
-    const initialConf = mem[key].confidence;
+    const initialConf = required(mem[key]).confidence;
     assert.ok(initialConf >= 0.85);
 
     // 2. Penalize once -> confidence decays by 0.25
@@ -480,7 +480,7 @@ test('GEN-462.1: penalizeLearnedRuleOnValidationFailure decays confidence and pr
     assert.equal(pen1.confidence, expectedDecayed);
 
     mem = loadSemanticMemory(tempMemoryPath);
-    assert.equal(mem[key].confidence, expectedDecayed);
+    assert.equal(required(mem[key]).confidence, expectedDecayed);
 
     // 3. Penalize again -> confidence drops below 0.50 -> pruned completely!
     const pen2 = penalizeLearnedRuleOnValidationFailure('What is your notice period?', tempMemoryPath);
@@ -513,3 +513,8 @@ test('GEN-462.2: getExtensionBrainData returns shared semantic memory, candidate
   }
 });
 
+
+function required<T>(value: T | undefined | null): T {
+  assert.ok(value !== undefined && value !== null, 'Expected fixture value to exist');
+  return value;
+}

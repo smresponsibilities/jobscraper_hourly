@@ -470,8 +470,9 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     for (const [intent, source] of stories) {
       if (!intent.test(prompt)) continue;
       const matches = (profile.answers || []).map((a, i) => ({ a, i })).filter(({ a }) => a.scope === 'GLOBAL_FACT' && source.test(a.question) && typeof a.value === 'string' && a.value.trim());
-      if (matches.length && matches.every(({ a }) => a.value === matches[0].a.value)) {
-        return result(matches[0].a.value, 'saved_behavioral_example', [`answers.${matches[0].i}.value`]);
+      const first = matches[0];
+      if (first && matches.every(({ a }) => a.value === first.a.value)) {
+        return result(first.a.value, 'saved_behavioral_example', [`answers.${first.i}.value`]);
       }
     }
   }
@@ -731,9 +732,11 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     return result(willing, 'explicit_profile', ['professional.willingToRelocate', 'personal.city'], 'relocate_india');
   }
   // 4. Professional/business-level English fluency.
-  if (/english\s+(?:fluency|proficiency|at\s+a\s+business\s+level)|business[-\s]level\s+english/i.test(q)) {
-    const langs = (profile.languages || []) as string[];
+  if (/english\s+(?:fluency|proficiency|at\s+a\s+business\s+level)|business[-\s]level\s+english/i.test(q) && !Object.keys(profile.applicationPreferences?.languageProficiency || {}).some(name => /^english$/i.test(name))) {
+    const langs = profile.languages || [];
     const fluent = langs.some(l => /english/i.test(l));
+    // Listing a spoken language does not establish its proficiency level.
+    if (!fluent) return result(undefined, 'english_proficiency_not_confirmed');
     if (context.options?.length) {
       const opt = context.options.find(o => (fluent ? /^(?:yes|fluent|professional|advanced|native)/i : /^(?:no|basic|limited)/i).test(o.trim()));
       if (opt) return result(opt, 'explicit_profile', ['languages'], 'english_fluency');

@@ -11,7 +11,8 @@
 //   - persists dispatch intent after an unconfirmed send so a repeat run
 //     cannot silently redispatch.
 import fs from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { openQueueDatabase, isQueueBusy } from '../../src/autoapply/queue-connection.js';
 
 export interface Q02Requisition {
   jobId: string;
@@ -95,9 +96,9 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   };
 
   let row: QueueRow | undefined;
-  const read = new DatabaseSync(options.dbPath, { readOnly: true });
+  const read = openQueueDatabase(options.dbPath, true);
   try {
-    row = read.prepare('SELECT id, status, payload FROM applications WHERE id = ? OR normalized_url = ? LIMIT 1').get(job.jobId, job.url) as QueueRow | undefined;
+    row = read.prepare('SELECT id, status, payload, owner FROM applications WHERE id = ? LIMIT 1').get(job.jobId) as QueueRow | undefined;
   } finally {
     read.close();
   }
@@ -105,9 +106,15 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
     return finish('skipped_already_applied', 0, 'queue row is already applied; zero outbound submissions');
   }
   let payload: Record<string, unknown> = {};
-  try { payload = row ? JSON.parse(row.payload) as Record<string, unknown> : {}; } catch { payload = {}; }
+  try { payload = row ? JSON.parse(row.payload) as Record<string, unknown> : {}; } catch { return finish('skipped_uncertain_dispatch', 0, 'malformed queue payload; manual review required'); }
   if (!row) {
     return finish('skipped_row_missing', 0, 'ready row has no current queue row (stale dry-run artifact)');
+  }
+  if (row.owner || !['queued','paused_for_review'].includes(row.status)) {
+    return finish('skipped_uncertain_dispatch', 0, 'row is not available to Q02; no dispatch');
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return finish('skipped_uncertain_dispatch', 0, 'invalid queue payload; manual review required');
   }
   if (isUncertainPriorDispatch(payload)) {
     return finish('skipped_uncertain_dispatch', 0, 'a prior dispatch is recorded without a verified receipt; reconciliation required first');
@@ -125,6 +132,7 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   // validation must leave the shared row untouched.
   const persistIntent = options.persistIntent !== false;
   const dispatchedAt = new Date().toISOString();
+  const intentId = randomUUID();
   if (persistIntent) {
     // SQLITE_BUSY fix (2026-12-08, same class as the applied-write fix): one
     // lock hit here refused the whole dispatch (Marlabs dv0u6b, 3s, sends=0).
@@ -134,9 +142,9 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
     let intentErr: unknown;
     for (let attempt = 1; attempt <= 5; attempt++) {
       try {
-        const write = new DatabaseSync(options.dbPath);
+        const write = openQueueDatabase(options.dbPath);
         try {
-          const claim = write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('true'), '$.submissionPhase', 'q02_dispatch_sent', '$.dispatchedAt', ?) WHERE id = ? AND status = ? AND payload = ?").run(dispatchedAt, job.jobId, row.status, row.payload);
+          const claim = write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('true'), '$.submissionPhase', 'q02_dispatch_sent', '$.dispatchedAt', ?, '$.q02IntentId', ?) WHERE id = ? AND status = ? AND payload = ? AND owner IS NULL").run(dispatchedAt, intentId, job.jobId, row.status, row.payload);
           if (Number(claim.changes) === 1) { intentErr = undefined; break; }
           claimLost = true;
           break;
@@ -145,7 +153,8 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
         }
       } catch (err) {
         intentErr = err;
-        if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 2500));
+        if (!isQueueBusy(err)) break;
+        if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 500 + Math.floor(Math.random() * 500)));
       }
     }
     if (claimLost) return finish('skipped_uncertain_dispatch', 0, 'claim lost or row changed since validation; no dispatch');
@@ -175,17 +184,17 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
       let savedChanges = 0;
       for (let attempt = 1; attempt <= 5 && savedChanges !== 1; attempt++) {
         try {
-          const write = new DatabaseSync(options.dbPath);
+          const write = openQueueDatabase(options.dbPath);
           try {
-            const saved = write.prepare("UPDATE applications SET status = 'applied', payload = json_set(payload, '$.status', 'applied', '$.appliedAt', ?, '$.receipt', json(?)) WHERE id = ?")
-              .run(appliedAt, receiptJson, job.jobId);
+            const saved = write.prepare("UPDATE applications SET status = 'applied', payload = json_set(payload, '$.status', 'applied', '$.appliedAt', ?, '$.receipt', json(?)) WHERE id = ? AND owner IS NULL AND status IN ('queued','paused_for_review') AND json_extract(payload, '$.q02IntentId') = ?")
+              .run(appliedAt, receiptJson, job.jobId, intentId);
             savedChanges = Number(saved.changes);
           } finally {
             write.close();
           }
         } catch (err) {
-          if (attempt === 5) throw err;
-          await new Promise((resolve) => setTimeout(resolve, 2500));
+          if (attempt === 5 || !isQueueBusy(err)) throw err;
+          await new Promise((resolve) => setTimeout(resolve, 500 + Math.floor(Math.random() * 500)));
         }
       }
       if (savedChanges !== 1) throw new Error('receipt row missing');
@@ -225,9 +234,9 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   const writeUnconfirmedMarker = (): void => {
     if (!persistIntent) return;
     try {
-      const write = new DatabaseSync(options.dbPath);
+      const write = openQueueDatabase(options.dbPath);
       try {
-        write.prepare("UPDATE applications SET payload = json_set(payload, '$.reason', 'q02_dispatch_unconfirmed') WHERE id = ?").run(job.jobId);
+        write.prepare("UPDATE applications SET payload = json_set(payload, '$.reason', 'q02_dispatch_unconfirmed') WHERE id = ? AND owner IS NULL AND status IN ('queued','paused_for_review') AND json_extract(payload, '$.q02IntentId') = ?").run(job.jobId, intentId);
       } finally {
         write.close();
       }
@@ -236,9 +245,9 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   if (phantomClick) {
     if (persistIntent) {
       try {
-        const write = new DatabaseSync(options.dbPath);
+        const write = openQueueDatabase(options.dbPath);
         try {
-          write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_phantom_click', '$.reason', ?) WHERE id = ?").run('q02_phantom_click_zero_network_requests', job.jobId);
+          write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_phantom_click', '$.reason', ?) WHERE id = ? AND owner IS NULL AND status IN ('queued','paused_for_review') AND json_extract(payload, '$.q02IntentId') = ?").run('q02_phantom_click_zero_network_requests', job.jobId, intentId);
         } finally {
           write.close();
         }
@@ -249,9 +258,9 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   if (captchaDeferredNoSend) {
     if (persistIntent) {
       try {
-        const write = new DatabaseSync(options.dbPath);
+        const write = openQueueDatabase(options.dbPath);
         try {
-          write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_captcha_deferred', '$.reason', ?) WHERE id = ?").run('captcha deferred before any send (no popup, zero requests)', job.jobId);
+          write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_captcha_deferred', '$.reason', ?) WHERE id = ? AND owner IS NULL AND status IN ('queued','paused_for_review') AND json_extract(payload, '$.q02IntentId') = ?").run('captcha deferred before any send (no popup, zero requests)', job.jobId, intentId);
         } finally {
           write.close();
         }
@@ -272,9 +281,9 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   const runnerReason = String(dispatched?.reason || '').slice(0, 180) || 'q02_pre_submit_blocked';
   if (persistIntent) {
     try {
-      const write = new DatabaseSync(options.dbPath);
+      const write = openQueueDatabase(options.dbPath);
       try {
-        write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_blocked', '$.reason', ?) WHERE id = ?").run(runnerReason, job.jobId);
+        write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_blocked', '$.reason', ?) WHERE id = ? AND owner IS NULL AND status IN ('queued','paused_for_review') AND json_extract(payload, '$.q02IntentId') = ?").run(runnerReason, job.jobId, intentId);
       } finally {
         write.close();
       }
@@ -299,6 +308,7 @@ interface QueueRow {
   id: string;
   status: string;
   payload: string;
+  owner?: string | null;
 }
 
 function registrySnapshot(filePath?: string): string | undefined {
@@ -316,7 +326,7 @@ function historyUnchanged(before: string | undefined, after: string | undefined)
 }
 
 function isUncertainPriorDispatch(payload: Record<string, unknown>): boolean {
-  if (payload.submissionAttempted === true) return true;
+  if (payload.submissionAttempted === true || payload.gateDispatchIntent || ['q02_dispatch_sent','q02_dispatch_unconfirmed','gate_dispatch_unconfirmed'].includes(String(payload.submissionPhase || ''))) return true;
   const phase = String((payload.submission as Record<string, unknown> | undefined)?.phase || '');
   if (/clicked|dispatched/i.test(phase)) return true;
   return /no receipt|unconfirmed|verify manually|verify the employer receipt|q02_dispatch_unconfirmed/i.test(

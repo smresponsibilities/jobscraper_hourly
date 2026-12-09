@@ -140,6 +140,9 @@ async function drainLoop(): Promise<void> {
       // Submit-dispatched with guard evidence resolves as submitted-on-evidence
       // only after a probe run; otherwise the standard rerun decides.
       const code = await handholdOne(entry);
+      if (code === 75) { console.log('[DRAIN] RAM admission deferred; leaving entry pending'); break; }
+      if (code === 77) { console.error('[DRAIN] Attempt settlement or cleanup uncertain; stop batch for reconciliation.'); process.exitCode=77; break; }
+      if (code === 76) { park(entry, 'PARKED_UNCERTAIN_DISPATCH', 'Independent receipt reconciliation required; no retry'); continue; }
       if (code === 0) {
         // Handheld to a verified receipt (or previous-submit guard): record the
         // win in the shared ledger with the session's own outcome text.
@@ -170,6 +173,9 @@ async function drainLoop(): Promise<void> {
       continue;
     }
     const code = await handholdOne(entry);
+      if (code === 75) { console.log('[DRAIN] RAM admission deferred; leaving entry pending'); break; }
+      if (code === 77) { console.error('[DRAIN] Attempt settlement or cleanup uncertain; stop batch for reconciliation.'); process.exitCode=77; break; }
+      if (code === 76) { park(entry, 'PARKED_UNCERTAIN_DISPATCH', 'Independent receipt reconciliation required; no retry'); continue; }
     console.log(`[DRAIN] ${display}: handhold exit ${code}`);
   }
   console.log('[DRAIN] done.');

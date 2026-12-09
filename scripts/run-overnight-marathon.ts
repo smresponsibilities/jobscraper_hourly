@@ -448,6 +448,15 @@ export async function runWithDynamicActivityTimeout<T>(
   }
 }
 
+/** The legacy marathon is quarantined until its queue mutations, browser
+ * ownership and receipts use the same fenced protocol as the proof gate.
+ * Dry-run historically also mutated queue state. Refuse both modes before
+ * starting the watchdog, dashboard, browser, network or queue recovery.
+ */
+export function assertMarathonAvailable(): void {
+  throw new Error('Legacy marathon disabled pending fenced-worker migration; use a reviewed, admitted worker entry point instead.');
+}
+
 export async function runOvernightMarathon(config: {
   profilePath: string;
   stateDir: string;
@@ -457,6 +466,7 @@ export async function runOvernightMarathon(config: {
   submit?: boolean;
   headless?: boolean;
 }): Promise<void> {
+  assertMarathonAvailable();
   process.env.AUTOAPPLY_DISABLE_HITL_POPUP = '1';
   process.env.AUTOAPPLY_NO_MODEL = '1';
   const stateDir = path.resolve(config.stateDir);
@@ -1098,7 +1108,14 @@ export async function runOvernightMarathon(config: {
       };
 
       // Ticket GEN-283: Launch 4 shared work-stealing lanes in parallel with staggered starts
-      const lanePromises = laneKeys.map(async (laneKey, idx) => {
+      const reserved = ramWatchdog.beginChunkReservation(laneKeys.length);
+      if (reserved === 0) {
+        console.log('[MARATHON] No shared RAM slots; deferring without starting browser work');
+        queue.close();
+        await new Promise(r => setTimeout(r, 30_000));
+        continue;
+      }
+      const lanePromises = laneKeys.slice(0, reserved).map(async (laneKey, idx) => {
         if (idx > 0) {
           await new Promise(r => setTimeout(r, idx * 3500));
         }
@@ -1116,10 +1133,8 @@ export async function runOvernightMarathon(config: {
           await laneRunner.initBrowser(headless, undefined, laneProfileDir).catch(() => {});
           while (sharedCursor < chunkJobs.length) {
             if (totalProcessedOverall >= maxJobs || Date.now() - marathonStartMs >= maxDurationMs) break;
-            while (idx >= ramWatchdog.getRecommendedLanes() && sharedCursor < chunkJobs.length) {
-              if (totalProcessedOverall >= maxJobs || Date.now() - marathonStartMs >= maxDurationMs) break;
-              await new Promise(r => setTimeout(r, 4000));
-            }
+            // Retire at a job boundary rather than retaining an idle browser under RAM pressure.
+            if (idx >= ramWatchdog.getRecommendedLanes()) break;
             if (sharedCursor >= chunkJobs.length) break;
             const jobIndex = sharedCursor++;
             if (jobIndex >= chunkJobs.length) break;
@@ -1145,7 +1160,10 @@ export async function runOvernightMarathon(config: {
         }
       });
 
-      await Promise.all(lanePromises);
+      const settledLanes = await Promise.allSettled(lanePromises);
+      ramWatchdog.endChunkReservation();
+      const laneFailure = settledLanes.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+      if (laneFailure) throw laneFailure.reason;
 
       // Ticket GEN-314: Inter-chunk full cleanup to guarantee 0 leaked chrome.exe processes
       ramWatchdog.performInterChunkFullCleanup();

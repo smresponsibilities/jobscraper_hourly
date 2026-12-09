@@ -29,6 +29,7 @@ void test('TKT-703: fillAsyncLocationCombobox fails closed with structured error
     });
     const ok = await fillAsyncLocationCombobox(page.mainFrame(), throwingControl, 'Bengaluru');
     assert.equal(ok, false);
+    assert.equal(await control.inputValue(), '', 'Failed input must remain unfilled');
     const err = consumeLastWidgetOpError();
     assert.ok(err);
     assert.equal(err.reason, 'timeout');

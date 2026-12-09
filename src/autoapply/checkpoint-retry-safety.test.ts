@@ -12,7 +12,8 @@ test('submit mode never deletes a prior ambiguous checkpoint', { timeout: 60000 
   const checkpoint = path.join(directory, 'checkpoint.json');
   const stored = { applicationUrl: url, currentUrl: url, report: { submissionAttempted: true, submission: { phase: 'clicked', requests: [] }, actions: [], logs: [] } };
   writeFileSync(checkpoint, JSON.stringify(stored));
-  const profile = { personal: { firstName: 'Fixture', email: 'fixture@example.test', country: 'India' }, professional: {}, workAuthorization: {}, eeo: {}, education: [], experience: [] } as CandidateExtendedProfile;
+  // Deliberately sparse fixture tests missing-fact handling at runtime.
+  const profile = { personal: { firstName: 'Fixture', email: 'fixture@example.test', country: 'India' }, professional: {}, workAuthorization: {}, eeo: {}, education: [], experience: [] } as unknown as CandidateExtendedProfile;
   const runner = new AutoApplyRunner();
   try {
     const report = await runner.run({ url, profile, sessionDir: directory, submit: true, resume: false, headless: true });

@@ -8,7 +8,7 @@ import { submissionConfirmation } from './network-proof.js';
 test('GEN-511-520: U.S. Person status resolves to non-US selection', () => {
   const profile = loadProfile('state/autoapply/portal-review/candidate.json');
   const res = resolveCandidateAnswer('custom', profile, {
-    question: 'A “U.S. person” is a citizen, legal permanent resident, or legal temporary resident of the United States. Which best describes your “U.S. person” status?',
+    url: 'https://example.test/jobs/fixture', question: 'A “U.S. person” is a citizen, legal permanent resident, or legal temporary resident of the United States. Which best describes your “U.S. person” status?',
     options: ['U.S. Citizen', 'U.S. Permanent Resident', 'I am not a U.S. person'],
   });
   assert.equal(res.value, 'I am not a U.S. person');
@@ -29,8 +29,8 @@ test('GEN-511-520: submissionConfirmation accepts submitMultipleFormsAction and 
     request: {
       method: 'POST',
       url: 'https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiSubmitMultipleFormsAction',
-      headers: {},
-      postDataBase64: Buffer.from('{}').toString('base64'),
+      payloadHash: 'fixture',
+      payloadBase64: Buffer.from('{}').toString('base64'),
     },
     response: {
       status: 200,
@@ -54,8 +54,8 @@ test('GEN-511-520: submissionConfirmation accepts submitMultipleFormsAction and 
     request: {
       method: 'POST',
       url: 'https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiSubmitCandidateTextingConsent',
-      headers: {},
-      postDataBase64: Buffer.from('{}').toString('base64'),
+      payloadHash: 'fixture',
+      payloadBase64: Buffer.from('{}').toString('base64'),
     },
     response: {
       status: 200,

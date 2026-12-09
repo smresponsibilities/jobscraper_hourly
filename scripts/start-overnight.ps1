@@ -69,13 +69,9 @@ db.close();
     Get-Process Antigravity, language_server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   }
 
-  # 5. Reap any orphaned automation browser processes pointing at our profile dir
-  Get-CimInstance Win32_Process | Where-Object {
-    ($_.Name -match '^(chrome|chromium|firefox|camoufox)\.exe$') -and
-    ($_.CommandLine -match 'state\\autoapply|playwright|camoufox|out\\test-temp')
-  } | ForEach-Object {
-    Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
-  }
+  # 5. Browser lifecycle is owned by the worker. Never kill processes based
+  # on a generic automation/profile path: another worker may be using them.
+  Write-Host "[overnight] Leaving browser cleanup to verified worker ownership checks."
 
   # 6. Pin disk/memory/overnight environment variables
   New-Item -ItemType Directory -Force -Path "D:\autoapply-tmp", "D:\playwright-browsers", "out" | Out-Null

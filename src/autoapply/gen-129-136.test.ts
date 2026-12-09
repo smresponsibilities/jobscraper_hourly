@@ -17,32 +17,30 @@ const mockProfile: CandidateExtendedProfile = {
     phone: '+919999999999',
     city: 'Bengaluru',
     country: 'India',
+    linkedinUrl: 'https://www.linkedin.com/in/mahajanshivam',
+    githubUrl: 'https://github.com/smresponsibilities',
+    portfolioUrl: 'https://shivammahajan.com',
   },
   professional: {
+      willingToRelocate: false,
+      workPreference: 'hybrid',
     totalYearsExperience: 1,
     currentCompany: 'Morgan Stanley',
     currentTitle: 'Technology Analyst',
     noticePeriodDays: 30,
   },
-  workAuthorization: {
-    authorizedInCountry: true,
-    requiresSponsorshipNowOrFuture: false,
-  },
+  workAuthorization: { authorizedInCountry: true, requiresSponsorshipNowOrFuture: false, formerEmployee: false, hasNonCompete: false, hasSecurityClearance: false, felonyConviction: false },
+  eeo: { gender: 'Prefer not to say', raceOrEthnicity: 'Prefer not to say', isHispanicLatino: false, veteranStatus: 'Prefer not to say', disabilityStatus: 'Prefer not to say' },
   education: [
     {
       school: 'Chitkara University',
       degree: "Bachelor's Degree",
       fieldOfStudy: 'Computer Science',
-      graduationYear: 2026,
+      graduationYear: '2026',
     },
   ],
   experience: [],
   skills: ['TypeScript', 'Node.js', 'Playwright'],
-  links: {
-    linkedin: 'https://www.linkedin.com/in/mahajanshivam',
-    github: 'https://github.com/smresponsibilities',
-    portfolio: 'https://shivammahajan.com',
-  },
 };
 
 test('GEN-129: distiller.ts prevents radio/checkbox option labels from poisoning questionText', () => {
@@ -83,14 +81,14 @@ test('GEN-131: runner.ts enforces Lever core fields and location autocomplete be
 test('GEN-132: answers.ts and runner.ts normalize _systemfield_name and ISO date format', () => {
   // Test _systemfield_name mapping to "Shivam Mahajan"
   const nameRes = resolveCandidateAnswer('full_name', mockProfile, {
-    question: 'Candidate Name',
+    url: 'https://example.test/jobs/fixture', question: 'Candidate Name',
     aliases: ['_systemfield_name'],
   });
   assert.equal(nameRes.value, 'Shivam Mahajan');
 
   // Test start date mapping to ISO YYYY-MM-DD
   const dateRes = resolveCandidateAnswer('start_date' as any, mockProfile, {
-    question: 'Earliest start date',
+    url: 'https://example.test/jobs/fixture', question: 'Earliest start date',
     fieldType: 'date',
   });
   assert.match(String(dateRes.value), /^\d{4}-\d{2}-\d{2}$/);

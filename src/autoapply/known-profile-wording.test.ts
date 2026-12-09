@@ -16,7 +16,7 @@ test('Workday questionnaire wording uses provided facts, including affirmative d
   const affirmative = { ...profile, experience: [{ company: 'FIS', title: 'Engineer' }], declarations: { relativesAtCompany: true } } as CandidateExtendedProfile;
   assert.equal(answer(employment, affirmative), true);
   assert.equal(answer(relatives, affirmative), true);
-  assert.equal(Number(answer(salary, { ...profile, professional: { currentSalary: 0, salaryCurrency: 'INR' } })), 0);
+  assert.equal(Number(answer(salary, { ...profile, professional: { ...profile.professional, currentSalary: 0, salaryCurrency: 'INR' } })), 0);
 });
 
 test('missing employment, relationship and salary facts stay unresolved', () => {
@@ -25,7 +25,7 @@ test('missing employment, relationship and salary facts stay unresolved', () => 
 });
 
 test('preferred-name checkbox requires an explicit preferred name', () => {
-  const context = { question: 'I have a preferred name', fieldType: 'checkbox' };
+  const context = { url: 'https://example.test/jobs/fixture', question: 'I have a preferred name', fieldType: 'checkbox' };
   assert.equal(resolveCandidateAnswer('unknown', profile, context).value, undefined);
   const withName = { ...profile, personal: { ...profile.personal, preferredName: 'Sam' } };
   assert.equal(resolveCandidateAnswer('unknown', withName, context).value, true);

@@ -63,41 +63,6 @@ public static class Win32SupPower {
     Add-Type -TypeDefinition $csharpPowerCode -ErrorAction SilentlyContinue
 }
 
-$script:lastCaptchaCheck = [DateTimeOffset]::MinValue
-function Ensure-CaptchaSidecar {
-    if ($env:DISABLE_CAPTCHA_SIDECAR -eq '1') { return }
-    if (([DateTimeOffset]::UtcNow - $script:lastCaptchaCheck).TotalSeconds -lt 30) { return }
-    $script:lastCaptchaCheck = [DateTimeOffset]::UtcNow
-    $isHealthy = $false
-    try {
-        $resp = Invoke-WebRequest -Uri 'http://127.0.0.1:8088/health' -TimeoutSec 3 -UseBasicParsing -ErrorAction Stop
-        if ($resp.StatusCode -eq 200) { $isHealthy = $true }
-    } catch {
-        try {
-            $resp2 = Invoke-WebRequest -Uri 'http://127.0.0.1:5000/health' -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
-            if ($resp2.StatusCode -eq 200) { $isHealthy = $true }
-        } catch {}
-    }
-
-    if (-not $isHealthy) {
-        Log-Supervisor "CAPTCHA sidecar health check (http://127.0.0.1:8088/health) failed; restarting sidecar..."
-        try {
-            Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction SilentlyContinue | Where-Object {
-                $_.CommandLine -match 'captcha-solver-local\.py'
-            } | ForEach-Object {
-                try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
-            }
-            $startCaptchaScript = Join-Path $PSScriptRoot 'start-captcha-solver.ps1'
-            if (Test-Path -LiteralPath $startCaptchaScript) {
-                Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$startCaptchaScript`"", '-Port', '8088') -WorkingDirectory $repoRoot -WindowStyle Hidden | Out-Null
-                Log-Supervisor "Dispatched start-captcha-solver.ps1 on port 8088"
-            }
-        } catch {
-            Log-Supervisor "Failed to restart CAPTCHA sidecar: $($_.Exception.Message)"
-        }
-    }
-}
-
 function Test-SleepModeEnabled {
     $sleepJson = Join-Path $repoRoot 'state/autoapply/sleep-mode.json'
     if (Test-Path -LiteralPath $sleepJson) {
@@ -116,70 +81,6 @@ function Get-SystemFreeRamGb {
     } catch {
         return $null
     }
-}
-
-function Stop-OrphanedAutomationBrowsers {
-    try {
-        $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
-        if (-not $all.Count) { return }
-        $liveIds = @{}
-        foreach ($p in $all) { $liveIds[[int]$p.ProcessId] = $true }
-
-        # T5: owner-token registry (token -> owning worker pid, latest launch wins).
-        # A token whose worker is still alive protects the whole browser tree;
-        # a token whose worker is dead marks a positively owned orphan.
-        $liveTokens = @{}
-        $registryPath = Join-Path $repoRoot 'state/autoapply/browser-owner-registry.jsonl'
-        if (Test-Path -LiteralPath $registryPath) {
-            foreach ($line in @(Get-Content -LiteralPath $registryPath -ErrorAction SilentlyContinue)) {
-                if (-not $line) { continue }
-                try {
-                    $rec = $line | ConvertFrom-Json
-                    if ($rec.token -and $rec.workerPid) { $liveTokens[[string]$rec.token] = [int]$rec.workerPid }
-                } catch {}
-            }
-        }
-        $reaped = 0
-        $protected = 0
-        foreach ($p in $all) {
-            if ($p.Name -notin @('chrome.exe', 'firefox.exe', 'camoufox.exe')) { continue }
-            $ppid = [int]$p.ParentProcessId
-            if ($liveIds.ContainsKey($ppid)) { continue }
-            $cmd = [string]$p.CommandLine
-            if ($p.Name -eq 'chrome.exe' -and ($cmd -match 'Profile\s+\d+|--profile-directory="Default"')) { continue }
-            $tokenMatch = [regex]::Match($cmd, '--autoapply-owner=([0-9a-fA-F-]{8,})')
-            if ($tokenMatch.Success) {
-                $token = $tokenMatch.Groups[1].Value
-                $ownerPid = 0
-                if ($liveTokens.ContainsKey($token)) { $ownerPid = [int]$liveTokens[$token] }
-                # A dead worker pid can be reused by any process; if the pid is
-                # live at all we fail safe and protect the tree (no false kill).
-                if ($ownerPid -gt 0 -and $liveIds.ContainsKey($ownerPid)) {
-                    $protected++
-                    continue
-                }
-            } else {
-                # Untracked browser: legacy heuristics only — automation markers,
-                # never a personal default-profile browser.
-                $isAuto = ($cmd -match 'Jobscraper-next|ms-playwright|playwright-browsers|camoufox|rust_mozprofile|autoapply-tmp|browser-profile-|autoapply-owner') -or ($p.Name -eq 'camoufox.exe')
-                if (-not $isAuto) { continue }
-            }
-            try {
-                Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop
-                # Count the exit only after verification, keep diagnostics otherwise.
-                Start-Sleep -Milliseconds 150
-                if (-not (Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue)) {
-                    $reaped++
-                } else {
-                    Log-Supervisor ("[RAM-GUARD] Reap target survived termination: pid {0}" -f $p.ProcessId)
-                }
-            } catch {
-                Log-Supervisor ("[RAM-GUARD] Reap failed for pid {0}: {1}" -f $p.ProcessId, $_.Exception.Message)
-            }
-        }
-        if ($reaped -gt 0) { Log-Supervisor "[RAM-GUARD] Reaped $reaped owned orphaned automation browser process(es) (dead parent + dead owner token)." }
-        if ($protected -gt 0) { Log-Supervisor "[RAM-GUARD] Protected $protected process(es) whose owner worker is still alive." }
-    } catch {}
 }
 
 function Set-EmergencyLaneClamp {
@@ -290,37 +191,39 @@ function Get-RunningSupervisorPid {
 
 function Acquire-SupervisorLock {
     $parentDir = Split-Path -Parent $supervisorLock
-    if (-not (Test-Path -LiteralPath $parentDir)) {
-        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+    try {
+        $stream = [System.IO.File]::Open($supervisorLock,[System.IO.FileMode]::CreateNew,[System.IO.FileAccess]::ReadWrite,[System.IO.FileShare]::Read)
+        $writer = New-Object System.IO.StreamWriter($stream)
+        $writer.WriteLine("$PID")
+        $writer.Flush()
+        return @{Stream=$stream;Writer=$writer}
+    } catch {
+        # An unresolved lock is never removed based on a failed process query.
+        return $null
     }
-    for ($attempt = 0; $attempt -lt 3; $attempt++) {
-        try {
-            $stream = [System.IO.File]::Open(
-                $supervisorLock,
-                [System.IO.FileMode]::CreateNew,
-                [System.IO.FileAccess]::ReadWrite,
-                [System.IO.FileShare]::Read
-            )
-            $writer = New-Object System.IO.StreamWriter($stream)
-            $writer.WriteLine("$PID")
-            $writer.Flush()
-            return @{ Stream = $stream; Writer = $writer }
-        } catch [System.IO.IOException] {
-            $existingPid = Get-RunningSupervisorPid
-            if ($existingPid -and $existingPid -ne $PID) {
-                return $null
-            }
-            try {
-                Remove-Item -LiteralPath $supervisorLock -Force -ErrorAction Stop
-            } catch {
-                return $null
-            }
-            Start-Sleep -Milliseconds 100
-        } catch {
-            return $null
+}
+
+function Test-LaunchAdmission {
+    if (Test-StopRequested) { return $false }
+    if (Test-Path -LiteralPath (Join-Path $stateDir 'worker.lock')) { return $false }
+    if (Test-Path -LiteralPath (Join-Path $stateDir 'supervisor-launch.pending')) { return $false }
+    $registry = Join-Path $repoRoot 'state/autoapply/ram-consumers.json'
+    try {
+        if (Test-Path -LiteralPath $registry) {
+            $doc = Get-Content -LiteralPath $registry -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($doc.version -ne 1 -or $null -eq $doc.consumers -or @($doc.consumers).Count -gt 0) { return $false }
         }
-    }
-    return $null
+        $ram = Get-SystemFreeRamGb
+        if ($null -eq $ram -or $ram -lt 1.4) { return $false }
+        # An unavailable process query must not be interpreted as no worker.
+        $workers = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction Stop)
+        foreach ($p in $workers) {
+            if (-not $p.CommandLine) { return $false }
+            if (Test-ProjectScriptProcess $p @($workerScript,(Join-Path $PSScriptRoot 'run-overnight-marathon.ts'))) { return $false }
+        }
+        return $true
+    } catch { return $false }
 }
 
 if ($CheckOnly) {
@@ -362,48 +265,46 @@ if (-not $lockHandle) {
 
 try {
     Log-Supervisor "IMMORTAL SUPERVISOR STARTED (PID: $PID)"
-    Stop-OrphanedAutomationBrowsers
-    $restartDelaySeconds = 5
-
-    while (-not (Test-StopRequested)) {
-        Ensure-ProgressMonitor
-        Ensure-CaptchaSidecar
-        Sync-SleepModeAndExecutionState
-        if (Get-AutoApplyWorker) {
-            Start-Sleep -Seconds 5
-            continue
-        }
-        $startedAt = Get-Date
-        try {
-            $daemonLog = Join-Path $logDir "hourly-daemon.log"
-            $calibratedLanes = Get-CalibratedLanesForLaunch -explicitLanes $Lanes
-            $lanesArg = " --lanes $calibratedLanes"
-            $arguments = "/c node --import tsx `"$workerScript`" --profile `"$profilePath`" --state `"$stateDir`" --submit$lanesArg >> `"$daemonLog`" 2>&1"
-            $worker = Start-Process -FilePath 'cmd.exe' -ArgumentList $arguments -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
-            Log-Supervisor "Spawned worker launcher PID $($worker.Id) (lanes: $calibratedLanes); verified node PID is reported by -CheckOnly"
-            while (-not $worker.HasExited -and -not (Test-StopRequested)) {
-                Ensure-ProgressMonitor
-                Ensure-CaptchaSidecar
-                Sync-SleepModeAndExecutionState
-                Start-Sleep -Seconds 1
-                $worker.Refresh()
-            }
-            if (Test-StopRequested) { break }
-            Log-Supervisor "Worker PID $($worker.Id) exited with code $($worker.ExitCode)"
-            if (((Get-Date) - $startedAt).TotalSeconds -ge 60) {
-                # A worker that ran for a while was healthy: restart it promptly.
-                # Backing off here used to double the delay after every good run.
-                $restartDelaySeconds = 5
-            } else {
-                $restartDelaySeconds = [Math]::Min(60, $restartDelaySeconds * 2)
-            }
-        } catch {
-            Log-Supervisor "Launch failed: $($_.Exception.Message)"
-            $restartDelaySeconds = [Math]::Min(60, $restartDelaySeconds * 2)
-        }
-        for ($waited = 0; $waited -lt $restartDelaySeconds -and -not (Test-StopRequested); $waited++) {
+    # This invocation may start one worker. No auto-respawn of a live-submit
+    # worker until cross-process settlement and receipt recovery are certified.
+    if (-not (Test-LaunchAdmission)) {
+        Log-Supervisor "Launch blocked by unresolved ownership, RAM or discovery; review required."
+        return
+    }
+    $launchPath = Join-Path $stateDir 'supervisor-launch.pending'
+    $token = [Guid]::NewGuid().ToString('N')
+    $launchStream = $null
+    try {
+        $launchStream = [System.IO.File]::Open($launchPath,[System.IO.FileMode]::CreateNew,[System.IO.FileAccess]::Write,[System.IO.FileShare]::Read)
+        $bytes = [Text.Encoding]::UTF8.GetBytes($token)
+        $launchStream.Write($bytes,0,$bytes.Length)
+        $launchStream.Flush($true)
+    } catch {
+        Log-Supervisor "Launch intent unavailable; no worker started."
+        return
+    } finally { if ($launchStream) { $launchStream.Dispose() } }
+    try {
+        $daemonLog = Join-Path $logDir 'hourly-daemon.log'
+        $calibratedLanes = Get-CalibratedLanesForLaunch -explicitLanes $Lanes
+        $lanesArg = " --lanes $calibratedLanes"
+        if (Test-StopRequested) { return }
+        $arguments = "/c node --import tsx `"$workerScript`" --profile `"$profilePath`" --state `"$stateDir`" --submit$lanesArg >> `"$daemonLog`" 2>&1"
+        $worker = Start-Process -FilePath 'cmd.exe' -ArgumentList $arguments -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru -ErrorAction Stop
+        Log-Supervisor "Started one owned worker launcher PID $($worker.Id)"
+        while (-not $worker.HasExited -and -not (Test-StopRequested)) {
+            Sync-SleepModeAndExecutionState
             Start-Sleep -Seconds 1
+            $worker.Refresh()
         }
+        if (-not $worker.HasExited) {
+            Log-Supervisor "Stop requested; worker exit not verified. Launch intent retained."
+            return
+        }
+        Log-Supervisor "Worker exit code $($worker.ExitCode); no automatic restart."
+        # Even a zero exit is not proof that descendants or dispatches settled.
+        # The durable launch marker is deliberately retained for operator review.
+    } catch {
+        Log-Supervisor "Worker launch or observation failed; launch intent retained."
     }
 } finally {
     if ($lockHandle) {

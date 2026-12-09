@@ -1,13 +1,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { assessSystemMemoryPressure } from '../src/autoapply/memory-guard.js';
+import { reserveOwnedMemoryConsumer, releaseOwnedMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH } from '../src/autoapply/shared-memory-budget.js';
+import { openQueueDatabase } from '../src/autoapply/queue-connection.js';
 import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.js';
 import { loadProfile } from '../src/autoapply/profile.js';
-import { AutoaplyQueueManager } from '../src/autoapply/autoaply.js';
-import { removeAttemptedJob } from '../src/autoapply/attempted-registry.js';
 import { canonicalRequisition } from '../src/autoapply/identity.js';
-import { evaluateSystemHealthAndAdaptiveLanes } from '../src/autoapply/health-and-ram-watchdog.js';
 import { runSingleRequisition } from './lib/q02-single-requisition.js';
 import { DEFAULT_ATTEMPTED_REGISTRY_PATH } from '../src/autoapply/attempted-registry.js';
 
@@ -25,7 +24,31 @@ interface ReadyJob {
 /** T4: the single-requisition entry point. Thin wrapper: resolve the row,
  *  hand the decision policy to scripts/lib/q02-single-requisition.ts, drive
  *  the real runner exactly once when the guards pass. */
-async function runSingleJobMode(jobArg: string): Promise<void> {
+async function runSingleJobMode(jobArg: string): Promise<boolean> {
+  const consumer = `q02-${process.pid}-${randomUUID()}`;
+  const reservation = reserveOwnedMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer, assessSystemMemoryPressure().recommendedLaneCount, 1);
+  if (!reservation) {
+    console.log('[Q02] DEFERRED memory_pressure; zero browser starts or dispatch intent writes');
+    process.exitCode = 75;
+    return false;
+  }
+  let cleanupAcknowledged = true;
+  try {
+    await runAdmittedSingleJob(jobArg, confirmed => { cleanupAcknowledged = confirmed; });
+  } catch (error) {
+    cleanupAcknowledged = false;
+    throw error;
+  } finally {
+    if (cleanupAcknowledged) cleanupAcknowledged = releaseOwnedMemoryConsumer(reservation);
+    if (!cleanupAcknowledged) {
+      console.error('[Q02] Cleanup or reservation release unconfirmed; lane remains reserved. Stop and reconcile before new work.');
+      process.exitCode = 76;
+    }
+  }
+  return cleanupAcknowledged;
+}
+
+async function runAdmittedSingleJob(jobArg: string, onCleanup: (confirmed: boolean) => void): Promise<void> {
   const sqlitePath = path.resolve('state/autoapply/portal-review/queue.sqlite');
   const stateDir = path.resolve('state/autoapply/portal-review');
   const profilePath = path.resolve(stateDir, 'candidate.json');
@@ -35,12 +58,13 @@ async function runSingleJobMode(jobArg: string): Promise<void> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= 4; attempt++) {
     try {
-      const db = new DatabaseSync(sqlitePath, { readOnly: true });
+      const db = openQueueDatabase(sqlitePath, true);
       try {
         row = db.prepare('SELECT id, normalized_url, status, payload FROM applications WHERE id = ? OR normalized_url = ? LIMIT 1').get(jobArg, jobArg) as typeof row;
       } finally {
         db.close();
       }
+      lastError = undefined;
       break;
     } catch (err) {
       lastError = err;
@@ -80,9 +104,11 @@ async function runSingleJobMode(jobArg: string): Promise<void> {
       persistIntent: liveDispatch,
       dispatch: async (job) => {
         const runner = new AutoApplyRunner();
+        onCleanup(false);
+        let runSettled = false;
         const t0 = Date.now();
         try {
-          await runner.initBrowser(true, sessionDir, path.resolve(stateDir, 'submit-profiles', 'q02-single'));
+          await runner.initBrowser(true, sessionDir, path.resolve(stateDir, 'submit-profiles', `q02-${process.pid}-${randomUUID()}`));
           const report = await runner.run({
             url: job.url,
             jobId: job.jobId,
@@ -96,6 +122,7 @@ async function runSingleJobMode(jobArg: string): Promise<void> {
             applicationCountry: 'India',
             requisition: canonicalRequisition(job.url),
           });
+          runSettled = true;
           console.log(`[Q02] runner outcome: ${report.status} (${report.reason || 'no reason'}) in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
           return {
             receipt: (report as { receipt?: { url?: string; text?: string; verifiedAt?: string } }).receipt ?? null,
@@ -107,7 +134,7 @@ async function runSingleJobMode(jobArg: string): Promise<void> {
             // PHANTOM-CLICK evidence: browser-level POST/PUT count captured by
             // observeSubmission after the click. Zero + submissionAttempted
             // means the click was validation-blocked and nothing left the page.
-            networkDispatchCount: (report as { submission?: { requests?: unknown[] } }).submission?.requests?.length ?? 0,
+            networkDispatchCount: Array.isArray(report.submission?.requests) ? report.submission.requests.length : undefined,
             // Whether a HITL popup was opened this run: captcha defers without
             // a popup have no send channel (workday entry fast-exits).
             hitlPopupOpened: (report as { hitlPopupOpened?: boolean }).hitlPopupOpened === true,
@@ -115,7 +142,8 @@ async function runSingleJobMode(jobArg: string): Promise<void> {
             reason: report.reason || '',
           };
         } finally {
-          try { await runner.forceKillBrowser(); } catch { /* already closed */ }
+          try { await runner.forceKillBrowser(); onCleanup(runSettled && runner.hasAcknowledgedBrowserCleanup()); }
+          catch { onCleanup(false); }
         }
       },
     }
@@ -129,7 +157,7 @@ async function runSingleJobMode(jobArg: string): Promise<void> {
 
 
 function getConfirmedAppliedCount(sqlitePath: string): number {
-  const db = new DatabaseSync(sqlitePath, { readOnly: true });
+  const db = openQueueDatabase(sqlitePath, true);
   try {
     const row = db.prepare("SELECT COUNT(*) as cnt FROM applications WHERE status = 'applied'").get() as { cnt: number };
     return row?.cnt ?? 0;
@@ -152,17 +180,12 @@ async function main() {
     return;
   }
   const sqlitePath = path.resolve('state/autoapply/portal-review/queue.sqlite');
-  const profilePath = path.resolve('state/autoapply/portal-review/candidate.json');
   const dryrunPath = path.resolve('state/autoapply/dryrun-100-results.json');
-  const stateDir = path.resolve('state/autoapply/portal-review');
-
-  const profile = loadProfile(profilePath);
-  const candidateId = createHash('sha256').update(profile.personal.email.trim().toLowerCase()).digest('hex').slice(0, 20);
-  const queue = new AutoaplyQueueManager({
-    statePath: sqlitePath,
-    candidateId,
-    infiniteMode: true,
-  });
+  if (process.env.AUTOAPPLY_Q02_LIVE !== '1') {
+    console.log('[LIVE-SUBMIT] Batch requires explicit AUTOAPPLY_Q02_LIVE=1; use --job for fill-only validation.');
+    process.exitCode = 2;
+    return;
+  }
 
   let currentApplied = getConfirmedAppliedCount(sqlitePath);
   const TARGET_APPLIED = 175;
@@ -191,9 +214,6 @@ async function main() {
       const fit = evaluateCandidateJobFit({ title: r.title, company: r.company, url: r.url });
       if (!fit.allowed) continue;
 
-      // Clear attempted locks
-      removeAttemptedJob(r.jobId, r.url);
-
       readyPool.push({
         jobId: r.jobId,
         company: r.company,
@@ -210,7 +230,7 @@ async function main() {
   readyPool.sort((a, b) => (priorityOrder[a.ats] || 9) - (priorityOrder[b.ats] || 9));
 
   // 3. Fallback: Pull top is_hourly_fresh >= 2 Ashby, Lever, Greenhouse jobs from queue.sqlite
-  const db = new DatabaseSync(sqlitePath, { readOnly: true });
+  const db = openQueueDatabase(sqlitePath, true);
   try {
     const freshRows = db.prepare(`
       SELECT id, normalized_url, json_extract(payload, '$.company') as company, json_extract(payload, '$.title') as title, json_extract(payload, '$.location') as location
@@ -243,120 +263,13 @@ async function main() {
 
   console.log(`[LIVE-SUBMIT] Total candidate submission pool: ${readyPool.length} jobs.`);
 
-  // 4. Concurrency: 3 workers
-  const CONCURRENCY = 3;
-  let jobIndex = 0;
-  let stopRequested = false;
-
-  const runWorker = async (workerId: number) => {
-    const workerTag = `[LANE-${workerId}]`;
-    const tempProfileDir = path.resolve(stateDir, 'submit-profiles', `worker-${workerId}`);
-    fs.mkdirSync(tempProfileDir, { recursive: true });
-
-    while (!stopRequested && jobIndex < readyPool.length) {
-      currentApplied = getConfirmedAppliedCount(sqlitePath);
-      if (currentApplied >= TARGET_APPLIED) {
-        console.log(`${workerTag} Target reached (${currentApplied} >= ${TARGET_APPLIED}). Halting lane.`);
-        stopRequested = true;
-        break;
-      }
-
-      const curIdx = jobIndex++;
-      const candidate = readyPool[curIdx];
-      if (!candidate) break;
-
-      // Check if candidate already applied in DB
-      const checkDb = new DatabaseSync(sqlitePath, { readOnly: true });
-      let isAlreadyDone = false;
-      try {
-        const row = checkDb.prepare("SELECT status FROM applications WHERE id = ? OR normalized_url = ?").get(candidate.jobId, candidate.url) as { status: string } | undefined;
-        if (row && row.status === 'applied') {
-          isAlreadyDone = true;
-        }
-      } finally {
-        checkDb.close();
-      }
-
-      if (isAlreadyDone) {
-        console.log(`${workerTag} [SKIP] ${candidate.company} already marked applied in queue.`);
-        continue;
-      }
-
-      console.log(`\n${workerTag} (#${curIdx + 1}/${readyPool.length}) Submitting ${candidate.company} (${candidate.ats.toUpperCase()}) -> ${candidate.url}`);
-
-      const sessionDir = path.resolve(stateDir, 'submit-sessions', `submit-${candidate.ats}-${candidate.jobId}`);
-      fs.mkdirSync(sessionDir, { recursive: true });
-
-      const runner = new AutoApplyRunner();
-      const t0 = Date.now();
-
-      try {
-        await runner.initBrowser(true, sessionDir, tempProfileDir);
-        const report = await runner.run({
-          url: candidate.url,
-          jobId: candidate.jobId,
-          lane: `lane-${workerId}`,
-          profile,
-          mode: 'stealth',
-          headless: true,
-          submit: true, // LIVE SUBMISSION
-          sessionDir,
-          company: candidate.company,
-          applicationCountry: 'India',
-          requisition: canonicalRequisition(candidate.url),
-        });
-
-        const durSec = ((Date.now() - t0) / 1000).toFixed(1);
-        const receipt = report.receipt;
-
-        if (report.status === 'submitted' || receipt) {
-          const appliedReceipt = receipt || {
-            url: report.url,
-            text: 'Application Submitted',
-            verifiedAt: new Date().toISOString(),
-          };
-          const marked = queue.markApplied(candidate.jobId, appliedReceipt);
-          if (!marked) {
-            // Direct SQLite fallback guarantee
-            try {
-              const writeDb = new DatabaseSync(sqlitePath);
-              writeDb.prepare(`
-                UPDATE applications
-                SET status = 'applied',
-                    payload = json_set(payload, '$.status', 'applied', '$.appliedAt', ?, '$.receipt', json(?))
-                WHERE id = ? OR normalized_url = ?
-              `).run(new Date().toISOString(), JSON.stringify(appliedReceipt), candidate.jobId, candidate.url);
-              writeDb.close();
-            } catch (err: any) {
-              console.warn(`${workerTag} Direct SQLite update error: ${err?.message || err}`);
-            }
-          }
-          currentApplied = getConfirmedAppliedCount(sqlitePath);
-          console.log(`${workerTag} ✅ SUCCESS! Confirmed applied: ${currentApplied}/${TARGET_APPLIED} | ${candidate.company} (${candidate.ats}) in ${durSec}s | receipt: ${appliedReceipt.url || 'confirmed'}`);
-        } else {
-          console.log(`${workerTag} ⚠️ Outcome: ${report.status} (${report.reason || 'no receipt'}) | ${candidate.company} in ${durSec}s`);
-        }
-      } catch (err: any) {
-        const durSec = ((Date.now() - t0) / 1000).toFixed(1);
-        console.log(`${workerTag} ❌ Error submitting ${candidate.company} in ${durSec}s: ${err?.message || err}`);
-      } finally {
-        try {
-          await runner.forceKillBrowser();
-        } catch {}
-      }
-
-      // Check after each submission
-      currentApplied = getConfirmedAppliedCount(sqlitePath);
-      if (currentApplied >= TARGET_APPLIED) {
-        console.log(`[LIVE-SUBMIT] TARGET ACHIEVED! Current applied: ${currentApplied} >= ${TARGET_APPLIED}`);
-        stopRequested = true;
-        break;
-      }
-    }
-  };
-
-  const workers = Array.from({ length: CONCURRENCY }, (_, i) => runWorker(i));
-  await Promise.all(workers);
+  // All legacy batch work now uses the same Q02 intent/receipt path. No
+  // fabricated receipts, attempted-history deletion, or untracked lanes.
+  for (const candidate of readyPool) {
+    currentApplied = getConfirmedAppliedCount(sqlitePath);
+    if (currentApplied >= TARGET_APPLIED) break;
+    if (!await runSingleJobMode(candidate.jobId)) break;
+  }
 
   const finalApplied = getConfirmedAppliedCount(sqlitePath);
   console.log('===============================================================');
