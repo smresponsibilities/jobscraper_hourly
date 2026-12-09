@@ -19,3 +19,7 @@ Run locally with `node --import tsx scripts/audit-dispatch-evidence.ts` (optiona
 ## Atomic tracked-worker memory admission
 
 The JSON registry's updated writers coordinate with a short SQLite transaction; gate, drain and marathon reserve fixed lane counts before browser work and release at chunk boundaries. A full or corrupt registry defers new work, and live PID records never expire just because they are old. All three updated worker processes must be restarted together; mixed-version workers and unregistered direct handhold paths are not covered. The reservation controls browser lane counts, not actual per-process memory; real Windows concurrency and low-RAM tests remain required.
+
+## December 9 follow-up
+
+Both the PowerShell supervisor and TypeScript orphan selector now require a registered dead owner rather than a path or unknown token. The overnight startup script no longer indiscriminately terminates browser processes. Legacy unregistered browsers require manual review; do not assume zero leaked browsers. The separate local gate watchdog still needs exit-75 integration. Browser ownership changes do not make mixed-version processes safe.
