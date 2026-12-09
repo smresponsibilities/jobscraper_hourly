@@ -11,7 +11,7 @@ test('filtered queue reads exclude cached jobs changed by another writer', () =>
   const reader = new AutoaplyQueueManager(config);
   const writer = new AutoaplyQueueManager(config);
   try {
-    const job = reader.enqueue({ title: 'Engineer', company: 'Synthetic', jobUrl: 'https://example.test/jobs/1', postedAt: new Date().toISOString() });
+    const job = reader.enqueue({ externalJobId: '1', title: 'Engineer', company: 'Synthetic', jobUrl: 'https://example.test/jobs/1', postedAt: new Date().toISOString() });
     assert.deepEqual(reader.list('queued').map(item => item.id), [job.id]);
     writer.list('queued');
     writer.skip(job.id, 'closed_at_source');
