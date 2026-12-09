@@ -470,8 +470,9 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     for (const [intent, source] of stories) {
       if (!intent.test(prompt)) continue;
       const matches = (profile.answers || []).map((a, i) => ({ a, i })).filter(({ a }) => a.scope === 'GLOBAL_FACT' && source.test(a.question) && typeof a.value === 'string' && a.value.trim());
-      if (matches.length && matches.every(({ a }) => a.value === matches[0].a.value)) {
-        return result(matches[0].a.value, 'saved_behavioral_example', [`answers.${matches[0].i}.value`]);
+      const first = matches[0];
+      if (first && matches.every(({ a }) => a.value === first.a.value)) {
+        return result(first.a.value, 'saved_behavioral_example', [`answers.${first.i}.value`]);
       }
     }
   }

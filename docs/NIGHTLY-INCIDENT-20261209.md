@@ -7,3 +7,7 @@ Baseline: feature branch 1982836f. Based on sanitized Auto-Resume 15-hour report
 - Queue connections in gate and Q02 set per-connection busy timeout; Q02 write retries only lock failures, never repeats network submission. No private telemetry or live submissions in tests.
 - Removed unsafe repository-profile orphan fallback. Existing legacy heuristic and process identity revalidation still need audit; no broad process killing.
 - Local live data remains untouched; actual receipt reconciliation, pool refill with eligible postings, cross-process atomic admission, receipt evidence recovery and independently verified application counts are follow-up work.
+
+## CI follow-up
+
+The focused incident, Q02 and gate receipt fixtures reached the subsequent production typecheck in run 48277906827. Production typecheck exposed three unsafe array-index accesses in saved behavioral answers; these now use a checked first element. The separate full `tsc --noEmit` workflow reported 156 additional test-file diagnostics. Do not suppress the full check or weaken types to obtain a pass. Full test fixture repair remains necessary.
