@@ -651,6 +651,16 @@ async function main(): Promise<void> {
   // Track all active attempts in a Map scoped to main to handle multi-lane concurrency
   const activeAttempts = new Map<string, ActiveJobContext>();
   const pendingBrowserSetups = new WeakSet<AutoApplyRunner>();
+  const parkUncertainChunk = () => {
+    ramWatchdog.retainChunkReservation();
+    process.exitCode = 77;
+    requestStop();
+  };
+  const closeForChunk = async (runner: AutoApplyRunner): Promise<void> => {
+    try { await runner.close(); }
+    catch { parkUncertainChunk(); return; }
+    if (!runner.hasAcknowledgedBrowserCleanup()) parkUncertainChunk();
+  };
 
   // Entrypoint-only supervisor-led fatal recovery:
   // Node guidance strictly rejects continuing loop after uncaughtException/unhandledRejection.
@@ -1475,7 +1485,8 @@ async function main(): Promise<void> {
             pendingBrowserSetups.add(laneRunner);
             try {
               if (!laneRunner.isConnected()) {
-                await laneRunner.close().catch(() => {});
+                await closeForChunk(laneRunner);
+                if (stopping()) throw Error('Browser cleanup uncertain; stop before relaunch');
                 signal.throwIfAborted();
                 await laneRunner.initBrowser(headless, undefined, laneProfileDir);
                 signal.throwIfAborted();
@@ -1484,7 +1495,8 @@ async function main(): Promise<void> {
                 return await laneRunner.forkApplicationContext(path.join(sessionDir, 'storage-state.json'));
               } catch {
                 signal.throwIfAborted();
-                await laneRunner.close().catch(() => {});
+                await closeForChunk(laneRunner);
+                if (stopping()) throw Error('Browser cleanup uncertain; stop before relaunch');
                 signal.throwIfAborted();
                 await laneRunner.initBrowser(headless, undefined, laneProfileDir);
                 signal.throwIfAborted();
@@ -1496,7 +1508,7 @@ async function main(): Promise<void> {
                 }
               }
             } finally {
-              if (signal.aborted) await laneRunner.close().catch(() => {});
+              if (signal.aborted) await closeForChunk(laneRunner);
               pendingBrowserSetups.delete(laneRunner);
             }
           },
@@ -1504,13 +1516,14 @@ async function main(): Promise<void> {
             onLateResource: async (lateChild) => {
               console.warn(`[DRAIN] Disposing late forked browser context for ${job.company}`);
               try {
-                await lateChild.close();
-              } catch {}
+                await closeForChunk(lateChild);
+              } catch { parkUncertainChunk(); }
             },
           }
         );
       } catch (err: any) {
-        queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms before browser fork; safe to retry`);
+        parkUncertainChunk();
+        queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms before browser fork; review cleanup before retry`);
         activeAttempts.delete(job.id);
         return;
       }
@@ -1549,7 +1562,7 @@ async function main(): Promise<void> {
           }
         } catch (err: any) {
           if (err instanceof AttemptTimeoutError || deadline.isExpired()) {
-            await childRunner.close().catch(() => {});
+            await closeForChunk(childRunner);
             queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms during resume generation; safe to retry`);
             activeAttempts.delete(job.id);
             return;
@@ -1557,7 +1570,7 @@ async function main(): Promise<void> {
           console.warn(`[DRAIN] Tailored resume generation failed for ${job.company}, using default profile: ${err?.message || err}`);
         }
       } else {
-        await childRunner.close().catch(() => {});
+        await closeForChunk(childRunner);
         queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms before resume generation; safe to retry`);
         activeAttempts.delete(job.id);
         return;
@@ -1565,7 +1578,7 @@ async function main(): Promise<void> {
 
       // Bounded network readiness check
       if (deadline.isExpired()) {
-        await childRunner.close().catch(() => {});
+        await closeForChunk(childRunner);
         queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms before network check; safe to retry`);
         activeAttempts.delete(job.id);
         return;
@@ -1583,7 +1596,7 @@ async function main(): Promise<void> {
         );
       } catch (err: any) {
         if (err instanceof AttemptTimeoutError || deadline.isExpired()) {
-          await childRunner.close().catch(() => {});
+          await closeForChunk(childRunner);
           queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms before network check; safe to retry`);
           activeAttempts.delete(job.id);
           return;
@@ -1593,7 +1606,7 @@ async function main(): Promise<void> {
       // Compute exact remaining wall-time budget covering all setup phases
       const remainingBudgetMs = deadline.remainingMs();
       if (remainingBudgetMs <= 0 || deadline.isExpired()) {
-        await childRunner.close().catch(() => {});
+        await closeForChunk(childRunner);
         queue.markFailed(job.id, `Setup timed out after ${deadline.elapsedMs()}ms against ${totalBudgetMs}ms budget before runner start; safe to retry`);
         activeAttempts.delete(job.id);
         return;
@@ -1641,7 +1654,7 @@ async function main(): Promise<void> {
 
       // Claim before opening the application; a failed claim must not navigate the employer site.
       if (!queue.markApplying(job.id, attemptId)) {
-        await childRunner.close().catch(() => {});
+        await closeForChunk(childRunner);
         activeAttempts.delete(job.id);
         return;
       }
@@ -1653,14 +1666,14 @@ async function main(): Promise<void> {
       const ramGate = await gatePreForkRam({ reapOrphans: () => Promise.resolve(reapOrphanedAutomationBrowsers()) });
       if (ramGate.status === 'deferred_low_ram') {
         console.warn(`[DRAIN] deferred_low_ram only ${ramGate.freeMb}MB free before browser fork for ${job.company}; moving to next job.`);
-        await childRunner.close().catch(() => {});
+        await closeForChunk(childRunner);
         activeAttempts.delete(job.id);
         queue.markFailed(job.id, `deferred_low_ram: only ${ramGate.freeMb}MB available before browser fork; safe to retry`);
         startedJobs--;
         return;
       }
-      const pooledBrowser = await getSharedPoolBrowser().catch(() => undefined);
-      if (pooledBrowser) (options as any).browser = pooledBrowser;
+      // No additional shared browser root: each admitted lane owns its browser.
+      if (stopping()) { await closeForChunk(childRunner); queue.pauseForReview(job.id,'Worker stopping before application navigation'); activeAttempts.delete(job.id); return; }
       const jobStartedAt = new Date().toISOString();
       const jobStartMs = Date.now();
       let report: BotRunReport | undefined;
@@ -1715,8 +1728,9 @@ async function main(): Promise<void> {
           `Job ${job.company}`,
           () => {
             // Synchronously freeze runner on deadline expiration
+            parkUncertainChunk();
             childRunner.abort();
-            void childRunner.close().catch(() => {});
+            void closeForChunk(childRunner);
             if (isOvernight) {
               console.warn(`[OVERNIGHT] Hard timeout (${Math.round(adaptiveCeilingMs / 1000)}s) killed ${job.company} (${jobAts})`);
               reapOrphanedAutomationBrowsers();
@@ -1726,7 +1740,8 @@ async function main(): Promise<void> {
           () => (childRunner as any).getLastVerifiedProgress?.(),
         );
       } catch (err: any) {
-        // Freeze synchronously FIRST before reading evidence!
+        // The promise race cannot establish that the runner stopped.
+        parkUncertainChunk();
         childRunner.abort();
 
         const isNetDrop = isOfflineDinoOrNetworkError(err?.message || '') ||
@@ -1805,10 +1820,10 @@ async function main(): Promise<void> {
         }
         if (isNetDrop) console.log(`[DRAIN] Network failure during ${job.company}; marked for retry.`);
       } finally {
-        await childRunner.close().catch(() => {});
+        await closeForChunk(childRunner);
         activeAttempts.delete(job.id);
         if (/timed out|runner closed|browser page closed/i.test(report?.reason || '')) {
-          await laneRunner.close().catch(() => {});
+          await closeForChunk(laneRunner);
           if (isOvernight) reapOrphanedAutomationBrowsers();
           for (const lockFile of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
             try { fs.unlinkSync(path.join(laneProfileDir, lockFile)); } catch {}
@@ -2089,7 +2104,8 @@ async function main(): Promise<void> {
             await processSingleJob(job, laneRunner, laneProfileDir, String(laneKey));
           } catch (err: any) {
             console.error(`[DRAIN] Unhandled error processing job ${job.company} in lane ${laneKey}:`, err?.message || err);
-            await laneRunner.close().catch(() => {});
+            parkUncertainChunk();
+            await closeForChunk(laneRunner);
           } finally {
             // Idle browser roots still consume RAM. Close before giving their
             // slot to a waiting provider, honoring a smaller RAM budget, or recycling every 8 jobs.
@@ -2098,7 +2114,7 @@ async function main(): Promise<void> {
               laneSlots.shouldCloseBeforeRelease(String(laneKey)) ||
               laneJobsProcessed % DEFAULT_OVERNIGHT_CONFIG.recycleBrowserEveryNJobs === 0
             ) {
-              await laneRunner.close().catch(() => {});
+              await closeForChunk(laneRunner);
             }
             laneSlots.release(String(laneKey));
             ActiveJobRegistry.delete(`drain-lane:${laneKey}`);
@@ -2109,52 +2125,14 @@ async function main(): Promise<void> {
         }
       } catch (err: any) {
         console.error(`[DRAIN] Lane ${laneKey} error:`, err?.message || err);
+        parkUncertainChunk();
       } finally {
-        await laneRunner.close().catch(() => {});
+        await closeForChunk(laneRunner);
+        if (pendingBrowserSetups.has(laneRunner)) parkUncertainChunk();
         laneSlots.release(String(laneKey));
         ActiveJobRegistry.delete(`drain-lane:${laneKey}`);
       }
     };
-
-    let sharedPoolBrowser: any = null;
-    let sharedPoolJobs = 0;
-    let sharedPoolLaunchPromise: Promise<any> | null = null;
-    async function getSharedPoolBrowser() {
-      if (sharedPoolBrowser && sharedPoolBrowser.isConnected?.() && sharedPoolJobs < 30) {
-        sharedPoolJobs++;
-        return sharedPoolBrowser;
-      }
-      if (!sharedPoolLaunchPromise) {
-        sharedPoolLaunchPromise = (async () => {
-          try {
-            if (sharedPoolBrowser && (sharedPoolJobs >= 30 || !sharedPoolBrowser.isConnected?.())) {
-              await sharedPoolBrowser.close().catch(() => {});
-              sharedPoolBrowser = null;
-            }
-            const { chromium } = await import('patchright');
-            const show = process.env.DEBUG_SHOW_BROWSER === '1';
-            sharedPoolBrowser = await chromium.launch({
-              channel: 'chrome',
-              headless: !show,
-              args: [
-                '--no-sandbox',
-                '--window-size=1280,900',
-                ...(show ? [] : ['--headless=new']),
-                '--disable-blink-features=AutomationControlled',
-                '--disable-dev-shm-usage',
-                '--webrtc-ip-handling-policy=disable_non_proxied_udp',
-                '--force-webrtc-ip-handling-policy',
-              ],
-            });
-            sharedPoolJobs = 1;
-            return sharedPoolBrowser;
-          } finally {
-            sharedPoolLaunchPromise = null;
-          }
-        })();
-      }
-      return sharedPoolLaunchPromise;
-    }
 
     // Stagger lane launches by 2.5s to prevent concurrent context spikes
     const laneResults = await Promise.allSettled(
@@ -2165,16 +2143,16 @@ async function main(): Promise<void> {
         return runLane(k);
       })
     );
-    if (sharedPoolBrowser) { await sharedPoolBrowser.close().catch(() => {}); sharedPoolBrowser = null; }
     const failedLane = laneResults.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-    if (failedLane) throw failedLane.reason;
+    if (failedLane) { parkUncertainChunk(); throw failedLane.reason; }
+    if (!ramWatchdog.endChunkReservation(true)) parkUncertainChunk();
 
     console.log(`[DRAIN] [Batch #${batchNumber}] Completed batch execution (${processedCount} processed, ${appliedCount} applied).`);
       } catch (cycleErr: any) {
         console.error(`[INFINITE-DAEMON] ⚠️ Cycle #${batchNumber} error (recovering in 8s): ${cycleErr?.message || cycleErr}`);
         await new Promise(r => setTimeout(r, 8000)); // actual recovery pause promised in the log
       } finally {
-        ramWatchdog.endChunkReservation();
+        if (!ramWatchdog.endChunkReservation()) parkUncertainChunk();
       }
 
       if (stopping() || batchNumber >= maxCycles) {
