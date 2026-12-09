@@ -453,7 +453,7 @@ export async function runWithDynamicActivityTimeout<T>(
  * Dry-run historically also mutated queue state. Refuse both modes before
  * starting the watchdog, dashboard, browser, network or queue recovery.
  */
-export function assertMarathonAvailable(): never {
+export function assertMarathonAvailable(): void {
   throw new Error('Legacy marathon disabled pending fenced-worker migration; use a reviewed, admitted worker entry point instead.');
 }
 
