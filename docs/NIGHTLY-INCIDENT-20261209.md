@@ -11,3 +11,7 @@ Baseline: feature branch 1982836f. Based on sanitized Auto-Resume 15-hour report
 ## CI follow-up
 
 The focused incident, Q02 and gate receipt fixtures reached the subsequent production typecheck in run 48277906827. Production typecheck exposed three unsafe array-index accesses in saved behavioral answers; these now use a checked first element. The separate full `tsc --noEmit` workflow reported 156 additional test-file diagnostics. Do not suppress the full check or weaken types to obtain a pass. Full test fixture repair remains necessary.
+
+## Read-only uncertain-dispatch audit
+
+Run locally with `node --import tsx scripts/audit-dispatch-evidence.ts` (optional positional DB and fresh output path). This scans the full queue, not just rows marked submitted, includes durable Q02 intent markers, reports hashed row IDs and does not export profile, URLs, messages, tokens or receipts. A recorded receipt is only a review candidate. A status string or form disappearance is not independent proof. No queue writes or applications are made. Actual employer or independently matched email receipt reconciliation remains local; do not replay ambiguous requests. The previous reconciliation script's broad substring inference is not a verification authority.
