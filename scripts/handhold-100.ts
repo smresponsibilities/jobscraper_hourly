@@ -4,10 +4,9 @@ import { AutoApplyRunner } from '../src/autoapply/runner.js';
 import { loadProfile } from '../src/autoapply/profile.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
 import fs from 'node:fs';
-import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { assessSystemMemoryPressure } from '../src/autoapply/memory-guard.js';
-import { DEFAULT_RAM_CONSUMERS_PATH, reserveMemoryConsumer, releaseMemoryConsumer } from '../src/autoapply/shared-memory-budget.js';
+import { DEFAULT_RAM_CONSUMERS_PATH, reserveOwnedMemoryConsumer, releaseOwnedMemoryConsumer } from '../src/autoapply/shared-memory-budget.js';
 
 interface JobResult {
   index: number;
@@ -97,14 +96,14 @@ async function main() {
     console.log(`========================================`);
 
     const consumer = `handhold-100-${process.pid}-${randomUUID()}`;
-    if (os.freemem() < 1.4 * 1024 ** 3 || !reserveMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer, process.pid, assessSystemMemoryPressure().recommendedLaneCount, 1, pid => {
-      try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
-    })) {
+    const reservation=reserveOwnedMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer, assessSystemMemoryPressure().recommendedLaneCount, 1);
+    if (!reservation) {
       console.log('[HANDHOLD-100] RAM admission deferred; no browser started.');
       process.exitCode = 75;
       break;
     }
     const runner = new AutoApplyRunner();
+    let runSettled = false;
     try {
       const report = await runner.run({
         url,
@@ -118,6 +117,7 @@ async function main() {
         onPhase: (phase, step) => console.log(`  [Phase] ${phase} ${step ?? ''}`),
       });
 
+      runSettled = true;
       const durationMs = Date.now() - startTime;
       const unmapped = report.actions
         .filter(a => a.status === 'failed' && a.error === 'Required answer is missing')
@@ -188,9 +188,13 @@ async function main() {
     } finally {
       // Never release admission while the browser close is unresolved.
       await runner.close();
-      releaseMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer);
+      if (!runSettled || !runner.hasAcknowledgedBrowserCleanup() || !releaseOwnedMemoryConsumer(reservation)) {
+        console.error('[HANDHOLD-100] Unconfirmed browser cleanup; reservation retained. Stop and reconcile.');
+        process.exitCode = 76;
+      }
     }
 
+    if (process.exitCode === 76) break;
     // Save checkpoint after EVERY job
     try {
       fs.writeFileSync(
