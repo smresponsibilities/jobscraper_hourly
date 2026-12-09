@@ -25,19 +25,35 @@ import type { BotRunReport } from '../../src/autoapply/types.js';
  *  any deletion can run. Returns the destination, or undefined when the copy
  *  failed (caller must then treat the receipt as uncommitted evidence). */
 export function preserveReceiptEvidence(sessionDir: string, receiptsRoot: string, attemptId: string): string | undefined {
+  let staging: string | undefined;
   try {
-    // Windows forbids ':' in directory names; attemptId is `<jobId>:<ms>`.
+    if (!attemptId || !fs.statSync(sessionDir).isDirectory()) return undefined;
     const safeAttempt = attemptId.replace(/[^a-zA-Z0-9._-]/g, '-');
+    if (!safeAttempt || safeAttempt === '.' || safeAttempt === '..') return undefined;
     const destination = path.join(receiptsRoot, safeAttempt);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    if (fs.existsSync(destination)) {
-      // Exactly-once semantics: never overwrite an existing receipt bundle.
-      return destination;
-    }
-    fs.cpSync(sessionDir, destination, { recursive: true });
-    return destination;
-  } catch {
-    return undefined;
+    const marker = '.receipt-copy-complete.json';
+    const completed = (): boolean => {
+      try {
+        const meta = JSON.parse(fs.readFileSync(path.join(destination,marker),'utf8'));
+        return meta.version===1 && meta.attemptId===attemptId;
+      }catch{return false;}
+    };
+    fs.mkdirSync(receiptsRoot,{recursive:true});
+    if (fs.existsSync(destination)) return completed()?destination:undefined;
+    staging=fs.mkdtempSync(path.join(receiptsRoot,'.receipt-stage-'));
+    fs.cpSync(sessionDir,staging,{recursive:true});
+    // A source session cannot provide the completion marker.
+    const markerPath=path.join(staging,marker);
+    if(fs.existsSync(markerPath))return undefined;
+    const fd=fs.openSync(markerPath,'wx');
+    try{fs.writeFileSync(fd,JSON.stringify({version:1,attemptId}),'utf8');fs.fsyncSync(fd);}
+    finally{fs.closeSync(fd);}
+    try{fs.renameSync(staging,destination);staging=undefined;}
+    catch{return completed()?destination:undefined;}
+    return completed()?destination:undefined;
+  }catch{return undefined;}
+  finally{
+    if(staging)try{fs.rmSync(staging,{recursive:true,force:true});}catch{}
   }
 }
 
