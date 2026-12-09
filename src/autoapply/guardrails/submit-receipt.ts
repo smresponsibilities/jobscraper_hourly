@@ -4,7 +4,7 @@
 // most `waitMs` for a network POST/PUT receipt, a DOM confirmation, or a
 // confirmation URL redirect. Negative guards: a CAPTCHA iframe or a visible
 // validation error mounted after the click disqualifies a DOM confirmation.
-import type { Page } from 'patchright';
+import type { Page, Response } from 'patchright';
 
 export type ReceiptSource = 'network_post' | 'dom_confirmation' | 'url_redirect' | 'none';
 
@@ -53,14 +53,14 @@ export function attachSubmitReceiptInterceptor(page: Page, ats: string): SubmitR
   let networkDetail: string | undefined;
   const submittedAt = Date.now();
 
-  const onResponse = (response: any): void => {
+  const onResponse = (response: Response): void => {
     if (verified) return;
     try {
-      const req = typeof response.request === 'function' ? response.request() : undefined;
-      const method = typeof req?.method === 'function' ? req.method() : undefined;
+      const req = response.request();
+      const method = req.method();
       if (!isSubmitMethod(method)) return;
       if (!matchesAtsEndpoint(ats, response.url())) return;
-      const status = typeof response.status === 'function' ? response.status() : 0;
+      const status = response.status();
       if (![200, 201, 202, 302, 303].includes(status)) return;
 
       if (ats === 'ashby' && /\/api\/non-user-graphql\b/i.test(response.url())) {
@@ -76,10 +76,10 @@ export function attachSubmitReceiptInterceptor(page: Page, ats: string): SubmitR
             try {
               const body = JSON.parse(raw) as {
                 errors?: unknown;
-                data?: Record<string, any>;
+                data?: Record<string, unknown>;
               };
               const nonEmpty = (x: unknown): boolean => (Array.isArray(x) ? x.length > 0 : Boolean(x));
-              if (nonEmpty(body.errors) || Object.values(body.data ?? {}).some(v => nonEmpty(v?.validationErrors))) return;
+              if (nonEmpty(body.errors) || Object.values(body.data ?? {}).some(v => v !== null && typeof v === 'object' && 'validationErrors' in v && nonEmpty(v.validationErrors))) return;
               // PASS-3: Ashby also submits through submitApplicationFormAction
               // (run-J log: `{"data":{"submitApplicationFormAction":
               // {"applicationFormResult":{"__typename":"FormSubmitSuccess…"}}}}`)
@@ -160,7 +160,7 @@ export function attachSubmitReceiptInterceptor(page: Page, ats: string): SubmitR
           const validationRe = new RegExp(validRe, 'i');
           const captchaFrameRe = new RegExp(captchaRe, 'i');
           const captchaMounted =
-            Array.from(document.querySelectorAll('iframe')).some(f => captchaFrameRe.test((f as HTMLIFrameElement).src || '')) ||
+            Array.from(document.querySelectorAll('iframe')).some(f => captchaFrameRe.test(f.src || '')) ||
             Boolean(document.querySelector('.h-captcha, .cf-turnstile, .g-recaptcha, [data-sitekey], [data-turnstile-sitekey]'));
           if (captchaMounted) return { captchaMounted: true, visibleError: false, visibleInputs: 0, confirmText: '' };
           const visibleError = Array.from(

@@ -1119,12 +1119,12 @@ export async function recommitControlValue(input: Locator, value: string, dispat
       const target = el as HTMLInputElement | HTMLTextAreaElement;
       if (!target.isConnected || (target as HTMLInputElement).disabled) return false;
       const proto = target instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
       try {
         const tracker = (target as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
         if (tracker && typeof tracker.setValue === 'function') tracker.setValue('');
       } catch { /* non-React page: tracker absent */ }
-      if (setter) setter.call(target, opts.val);
+      if (descriptor?.set) descriptor.set.call(target, opts.val);
       else target.value = opts.val;
       target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       target.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
