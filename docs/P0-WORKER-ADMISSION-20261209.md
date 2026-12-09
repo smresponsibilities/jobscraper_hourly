@@ -38,3 +38,29 @@ The source-level tests cover handhold identity and cross-worker claim
 exclusion. Full fixture, typecheck, native Windows stress and 15–24 h soak
 remain mandatory. The private field-gap corpus gate is unchanged; follow
 PRIVATE-FIELD-GAP-GATE.md and do not synthesize a pass.
+
+## Process-birth observation and supervisor launch fence
+
+`node --import tsx scripts/inspect-ram-reservations.ts` emits only a redacted
+read-only report. It distinguishes same process, reused PID, absent PID and
+unknown observation. On Windows the birth identity is UTC process start
+ticks; on Linux it is the boot ID plus kernel start ticks. Old records or
+failed probes may have no birth identity. None of these classifications
+authorizes reservation removal. Browser descendants and pending dispatch
+evidence must be independently reconciled.
+
+The watchdog's PID-based automatic reapers are now observation-only.
+A process snapshot followed by taskkill is not an OS process-handle fence.
+No automatic kill is permitted through those watchdog functions, including
+force-cleanup requests. Other legacy cleanup entry points and the runner's
+own termination path still need the same review.
+
+The PowerShell immortal supervisor now permits one initial launch per
+explicit invocation only when the worker lock, launch marker and RAM
+registry permit it and process discovery succeeds. It writes and flushes
+`state/autoapply/portal-review/supervisor-launch.pending` before spawning.
+It never auto-respawns a live-submit worker, even on exit 0, and never
+auto-clears the marker or a stale supervisor lock. It no longer auto-starts
+or kills the CAPTCHA sidecar. This is a temporary fail-closed operating mode,
+not the final unattended recovery design. Do not remove markers to force
+through a launch; review the old worker, descendants, and dispatch evidence.
