@@ -113,6 +113,9 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   if (row.owner || !['queued','paused_for_review'].includes(row.status)) {
     return finish('skipped_uncertain_dispatch', 0, 'row is not available to Q02; no dispatch');
   }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return finish('skipped_uncertain_dispatch', 0, 'invalid queue payload; manual review required');
+  }
   if (isUncertainPriorDispatch(payload)) {
     return finish('skipped_uncertain_dispatch', 0, 'a prior dispatch is recorded without a verified receipt; reconciliation required first');
   }

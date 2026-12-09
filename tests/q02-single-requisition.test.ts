@@ -357,3 +357,48 @@ test('P6: an unrelated HTTP 200 without employer confirmation records zero recei
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Q02 refuses a row owned by another worker without dispatching', async () => {
+  const root = tempRoot();
+  try {
+    const dbPath = makeDb(root);
+    insertRow(dbPath,'owned','queued',{});
+    const db = new DatabaseSync(dbPath);
+    try { db.prepare("UPDATE applications SET owner='another-worker' WHERE id='owned'").run(); } finally { db.close(); }
+    let sends=0;
+    const result=await runSingleRequisition({jobId:'owned',url:'https://jobs.lever.co/exampleco/owned'},{dbPath,dispatch:async()=>{sends++;return {receipt:null};}});
+    assert.equal(sends,0);
+    assert.equal(result.decision,'skipped_uncertain_dispatch');
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('Q02 late receipt cannot overwrite a changed intent or live owner', async () => {
+  const root=tempRoot();
+  try {
+    const dbPath=makeDb(root);
+    insertRow(dbPath,'changed','queued',{});
+    const result=await runSingleRequisition({jobId:'changed',url:'https://jobs.lever.co/exampleco/changed'},{dbPath,dispatch:async()=>{
+      const db=new DatabaseSync(dbPath);
+      try {db.prepare("UPDATE applications SET owner='successor', payload=json_set(payload,'$.q02IntentId','new-intent') WHERE id='changed'").run();}finally{db.close();}
+      return {receipt:{url:'https://example.test/confirmation',verifiedAt:new Date().toISOString()}};
+    }});
+    assert.equal(result.decision,'dispatched_unconfirmed');
+    assert.equal(readRow(dbPath,'changed').status,'queued');
+    assert.equal(readRow(dbPath,'changed').payload.q02IntentId,'new-intent');
+    assert.equal(readRow(dbPath,'changed').payload.receipt,undefined);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('Q02 two overlapping calls cannot dispatch the same intent twice', async () => {
+  const root=tempRoot();
+  try {
+    const dbPath=makeDb(root);insertRow(dbPath,'race','queued',{});
+    const job={jobId:'race',url:'https://jobs.lever.co/exampleco/race'};
+    let release!:()=>void;const wait=new Promise<void>(resolve=>{release=resolve;});
+    let sends=0;
+    const first=runSingleRequisition(job,{dbPath,dispatch:async()=>{sends++;await wait;return {receipt:null};}});
+    const second=await runSingleRequisition(job,{dbPath,dispatch:async()=>{sends++;return {receipt:null};}});
+    release();await first;
+    assert.equal(sends,1);assert.equal(second.sends,0);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

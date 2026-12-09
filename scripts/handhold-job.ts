@@ -9,6 +9,10 @@
 // Exit codes: 0 = submitted / receipt verified; 1 = struck again (printed
 //   failed actions are the next fix list); 2 = permanent wall (give up).
 import fs from 'node:fs';
+import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { assessSystemMemoryPressure } from '../src/autoapply/memory-guard.js';
+import { reserveMemoryConsumer, releaseMemoryConsumer, DEFAULT_RAM_CONSUMERS_PATH } from '../src/autoapply/shared-memory-budget.js';
 import path from 'node:path';
 import { AutoApplyRunner, type AutoApplyOptions } from '../src/autoapply/runner.js';
 import type { BotRunReport } from '../src/autoapply/types.js';
@@ -49,6 +53,23 @@ function optionsEnvMailboxOff(): boolean {
 }
 
 export async function handholdOne(entry: StruckEntry): Promise<number> {
+  // An uncertain previous dispatch needs independent reconciliation, not another submit.
+  if (/submit clicked|no receipt|unconfirmed|verify manually|ambiguous.dispatch/i.test(entry.reason || '')) {
+    console.log('[HANDHOLD] Prior send may have escaped; reconciliation required. No new dispatch.');
+    return 76;
+  }
+  const consumer = 'handhold-' + process.pid + '-' + randomUUID();
+  if (os.freemem() < 1.4 * 1024 ** 3 || !reserveMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer, process.pid, assessSystemMemoryPressure().recommendedLaneCount, 1, pid => {
+    try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+  })) {
+    console.log('[HANDHOLD] DEFERRED memory_pressure; no browser started');
+    return 75;
+  }
+  try { return await runAdmittedHandhold(entry); }
+  finally { releaseMemoryConsumer(DEFAULT_RAM_CONSUMERS_PATH, consumer); }
+}
+
+async function runAdmittedHandhold(entry: StruckEntry): Promise<number> {
   const capMs = hardCapMs(entry.url);
   const sessionDir = entry.sessionDir;
   const attemptId = `${entry.id || entry.url}:handhold:${Date.now()}`;
