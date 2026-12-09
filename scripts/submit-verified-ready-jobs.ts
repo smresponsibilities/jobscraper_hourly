@@ -42,7 +42,7 @@ async function runSingleJobMode(jobArg: string): Promise<boolean> {
     if (cleanupAcknowledged) cleanupAcknowledged = releaseOwnedMemoryConsumer(reservation);
     if (!cleanupAcknowledged) {
       console.error('[Q02] Cleanup or reservation release unconfirmed; lane remains reserved. Stop and reconcile before new work.');
-      process.exitCode = 75;
+      process.exitCode = 76;
     }
   }
   return cleanupAcknowledged;
