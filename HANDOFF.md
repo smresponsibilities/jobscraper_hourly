@@ -1,5 +1,57 @@
 # Handoff
 
+## Session continuation — "fill 1000" loop verified 20:08 IST, 10 December 2026
+
+Operator: "fill 1000" (campaign instruction, same goal: applied >= 1000).
+Found applied=481/1000, gate cycling zero-browser, wrapper DOWN at 0-effective-
+pool (by design). No stop file. Changes:
+
+- **Wrapper relaunched** via `scripts/handhold-liveness.ps1` (canonical path):
+  TARGET=5000 env, ram floor 0.8 GB, force-submit + captcha-agent. Exited
+  14:38Z in 0 min — eligible pool=0 (stall-class 400 rows/3 companies + deep-wall
+  absorbs the rest). By-design no-op; poller relaunches each tick.
+- **Loop pillars verified**: watchdog heartbeat fresh (ram 1.92-1.98 GB, janitor
+  0 strays, drain=ok, hub=ok, gateAgeMin<=2.4); gate VERDICT FAIL on pool=0
+  (clamp, no crash); mail reconciliation on its own 2h gate (next ~21:38 IST);
+  poller `jobscraper-handhold-poller` enabled, next tick 20:30 IST.
+- **Supply note**: hourly hunt still publishing (origin/data `3147af5` 14:13Z,
+  "catalog: 22 new"), drain passes import 0 — boards, not roles; fast-ATS queue
+  stays dry until hunts land jobs. Applied frozen at 481 awaiting acks; mailbox
+  still empty (operator item cont.9: restore Gmail account = the conversion
+  unlock).
+- **Commit**: campaign-raise code that previous sessions left uncommitted
+  (goal-status.mjs reads target/delta from goal-campaign.json,
+  handhold-liveness.ps1 + overnight-job-checkpoint.ps1 SUBMIT100_TARGET=5000,
+  prove-100-jobs.ts gate target 500, submit-100.cjs) committed together with
+  both handoffs (`1537e1c`-style ops checkpoint).
+
+Operator: "continue and fill 1000 jobs". Found applied=481/1000, gate UP, wrapper
+DOWN (run-2 driver had completed; nothing relaunching it). Changes:
+
+- **Wrapper relaunched** via `scripts/handhold-liveness.ps1` (canonical path):
+  PID 43784, `--resume-to-receipts`, SUBMIT100_TARGET=5000, RAM floor 0.8 GB,
+  force-submit + captcha-agent env. Pool 526 rows, first dispatch row 814
+  (DH Pace, greenhouse). Note: DH Pace still passes the wrapper wall rule via
+  its 2 lucky sends — the run-2 deep-wall exclusion lives only in the handhold
+  picker, not the wrapper. Left as-is (T1/CAS prevents double-send).
+- **Gate UP** unchanged (target=500, `out/pass-1-live.log` fresh; watchdog
+  GATE_RESTARTED 02:59). Drain/hunt, hub, janitor healthy: heartbeat ram
+  1.1–1.3 GB, 0 stray trees.
+- **Supply audit** (`scratch/probe-pool-100.mjs`): queued
+  REQUEUED_CAPTCHA_RETRY 394; paused_for_review 575 (194 ATS-eligible — but the
+  run-2 audit stands: parked classes carry dispatch evidence, DO NOT requeue).
+  24h ledger: 97 submitted_unconfirmed, 183 pre_submit_blocked (self-recycling
+  via rollback+retry).
+- **Ack autoreconciler DRY-RUN: 0 convertible** (no new acks since run 2).
+- **Poller re-enabled** (`jobscraper-handhold-poller`, every 30 min): the
+  2026-12-09 note left re-enabling as an operator call — the "continue" invoke
+  is that call. Its prompt already carried the fill-1000 playbook (goal +
+  checkpoint, liveness, mail DRY-RUN). Coverage gap it closes: `out/watchdog.ps1`
+  does NOT handle wrapper liveness (no submit-100 handling), and
+  `overnight-job-checkpoint.ps1` is single-shot with a receipts>=100 stop —
+  the poller is the only wrapper keeper while the goal is open.
+
+
 ## Handhold-100 run 2 — operator "submit 100", 9 December 2026 (evening)
 
 Operator instruction executed as a second handhold-100 batch. Supply audit first

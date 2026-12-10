@@ -127,6 +127,10 @@ function loadCandidates() {
     // lowest rank so they only run after every known-converting ATS row.
     else if (/smartrecruiters\.com|smartr\.me/i.test(u)) ats = 'smartrecruiters';
     if (!ats) continue;
+    // RETRY-CAP (2026-12-10): honor the picker's retryCount<3 discipline here
+    // too — retry-exhausted rows (Roblox 8417328, nav-dead every pass) were
+    // re-claimed and re-burned by the wrapper pool otherwise.
+    if (Number(p.retryCount || 0) >= 3) continue;
     const reason = String(p.reason || p.error || '');
     if (/captcha|challenge|cloudflare|login|sign|password|verification|mailbox|otp|no receipt|reconcile|ambiguous|q02_dispatch/i.test(reason)) continue;
     if (p.submissionAttempted === true || p.submissionPhase) continue; // already dispatched
@@ -173,6 +177,43 @@ function loadCandidates() {
     console.log(`stall-class skip: ${before - out.length} rows from ${recentBlockedCompanies.size} recently-blocked companies (>=3 blocks, 0 sends in 3h)`);
     log(`stall-class skip: ${before - out.length} rows from ${recentBlockedCompanies.size} recently-blocked companies (>=3 blocks, 0 sends in 3h)`);
   }
+  // DEEP-WALL SKIP (2026-12-10, ported from handhold picker v2): a company
+  // with >=10 pre_submit_blocked rows in 24h is a structural wall even when a
+  // few historical sends defeat the 0-send rules above (DH Pace: 62 blocks/24h
+  // DB-wide but 10 in this wrapper's ledger — the ledger undercounts because
+  // gate/driver attempts are not recorded here — and its 2 lucky sends defeat
+  // both the 3h stall-class skip and the in-cycle 0-send burn-cap, so every
+  // attempt burned ~6-7 min of the single sequential lane at 0% yield before
+  // the phantom-click rollback). Threshold is 10 here vs the picker's 20 for
+  // exactly that undercount; converting companies are untouched (Bosch 5b/4s,
+  // NielsenIQ 3b/13s stay). Time-bounded (24h), selection-only, T1-safe:
+  // excluded rows stay queued for the gate / next campaigns, and any company
+  // that converts re-enters when its window ages out.
+  const deepWall = new Map(); // normalized company -> pre_submit_blocked count in 24h
+  for (const ledgerPath of ['out/submit-100-results.jsonl', 'out/submit-100-b-results.jsonl']) {
+    try {
+      const cut = Date.now() - 24 * 3600_000;
+      for (const line of fs.readFileSync(ledgerPath, 'utf8').split(/\r?\n/).filter(Boolean)) {
+        let rec;
+        try { rec = JSON.parse(line); } catch { continue; }
+        const co = String(rec.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        if (!co || Date.parse(rec.at || '') < cut) continue;
+        if (rec.classification === 'pre_submit_blocked') deepWall.set(co, (deepWall.get(co) || 0) + 1);
+      }
+    } catch { /* ledger absent — skip */ }
+  }
+  const deepWallCompanies = new Set();
+  for (const [co, blocks] of deepWall) if (blocks >= 10) deepWallCompanies.add(co);
+  if (deepWallCompanies.size > 0) {
+    const before = out.length;
+    for (let i = out.length - 1; i >= 0; i--) {
+      const co = out[i].company.toLowerCase().replace(/[^a-z0-9]+/g, '');
+      if (co && deepWallCompanies.has(co)) out.splice(i, 1);
+    }
+    console.log(`deep-wall skip: ${before - out.length} rows from ${deepWallCompanies.size} companies (>=10 pre-submit blocks/24h; sends do not protect)`);
+    log(`deep-wall skip: ${before - out.length} rows from ${deepWallCompanies.size} companies (>=10 pre-submit blocks/24h; sends do not protect)`);
+  }
+  // SR-DATADOME (2026-12-09): per-company skips did not stop the burn — DataDome
   // SR-DATADOME (2026-12-09): per-company skips did not stop the burn — DataDome
   // blocks the whole smartrecruiters class on this farm ([SR] DataDome challenge
   // persisted; 8/8 recent rows pre_submit_blocked, zero sends, ~38s per row at 0%

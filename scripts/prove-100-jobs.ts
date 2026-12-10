@@ -191,6 +191,38 @@ function loadCandidates(args: ParsedArgs): CandidateJob[] {
         bump('captcha_hostile_or_excluded_employer');
         continue;
       }
+      // RETRY-CAP (2026-12-10, from the handhold picker): rows with
+      // retryCount >= 3 are exhausted. The picker honored this cap but the
+      // gate did not, so a nav-dead row (Roblox greenhouse 8417328,
+      // retryCount=3, fields=0/0 browser-op failure in EVERY pass) was
+      // re-claimed every ~3-5 min and killed each live pass at navigation
+      // before any convertible row could run.
+      if (Number(payload.retryCount || 0) >= 3) {
+        bump('retry_count_exhausted');
+        continue;
+      }
+      // DISPATCH-EVIDENCE GUARD (2026-12-10): a queued row can still carry a
+      // prior UNCERTAIN send (reason=q02_dispatch_unconfirmed, phase=
+      // q02_dispatch_sent, submissionAttempted=true). The wrapper excludes
+      // these at load, but the gate only checked blocker reasons for
+      // paused_for_review rows — so Red Cup IT h32coc (prior unconfirmed
+      // send) was re-filled tonight: a double-send risk on a send that may
+      // still be acked. Apply the wrapper's dispatch-evidence discipline to
+      // every row regardless of status. Rows whose only residue is a rolled-
+      // back pre-submit phase (phantom click with zero network requests,
+      // pre_submit_blocked_repaired) stay claimable — they never dispatched.
+      {
+        const evidenceReason = String(payload.reason || payload.error || '');
+        const evidencePhase = String((payload.submission && payload.submission.phase) || payload.submissionPhase || '');
+        if (
+          payload.submissionAttempted === true ||
+          /q02_dispatch_unconfirmed|q02_dispatch_sent/i.test(evidenceReason) ||
+          /q02_dispatch_sent/i.test(evidencePhase)
+        ) {
+          bump('prior_dispatch_evidence');
+          continue;
+        }
+      }
       if (hostIsQuarantined(url, blocked)) {
         bump('captcha_quarantined_host');
         continue;
@@ -1041,8 +1073,13 @@ async function main(): Promise<void> {
   // (~2 min of RAM per cycle) for a 0-2 row pool, over and over. A tiny pool
   // exits here in seconds instead; the rows stay queued and the next relaunch
   // covers them once the hunt lands.
-  if (args.mode === 'live' && candidates.length < 4) {
-    console.log(`[PROVE-100] POOL_STARVED candidates=${candidates.length} < 4; exiting for watchdog retry`);
+  // 2026-12-10 (fill-1000): threshold 4 -> 1. With the deep-wall, retry-cap
+  // and dispatch-evidence loaders in place the surviving pool is CLEAN — a
+  // 1-3 row pool used to idle up to ~45 min for the next hunt while 3
+  // eligible rows sat claimable (POOL_STARVED deadlock). A bounded pre-sweep
+  // plus 1-3 evaluations beats the idle; an empty pool still exits instantly.
+  if (args.mode === 'live' && candidates.length < 1) {
+    console.log(`[PROVE-100] POOL_STARVED candidates=${candidates.length} < 1; exiting for watchdog retry`);
     return;
   }
   if (candidates.length < args.target) {

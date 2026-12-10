@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
-const GOAL_DELTA = 200;
+const GOAL_DELTA_FALLBACK = 200;
 const GOAL_FILE = 'out/goal-campaign.json';
 const DB_PATH = 'state/autoapply/portal-review/queue.sqlite';
 
@@ -28,12 +28,13 @@ try { db.close(); } catch {}
 if (!fs.existsSync(GOAL_FILE)) {
   fs.writeFileSync(GOAL_FILE, JSON.stringify({
     startApplied: applied,
-    goalDelta: GOAL_DELTA,
-    targetApplied: applied + GOAL_DELTA,
+    goalDelta: GOAL_DELTA_FALLBACK,
+    targetApplied: applied + GOAL_DELTA_FALLBACK,
     createdAt: new Date().toISOString(),
   }, null, 2) + '\n');
 }
 const goal = JSON.parse(fs.readFileSync(GOAL_FILE, 'utf8'));
+const GOAL_DELTA = Number(goal.goalDelta || GOAL_DELTA_FALLBACK);
 const target = Number(goal.targetApplied || Number(goal.startApplied) + GOAL_DELTA);
 const done = Math.max(0, applied - Number(goal.startApplied));
 

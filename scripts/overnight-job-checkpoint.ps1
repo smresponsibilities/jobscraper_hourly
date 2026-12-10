@@ -13,12 +13,17 @@ try {
   $receipts=@($jobs | Where-Object {$_.Group.receiptConfirmed -contains $true}).Count
   $workers=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object {$_.CommandLine -match '(?i)(?:^|[\\/\s"])submit-100\.cjs(?:["\s]|$)|scripts[\\/]submit-verified-ready-jobs\.ts(?:["\s]|$)'})
   if (Test-Path (Join-Path $out 'submit-100.stop')) {$action='operator stop'}
-  elseif ($receipts -ge 100) {$action='target reached'}
+  # 2026-12-10 (fill-1000): receipts target raised 100 -> 533. The old value
+  # predates the raised goal (out/goal-campaign.json: startApplied 467,
+  # targetApplied 1000) and would have stopped relaunching the wrapper at 100
+  # ledger receipts mid-campaign. The poller still stops everything on
+  # GOAL_REACHED.
+  elseif ($receipts -ge 533) {$action='target reached'}
   elseif ($workers.Count) {$action='existing worker owns batch'}
   else {
     $worker=Join-Path $PSScriptRoot 'submit-100.cjs'
     if (!(Select-String -LiteralPath $worker -SimpleMatch '--resume-to-receipts' -Quiet)) {throw 'Receipt-aware launcher missing'}
-    $env:SUBMIT100_TARGET='800'; $env:AUTOAPPLY_FORCE_SUBMIT='1'; $env:AUTOAPPLY_CAPTCHA_AGENT='1'
+    $env:SUBMIT100_TARGET='5000'; $env:SUBMIT100_MIN_RAM_GB='0.8'; $env:AUTOAPPLY_FORCE_SUBMIT='1'; $env:AUTOAPPLY_CAPTCHA_AGENT='1'
     $process=Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList @( ('"{0}"' -f $worker),'--resume-to-receipts') -WorkingDirectory $root -WindowStyle Hidden -PassThru
     $action="continuation launched pid=$($process.Id)"
   }
