@@ -24868,7 +24868,8 @@
     "ats": "ashby",
     "industry": "tech",
     "source": "discovered",
-    "token": "miter"
+    "token": "miter",
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "Mithril",
@@ -61329,7 +61330,7 @@
     "token": "iaamcp",
     "host": "fa.ocs",
     "siteNumber": "CSB",
-    "lastIndiaAt": "2026-12-08T20:02:08.958Z"
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "iabqiz.fa.ocs.oraclecloud.com",
@@ -64348,7 +64349,7 @@
     "token": "litmos",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-03T20:02:51.825Z"
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "Litmus",
@@ -74003,7 +74004,7 @@
     "token": "smithrx",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-02T20:07:23.360Z"
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "Smiths Group",
@@ -82983,7 +82984,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "Mobility",
-    "lastIndiaAt": "2026-12-03T21:02:09.702Z"
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "MODIFI GmbH",
@@ -88459,7 +88460,7 @@
     "token": "prizepicks",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-06T13:01:50.325Z"
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "Prophia",
@@ -89635,7 +89636,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.yash.com",
-    "lastIndiaAt": "2026-12-10T19:03:37.783Z"
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "Evorait",
@@ -100498,13 +100499,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "sable"
-  },
-  {
-    "name": "Safari AI",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "safariai"
   },
   {
     "name": "Safe Software",
@@ -111925,7 +111919,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "level-ai",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "Lifespan",
@@ -112157,7 +112151,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "pltfrm",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "My Money Matters",
@@ -113185,7 +113179,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "servicetrade",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "Supa",
@@ -118427,7 +118421,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs-ta.pwc.com",
-    "lastIndiaAt": "2026-12-10T19:03:37.783Z"
+    "lastIndiaAt": "2026-12-10T20:01:44.693Z"
   },
   {
     "name": "Skechers",
