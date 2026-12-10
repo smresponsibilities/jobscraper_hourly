@@ -49951,14 +49951,6 @@
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
-    "name": "Avela",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "avela",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
     "name": "Aven",
     "ats": "ashby",
     "industry": "tech",
@@ -52862,7 +52854,7 @@
     "token": "careers.cisco.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T14:01:58.910Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "cision",
@@ -54941,7 +54933,7 @@
     "token": "careers.dhl.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T10:01:52.138Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "Diageo",
@@ -56813,7 +56805,7 @@
     "site": "ericsson.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T12:01:46.639Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "Erm",
@@ -61006,7 +60998,7 @@
     "token": "ibqbjb",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-10T13:01:59.007Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "HONK",
@@ -61367,7 +61359,7 @@
     "token": "ialmme",
     "host": "fa.ocs",
     "siteNumber": "ciklum",
-    "lastIndiaAt": "2026-12-10T14:01:58.910Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "Iawmqy",
@@ -65818,7 +65810,7 @@
     "token": "meta",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-09T09:02:13.192Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "Metabase",
@@ -66926,7 +66918,7 @@
     "token": "navapbc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-08T20:02:08.958Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "Navi",
@@ -78994,7 +78986,7 @@
     "token": "weekday-1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T16:01:55.437Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "Weg",
@@ -87507,7 +87499,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "uworld",
-    "lastIndiaAt": "2026-12-06T14:02:02.999Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "Acclaro",
@@ -118442,7 +118434,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs-ta.pwc.com",
-    "lastIndiaAt": "2026-12-10T15:00:32.321Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "Skechers",
@@ -120224,7 +120216,7 @@
     "token": "eeho",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-10T12:01:46.639Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "MicroPyramid Informatics Pvt Ltd",
@@ -126588,7 +126580,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "teamcubate",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "Topsales SRL",
@@ -127094,7 +127086,7 @@
     "token": "experity",
     "host": "wd108",
     "site": "Experity_Careers",
-    "lastIndiaAt": "2026-12-06T17:01:41.462Z"
+    "lastIndiaAt": "2026-12-10T17:02:56.594Z"
   },
   {
     "name": "Illumia, LLC",
