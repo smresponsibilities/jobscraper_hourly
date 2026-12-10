@@ -1,8 +1,56 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-10 21:20 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 02:50 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
-## Bounded iteration 20:57-21:20 IST (2026-12-10, cont. 20 — stranded-class unlock: real fill resumed)
+## Bounded iteration 22:00-02:50 IST (2026-12-11, cont. 22 — MANUAL COMPUTER-USE CAMPAIGN: first manual conversions at lanes 0)
+
+Operator instruction: "lanes 0, use D:\computerusemcp and see and apply yourself manually, note what we did for future corrections, no laziness, document and make utilities for your computer use." Goal: applied >= 1000 (481 at start, 14:00 IST stop rule).
+
+**RESULT: applied 481 -> 485 (+4 verified manual conversions, real Chrome + CDP, lane 0).**
+
+- **First 4 manual-applied rows (greenhouse embeds; confirmation URL captured + OCR'd + ledger + guarded DB write):**
+  1. Joblogic — QC Automation Engineer (job-boards.eu.greenhouse.io/4906827101) → `/confirmation` "Thank you for applying to join Joblogic." (dbg2-015.png)
+  2. Prolific — AI Trainer CAD/Python (4947393101) → "Thank you for applying... received." (row-picked2-042.png)
+  3. Prolific — AI Trainer (4942650101) → `/confirmation` (p3-g-066.png)
+  4. Prolific — AI Trainer (4947408101) → `/confirmation` (p4-z2-077.png)
+- **Why desktop-computer-use MCP was replaced mid-session**: the MCP's list_windows cannot see Chrome windows (enumeration blind spot; Edge/Settings/Cline visible), and get_window_state with include_text hangs on Chrome (deep UIA walk). Windows OCR (Windows.Media.Ocr) + CDP (--remote-debugging-port=9333) replaced it for browser work. MCP stays useful for NATIVE dialogs (e.g. file pickers).
+- **The killer finding**: `out/watchdog-heartbeat.log` "janitor=KILLED stray tree root=28408" — the browser janitor reaps root Chrome trees on pipeline-owned profiles (`state/autoapply/*`) with no live owner node. The manual Chrome MUST use a profile OUTSIDE the repo: `D:\computerusemcp\manual-cu-profile` (janitor-safe).
+- **Batch-budget rule**: any harness batch over ~30s gets kill-treed (chrome dies with it). All CDP tool calls capped 12s; every command under 25s.
+- **The CDP driver never-exit bug**: the open WebSocket kept the event loop alive; every batch hung to 30s and killed chrome. Fix: `main().then(() => process.exit(0))`.
+- **typeahead/select commit matrix (core learnings)**:
+  - greenhouse PLAIN embed fields (joblogic/prolific/alphagrep/smartsheet standard fields): native setter + input/change work for text; country/location typeaheads need REAL mouse click + insertText + Enter; react-select (select__input/select__option classes) commits with click(input) + insertText + Enter when the menu opens — readbacks stay '' BY DESIGN (state lives in the component).
+  - Old-embed selectmenu (alphagrep years/python-rate) and the new react embeds (qube/smartsheet/GLG select fields): CDP synthetic keys did NOT commit alone; real-mouse click on the control + OCR-guided click on the option committed (proven on qube Base/Bonus currency). alphagrep/qube/GLG/smartsheet parked BLOCKED with the OCR-option-click playbook — never submitted (never submit a half-committed form).
+  - GLG redirects boards.greenhouse.io → glg.com (careers site; form inside an iframe). Use `https://boards.greenhouse.io/embed/job_app?for=<tenant>&token=<jobid>` — the form renders in the top document (worked).
+  - lever (Lingaro ML/AI Engineer): form at /apply; name/email/phone/urls/cards all filled from the answer bank (9 cards smart-matched incl. salary period=Month, gross, referral=SQL Day 2026). BLOCKED ONLY on the location typeahead — lever's geocoder never renders suggestions for CDP typing (input clears on blur). Parked with the lv-location playbook (slow type + catch the "Loading" drop at ~1.5s).
+  - smartsheet: react-select everywhere + required EEO (privacy notice, gender, transgender, veteran) — same OCR-option-click playbook; privacy-select first (sm-click.js coords flow).
+- **Utilities built this session (scratch/, all Windows-safe)**: `cu-launch2.mjs` (chrome + CDP 9333, external profile), `cu-cdp-apply.mjs` (modes: shot/fields/tree/nav/click/dbl/type/key/scroll/upload/eval/evalf/file/ta/sel/fieldsel/vals/blockr/meta — capped + exit-fast), `ocr.ps1` (Windows OCR with -Words coords), `cu-gh-job.mjs` (generic greenhouse runner: nav → inject answer bank → fill by label → typeaheads → resume → pre-submit shot), `gh-base.js`/`gh-fill-generic.js` (page-side fill cores; fuzzy label→answer matching + radio/select handling), `record-manual-confirm.mjs` (guarded status=applied + receipt write, BUSY retry, ledger append), `manual-ledger.mjs`, `probe-manual-queue.mjs` (clean fast-ATS pool reader: 380 clean rows), `qa-grep.mjs`/`dump-profile.mjs` (answer-bank lookup) plus per-board probes. Full usage in docs/TOOLS-20261205.md "Manual computer-use toolkit".
+- **State left behind (IMPORTANT)**: lanes.json = 0 (operator override for the manual campaign); poller `jobscraper-handhold-poller` PAUSED (so the wrapper never races the manual Chrome); watchdog healthy (zero-browser cycles, ram/janitor ok); no duplicate wrapper; manual Chrome left RUNNING on the smartsheet form at D:\computerusemcp\manual-cu-profile. Poller resume = operator call (or next session after the manual campaign ends).
+- **Blocked/uncertain (parked, NOT submitted)**: alphagrep (selectmenu commit), qube (react-select commit), GLG (react embed + iti-phone holder), smartsheet (EEO react-selects), Lingaro (lever location typeahead). Each has its playbook in the TOOLS doc. No uncertain submission repeated: all parked rows carry NO dispatch evidence (q02_pre_submit* only) — T1-safe retries later.
+- applied=485 next start (goal 1000; +4 manual confirmations; no acks involved). Supply: `probe-manual-queue.mjs` sees 380 clean fast-ATS rows; the OCR-option-click loop + the prolific-style plain-embed flow are both proven.
+
+## Bounded iteration 20:57-21:00 IST (2026-12-10, cont. 21 — unlocked pool converting: first real sends)
+
+- **The fixed pool is CONVERTING**: Onit, Inc. (lever, AI Engineer)
+  `submitted_unconfirmed sends=1` 20:52:20 IST (343s fill — genuine POST,
+  receipt pending ack); HighLevel (lever, SDE II) `submitted_unconfirmed
+  sends=1` 20:54:41 IST (125s). First real sends from the 284-row stranded
+  class within minutes of the cont.20 fix. Rows now carry dispatch evidence
+  → T1-excluded from reloads (no double send).
+- Wrapper grinding: 937→939/5000, row 939 (HighLevel) in flight at 20:57;
+  eligible pool 30 rows ≈ 4-10 h of serial fill at lever pace; each outcome
+  lands in out/submit-100-results.jsonl (2 lines since 15:16Z).
+- **RAM pressure observed, guard handling it**: free 1.0 → 0.65 GB with the
+  wrapper browser (24 chrome procs) + gate browser. Wrapper paces below its
+  0.8 GB dispatch floor; watchdog GATE_RESTARTED 20:52/20:57 (lanes clamp);
+  janitor 0 stray trees — nothing owns-orphan to close; no manual kill.
+- Hunt: 3 consecutive green runs (14:45/14:59/15:01Z, fix 67fb8fe intact
+  through bot commits); catalog `0d14321` "catalog: 2 new" published.
+- Mail: last reconciliation 20:34 IST, self-gated to 22:34 IST (mailbox
+  still empty — Gmail-restore operator item unchanged).
+- applied=481 (delta 0 — the 2 new sends are unconfirmed, convert on ack);
+  gate=UP wrapper=UP; no duplicate wrapper; no uncertain submission repeated.
+
+## Bounded iteration 20:46-20:57 IST (2026-12-10, cont. 20 — stranded-class unlock: real fill resumed; header clock-corrected)
 
 - **HIGHEST-IMPACT FIX VERIFIED LIVE**: rolled-back pre-submit rows were
   stranded by stale guards. The Dec-8 phantom-click rollback / P6 classifier
@@ -17,7 +65,7 @@ Updated: 2026-12-10 21:20 IST (every iteration, atomically). Sanitized: no crede
   - Fix: `scripts/submit-100.cjs` loader admits ONLY `/^q02_pre_submit/`
     phases (all other phases incl. q02_dispatch_sent 443 rows stay T1-excluded);
     picker `handhold-100-ids.mjs` same rule for `dispatchedAt`.
-  - **Live verification 21:16 IST**: wrapper reload pool 0 → 30 rows;
+  - **Live verification 20:46 IST**: wrapper reload pool 0 → 30 rows;
     `[937/5000] dispatching Onit, Inc. (lever) AI Engineer` — the stranded
     tier0 row, running now. Picker corpus restored (AI-first: Marlabs
     AI/ML Engineer, Smart Working Solutions AI Trainer, TSMG, Numrah ML
@@ -32,7 +80,7 @@ Updated: 2026-12-10 21:20 IST (every iteration, atomically). Sanitized: no crede
 - RAM ~2.0 GB; 0 browser trees at iteration start; janitor 0 strays; no
   duplicate wrapper (single canonical liveness relaunch).
 
-## Bounded iteration 20:57-21:15 IST (2026-12-10, cont. 19 — operator: "fill them, submit")
+## Bounded iteration 20:38-20:52 IST (2026-12-10, cont. 19 — operator: "fill them, submit"; header clock-corrected, entries below verified against out/ logs and Get-Date)
 
 - **Operator pressure understood — live fill pushed, evidence below**. The
   pipeline IS dispatching whenever an eligible row exists; the constraint is
