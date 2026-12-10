@@ -13,6 +13,32 @@ Operator instruction: "lanes 0, use D:\computerusemcp and see and apply yourself
   2. Prolific — AI Trainer CAD/Python (4947393101) → "Thank you for applying... received." (row-picked2-042.png)
   3. Prolific — AI Trainer (4942650101) → `/confirmation` (p3-g-066.png)
   4. Prolific — AI Trainer (4947408101) → `/confirmation` (p4-z2-077.png)
+- **Second wave (04:48-05:05 IST, same lanes-0 campaign): +4 more = 489 total (8 manual):**
+  5. Lingaro — ML/AI Engineer (lever) → `/thanks` "Application submitted!" (lv-win-167.png) — lever
+     location typeahead CRACKED: type into #location-input, wait ~2.5s for the "Loading" fetch, then
+     click the `.dropdown-location` suggestion (lv-scan-all.mjs + real click at its coords).
+  6. Marlabs — Azure AI Co-Pilot Engineer (breezy) → "Application Submitted" (br-done2-206.png)
+  7. Marlabs — Data Engineer Enterprise Data & AI (breezy) → "Application Submitted" (mb2done-213.png)
+  8. Marlabs — AI/ML Engineer (breezy) → "Application Submitted" (mb3b-220.png)
+  - **BREEZY RADIO CLASS CRACKED** (the pipeline's longest chronic bug — 3 sessions of 3-hour
+    stalls): the radios are `<label><input type=radio class="ng-invalid-required" ...><span>Yes</span>
+    </label>` wrapped inputs. Playwright point-clicks THE SPAN, which the visually-hidden radio never
+    receives. `input.click() + change event` (br-radio3.js) commits — checked=true, ng-model set,
+    form validates. Marlabs requires: resume uploaded FIRST (the form is invalid while it uploads —
+    the first submit click races it), currency select → Indian Rupee (₹), cLocation → first option,
+    location question → short "Bengaluru, India" (the long bank answer also passes), notice-period
+    radio → Yes, last-working-day + notice fields → "N/A".
+  - **Verification discipline**: one premature record (eybrtr first click raced the resume upload —
+    OCR showed the form, not the confirmation) was caught by OCR verification and UNDONE with the new
+    `scratch/undo-record.mjs` (guarded: only manual receipt + status=applied → back to queued, payload
+    stripped). Re-submitted after the upload settled → confirmed. Rule: NEVER record without the
+    OCR'd confirmation page.
+  - DiDi (both rows) blocked on greenhouse HUMAN-VERIFICATION security code sent to Gmail; IMAP creds
+    CONFIRMED DEAD (AUTHENTICATIONFAILED invalid credentials) — the cont.9 Gmail-restore operator item
+    is now the ONLY unlock for the verification-wall class. Samba intern parked at the toggle-select
+    (menu refuses keyboard/OCR-option commits — subclass of the selectmenu class).
+  - State: lanes 0 + poller paused unchanged; chrome profile D:\computerusemcp\manual-cu-profile;
+    applied=489 (+8 manual); ledger 8 verified entries; commit updated with this wave.
 - **Why desktop-computer-use MCP was replaced mid-session**: the MCP's list_windows cannot see Chrome windows (enumeration blind spot; Edge/Settings/Cline visible), and get_window_state with include_text hangs on Chrome (deep UIA walk). Windows OCR (Windows.Media.Ocr) + CDP (--remote-debugging-port=9333) replaced it for browser work. MCP stays useful for NATIVE dialogs (e.g. file pickers).
 - **The killer finding**: `out/watchdog-heartbeat.log` "janitor=KILLED stray tree root=28408" — the browser janitor reaps root Chrome trees on pipeline-owned profiles (`state/autoapply/*`) with no live owner node. The manual Chrome MUST use a profile OUTSIDE the repo: `D:\computerusemcp\manual-cu-profile` (janitor-safe).
 - **Batch-budget rule**: any harness batch over ~30s gets kill-treed (chrome dies with it). All CDP tool calls capped 12s; every command under 25s.
