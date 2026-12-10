@@ -1,6 +1,40 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-10 20:45 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-10 21:15 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Bounded iteration 20:57-21:15 IST (2026-12-10, cont. 19 — operator: "fill them, submit")
+
+- **Operator pressure understood — live fill pushed, evidence below**. The
+  pipeline IS dispatching whenever an eligible row exists; the constraint is
+  supply + DataDome + acks, not idleness. This iteration's real attempts:
+  - **Avaloq (smartrecruiters, Software Developer-PLSQL, Pune)** — the only
+    eligible row after a manual fast-ATS harvest (polled 260 companies,
+    inserted 1). Wrapper (poller launch 15:00Z) dispatched it:
+    `[936/5000] dispatching Avaloq ... pre_submit_blocked (77s)` — form
+    filled, DataDome blocked pre-submit, clean rollback, retryable, 0 sends.
+    SR class then auto-suspended as designed (SR-DATADOME: 6 blocks, 0 sends
+    in 2h → 2 SR rows excluded at load).
+  - **100MS (lever, Security Engineer - AI Agents, tier0)** — the only clean
+    picker row; handhold attempt via submit-verified-ready-jobs.ts:
+    `decision=skipped_stale sends=0` — posting closed at source (dead since
+    run-2). No submission possible on a closed posting.
+- **Supply math (why 481 is frozen)**: queued 4115 = ~3063 non-fast-ATS
+  (workday/workable/oracle/icims/keka, unsupported or excluded), 447
+  dispatch-evidence (T1-untouchable), 160 deep-wall (DH Pace 80 blocks/24h,
+  FiniteHR 10/24h), 240 stall-class (3h window aging: Endeavor ages in ~11
+  min but is SR=DataDome-walled; FiniteHR re-blocked by deep-wall), ~400 SR
+  DataDome-suspended. Eligible ≈ 0-1 rows per hour; fresh catalog (52
+  roles/2h) contains only 2 fast-ATS (greenhouse/lever) per Cursor probe.
+- **24h ledger**: processed 936 → 935, confirmed=18, unconfirmed=28,
+  pre_submit_blocked=106 (self-recycling). Real sends exist; conversions
+  wait on acks.
+- **Auto-recovery in motion, zero intervention needed**: stall windows age
+  out (wrapper re-pools rows), poller relaunches wrapper 21:00/21:30 IST,
+  hunt publishes hourly (fix 67fb8fe verified), mail reconciliation gate
+  ~22:08 IST (mailbox empty — restore-Gmail operator item remains the sole
+  ack unlock, cont.9).
+- No duplicate wrapper; no uncertain submission repeated; gate zero-browser
+  cycles intact; RAM ~1.9 GB; janitor 0 stray trees.
 
 ## Bounded iteration 20:12-20:45 IST (2026-12-10, cont. 18 — fill-1000 continuation)
 

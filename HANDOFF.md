@@ -32,6 +32,13 @@ pool (by design). No stop file. Changes:
   removed from Install Scrapling, `continue-on-error: true` restored on
   Install Chromium (5/381 boards need it; adapter degrades to empty).
   Verified by dispatched run 48571779218. Details in NIGHTLY_HANDOFF cont.18.
+- **21:15 IST (cont.19, operator "fill them")**: live fill pushed — manual
+  fast-ATS harvest (260 companies → +1 Avaloq SR row) then real dispatch
+  attempt (77s fill → DataDome pre_submit_blocked, clean rollback); sole
+  clean picker row 100MS re-attempted → skipped_stale (closed posting).
+  Supply math in NIGHTLY_HANDOFF cont.19: eligible ≈ 0-1 rows/hour, queued
+  4115 = workday/workable/oracle + dirty 447 + walls 160 + stall 240 + SR
+  DataDome-suspended; applied frozen at 481 awaiting acks (mailbox empty).
 
 Operator: "continue and fill 1000 jobs". Found applied=481/1000, gate UP, wrapper
 DOWN (run-2 driver had completed; nothing relaunching it). Changes:
