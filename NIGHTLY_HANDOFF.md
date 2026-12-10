@@ -1,6 +1,42 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-10 20:08 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-10 20:45 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Bounded iteration 20:12-20:45 IST (2026-12-10, cont. 18 — fill-1000 continuation)
+
+- **Goal**: applied=481/1000, remaining=519 (delta 0, ack-gated). No GOAL_REACHED.
+- **Recurring-failure fix + test (highest impact)**: the 11:01Z hourly hunt
+  FAILED — `Install Scrapling` step died on `playwright install --with-deps
+  chromium` (apt "Unable to locate package xfonts-*" exit 100, likely flaky
+  runner mirror) and, because main's workflow had lost its
+  `continue-on-error` guards, EVERY later step was skipped — no hunt, no
+  catalog publish that hour (checked via step-level run JSON). Patched
+  origin/main (commit `67fb8fe`, pushed via API, no merge-debt touched):
+  1. Install Scrapling: removed the redundant browser install (the cached
+     "Install Chromium" step owns it) — pip install alone can't die on apt.
+  2. Install Chromium: restored `continue-on-error: true` — the step's own
+     comment says only 5/381 boards need a browser and the adapter returns
+     empty when Playwright is missing; a bad install must not kill the hunt.
+  Verification run dispatched: run 48571779218 on 67fb8fe (result below).
+  **Verified 20:56 IST: run SUCCESS end-to-end** — Install Scrapling SUCCESS,
+  Install Chromium SUCCESS, hunt SUCCESS, catalog published `a5bdff5`
+  "catalog: 16 new" (email step fired = new roles found). 16 fresh rows await
+  the next drain/wrapper cycles. The exact step that killed 11:01Z now cannot
+  fail the run.
+  This is the supply pipeline: a dead hunt = no fresh rows for gate/wrapper.
+- **Supply check**: ready pool still dry — picker (`handhold-100-ids.mjs`):
+  walls 2/1 (160 rows), dirty dispatch-evidence 447 (untouchable), non-ATS
+  3063, clean picks 1 (the 100MS lever row the run-2 driver already
+  skipped_stale on 12-09 — not re-burned, T1-safe). stall-class skip absorbs
+  the REQUEUED_CAPTCHA_RETRY 394 until the stall windows age out.
+- **Loop pillars**: watchdog 1-min healthy (ram ~1.9 GB, janitor 0 stray
+  trees, drain=ok, hub=ok, gateAgeMin<=2.4); gate zero-browser pool=0 clamp
+  cycles; `overnight-job-checkpoint.ps1` launched wrapper pid=37016 (exits
+  at 0-pool by design; poller re-launches each 30-min tick, next 20:30 IST);
+  mail reconciliation on its 2h gate (~21:38 IST); mailbox still empty
+  (restore-Gmail operator item, cont.9).
+- No duplicate wrapper (only canonical launchers); no uncertain submission
+  repeated; no new failure class beyond the hunt fix above.
 
 ## Bounded iteration 20:08 IST (2026-12-10, cont. 17 — operator "fill 1000" continuation)
 

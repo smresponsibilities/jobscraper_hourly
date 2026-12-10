@@ -23,7 +23,15 @@ pool (by design). No stop file. Changes:
   (goal-status.mjs reads target/delta from goal-campaign.json,
   handhold-liveness.ps1 + overnight-job-checkpoint.ps1 SUBMIT100_TARGET=5000,
   prove-100-jobs.ts gate target 500, submit-100.cjs) committed together with
-  both handoffs (`1537e1c`-style ops checkpoint).
+  both handoffs (`29f536c` ops checkpoint).
+- **Hunt fix (20:45 IST)**: hourly hunt run 11:01Z failed — Install
+  Scrapling's `playwright install --with-deps chromium` died on a flaky apt
+  mirror (exit 100) and, with `continue-on-error` lost on main, skipped every
+  later step incl. the catalog publish (one supply hour lost). Pushed
+  `67fb8fe` to origin/main (via API, merge debt untouched): browser install
+  removed from Install Scrapling, `continue-on-error: true` restored on
+  Install Chromium (5/381 boards need it; adapter degrades to empty).
+  Verified by dispatched run 48571779218. Details in NIGHTLY_HANDOFF cont.18.
 
 Operator: "continue and fill 1000 jobs". Found applied=481/1000, gate UP, wrapper
 DOWN (run-2 driver had completed; nothing relaunching it). Changes:
