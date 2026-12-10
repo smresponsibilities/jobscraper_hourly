@@ -70,7 +70,9 @@ jobs:
       - name: Install Scrapling
         run: |
           pip install "scrapling[fetchers]==0.4.15" playwright
-          playwright install --with-deps chromium
+          # Browser + deps install lives in the cached "Install Chromium" step
+          # below. A flaky apt mirror here killed run 48531015783 (exit 100)
+          # and skipped the catalog publish for the whole hour.
 
       # State lives in the Actions cache between runs, not in a commit. Committing
       # it hourly would add a full copy of the file to git history 24 times a day.
@@ -176,6 +178,7 @@ jobs:
       # so this reads as a one-off network stall rather than a real fault:
       # worth retrying instead of giving up on the first attempt.
       - name: Install Chromium
+        continue-on-error: true
         uses: nick-fields/retry@v4
         with:
           timeout_minutes: 5
