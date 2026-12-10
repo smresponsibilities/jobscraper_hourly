@@ -26919,7 +26919,8 @@
     "ats": "lever",
     "industry": "tech",
     "source": "discovered",
-    "token": "q-ctrl"
+    "token": "q-ctrl",
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "QA Wolf",
@@ -47309,7 +47310,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "AccorHotel",
-    "lastIndiaAt": "2026-12-09T12:04:21.389Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Accredited Labs",
@@ -47613,7 +47614,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "aecom2",
-    "lastIndiaAt": "2026-12-09T16:02:02.641Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Aera Technology",
@@ -48503,7 +48504,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T04:02:32.849Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Ambi Robotics",
@@ -52861,7 +52862,7 @@
     "token": "careers.cisco.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-09T17:01:54.870Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "cision",
@@ -55903,7 +55904,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "EgisGroup",
-    "lastIndiaAt": "2026-12-08T05:01:55.846Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "DP World",
@@ -57276,7 +57277,7 @@
     "token": "fa-ekwr-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1001",
-    "lastIndiaAt": "2026-12-09T12:04:21.389Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Fa Elxu Test Saasfaprod1",
@@ -57306,7 +57307,7 @@
     "token": "fa-emqh-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1001",
-    "lastIndiaAt": "2026-12-09T09:02:13.192Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Fa Epcb Saasfaprod1",
@@ -57406,7 +57407,7 @@
     "token": "fa-etqo-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-09T07:01:55.793Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Fa Etvl Saasfaprod1",
@@ -57536,7 +57537,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-09T15:02:06.931Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -58018,7 +58019,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "five9",
-    "lastIndiaAt": "2026-12-06T07:02:37.362Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "fivetran",
@@ -61138,7 +61139,7 @@
     "host": "career2.successfactors.eu",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T04:02:32.849Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Huawei Technologies",
@@ -63750,7 +63751,7 @@
     "token": "larsentoubrocareers",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-09T22:03:30.385Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "LAT Aerospace Private",
@@ -65611,7 +65612,7 @@
     "token": "meesho",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-07T18:11:59.376Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Megaport",
@@ -72326,7 +72327,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "rotork1",
-    "lastIndiaAt": "2026-12-07T10:56:59.757Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "route",
@@ -74318,7 +74319,7 @@
     "token": "sonicwall",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-09T16:02:02.641Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "sonobello",
@@ -77338,7 +77339,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "turnertownsend",
-    "lastIndiaAt": "2026-12-09T13:01:54.818Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Turnkey",
@@ -80141,7 +80142,7 @@
     "token": "zoominfo",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-09T23:01:56.911Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Zscaler",
@@ -84684,7 +84685,7 @@
     "source": "discovered",
     "token": "hp.eightfold.ai",
     "site": "hp.com",
-    "lastIndiaAt": "2026-12-10T00:34:21.458Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Ace1950",
@@ -84741,7 +84742,7 @@
     "source": "discovered",
     "token": "ADV1023AVR",
     "site": "6051d363-03fe-4650-945e-f836306a8388",
-    "lastIndiaAt": "2026-12-09T07:01:55.793Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Arrivia",
@@ -88554,7 +88555,7 @@
     "token": "shinvestmentsllc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-09T23:01:56.911Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Springsworkstherapeutics",
@@ -89474,7 +89475,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.syngeneintl.com",
-    "lastIndiaAt": "2026-12-09T11:02:09.952Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Tata Motors",
@@ -89794,7 +89795,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.heromotocorp.com",
-    "lastIndiaAt": "2026-12-09T09:25:34.324Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Hollister Incorporated",
@@ -107982,7 +107983,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.hpe.com",
-    "lastIndiaAt": "2026-12-09T11:02:09.952Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Human Made, makers of Altis DXP",
@@ -109028,7 +109029,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "english-stonex.icims.com",
-    "lastIndiaAt": "2026-12-07T20:02:09.588Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Swivel",
@@ -114763,7 +114764,7 @@
     "token": "snhu",
     "host": "wd503",
     "site": "External_Career_Site",
-    "lastIndiaAt": "2026-12-04T21:21:23.124Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Nutrabay",
@@ -118456,7 +118457,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.siemens-healthineers.com",
-    "lastIndiaAt": "2026-12-10T04:02:32.849Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "GNP",
@@ -125361,7 +125362,7 @@
     "token": "speed",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-08T06:01:54.735Z"
+    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
   },
   {
     "name": "Superops Technologies Private Limited",
