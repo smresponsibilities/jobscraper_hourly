@@ -39,6 +39,14 @@ pool (by design). No stop file. Changes:
   Supply math in NIGHTLY_HANDOFF cont.19: eligible ≈ 0-1 rows/hour, queued
   4115 = workday/workable/oracle + dirty 447 + walls 160 + stall 240 + SR
   DataDome-suspended; applied frozen at 481 awaiting acks (mailbox empty).
+- **21:20 IST (cont.20, stranded-class unlock)**: found 284 fast-ATS rows
+  orphaned by stale guards — wrapper skipped ANY truthy submissionPhase and
+  picker skipped ANY dispatchedAt, but the Dec-8 phantom-click rollback
+  writes retryable q02_pre_submit_* phases with zero network requests.
+  Fixed both loaders to admit ONLY /^q02_pre_submit/ (q02_dispatch_sent 443
+  rows still T1-excluded). Live-verified: wrapper pool 0→30, first dispatch
+  `[937/5000] dispatching Onit, Inc. (lever) AI Engineer`. Real fill has
+  resumed; outcomes tracked in out/submit-100.log + ledger.
 
 Operator: "continue and fill 1000 jobs". Found applied=481/1000, gate UP, wrapper
 DOWN (run-2 driver had completed; nothing relaunching it). Changes:

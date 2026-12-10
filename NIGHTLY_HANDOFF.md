@@ -1,6 +1,36 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-10 21:15 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-10 21:20 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Bounded iteration 20:57-21:20 IST (2026-12-10, cont. 20 — stranded-class unlock: real fill resumed)
+
+- **HIGHEST-IMPACT FIX VERIFIED LIVE**: rolled-back pre-submit rows were
+  stranded by stale guards. The Dec-8 phantom-click rollback / P6 classifier
+  write `q02_pre_submit_*` phases (phantom click, blocked-before-click,
+  repaired, captcha-deferred) — intents that NEVER clicked submit
+  (networkDispatchCount=0) — but the wrapper skipped ANY truthy
+  `submissionPhase` and the picker skipped ANY `dispatchedAt`, so 284
+  fast-ATS rows (Onit AI Engineer, GitLab x2, DoorDash India, Zimperium x2,
+  Metabase, Supabase, Twilio, HighLevel x3, particle41 AI Engineer, Tower
+  Research, MongoDB…) sat queued but poisoned forever while applied stayed
+  frozen.
+  - Fix: `scripts/submit-100.cjs` loader admits ONLY `/^q02_pre_submit/`
+    phases (all other phases incl. q02_dispatch_sent 443 rows stay T1-excluded);
+    picker `handhold-100-ids.mjs` same rule for `dispatchedAt`.
+  - **Live verification 21:16 IST**: wrapper reload pool 0 → 30 rows;
+    `[937/5000] dispatching Onit, Inc. (lever) AI Engineer` — the stranded
+    tier0 row, running now. Picker corpus restored (AI-first: Marlabs
+    AI/ML Engineer, Smart Working Solutions AI Trainer, TSMG, Numrah ML
+    Engineer…).
+- Safety preserved: submissionAttempted=true and q02_dispatch_sent still
+  excluded (no uncertain submission repeated); stall-class (3h), deep-wall
+  (24h >=10), SR-DATADOME (6b/0s 2h), retryCount<3, in-cycle burn-cap all
+  unchanged and visible in the same load (deep-wall 318 rows, SR 249 rows,
+  stall 1). node --check clean both files.
+- **Supply channel stays healthy**: hunt fix 67fb8fe held through bf72d48
+  bot commit; 15:01Z run in progress; catalog a5bdff5 "16 new" imported.
+- RAM ~2.0 GB; 0 browser trees at iteration start; janitor 0 strays; no
+  duplicate wrapper (single canonical liveness relaunch).
 
 ## Bounded iteration 20:57-21:15 IST (2026-12-10, cont. 19 — operator: "fill them, submit")
 

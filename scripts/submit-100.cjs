@@ -133,7 +133,17 @@ function loadCandidates() {
     if (Number(p.retryCount || 0) >= 3) continue;
     const reason = String(p.reason || p.error || '');
     if (/captcha|challenge|cloudflare|login|sign|password|verification|mailbox|otp|no receipt|reconcile|ambiguous|q02_dispatch/i.test(reason)) continue;
-    if (p.submissionAttempted === true || p.submissionPhase) continue; // already dispatched
+    if (p.submissionAttempted === true) continue; // real uncertain send already left
+    // PRE-SUBMIT PHASES ONLY (2026-12-10): the Dec-8 phantom-click rollback and
+    // the P6 classifier write q02_pre_submit_* phases for intents that NEVER
+    // clicked submit (networkDispatchCount=0 certified for phantom class; the
+    // blocked/repaired/captcha_deferred classes rolled their intent back).
+    // Any OTHER phase (q02_dispatch_sent etc.) = a real
+    // uncertain send — those 443+ rows stay excluded (T1 double-send guard).
+    // Previously ANY truthy submissionPhase was skipped, which stranded every
+    // rolled-back row forever (283 fast-ATS rows counted 2026-12-10 21:0x IST).
+    const rowPhase = String(p.submissionPhase || '');
+    if (rowPhase && !/^q02_pre_submit/.test(rowPhase)) continue;
     if (/job_closed|no longer|expired|position.*closed/i.test(reason)) continue;
     out.push({ id: r.id, company: String(p.company || ''), title: String(p.title || ''), ats, url: u, status: r.status });
   }
