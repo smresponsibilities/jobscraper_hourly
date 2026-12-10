@@ -1,6 +1,16 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 02:50 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 05:25 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Third wave (05:05-05:22 IST, lanes 0): +3 = 492 total (11 manual)
+
+- 9. Lingaro Cloud DevOps Engineer (lever) -> /thanks (lv2-done-226.png); location accepted as typed text on this role.
+- 10. Helpware Mid Software Engineer .Net (breezy) -> "Application Submitted" (hw-done-246.png); gender radio REQUIRED (race optional).
+- 11. Metabase Software Engineer Frontend (lever) -> /thanks (mb8-276.png).
+- **Metabase/lever 'application code' card CRACKED**: required card asks for the code logged in the console on metabase.com/jobs - an EMOJI sequence. Capture via a SECOND CDP tab (scratch/lv-console-code2.mjs -> scratch/_mcode.txt, inject via gen-mb-code.mjs). Never navigate the form tab to fetch it (kills the form state).
+- **Duplicate discipline**: Zimperium SRE row hit lever `already-received` (Dec-5 old send) -> skipped/duplicate via scratch/mark-duplicate.mjs (OCR zim-done-257.png); count unchanged, no double-send.
+- **Dead-slug class**: numrah + startupblink /apply URLs redirect to openings pages - URL-probe before filling.
+- Applied=492; remaining 508; ledger 11 verified; commit updated.
 
 ## Bounded iteration 22:00-02:50 IST (2026-12-11, cont. 22 — MANUAL COMPUTER-USE CAMPAIGN: first manual conversions at lanes 0)
 

@@ -7,7 +7,7 @@ what we did for future corrections / no laziness / document and make utilities f
 
 **RESULT: applied 481 ??? 485 (+4 verified MANUAL conversions, lane 0): Joblogic QC Automation +
 Prolific AI Trainer ??3 (confirmation URLs + OCR'd thank-you pages + ledger + guarded DB writes).**
-Goal 1000 intact; progress 18/533.
+Goal 1000 intact; remaining 508 (11 manual conversions banked: Joblogic, Prolific x3, Lingaro x2, Marlabs x3, Helpware, Metabase — see NIGHTLY_HANDOFF).
 
 Mechanics, in one breath (details in NIGHTLY_HANDOFF cont.22 + docs/TOOLS-20261205.md):
 - The desktop-computer-use MCP can't see Chrome windows (list_windows blind spot) and its UIA
