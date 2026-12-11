@@ -1,6 +1,12 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 10:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 10:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Fifteenth wave (10:00-10:30 IST, lanes 0): 0 conversions; smartsheet re-parked with new facts
+
+- Smartsheet re-opened for the EEO select grind: react-select controls identified (privacy/gender/transgender/veteran x2), plus the NEW finding: an "Autofill my application" button in the form header (class application--header--autofill-*) exists - its click would populate the selects from the uploaded resume, but the header sits above the reachable viewport under the same scroll-bounce that blocks the react-selects (wheel wedges, scrollingElement assignment bounces, submit-scroll advances ~167px per attempt). Parked armed with the playbook: reach the header via repeated submit-scrolls, click Autofill, verify.
+- Supply remains flat: no fresh fast-ATS arrivals.
+- Applied=502; remaining 498; ledger 21 verified.
 
 ## Fourteenth wave (09:30-10:00 IST, lanes 0): 0 conversions; 1 uncertain retry
 
