@@ -2,6 +2,12 @@
 
 Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Thirty-fourth wave (19:30-20:00 IST, lanes 0): +1 conversion (alphagrep DevOps) = 24 verified, applied=505
+
+- alphagrep (old selectmenu/remix class) CONVERTED -> /confirmation "Thank you for applying." (ag-confirm-748.png). Was the last never-converted row in the queue scan.
+- Conversion stack that closed it (documented for future): (1) react-select verify by READING `.select__single-value` text, NOT input.value (input stays "" after commit — the wave-32 "commit never registered" confusion was a false alarm: it HAD committed); (2) type-hint + scan `[role=option]` for the rect + real-mouse click (559,542 etc.); (3) the Attach/Dropbox/Google Drive/Enter manually pills = the cover-letter attach menu (Escape closes it, resume was already attached by the runner); (4) phone dial: click `#country` dial -> type "Ind" -> click "India +91".
+- Applied=505; remaining 495; ledger 24 verified.
+
 ## Thirty-third wave (19:00-19:30 IST, lanes 0): 0 conversions; quantbox submit-noop confirmed
 
 - quantbox round 5: keyboard-Enter on the discipline also failed; the final submit shows zero markers but never advances (submit-noop). All other sections green (identity/country/degree/years/relocate/comp). AUTOAPPLY-FORMS doc carries the quantbox addendum (no-option holder behaviour + the takyr startsWith fix).
