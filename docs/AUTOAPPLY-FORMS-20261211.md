@@ -1,3 +1,15 @@
+## Wave-27 additions (2026-12-11, from the smartsheet/sporty runs)
+- The full conversion stack for the "hard" react-embed row: (1) scrollBehavior fix, (2) real-click the
+  control, (3) keydown-type, (4) scan the option, (5) IF the option rect is offscreen (menus open
+  upward/downward outside the viewport): scroll it into view with the same auto-behavior trick, THEN
+  real-mouse the option. Smartsheet (22 success) = the canonical walk-through.
+- Name vs ID traps: sporty fields are ID-keyed (probe name||id fallback) - fill by id. The
+  Q-labelled selects (English/notice/hear-about) are react-selects - never trust a "Yes" next to the
+  label; verify via the menu open + real click.
+- Hidden-but-real fields to watch: gdpr_demographic_data_consent checkbox (name-based scans miss it
+  on smartsheet - click by row coords), the second veteran/gender EEO pair.
+- Scan pollution: generic 'li' scans pick up job-description bullets - restrict to select__option
+  classes + verify the menu actually opened (options' y inside the viewport).
 # AUTOAPPLY-FORMS — form-class matrix for the LLM-free autoapply pipeline (2026-12-11)
 
 Source: the 25-wave manual computer-use campaign (481 -> 502 applied; 25+ forms dissected).

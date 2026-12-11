@@ -1,6 +1,12 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 16:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 16:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Twenty-seventh wave (16:00-16:30 IST, lanes 0): 0 conversions; sporty progressed (English+location committed)
+
+- Sporty round 2: id-keyed fills (where-based/salary/linkedin/website/notice/GDPR text), country/location + English "Yes" committed via real-mouse (the offscreen-option scroll trick: menus open outside the viewport - scroll the option back with the auto-behavior fix before clicking). Remaining: hear-about + GDPR react-selects (their menus need the same real-click; the GDPR shows the text but needs the select commit). Parked with notes.
+- AUTOAPPLY-FORMS doc updated with the wave-27 lessons (conversion stack, id-keyed traps, gdpr checkbox by coords, scan pollution).
+- Applied=503; remaining 497; ledger 22 verified.
 
 ## Twenty-sixth wave (15:30-16:00 IST, lanes 0): +1 = applied 503 (22 manual) — SMARTSHEET CONVERTED
 
