@@ -1,6 +1,11 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 17:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 18:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Thirtieth wave (17:30-18:00 IST, lanes 0): 0 conversions; quantbox re-parked (school remix-holder)
+
+- quantbox round 2: identity/education years/relocate/bonus/etc id-keyed + country/location dial-menu opened; the ONLY remaining error = 'School is required' (the visible school shows Chitkara University; the remix-holder at the row stays empty; takyr finds no school option - the greenhouse school lookup has no Chitkara entry). The school/discipline REMIX-HOLDER commit stays the ONE open item in the no-LLM matrix (AUTOAPPLY-FORMS doc item 3.1).
+- Applied=504; remaining 496; ledger 23 verified.
 
 ## Twenty-ninth wave (17:00-17:30 IST, lanes 0): +1 = applied 504 (23 manual) — SPORTY CONVERTED
 
