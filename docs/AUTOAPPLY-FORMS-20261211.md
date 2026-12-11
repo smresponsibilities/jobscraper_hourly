@@ -59,6 +59,30 @@ lv-scan-all.js, record-manual-confirm.mjs, undo-record.mjs, mark-duplicate.mjs,
 gh-base.js/gh-fill-generic.js (label->answer fuzzy), probe-fast/fresh/manual-queue.mjs,
 settle-scroll*.js, vision-test/models.mjs.
 
+## Wave-41 addendum (sambanova / sigmoid / netradyne / interviewengineering / astspacemobile)
+- REMIX-HOLDER COMMIT IS NOW CLOSED for react-selects: a REAL option click binds the holder and the
+  holder element VANISHES from the DOM ("holders: []" == committed). The native setter is display-
+  only ALWAYS. Use cu-pick-option.mjs (the whole dance in one call) for every select__input row.
+  Uncommitted-holder detection: querySelectorAll('.remix-css-1a0ro4n-requiredInput') + row text.
+- MONTH HOLDERS (start-month--0/end-month--0) bind via TRUSTED keydown + Tab: focus+select ->
+  Backspace -> key char:8 -> Tab -> holder gone. Native setter does NOT bind (this closed the
+  section-2 "months holder-bound open item").
+- Remote option lists (country/location/education on remix embeds) resolve SLOWLY: the geocode-proxy
+  response is a 200 but the menu mounts after 1.1-3s. Pattern: clear the input (residue mangles the
+  fetch), type, wait for the menu; if n=0 on first attempt the SECOND attempt commits
+  (connection warm). cu-pick-option's 8x700ms wait loop absorbs this.
+- Hidden required checkbox/option groups surface at SUBMIT (validation error reveals them) -
+  aria-invalid=true is the tell (Netradyne database-technologies; the SambaNova office preference).
+  Answer honestly; on US-only lists a literal "N/A" option usually exists.
+- Sentence options: some tenants render full sentences as options ("I am currently in India, and
+  have no plans to move.") - open the menu and READ before picking; exact-match required.
+- Generic fill misfire classes to re-audit on EVERY form: yes/no react-selects (18+, fluent-english,
+  commit-hours, background-check), one-word questions, "Did you know about X", hear-about options
+  (options are CATEGORIES: pick "Job Boards", not "LinkedIn").
+- Honesty pre-submit: JD location via boards-api.greenhouse.io vs candidate city decides on-site
+  answers; conditional "If referred..." fields can still be *required (answer "N/A").
+- Multi-selects render chips as .select__multi-value (hear-about on AST) - verify both value classes.
+
 ## Wave-33 addendum (quantbox school/discipline)
 - The no-option school/discipline fields (curated lists without our entries): takyr finds no option;
   keyboard Enter path also failed; the remix required-holder stays empty. The only green paths
