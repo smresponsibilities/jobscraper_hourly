@@ -1,6 +1,14 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 06:10 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 06:35 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Sixth wave (06:15-06:35 IST, lanes 0): +1 = 499 total (18 manual)
+
+- 18. Nationsbenefits - SRE I (breezy) -> /apply/submitted "Application submitted successfully" (nb-done-356.png). Notes: cSalary must be set AFTER the currency/location selects (they reset it), gender radio required; success URL = /submitted.
+- **Dead-slug class widened**: nucleusteq + fuelerate /apply URLs redirect to the tenant openings home (same as numrah/startupblink) - probe URL before filling; mark and skip.
+- **Sporty Group (Weekend Backend) parked**: job-boards.eu.greenhouse.io new embed - question fields keyed by ID (probe falls back name||id - query by id!), native sets render visible but the VALIDATION holders stay empty (same class as cognite/GLG) - needs the interaction-per-field loop; row stays queued.
+- **Lever submit-click lesson**: text 'Submit application' DOM-click (click-submit-text.js) is the reliable one across tenants; #btn-submit id variant also seen.
+- Applied=499; remaining 501; ledger 18 verified.
 
 ## Fifth wave (05:41-06:10 IST, lanes 0): +3 = 498 total (17 manual)
 
