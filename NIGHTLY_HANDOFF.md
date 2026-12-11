@@ -2,6 +2,32 @@
 
 Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Forty-eighth wave (00:45-02:10 IST, lanes 0): +5 conversions (CCLFG #2, Modus, Tower, WorldQuant, LogicMonitor) = 57 verified applied=537, pool exhaustion + duplicate-send incident (guarded)
+
+- Applied (this leg) 532 -> **537** (progress 70/533), ledger 52 -> **57 verified**. Rows:
+  CCLFG #2 (Specialist Investment Data Mgmt - the cclfg template now takes ~12 tool calls, incl
+  the location text + full ack set), Modus Create Data Engineer-Forward Deployed (monthly-USD
+  salary band $1,000-$2,000 honest 12LPA; years 1-to-3; English Fluent; Full-time checkbox;
+  WRONG-BAND CATCH: a #0 click committed $10,000-$12,000 - chip readback caught it, precise
+  filter fixed it), Tower Research Quantitative Developer (referral text "No" was required),
+  WorldQuant Reference Data Ops Analyst (**"Other" school option beats the school-DB gap** -
+  Other + "Chitkara University" in the conditional box; degree #1 unfiltered / #0 filtered;
+  country/residence India), LogicMonitor DevOps Engineer (employed No via #0-after-filter,
+  gender Man, data-transfer "Acknowledge / Confirm", hear-about recommit).
+- INCIDENT - duplicate send attempt: driven marlabs "Data Pipelines & GenAI" (dv0u6b) straight
+  from the UNFILTERED find-tool; the row carried REAL dispatch evidence (q02_dispatch_sent,
+  dispatchedAt Dec-8, submissionAttempted=true) - the form re-submitted (breezy accepted) but
+  record-manual-confirm REFUSED ("DISPATCH EVIDENCE EXISTS"), so no double-count (applied stays
+  537). RULE ADDED: only drive rows that passed manual-next-row.mjs (the q02_pre_submit phase
+  filter); the find/pool tools are display-only for triage, never for driving. Marlabs
+  Enterprise-Data-AI (tqgr3d) marked duplicate (breezy already-applied).
+- DEAD POSTINGS: logicmonitor SWE-AI (embed -> board error=true), atlys, nucleusteq, provenir
+  (all parked with evidence). Eligible pool now 0 clean rows again; the hourly hunt is the next
+  supply. 20 parked rows total (2 verification-gate forms still wait for the Gmail code).
+- State unchanged: poller paused, watchdog healthy, chrome alive 9333, no goal reached
+  (537/1000, 463 remaining).
+
+## Forty-seventh wave (23:00-00:45 IST, lanes 0): +4 conversions (CCLFG #2, Modus, Tower, WorldQuant) = 56 verified applied=536, eligible pool EXHAUSTED
 ## Forty-seventh wave (23:00-00:45 IST, lanes 0): +4 conversions (CCLFG #2, Modus, Tower, WorldQuant) = 56 verified applied=536, eligible pool EXHAUSTED
 
 - Applied 532 -> **536** (progress 69/533), ledger 52 -> **56 verified**. Rows:
