@@ -1,6 +1,17 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 05:25 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 05:50 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Fourth wave (05:26-05:50 IST, lanes 0): +3 = 494 total (14 manual)
+
+- 12. HighLevel SDE II Frontend (lever) -> /thanks (hl-done-283.png); radio cards committed via per-group pick (dedup bug fixed: group-name seen-set must be per GROUP not per option).
+- 13. Extreme Networks Full-Stack GoLang/Flutter (lever) -> /thanks (ext-done-289.png); single current/expected/notice text card answered inline.
+- 14. Spreetail Software Engineer-II (lever) -> /thanks (sp-done-303.png); 'primary reason' select - pick LinkedIn (NOT 'Other': it triggers a conditional text).
+- **lever select/reason lesson**: 'Other' options often reveal required conditional fields - prefer a concrete option (LinkedIn/site) when one exists.
+- **lever radio lesson**: label context must come from the question BLOCK (radio groups' own <label> holds only the option text); group picks need per-group loops (a per-option seen-set skips the right answer).
+- **Parked this wave (bounded, T1-safe)**: Bjak Applied AI (ashby) - wheel-op wedge + required fields below fold never rendered/readable; ValGenesis (lever) - all requireds answered + zero inline errors but submit is a no-op (lever-submit-noop class, 9 attempts).
+- Ashby first-class notes: fields keyed by uuid names, _systemfield_* for identity/resume (id _systemfield_resume), question titles in the block text - fillable, but the wedge makes long forms unreliable.
+- Applied=495 (481 + 14 manual); remaining 505; ledger 14 verified.
 
 ## Third wave (05:05-05:22 IST, lanes 0): +3 = 492 total (11 manual)
 
