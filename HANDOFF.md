@@ -1,5 +1,33 @@
 # Handoff
 
+## Session continuation — "continue" (wave-54), 01:35 IST, 12 December 2026
+
+Operator: continue lanes 0 till end.
+
+**RESULT: applied 566 -> 572 (+6 verified MANUAL conversions: drivetrain, extreme networks, zimperium,
+100MS, valgenesis (the full lever-location-wall standing list, 5/5) + BJAK = the wave-52b ashby
+submit-mystery CRACKED). Goal 572/1000 (428 remaining).**
+
+- LEVER WALL 5/5: all five parked lever rows converted. Per-tenant nuance: only drivetrain needed the
+  MCP press_key recipe; extreme/100MS/zimperium/valgenesis committed location via plain lv-fill CDP
+  typing (check `#location-input` + `input[name=selectedLocation]` hidden JSON BEFORE the MCP stack).
+  Fixed lever-location.cjs regex bugs (rect `$` anchor + negative coords) - both cost an hour.
+- BJAK MYSTERY SOLVED: the "Missing entry for required field: " panel with EMPTY names = ashby y/n
+  button-pairs losing aria-pressed on the failed-submit re-render (validator can't name an emptied
+  group). Fix = one group at a time: fresh coords (scrollIntoView block:nearest) + real click +
+  pressed readback; re-verify ALL groups after any failed submit. Full recipe in
+  docs/TOOLS-20261205.md Wave-54 + AUTOAPPLY-FORMS-20261211.md. New utils: _fileset.cjs (objectId
+  file-set, ashby remount-safe), _yn-one.js/_yn-click.js/_yn-coords.js, cu-lv-job.mjs (generic lever
+  driver), _bjak-fill.js.
+- sarvam ashby 60-day application cap RE-CONFIRMED live (form filled + resume in, cap screen, no POST).
+- Gmail probe: manual profile NOT logged into Gmail -> the 3 verification gates (northpoint x2 /
+  precisely / zscaler) stay operator-side (mailbox restore).
+- Supply still empty (eligible 0; no hunt rows since 18:00Z); school-DB rows confirmed closed class
+  (6 tenants verified without "Other"). Chrome on 9333 relaunched after it exited on last-tab-close
+  (NOT a janitor kill). Watchdog healthy; gate UP/DOWN cycling normally; wrapper DOWN by design.
+- Wave-54 utilities + fixes committed; parked-manual-rows.txt current (Bjak converted, sarvam
+  re-confirmed capped).
+
 ## Session continuation ??? "manual computer-use campaign", 02:50 IST, 11 December 2026
 ## Session continuation — "work toward 1000 manual submissions", 02:30 IST, 12 December 2026
 

@@ -201,10 +201,14 @@ settle-scroll*.js, vision-test/models.mjs.
   workflow); complex-project #0 internal-tool; React #1 no-professional-interest-in-growing; SMS No;
   salary-ack Yes; desired-salary plain TEXT; hear-about checkbox group REQUIRED (LinkedIn); cover
   letter REQUIRED (attach resume PDF); resume input remounts like doorDash (cover_letter survives).
-- BJAK ASHBY SUBMIT-MYSTERY: fully honest form (Python prof=Yes via real click; LLM providers
-  OpenAI/Anthropic/Gemini checkboxes = the "_option_" pattern where the checkbox's label lives two
-  levels up; consent checkbox separate) but submit loops "Missing entry for required field: " with an
-  EMPTY field name and no aria-invalid anywhere. Parked for a side-by-side human pass.
+- BJAK ASHBY SUBMIT-MYSTERY: SOLVED 2026-12-12 (row converted). The "Missing entry for required field: "
+  panel showed EMPTY field names because ashby RESETS its y/n button-pairs (aria-pressed) on every
+  failed-submit re-render, and the validator cannot name a group whose state emptied - so the missing
+  fields are the y/n groups, not text/checkbox answers. The successful commit = one group at a time:
+  fresh coords via _yn-one.js (scrollIntoView block:nearest - NOT center, which collides coords) -> real
+  CDP click -> aria-pressed readback -> next group. After a failed submit, re-verify ALL y/n groups
+  before resubmitting (they reset silently). Element-dispatch alone does NOT commit; stale-coordinate
+  clicks hit the wrong pair member (BUTTON-PAIR INVERSE).
 - AI-PROVIDER CHECKBOX PATTERN (ashby): provider options render input[type=checkbox] inside
   div._option_xxx; labels are NOT in closest('label') — walk `cb.parentElement.parentElement.innerText`.
 - BUTTON-PAIR INVERSE BUG (ashby): a click at measured coords can hit the OTHER button of the pair
