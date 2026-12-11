@@ -1,6 +1,15 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 05:50 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 06:10 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Fifth wave (05:41-06:10 IST, lanes 0): +3 = 498 total (17 manual)
+
+- 15. Cyderes - Security Engineer CyberArk (lever) -> /thanks (cy-done-323.png); CyberArk experience answered honestly (No - cloud/data security background), EST-shift + office Qs -> Yes.
+- 16. Wing Assistant - Full Stack Developer (lever) -> /thanks (wing3-334.png). **False-positive caught + undone**: the resume-autofill "Success!" banner with the value recap is NOT a submission (form + SUBMIT APPLICATION button still present). Undone via undo-record.mjs (+resubmitted via #btn-submit DOM click -> /thanks). Rule added: only /thanks redirect OR recap-without-submit-button counts.
+- 17. Beghou Consulting - Associate Data Steward (lever) -> /thanks (bg-done-341.png); specialization/compensation/availability cards answered with grounded values.
+- **lever submit variants**: some tenants need #btn-submit DOM click (wing-submit.js) instead of input[type=submit]/text click.
+- **Zimperium Java (ne0lub)**: submit ended in chrome-error://chrome-error page - UNCERTAIN, NOT recorded (T1-safe; next attempt will show already-received if it landed).
+- Applied=498; remaining 502; ledger 17 verified.
 
 ## Fourth wave (05:26-05:50 IST, lanes 0): +3 = 494 total (14 manual)
 
