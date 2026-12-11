@@ -2,6 +2,15 @@
 
 Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Thirty-fifth wave (16:00-18:05 IST, lanes 0): +5 conversions (alphagrep, Marlabs x2, EULER SW, Modulr) = 29 verified, applied=510
+
+- **Big find: 111 eligible rows stuck in q02 pre_submit (blocked/phantom_click/captcha_deferred) at fast-ATS hosts** — the wrapper-lost rows are a fresh manual-lane pool (stuck-list2.mjs shows them; was hidden because probe-manual-queue only looked at phase='q02_pre_submit' in a narrow band). DH Pace cluster = ineligible (US on-site door/window labor) — skip them.
+- Converted: alphagrep DevOps (#24, /confirmation), Marlabs Test Eng Data&GenAI (#25), Marlabs Data Eng Snowflake&dbt (#26), EULER Software Engineer (#27, /apply/submitted "APPLICATION RECEIVED"), Modulr TechOps (#28, /confirmation). Ledger = 29 verified entries. Applied=510 (goal-status shows 509 pending a DB read race; all 5 receipts verified in queue.sqlite as status='applied').
+- **Runner bank-misfill bug class (for AUTOAPPLY-FORMS)**: the generic fill writes the tech-stack answer ("PySpark, Spark, Kafka…") into ANY loose text field — lands in "How many years…", "What is your current title" and similar numeric/title questions. Same bank writes current/expected salary selectmenus to "1", inflates years-radios to "More than 7 years". All verified+corrected manually here; the pipeline needs label-aware value maps for: numeric-years, CTC/title/employer, salary-LPA selects, and lever years-radios (honest bucket by label).
+- **Lever select-lesson again confirmed**: q-open-scan-pick loop handles any jQuery selectmenu; typeahead "Link"/"Ind" jump works.
+- Parked (bounded, no dispatch written): EULER Onboarding Engineer (field cross-pollution after mid-flow reload — form re-fills wrong; needs fresh load then verify values), EULER Data Engineer (same template risk), Interview Engineering (phantom-click class: submit clicks silent), WorldQuant (school remix-holder — no Chitkara in dict), netradyne (dead-slug: careers redirect), Capco Full Stack (long jQuery form; select re-renders reset previous picks — needs bottom-up fill order), Smart Working AI Trainer (lever submit-noop with fully-filled form — retry next session), Fivetran (greenhouse embed — embed/job_app direct-nav WORKS and is a utility; picks re-render/wiped on interactions — needs bottom-up order + immediate submit).
+- Applied=510; remaining ~490; ledger 29 verified.
+
 ## Thirty-fourth wave (19:30-20:00 IST, lanes 0): +1 conversion (alphagrep DevOps) = 24 verified, applied=505
 
 - alphagrep (old selectmenu/remix class) CONVERTED -> /confirmation "Thank you for applying." (ag-confirm-748.png). Was the last never-converted row in the queue scan.
