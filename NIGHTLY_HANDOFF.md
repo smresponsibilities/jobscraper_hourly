@@ -2,6 +2,32 @@
 
 Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Fifty-first wave (04:15-05:10 IST, lanes 0): +5 conversions (DigitalOcean, ABACUS, Neural Concept, Plume, Sauce Labs) = 70 verified applied=550, paused pool CLOSED
+
+- Applied 545 -> **550** (progress 83/533), ledger 65 -> **70 verified** (second half-century).
+  Rows: DigitalOcean Cloud Operations Engineer I (legal names + preferred + pronouns text,
+  hear-about LinkedIn, Hyderabad-based select "Other", consent checkbox, EEO trio); ABACUS
+  Disaster Recovery Engineer (CTC/ECTC texts, EST-shift select Yes, Chennai-hybrid TEXT field
+  honest "Yes - willing to work hybrid in Chennai", notice 0); Neural Concept Platform Engineer
+  (essay-heavy ashby: address, salary, right-to-work, install/upgrade + automation + k8s-honesty
+  + inspirations essays - k8s answered honestly as no-production-yet with the approach);
+  Plume QA DPI Contract (all-plain-text: preferred name, authorized Yes, Hyderabad Yes-text);
+  Sauce Labs Web Developer (minimal identity+typeaheads form).
+- PAUSED POOL NOW CLOSED: all 22 admitted rows are converted (15), parked (lever-location x2,
+  transak-duplicate), or... 5 left at clamp: extreme networks + drivetrain parked on the LEVER
+  LOCATION TYPEREAD WALL (2 lever rows this session: #location-input rejects insertText AND
+  per-char keydown; selectedLocation hidden input stays empty; form otherwise complete incl EEO
+  + comp cards - operator: click the suggestion manually in the running Chrome, then Submit).
+  Hevo Data posted 404 (parked). Transak = breezy already-applied (left alone by the guard).
+- LEVER LESSON this wave: lever typeahead binds keyup handlers - insertText (key char:) fires no
+  key events so the menu never renders; the picker's dispatchKeyEvent typing DID fire but the
+  generic scan then clicked an EEO label (taky misclick - race stayed Asian, verified). The
+  taky/takyr scans must scope to the location dropdown classes for lever forms.
+- State: applied=550, remaining 450; watchdog healthy, chrome alive 9333, zero double-sends;
+  eligible paused=0; queued pool = the known blocked classes only. Supply-bound; next rows come
+  from the hourly hunt drain.
+
+## Fiftieth wave (03:00-04:15 IST, lanes 0): +8 conversions from the PAUSED-POOL unlock (Rubrik, Roboyo, BitGo, IMC, UptimeAI, Bolna, OpenGov, Konrad) = 65 verified applied=545
 ## Fiftieth wave (03:00-04:15 IST, lanes 0): +8 conversions from the PAUSED-POOL unlock (Rubrik, Roboyo, BitGo, IMC, UptimeAI, Bolna, OpenGov, Konrad) = 65 verified applied=545
 
 - Applied 537 -> **545** (progress 78/533), ledger 58 -> **65 verified**. KEY MOVE: the
