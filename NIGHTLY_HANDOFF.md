@@ -1,6 +1,13 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 11:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 11:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Seventeenth wave (11:00-11:30 IST, lanes 0): 0 conversions; quantbox parked (remix-class holders); cognite parked after round 3
+
+- quantbox (EU-GH): country India +91 + degree (Bachelor's Degree) picked via ta suggestion clicks (scroll-fix working throughout the runner!). School text + years + relocate all show values; blocked on the SCHOOL + DISCIPLINE validation: the visible fields take native values but the `remix-css-1a0ro4n-requiredInput` hidden holders won't accept native sets (read back empty - React-controlled). Class = the SAME remix-holder wall as qube/GLG/sporty/cognite. Parked.
+- cognite round 3: the residence selectmenu opens on real click but the list virtualizes (only the visible slice in DOM; Europe-to-Asia entries need the menu's internal scroll - wheels scroll the page, not the menu; typed chars toggle the menu closed; DOM-click found only the iti phone-country span (an accidental-but-harmless India phone pick). Parked with the documented next move: keyboard ArrowDown+Enter after opening.
+- Win from the wave: `ta` suggestion-clicks now work at scale once the scrollBehavior fix is applied (the quantbox runner's country/degree picks prove the pipeline got greener).
+- Applied=502; remaining 498; ledger 21 verified.
 
 ## Sixteenth wave (10:30-11:00 IST, lanes 0): 0 conversions; SCROLL-FIX FOUND (big unlock) + smartsheet autofill gate
 
