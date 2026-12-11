@@ -1,6 +1,13 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 13:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 14:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Twenty-second wave (13:30-14:00 IST, lanes 0): 0 conversions; GLG location cracked, country ghost-menu parked
+
+- GLG re-opened: identity + country (India via runner ta) + all questions set + LOCATION picked cleanly via taky "Bengaluru, Karnataka, India". On submit: the country reverts to "Select a country" (its react-select commit lost / holder empty) and the taky on #country keeps hitting the SHARED location-list ghost menu ('Bengaluru, Karnataka, India' pick) instead of the country dial options. The phone shows digits but the iti holder flags required. Parked with notes.
+- **Consolidated shared-menu class note**: embed variants where #country/#candidate-location/etc. all feed ONE suggestion DOM need per-ROW clicks on the width<4 inputs (IMC cracked via explicit #candidate-location taky; GLG needs the same for the country row's hidden input), not id-based clicks.
+- Supply: still 0 fresh fast-ATS in the windows probed.
+- Applied=502; remaining 498; ledger 21 verified.
 
 ## Twenty-first wave (13:00-13:30 IST, lanes 0): 0 conversions; IMC parked definitively
 
