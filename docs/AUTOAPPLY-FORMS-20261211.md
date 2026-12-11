@@ -1,0 +1,48 @@
+# AUTOAPPLY-FORMS — form-class matrix for the LLM-free autoapply pipeline (2026-12-11)
+
+Source: the 25-wave manual computer-use campaign (481 -> 502 applied; 25+ forms dissected).
+Every rule below is deterministic and codeable — no LLM needed for ANY of it (vision only for
+image captchas).
+
+## 0. Golden rules (apply before anything else)
+- Scroll: `document.scrollingElement.style.scrollBehavior='auto'` BEFORE setting scrollTop, or
+  the smooth-scroll animation reverts every assignment (this was the #1 hidden blocker).
+- React-select commits bind MOUSEDOWN: synthetic `el.click()` sets the display ONLY. Real
+  `Input.dispatchMouseEvent` press+release on the option is mandatory for the STATE. (qube/GLG
+  proved both paths.)
+- Typeahead typing needs KEYDOWN events (per-char `Input.dispatchKeyEvent` with text) — plain
+  insertText is ignored by jQuery-UI/remix menus. Clear the input first (residue mangles).
+- Probe filters must NOT drop width<4 inputs (they are the real typeahead targets) NOR the
+  `remix-css-*-requiredInput` holders.
+- Never poll: screenshot->OCR->decide; every CDP call capped 12s; batches under 25s.
+
+## 1. Form classes (detectable via Probe 0)
+| Class | Signal | Fill | Submit |
+|---|---|---|---|
+| Plain embed (prolific/joblogic family) | ids first_name/country/candidate-location, `.suggestion` menus | native value setter + input/change | text 'Submit application' DOM click; success = /confirmation or thank-you page |
+| React-select (select__input/select__option) | `selOpts` in DOM | real-click control -> keydown type -> real-click the option (takyr) | same; verify no 'required' |
+| Remix-holder (qube/GLG/quantbox/sporty/IMC) | `remix-css-1a0ro4n-requiredInput` | visible fields take values; HOLDERS refuse native sets | SILENT re-render = Submit-Noop (open item: find the holder commit) |
+| Shared-menu ghost (IMC/GLG country) | one suggestion DOM feeds many rows | click the row's width<4 input explicitly (row-index, not id) | - |
+| Squished typeahead (IMC location) | width 2-4px inputs | taky with the FULL option text | - |
+| Verification gate (DiDi/cognite/GLG) | 'A verification code was sent to...' | form may be 100%; gate = email code (IMAP restore) | - |
+| Dead slug | /apply redirects to tenant home | skip after URL probe | - |
+| Application-limit | ashby 'This job has application limits' | skip, cap may reset | - |
+| Honesty-wall | cert-only options (Norima PC/BC/CC) | park, never fake | - |
+
+## 2. Per-ATS checklist (no LLM)
+- greenhouse: identity id-keyed; country/location typeaheads via taky 'India +91'/'Bengaluru, Karnataka, India'; salary as LOCALE numbers; GDPR-referral selects via their EXACT option texts ('Listing on a Job Board' etc.); education select rows (school--0/degree--0/discipline--0) via taky; months = INPUTs expecting '8' (but their required-flag is holder-bound — open item).
+- lever: identity by name attrs; location #location-input type + 2.5s wait + .dropdown-location click; cards answered from the answer bank by label-fuzzy; submits #btn-submit or text; success = /thanks redirect; already-received = duplicate class.
+- breezy: identity cName/cEmail/cPhoneNumber + #fullAddress; radios commit via input.click()+change; YES to notice-period 'Yes' then N/A fields; gender radio required on some; resume must finish uploading; success = /apply/submitted.
+- ashby: _systemfield_* identity + resume id; uuid-name questions by label-block text; radios SHARE one name (index by question order); yn = button._option_1svni_32 (data-option); error links = _errorFieldLink (click = no-op); location = Start-typing input + _floatingContainer suggestion; success = in-page 'Success - Your application was successfully submitted.'; limits screen != success.
+- workday/smartrecruiters: still camo/DataDome-gated (unchanged).
+
+## 3. The two open items (what the no-LLM pipeline should solve next)
+1. REMIX-HOLDER COMMIT: the remix-css-requiredInput holders refuse value-sets AND the visible-input commit is display-only for them. Candidates already proven elsewhere: real-mouse mousedown (taky) on the CONTROL then the OPTION; if that fails, the holders' underlying React state needs the raw pointer events on the row.
+2. SUBMIT-NOOP: forms that re-render silently after validation (valgenesis/protegrity/qube). Next hypothesis: the submit button's handler checks an unbeknownst async condition; try: real-mouse click on the button (takyr), wait, repeat x3 (bjak needed 3).
+
+## 4. Utilities (scratch/) the pipeline can reuse as-is
+cu-cdp-apply.mjs (shot/fields/click/type/key/scroll/ta/taky/takyr/evalf/file/upload),
+ocr.ps1 (-Words for coords), captcha-solve.mjs (vision -> tile coords; gemini-3-flash-preview),
+lv-scan-all.js, record-manual-confirm.mjs, undo-record.mjs, mark-duplicate.mjs,
+gh-base.js/gh-fill-generic.js (label->answer fuzzy), probe-fast/fresh/manual-queue.mjs,
+settle-scroll*.js, vision-test/models.mjs.
