@@ -1,6 +1,14 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 07:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 07:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Eighth wave (07:00-07:30 IST, lanes 0): 0 conversions, 4 parks (+1 new gate class)
+
+- **Rwazi Research Engineer (ashby): FORM 100% COMPLETE + VALIDATED, blocked on the ASHBY IMAGE CAPTCHA** ("Select all images with crosswalks" + VERIFY button — only shown when the rest passes). Story questions answered from the bank (problem/did/outcome/removed/evidence), comp radios (Balanced, Within 7 days), references = ashby Yes/No BUTTON options (`button._option_1svni_32` — NOT radios, the earlier name-grouping confusion), error links = `_errorFieldLink` buttons (click = no-op, ignore). Captcha needs vision (the Dec-6 chain, quota-dead) => row parked with everything banked; a paid vision key converts it instantly.
+- **IMC/economist**: typeahead variants confirmed stuck under CDP (scroll container quirks + suggestion-less typing); forms preserved.
+- **Atlys** closed; **NucleusTeq/Fuelerate** dead slugs.
+- **ashby radio-gotcha documented**: ALL radio questions share ONE `name` attribute (dedup by name collapses groups); group by the QUESTION BLOCK text; option text = parent div text (not label).
+- Applied=499; remaining 501; ledger 18 verified.
 
 ## Seventh wave (06:40-07:00 IST, lanes 0): 0 conversions, 3 parks
 
