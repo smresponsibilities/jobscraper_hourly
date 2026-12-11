@@ -1,6 +1,12 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 17:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 17:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Twenty-ninth wave (17:00-17:30 IST, lanes 0): +1 = applied 504 (23 manual) — SPORTY CONVERTED
+
+- 23. Sporty Group - Weekend Backend Engineer (EU-GH) -> /confirmation "Thanks for your application! ... we've received your application" (sp7-679.png; receipt 2026-12-11T10:02Z). The full stack again: id-keyed fills (bracket-ids '#question_8814321101[]' need the escaped selector!), takyr real-mouse for English/hear-about 'Linkedin'/years '1'/B2B 'Yes', and the final GDPR 'Acknowledge/Confirm' option via real-click. The years input = id 'question_8814321101[]' (brackets in the id - getElementById fails, jQuery/CSS-escaped selector needed).
+- **Back-to-back react-embed conversions (smartsheet + sporty) - the stack is now a repeatable machine**: auto-scroll fix > id-keyed fills > takyr real-mouse selects > option-real-click (GDPR/Acknowledge classes) > submit.
+- applied=504 (481+23); remaining 496; ledger 23 verified.
 
 ## Twenty-eighth wave (16:30-17:00 IST, lanes 0): 0 conversions; sporty near-final (B2B + hear-about committed)
 
