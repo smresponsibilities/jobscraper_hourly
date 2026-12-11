@@ -1,4 +1,4 @@
-## Wave-27 additions (2026-12-11, from the smartsheet/sporty runs)
+﻿## Wave-27 additions (2026-12-11, from the smartsheet/sporty runs)
 - The full conversion stack for the "hard" react-embed row: (1) scrollBehavior fix, (2) real-click the
   control, (3) keydown-type, (4) scan the option, (5) IF the option rect is offscreen (menus open
   upward/downward outside the viewport): scroll it into view with the same auto-behavior trick, THEN
@@ -10,10 +10,10 @@
   on smartsheet - click by row coords), the second veteran/gender EEO pair.
 - Scan pollution: generic 'li' scans pick up job-description bullets - restrict to select__option
   classes + verify the menu actually opened (options' y inside the viewport).
-# AUTOAPPLY-FORMS — form-class matrix for the LLM-free autoapply pipeline (2026-12-11)
+# AUTOAPPLY-FORMS â€” form-class matrix for the LLM-free autoapply pipeline (2026-12-11)
 
 Source: the 25-wave manual computer-use campaign (481 -> 502 applied; 25+ forms dissected).
-Every rule below is deterministic and codeable — no LLM needed for ANY of it (vision only for
+Every rule below is deterministic and codeable â€” no LLM needed for ANY of it (vision only for
 image captchas).
 
 ## 0. Golden rules (apply before anything else)
@@ -22,7 +22,7 @@ image captchas).
 - React-select commits bind MOUSEDOWN: synthetic `el.click()` sets the display ONLY. Real
   `Input.dispatchMouseEvent` press+release on the option is mandatory for the STATE. (qube/GLG
   proved both paths.)
-- Typeahead typing needs KEYDOWN events (per-char `Input.dispatchKeyEvent` with text) — plain
+- Typeahead typing needs KEYDOWN events (per-char `Input.dispatchKeyEvent` with text) â€” plain
   insertText is ignored by jQuery-UI/remix menus. Clear the input first (residue mangles).
 - Probe filters must NOT drop width<4 inputs (they are the real typeahead targets) NOR the
   `remix-css-*-requiredInput` holders.
@@ -42,7 +42,7 @@ image captchas).
 | Honesty-wall | cert-only options (Norima PC/BC/CC) | park, never fake | - |
 
 ## 2. Per-ATS checklist (no LLM)
-- greenhouse: identity id-keyed; country/location typeaheads via taky 'India +91'/'Bengaluru, Karnataka, India'; salary as LOCALE numbers; GDPR-referral selects via their EXACT option texts ('Listing on a Job Board' etc.); education select rows (school--0/degree--0/discipline--0) via taky; months = INPUTs expecting '8' (but their required-flag is holder-bound — open item).
+- greenhouse: identity id-keyed; country/location typeaheads via taky 'India +91'/'Bengaluru, Karnataka, India'; salary as LOCALE numbers; GDPR-referral selects via their EXACT option texts ('Listing on a Job Board' etc.); education select rows (school--0/degree--0/discipline--0) via taky; months = INPUTs expecting '8' (but their required-flag is holder-bound â€” open item).
 - lever: identity by name attrs; location #location-input type + 2.5s wait + .dropdown-location click; cards answered from the answer bank by label-fuzzy; submits #btn-submit or text; success = /thanks redirect; already-received = duplicate class.
 - breezy: identity cName/cEmail/cPhoneNumber + #fullAddress; radios commit via input.click()+change; YES to notice-period 'Yes' then N/A fields; gender radio required on some; resume must finish uploading; success = /apply/submitted.
 - ashby: _systemfield_* identity + resume id; uuid-name questions by label-block text; radios SHARE one name (index by question order); yn = button._option_1svni_32 (data-option); error links = _errorFieldLink (click = no-op); location = Start-typing input + _floatingContainer suggestion; success = in-page 'Success - Your application was successfully submitted.'; limits screen != success.
@@ -58,3 +58,13 @@ ocr.ps1 (-Words for coords), captcha-solve.mjs (vision -> tile coords; gemini-3-
 lv-scan-all.js, record-manual-confirm.mjs, undo-record.mjs, mark-duplicate.mjs,
 gh-base.js/gh-fill-generic.js (label->answer fuzzy), probe-fast/fresh/manual-queue.mjs,
 settle-scroll*.js, vision-test/models.mjs.
+
+## Wave-33 addendum (quantbox school/discipline)
+- The no-option school/discipline fields (curated lists without our entries): takyr finds no option;
+  keyboard Enter path also failed; the remix required-holder stays empty. The only green paths
+  proven so far: a REAL entry pick (degree Bachelor's Degree worked because the degree list HAS it).
+  Forholds: fields WITHOUT the right option = the holder never commits - next idea: submit the form
+  with the DISPLAY value set (the display-only + the submit-noop interplay may flip once the rest
+  passes). quantbox = the reference case (all else green).
+- TAKYR scan fix (implement in the driver): multi-word hints must match startsWith, never contains.
+

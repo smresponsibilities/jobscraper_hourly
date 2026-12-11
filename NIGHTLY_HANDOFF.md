@@ -1,6 +1,11 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 19:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Thirty-third wave (19:00-19:30 IST, lanes 0): 0 conversions; quantbox submit-noop confirmed
+
+- quantbox round 5: keyboard-Enter on the discipline also failed; the final submit shows zero markers but never advances (submit-noop). All other sections green (identity/country/degree/years/relocate/comp). AUTOAPPLY-FORMS doc carries the quantbox addendum (no-option holder behaviour + the takyr startsWith fix).
+- Applied=504; remaining 496; ledger 23 verified.
 
 ## Thirty-second wave (18:30-19:00 IST, lanes 0): 0 conversions; quantbox (country resolved; school/discipline holder + contains-hazard)
 
