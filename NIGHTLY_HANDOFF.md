@@ -1,6 +1,13 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 15:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 15:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Twenty-fifth wave (15:00-15:30 IST, lanes 0): 0 conversions; takyr built; qube 99% but submit-frozen
+
+- **`takyr` mode built**: like taky but with REAL mousePressed+mouseReleased on the picked option (react-select's mousedown commit - the GLG lesson). Live on qube: all four selects re-committed with real clicks (Bachelor's Degree/2026/INR/INR @559,466; takyr-*.png 603-606).
+- qube: no required markers, no verification, no success - the form re-renders frozen (remix Submit-Noop, 9+ attempts across sessions). Parked.
+- The verification-gated trio (DiDi/cognite/GLG - all 100% filled) + qube (99%) convert the moment the Gmail restore lands (cont.9) / the noop is cracked.
+- Applied=502; remaining 498; ledger 21 verified.
 
 ## Twenty-fourth wave (14:30-15:00 IST, lanes 0): 0 conversions; GLG form 100% COMPLETE + VALIDATED, Gmail verification gate
 
