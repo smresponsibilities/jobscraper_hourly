@@ -1,6 +1,11 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 09:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 09:15 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Twelfth wave (09:00-09:15 IST, lanes 0): +1 = applied 501 (20 manual)
+
+- 20. Bjak - Android Software Engineer (ashby) -> in-page "Application Success - Thank you so much for your interest in joining Bjak..." (bj3-441.png + verified text; receipt 2026-12-11T01:10Z). The progressive ladder fully worked: identity, nationality/country, phone, links, the mobile-story essay (honest - personal Chrome-extension + Java REST/ETL), 3x mobile-experience No pairs, UX-improvement No, separate-built Yes, work-visa No pair + recruitment-consent checkbox. The FIRST two submit clicks re-rendered the whole form without errors (nor success) - the third landed. Lesson: on Bjak, click submit until the success swap appears (2-3 attempts typical).
+- Count confirm: applied 501 (queued 4093); remaining 499; ledger 20 verified.
 
 ## Eleventh wave (08:30-09:00 IST, lanes 0): 0 conversions; Harrison.ai parked at the last field
 
