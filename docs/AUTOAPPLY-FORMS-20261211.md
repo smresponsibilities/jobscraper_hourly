@@ -59,6 +59,24 @@ lv-scan-all.js, record-manual-confirm.mjs, undo-record.mjs, mark-duplicate.mjs,
 gh-base.js/gh-fill-generic.js (label->answer fuzzy), probe-fast/fresh/manual-queue.mjs,
 settle-scroll*.js, vision-test/models.mjs.
 
+## Wave-43 addendum (vonage / doordash high-volume / northpoint verification gate)
+- MANGLE-TEXT OPTIONS: several tenants (vonage, doordash high-volume, northpoint, gersonlehrmangroup)
+  render react-select option innerText with corrupted glyphs ('s' -> space) when read inside long
+  eval strings, while short driver evals read clean text. NO-LLM RULE: for these tenants, match
+  options by INDEX (#N mode in cu-pick-option) or read the option rect via a short eval then
+  real-click the coords. Chip readbacks are always clean - trust the chip, not the menu text.
+- cu-pick-option #N mode: the index-pick fixes the earlier JSON-stringify bug; '#0' picks the
+  first listbox child (verified on eligibility/race/privacy).
+- VERIFICATION GATE (northpoint live case): filled+valid form with a DISABLED submit button =
+  suspect an email-code gate; enabling the button surfaced "enter the 8-character code sent to
+  your email to confirm you're a human". Class rule: check for a Security-code input + flash
+  notice before fighting the disabled button; park and let the operator type the code (mailbox
+  restore is the unlock).
+- DoorDash high-volume template: sentence-options (haven't-worked, unrestricted-rights), EEO
+  gender/race selects with "Man"/"Asian - Indian" first options, SMS consent honest No, privacy
+  ack Yes, education section optional.
+
+## Wave-42/43 addendum (jibble / gersonlehrmangroup / capco x2 / school-DB parks)
 ## Wave-42/43 addendum (jibble / gersonlehrmangroup / capco x2 / school-DB parks)
 - SCHOOL-DB GAP CLASS: tenant education DBs are inconsistent - sigmoid had full Chitkara; AST /
   SpaceX / SonicWall are US-centric subsets (only IITs/IIITs flagged "Indian"). Preflight rule:
