@@ -1,6 +1,12 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 18:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 19:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Thirty-second wave (18:30-19:00 IST, lanes 0): 0 conversions; quantbox (country resolved; school/discipline holder + contains-hazard)
+
+- quantbox round 4: the COUNTRY FULLY RESOLVED (real-clicked 'India +91' from the dial panel - the panel renders fully; no menu scroll needed). Degree real-committed (Bachelor's Degree). Remaining: School + Discipline = the same no-option lists (their required-holders stay empty).
+- **TAKYR contains-match HAZARD recorded**: the hint 'University' real-clicked a WRONG option ('Aalborg University') - the scan's contains-fallback must require the hint's FIRST WORD, e.g. startsWith(whole-hint) only for multi-word hints. The school was cleared; no fabricated submission.
+- Applied=504; remaining 496; ledger 23 verified.
 
 ## Thirty-first wave (18:00-18:30 IST, lanes 0): 0 conversions; quantbox dial-menu + school holder
 
