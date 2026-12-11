@@ -1,6 +1,13 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 08:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 09:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Eleventh wave (08:30-09:00 IST, lanes 0): 0 conversions; Harrison.ai parked at the last field
+
+- Harrison.ai Support Engineer (ashby, Bangalore): progressive multi-section form; completed Name/Email/Phone/Resume/Currency/Salary/Notice/LinkedIn + section-2 Location (the ashby `_floatingContainer` suggestion click: type -> wait -> click the DIV at the floating menu coords 835,523) + Gender radios (idx 1 = Male; Row-labels are empty strings - fall back to index) + auth pair (Yes). REMAINING: 'Will you require sponsorship...' - an ashby `_toggleButton_d7ago_3` single-click widget that will not register either DOM or real-mouse clicks (5 attempts; aria-pressed stays null). Parked (row queued).
+- Ashby progressive-form lesson: sections mount on submit-validation; after each successful submit, re-probe for NEW required fields (Location/Gender appeared in section 2).
+- Ashby location typeahead = `input[placeholder*="Start typing"]` + floating menu DIV._floatingContainer (click via live-scan coords).
+- Applied=500; remaining 500; ledger 19 verified.
 
 ## Tenth wave (08:00-08:30 IST, lanes 0): 0 new conversions; 2 parks + 1 limit-wall
 
