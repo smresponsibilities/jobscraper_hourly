@@ -1,6 +1,12 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 14:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 15:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Twenty-fourth wave (14:30-15:00 IST, lanes 0): 0 conversions; GLG form 100% COMPLETE + VALIDATED, Gmail verification gate
+
+- GLG round 3 (the win): referral "Listing on a Job Board" (taky, correct option), all Yes/No react-selects via clear+taky, consent "Yes" REQUIRED the REAL-mouse click (react-select binds mousedown, not click - the displayed values from synthetic clicks didn't register until the real click landed). Submission passed validation; the page reached "A verification code was sent to ... To submit your application, enter the 8-character code" - the human-verification gate (same as DiDi + Cognite). THREE forms now 100%-filled and verification-gated; the cont.9 Gmail-restore converts all three.
+- **react-select commit rule (banked)**: synthetic el.click() sets the DISPLAY only; the STATE commits on a REAL mouse mousedown - the driver's real-mouse click on the option (after the menu opens on a real click) is mandatory. The No-pairs/consent on GLG prove it; the qube/cognite partials likely need the same re-commit.
+- Applied=502; remaining 498; ledger 21 verified.
 
 ## Twenty-third wave (14:00-14:30 IST, lanes 0): 0 conversions; GLG 95% (legal names fixed; referral react-select ghost remains)
 
