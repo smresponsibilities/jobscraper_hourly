@@ -1,6 +1,14 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 06:35 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 07:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Seventh wave (06:40-07:00 IST, lanes 0): 0 conversions, 3 parks
+
+- IMC Java SWE (job-boards.eu.greenhouse.io): full greenhouse form WITH work+education sections (company-name-0/title-0/date pair ids, discipline--0 + start/end month+year) - all filled id-keyed including salary currency INR + years + privacy. BLOCKED on: country/location typeahead suggestions never render for CDP typing on this tenant AND the scroll sticks to the inner document (document.scrollingElement tricks don't move it; the view eventually showed the form top via scrollTop=1100 after the layout settled - flaky). Also phone-country holder. Parked; form ~95% filled; row T1-safe.
+- The Economist Digital Analytics (job-boards.eu.greenhouse.io): same wall - country row unmeasurable (ta measured the hidden holder at y=3687 while the visible row was on-screen; visible typeahead has a different id). Parked.
+- Atlys Backend (ashby): "Job not found" - closed at source; skip.
+- **Sample-size note**: the EU-GH prolific/joblogic-style plain embeds convert; IMC/economist = the SAME domain but a typeahead variant that ignores CDP typing (needs the OCR-option-click loop or real keyboard). Not a blocker class, just the slower loop.
+- Applied=499 (unchanged); remaining 501; ledger 18 verified.
 
 ## Sixth wave (06:15-06:35 IST, lanes 0): +1 = 499 total (18 manual)
 
