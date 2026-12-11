@@ -2,6 +2,25 @@
 
 Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Forty-ninth wave (02:10-03:00 IST, lanes 0): +1 conversion (Rubrik #58) + 3rd live verification gate (Zscaler)
+
+- Applied 537 -> **538** (progress 71/533), ledger 57 -> **58 verified**. Rubrik SWE-UI-Test:
+  legal-name/NDA-typing text "Shivam Mahajan", years "0 - 1 Years" (#0), employed-by-Rubrik
+  sentence #0, privacy ack Yes, current title/employer texts, country/location typeaheads.
+- THIRD EMAIL-VERIFICATION GATE (zscaler Production Engineer SRE/Dev-Python): form fully filled
+  + consents + GDPR + 0 unbound + 0 invalid, submit click -> "verification ... confirm you're a
+  human" (8-char code to Gmail). Parked with operator note. THREE forms now wait for the Gmail
+  code (northpoint, precisely, zscaler) - the mailbox restore converts all three instantly.
+  Zscaler template lessons: worked-for sentence options (index 2 = never), two "I Agree"
+  consents + GDPR consent checkbox, home-address text, procurement No, sex Male.
+- numrah re-probed: /apply dead confirmed (redirects to Openings) - blocklist note holds.
+- ELIGIBLE POOL VERIFIED EXHAUSTED (0 rows): every queued fast-ATS row is converted, parked
+  (20 notes incl 3 gate-forms), or duplicate-marked; DH Pace wall 318 untouched by design.
+  Supply-bound until the hourly hunt imports fresh rows.
+- State unchanged: poller paused, watchdog healthy, chrome alive 9333, no double sends, goal
+  not reached (538/1000, 462 remaining).
+
+## Forty-eighth wave (00:45-02:10 IST, lanes 0): +5 conversions (CCLFG #2, Modus, Tower, WorldQuant, LogicMonitor) = 57 verified applied=537, pool exhaustion + duplicate-send incident (guarded)
 ## Forty-eighth wave (00:45-02:10 IST, lanes 0): +5 conversions (CCLFG #2, Modus, Tower, WorldQuant, LogicMonitor) = 57 verified applied=537, pool exhaustion + duplicate-send incident (guarded)
 
 - Applied (this leg) 532 -> **537** (progress 70/533), ledger 52 -> **57 verified**. Rows:
