@@ -1,6 +1,12 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 12:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 13:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Twentieth wave (12:30-13:00 IST, lanes 0): 0 conversions; IMC parked at the squished-typeahead class
+
+- IMC (EU-GH) round 3: work/edu/currency/years/privacy/base/bonus/consent/confidentiality all filled id-keyed. The Country + Location rows are WIDTH<4 typeahead inputs (invisible in standard probes): the taky clicks land on the shared location-menu (picks like 'Mumbai, India' pollute the wrong row), and repeated submits scroll to the top with only 'Please enter your location'. This embed variant = ghost-menu class (the typeahead DOM serves the same suggestion list to every row). Parked (form preserved).
+- The taky loop remains the class-unlock for the NORMAL-width typeaheads (cognite/qube/quantbox proven); the ghost-menu variant needs per-row input targeting by ROW-INDEX (drop the id-based click, click by the row's y-order).
+- Applied=502; remaining 498; ledger 21 verified.
 
 ## Nineteenth wave (12:00-12:30 IST, lanes 0): 0 conversions; qube cracked-95%-parked at submit-noop
 
