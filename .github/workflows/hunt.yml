@@ -298,6 +298,8 @@ jobs:
         run: echo '::warning::Optional GitHub issue reporting failed; inspect notification steps'
 
       - name: Email new roles
+        id: email_new_roles
+        continue-on-error: true
         if: "!inputs.dry_run_email && github.ref == 'refs/heads/main' && ((!inputs.test_email && steps.outbox.outputs.count != '0') || (inputs.test_email && steps.hunt.outputs.new_count != '0'))"
         uses: dawidd6/action-send-mail@v3
         with:
@@ -311,12 +313,16 @@ jobs:
           subject: '[jobs] ${{ inputs.test_email && steps.hunt.outputs.subject || steps.outbox.outputs.subject }}'
           html_body: file://out/email.html
 
+      - name: Surface email delivery failure
+        if: "steps.email_new_roles.outcome == 'failure'"
+        run: echo '::warning::Email new roles SMTP failed; leaving alerts unacknowledged and continuing catalog/harvest'
+
       - name: Acknowledge accepted email
-        if: "!inputs.dry_run_email && !inputs.test_email && steps.outbox.outputs.count != '0'"
+        if: "!inputs.dry_run_email && !inputs.test_email && steps.outbox.outputs.count != '0' && steps.email_new_roles.outcome == 'success'"
         run: npx tsx scripts/hunt-state.ts ack
 
       - name: Persist sent acknowledgement
-        if: "!inputs.dry_run_email && !inputs.test_email && steps.outbox.outputs.count != '0'"
+        if: "!inputs.dry_run_email && !inputs.test_email && steps.outbox.outputs.count != '0' && steps.email_new_roles.outcome == 'success'"
         env:
           HUNT_STATE_REPO: ${{ vars.HUNT_STATE_REPO }}
           GH_TOKEN: ${{ secrets.HUNT_STATE_TOKEN }}
