@@ -2,6 +2,36 @@
 
 Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Forty-fifth wave (21:25-23:00 IST, lanes 0): +5 conversions (Sporty, NICE, Vyn, MongoDB x2) = 51 verified applied=531
+
+- Applied 526 -> **531** (progress 64/533), ledger 46 -> **51 verified** (half-century). Rows:
+  Sporty Group Data Scientist (EU tenant repeat: country-based select "India", English Yes,
+  hear-about "Linkedin", years numeric-bucket select #1=1, B2B arrangement Yes, accommodations
+  checkbox "No", GDPR ack "Acknowledge/Confirm"); NICE Specialist AI Solution Strategist
+  (plain-text audit: employer "Unemployed", 12 months experience, hybrid Yes, research-factors
+  checkbox group = pick 3 honest: AI-skill-dev, career growth, long-term stability);
+  Vyn Solutions Engineer (ashby first: _systemfield identity, essay answers from qaBank stories,
+  sponsor-No + years-0-1 via native radios, five button-only Yes/No pairs committed by real
+  clicks with fresh coords - verify via missing-errors=0; ashby SUCCESS IS IN-PAGE: "Success
+  Application" replaces the form, URL never changes - it looked like nothing happened);
+  MongoDB Account Development Representative x2 (same template twice: preferred-name text,
+  hear-about LinkedIn filter-pick, sponsorship/worked-at No, gender Male, GDPR demo consent
+  checkbox at submit, 2nd run took ~8 tool calls).
+- ASHBY LESSONS: (1) radios that are VISIBLE inputs commit via real click on the input itself;
+  hidden _option_ BUTTONS commit via real click but a DOM .click() does NOT; (2) after submit the
+  page swaps to an in-page success panel - check for "Success" text + missing-errors=0 before
+  assuming a no-op; (3) the submit click that "did nothing" had actually submitted earlier.
+- PARKS: KKR Pega + KKR Insurance Client Systems (stage-tenant school DB lacks Chitkara, School*
+  required); Quantiq SWE C++ (required C++ coding challenge - .txt attach; no C++ in profile ->
+  honest park, operator may solve). 15 eligible rows remain (worldquant, digicert, fivetran,
+  TSMG-lever, wunderman, shubhashray, venerable, etc.).
+- QUIRK: quantiq label[for] pointed at a select whose menu was a different question (pronouns vs
+  languages) - label/control binding shifted; the only trustworthy signals remain chip readbacks
+  + holder sweep + the submit error panel.
+- State: poller paused (operator override), watchdog healthy (fresh heartbeats, ram 0.25-1.7GB
+  fluctuating with gate cycles), chrome alive on 9333, no double sends, no goal reached.
+
+## Forty-fourth wave (20:10-21:25 IST, lanes 0): +2 conversions (DoorDash #45, CCLFG #46), SECOND live verification gate (precisely)
 ## Forty-fourth wave (20:10-21:25 IST, lanes 0): +2 conversions (DoorDash #45, CCLFG #46), SECOND live verification gate (precisely)
 
 - Applied 525 -> **526** (progress 59/533), ledger 44 -> **46 verified**. DoorDash High Volume
