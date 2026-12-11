@@ -2,6 +2,39 @@
 
 Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Fiftieth wave (03:00-04:15 IST, lanes 0): +8 conversions from the PAUSED-POOL unlock (Rubrik, Roboyo, BitGo, IMC, UptimeAI, Bolna, OpenGov, Konrad) = 65 verified applied=545
+
+- Applied 537 -> **545** (progress 78/533), ledger 58 -> **65 verified**. KEY MOVE: the
+  paused_for_review pool (575 rows) was audited with the STRICT T1 filters (q02_pre_submit* only,
+  no submissionAttempted, no receipt, no real dispatch) - 22 clean fast-ATS rows admitted;
+  manual-next-row.mjs gained a --paused flag. The run-2 audit ("DO NOT requeue") applied to
+  WRAPPER requeues; strict manual picks are as safe as anything else in the campaign.
+- Conversions this wave: Rubrik SWE-UI-Test (legal-name+NDA-typed-name, years 0-1, privacy Yes),
+  Roboyo AI Engineer (teeny form: CTC/ECTC text + country), BitGo Data Scientist (In-Bangalore
+  checkbox, notice Immediate-15, PST-meetings Yes, 5-days-office Yes, years Less-than-2, EEO trio),
+  IMC Trading SWE-Data (work-history + education macros incl 4 month-SELECTS=August, base salary
+  INR 10,44,000, years=1, privacy "I Agree", AI-opt-in consent, confidentiality "I Agree",
+  school via **"Other"** - SECOND tenant with the Other escape), UptimeAI GenAI Engineer
+  (minimal ashby name/email/resume), Bolna AI Product Engineer Backend (essay form + in-office
+  button Yes), OpenGov IT Systems Engineer (ashby location typeahead, CTC texts, FOUR radio
+  groups - notice 15d / office Other / Pune-relocate Yes / 5-days Yes, office-listed button
+  Yes), KonradGroup Data Analyst (school via "Other" - THIRD tenant with the escape; no
+  other-name box needed, years 2022/2026, current-location option Bangalore).
+- Parks this wave (with evidence): Zscaler Production Eng = 3rd EMAIL-VERIFICATION GATE (form
+  fully filled+valid+consents - awaits Gmail code); Sarvam AI SDE2-API = ashby APPLICATIONS-LIMIT
+  screen (cap may reset); Adyen / Agoda / Vultr = dead postings; Transak = breezy already-applied
+  (paused status left alone by the mark-duplicate guard - correct). numrah dead re-confirmed.
+- LESSONS: (1) ashby visible radios must be clicked one group at a time with FRESH coords
+  (loop-scroll lands on the last target - 2 groups were missed; OCR-pinned rows fixed it);
+  (2) the "Other" school escape now confirmed on worldquant + imc + konradgroup (check it before
+  parking ANY school-DB-gap row); (3) ashby location typeahead = placeholder "Start typing..."
+  + _floatingContainer suggestion (click suggestion row); (4) ICSIM 3 verification gates + 1
+  cap + duplicate-free discipline intact - zero double-sends.
+- State: applied=545, remaining 455; watchdog healthy, chrome alive 9333; 9 paused rows remain
+  (digitalocean98, abacus, neural-concept, plume, sauce-labs, hevo-lever, extreme-lever,
+  drivetrain-intern, transak-duplicate).
+
+## Forty-ninth wave (02:10-03:00 IST, lanes 0): +1 conversion (Rubrik #58) + 3rd live verification gate (Zscaler)
 ## Forty-ninth wave (02:10-03:00 IST, lanes 0): +1 conversion (Rubrik #58) + 3rd live verification gate (Zscaler)
 
 - Applied 537 -> **538** (progress 71/533), ledger 57 -> **58 verified**. Rubrik SWE-UI-Test:

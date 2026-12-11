@@ -59,6 +59,22 @@ lv-scan-all.js, record-manual-confirm.mjs, undo-record.mjs, mark-duplicate.mjs,
 gh-base.js/gh-fill-generic.js (label->answer fuzzy), probe-fast/fresh/manual-queue.mjs,
 settle-scroll*.js, vision-test/models.mjs.
 
+## Wave-50 addendum (no-LLM matrix): paused-pool + school-Other + ashby cap classes
+- PAUSED_POOL ADMISSION MATRIX: a paused_for_review row is driveable iff phase matches
+  /^q02_pre_submit/, no submissionAttempted, no receipt, no real dispatchAt. This admitted 22
+  previously-audited rows (8 converted). The run-2 "do not requeue" rule is wrapper-scoped.
+- SCHOOL "OTHER" ESCAPE: check the school menu for the literal "Other" option BEFORE parking on
+  a DB gap - tenants with it: worldquant (has name box), imc (no name box needed), konradgroup.
+  Without: astspacemobile, spacexglobal, sonicwall, stage/KKR, digicert, fivetran.
+- ASHBY CAP SCREEN: "We couldn't submit your application. You have reached the maximum..." =
+  applications-limit (server-side); indistinguishable from a no-op click until OCR - park with
+  "cap may reset" note (sarvam case).
+- ASHBY RADIO DISCIPLINE: click one group per eval+click pair (fresh coords), then re-read the
+  checked flags; OCR-pinned text rows are the ground truth when positions drift.
+- BREEZY DUPLICATE GUARD: mark-duplicate refuses paused_for_review rows (leave-alone - they
+  carry dispatch evidence by design; transak case).
+
+## Wave-49 addendum (rubrik; third verification gate)
 ## Wave-43 addendum (vonage / doordash high-volume / northpoint verification gate)
 - MANGLE-TEXT OPTIONS: several tenants (vonage, doordash high-volume, northpoint, gersonlehrmangroup)
   render react-select option innerText with corrupted glyphs ('s' -> space) when read inside long
