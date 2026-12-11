@@ -2,9 +2,9 @@
 
 Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
-## Forty-second wave (18:26-19:00 IST, lanes 0): +4 VERIFIED conversions (Jibble, Gerson Lehrman, Capco x2), school-DB discovery
+## Forty-second wave (18:26-19:35 IST, lanes 0): +5 VERIFIED conversions (Jibble, Gerson Lehrman, Capco x2, Vonage), school-DB discovery
 
-- RESULT: applied 519 -> **523** (progress 56/533), ledger 39 -> **43 verified**. Rows:
+- RESULT: applied 519 -> **524** (progress 57/533), ledger 39 -> **44 verified**. Rows:
   Jibble SRE (breezy devops, /apply/submitted), GersonLehrmanGroup Data Engineer (the "GLG
   blocked class" busted - gersonlehrmangroup greenhouse tenant is a normal embed: legal names +
   data-consent "Yes" + hear-about "Listing on a Job Board" + EEO), Capco Full Stack Engineer
@@ -26,6 +26,14 @@ Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no crede
 - State: poller paused (operator override), gate down at last read (watchdog cycle), wrapper
   down by design; manual Chrome alive on 9333; 28 eligible rows remain (worldquant, vonage,
   doordash, cclfg, digicert, fivetran, mongo, marlabs-breezy, TSMG-lever, ...).
+- LATE ADDITIONS SAME WAVE: +1 more (Marlabs AI/ML = DUPLICATE, marked via mark-duplicate.mjs -
+  avoids a double-send; vonage Technical Supt Engineer-Voice API CONVERTED #44, applied=524,
+  progress 57/533). Vonage oddity: some tenants mutate react-select option innerText inside
+  long eval strings (visible 's'->space mangling in the picker's normalization) while short
+  driver evals read CLEAN text - fallback that works: read the option rect via a short driver
+  eval, then real-click the coords (legal-right option + declaration "I attest..." both done
+  this way). cu-pick-option gained '#N' index mode + bidi/ZWSP stripping + whitespace
+  normalization + 60-char texts for exactly this class.
 
 ## Forty-first wave (18:00-18:25 IST, lanes 0): +5 VERIFIED conversions (SambaNova, Sigmoid, Netradyne, InterviewEngineering, AST SpaceMobile)
 ## Forty-first wave (18:00-18:25 IST, lanes 0): +5 VERIFIED conversions (SambaNova, Sigmoid, Netradyne, InterviewEngineering, AST SpaceMobile)
