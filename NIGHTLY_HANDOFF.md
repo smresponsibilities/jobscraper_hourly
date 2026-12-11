@@ -1,6 +1,11 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 16:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 17:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Twenty-eighth wave (16:30-17:00 IST, lanes 0): 0 conversions; sporty near-final (B2B + hear-about committed)
+
+- Sporty round 3: hear-about "Linkedin" (the exact option text with lower-case l!) + B2B/B2C "Yes" real-committed via takyr; English yes + where-based + salary + GDPR text + notice + cb earlier. REMAINING: 'How many years of experience in this field' select (its input id unstable across re-renders - the probe found question_8814321101-then-missing; next approach: locate by row-index). Parked.
+- Applied=503; remaining 497; ledger 22 verified.
 
 ## Twenty-seventh wave (16:00-16:30 IST, lanes 0): 0 conversions; sporty progressed (English+location committed)
 
