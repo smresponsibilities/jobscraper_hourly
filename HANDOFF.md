@@ -27,6 +27,14 @@ submit-mystery CRACKED). Goal 572/1000 (428 remaining).**
   (NOT a janitor kill). Watchdog healthy; gate UP/DOWN cycling normally; wrapper DOWN by design.
 - Wave-54 utilities + fixes committed; parked-manual-rows.txt current (Bjak converted, sarvam
   re-confirmed capped).
+- WAVE-55 (same night): SMART RECRUITERS CANARY — DataDome PASSED in the manual headed Chrome
+  (SR rows reachable for the first time: 150 rows q02_pre_submit_captcha_de). BUT the SPL shadow-DOM
+  Easy Apply wizard = deep wall: remounting ids every re-render, City* residence dropdown refuses
+  CDP/UIA/focus typing (nothing opens it), title/date bindings lost on remount. Identity + resume +
+  1 exp + 1 edu entry saved (page-1 Next validated). NO submit, nothing recorded (honest park, row
+  1_qshncq + sr-*.png evidence in out/manual-cu). Class doc in TOOLS Wave-55. New utils: _sr-fill.js,
+  _mcp-click.cjs, shadow-aware _fileset.cjs, label-map probes. Goal unchanged 572/1000 (428 left);
+  gate cycling, wrapper DOWN, Chrome alive on 9333 (about:blank).
 
 ## Session continuation ??? "manual computer-use campaign", 02:50 IST, 11 December 2026
 ## Session continuation — "work toward 1000 manual submissions", 02:30 IST, 12 December 2026
