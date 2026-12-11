@@ -1,6 +1,33 @@
 # Handoff
 
 ## Session continuation ??? "manual computer-use campaign", 02:50 IST, 11 December 2026
+## Session continuation — "lanes 0 continue", 23:45 IST, 11 December 2026
+
+Operator: continue lanes 0, use D:\computerusemcp + manual CDP apply, note corrections, document, make
+computer-use utilities, note form classes for the no-LLM autoapply pipeline.
+
+**RESULT: applied 550 -> 554 (+4 verified MANUAL conversions: Quantbox DevOps, ABACUS Engineer-PS,
+Zeta Global QA, IMC Java SWE Strategy), ledger 76 verified, goal 554/1000 (446 remaining).**
+
+- The 550-to-554 rows were the first conversions taken from the previously INVISIBLE eligible pool —
+  manual-next-row.mjs had a `LIMIT 2500` that hid 41 clean q02_pre_submit rows (fixed to 20000;
+  `manual-gate-audit.mjs` + `queue-categorize.mjs` now bucket the supply: 3591 non-fast-ATS, 620
+  attempted/receipt, 331 blocked-company, 26 parked, 7 retryOver, ~35 pass).
+- NEW WALL CLASS documented (`docs/AUTOAPPLY-FORMS-20261211.md` Wave-52): remix-submit-wall — fully
+  filled form, DOM-correct text field, submit scrolls to it, "This field is required.", ZERO network.
+  instawork (publications link question) + telnyx (language-skills) parked with notes; the no-LLM rule
+  is: submit once -> cu-net-inspect watch -> no POST + re-render = park, never record applied.
+- New utilities: cu-gh-typeahead.mjs (one-call remix typeahead commit), `--tab` support on
+  cu-cdp-apply.mjs (fixed a wrong-tab nav hazard), row-lookup.mjs/db-one.cjs (instant id-LIKE lookups),
+  queue-categorize.mjs, manual-gate-audit.mjs, _probe-cbs.js. Iti phone-country now `tel.iti
+  .setCountry('in')` (coordinate flag-clicks don't work on inline-dropdown iti). scrollBehavior=auto
+  must be set per tab after every nav. Chip-readback discipline caught an IMC gender "#0 = Female"
+  mis-pick (re-picked Male). Dial-code country selects: "India +91" = #1 after filter (BIOT +246 is #0).
+- STATE LEFT (unchanged by design): lanes.json=0, manual Chrome alive on 9333 (6 tabs incl. 2 parked
+  walls + icapitalnetwork untouched), poller paused, gate UP, wrapper DOWN, watchdog healthy,
+  goal-campaign.json target 1000. Next waves: 35-row pool (icapitalnetwork/Protegrity/schrdinger/
+  Bitwarden/economistgroup...) + hourly hunt supply. Verification gates (northpoint/precisely/zscaler)
+  still need the mailbox restore.
 
 Operator: "submit 1000 / lanes 0 / use D:\computerusemcp and see and apply yourself manually / note
 what we did for future corrections / no laziness / document and make utilities for your computer use."

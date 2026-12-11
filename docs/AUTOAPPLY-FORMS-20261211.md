@@ -139,6 +139,42 @@ settle-scroll*.js, vision-test/models.mjs.
   commit-hours, background-check), one-word questions, "Did you know about X", hear-about options
   (options are CATEGORIES: pick "Job Boards", not "LinkedIn").
 - Honesty pre-submit: JD location via boards-api.greenhouse.io vs candidate city decides on-site
+## Wave-52 additions (2026-12-11, session cont.: +4 conversions quantbox/ABACUS/zetaglobal/IMC at applied=554; 2 PARKS on a NEW wall class)
+- REMIX-SUBMIT-WALL CLASS (instawork publications q8692855006 + telnyx language-skills q32774953003): the
+  form REFUSES plain-text fields that are DOM-correct. Symptoms, reproducible: field shows the right
+  value (set via native setter AND via trusted CDP per-char keydown AND insertText), aria-invalid=false
+  after blur, .label--error absent, form.checkValidity() false with the checkbox groups the ONLY
+  :invalid (groups are any-of, satisfied). Real-click submit auto-scrolls to the text field, renders
+  "This field is required." next to it, fires ZERO network requests (cu-net-inspect verified). JS
+  .click() on the submit = no-op. Fields passed on the SAME-window forms elsewhere (salary, notice,
+  base-comp) — the wall hits only specific questions (wording demands links/publications content).
+  DETERMINISTIC HANDLING FOR THE LLM-FREE PIPELINE: (1) after any text-field edit, submit-prep exactly
+  once; (2) watch Network for the POST (cu-net-inspect); (3) POST fired -> receipt watch; NO POST +
+  "required." re-render -> classify wall, park with the question id, NEVER record applied; (4) do not
+  retry the same row without checking parked-manual-rows.txt.
+- DIAL-CODE COUNTRY SELECTS on remix embeds (quantbox/instawork/ABACUS/zetaglobal/IMC): the Country
+  field's option list = country+dial ("British Indian Ocean Territory +246", "India +91"). Filter
+  'India' then pick #1 (BIOT is #0 — contains 'India' too). Chip +91 readback = India committed.
+- #0 IS NOT SAFE ON EEO/SENSITIVE SELECTS: IMC gender "index 0" pick committed FEMALE (option order
+  Female first). ALWAYS chip-verify; re-pick with an explicit 'Male'/'Man' filter. Same for any
+  identity-option list.
+- iti PHONE-COUNTRY (intl-tel-input, inline-dropdown mode): coordinate clicking the flag opens the
+  dropdown at a DIFFERENT position (elementFromPoint = the input itself); the ONLY reliable commit is
+  `el.iti.setCountry('in')` + native-set the number. element.iti expando exists.
+- SCROLLBEHAVIOR note: 'auto' must be set on EVERY tab after EVERY nav (job-boards embeds reset it);
+  scroll+measure in one eval still races -> set before all flows.
+- MANGLE-PROOF INDEX PICKS: "#N" = listbox child N; works when option innerText renders as
+  "Bachelor'  Degree". Chip readback is the ONLY trustworthy commit signal (input stays '' by design).
+- EU boards (job-boards.eu.greenhouse.io) = same remix class as job-boards; /embed/job_app dodge works
+  (ABACUS redirected the tenant page; dodge -> job-boards.greenhouse.io/embed -> redirect to
+  job-boards.../embed/job_app/confirmation on success).
+- GENERIC FILL MISFIRE RE-CHECK (this wave): salary-expectation questions matched essay answers
+  ("Manual loops that everyone accepts...") on ABACUS/non-compete/gender, and "Are you able to work
+  EST" matched the wrong alias. Rule: after gh-fill-generic, grep all inputs for essay-bank phrases
+  and question-answer swaps; fix via fieldsel.
+- PICKER SUPPLY BUG FIXED: manual-next-row.mjs scanned only the newest 2500 rows (LIMIT) — 41 eligible
+  rows were invisible. LIMIT 20000 now. Re-run manual-gate-audit.mjs to see where supply sits
+  (retryOver/attempted/blocked buckets).
   answers; conditional "If referred..." fields can still be *required (answer "N/A").
 - Multi-selects render chips as .select__multi-value (hear-about on AST) - verify both value classes.
 

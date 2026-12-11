@@ -1,7 +1,29 @@
 # NIGHTLY HANDOFF ??? NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 23:45 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Fifty-second wave (23:15 IST 11-Dec, lanes 0, session cont.): +4 conversions (Quantbox, ABACUS-PS, Zeta Global, IMC) = 74 verified applied=554; picker supply hole fixed; 2 parks on a NEW remix-submit-wall class
+
+- Applied 550 -> **554** (progress 87/533, remaining 446), ledger 72 -> **76 verified**. Rows:
+  quantboxresearchpte DevOps Engineer (EU board; school via "Other" chip; country dial-list "India +91";
+  submit -> /confirmation), ABACUS Engineer Professional Services (the /embed dodge beat the tenant-page
+  redirect; CTC/ECTC texts, EST Yes, desired salary fixed from an essay-misfire), zetaglobal QA Engineer
+  (Hydro), IMC Trading Java SWE Strategy (Mumbai; full work-history + education macros, months via
+  index-pick, INR currency, years=1, privacy I Agree, AI-opt-in consent chip, confidentiality I Agree;
+  GENDER MIS-PICK CAUGHT by chip readback: "#0" = Female, re-picked Male).
+- **PICKER SUPPLY HOLE FIXED**: manual-next-row.mjs scanned only the newest 2,500 rows — 41 eligible
+  fast-ATS rows were invisible ("eligible rows: 0" was wrong). LIMIT 20000 -> the pool is 35+ clean
+  rows (icapitalnetwork, Protegrity, schrdinger, modulrfinance, Bitwarden SDET, economistgroup,
+  Fuelerate...). queue-categorize.mjs + manual-gate-audit.mjs now report the buckets.
+- **NEW WALL CLASS (remix-submit-wall)**: instawork Video Platform E3 + telnyx Forward Deployed both
+  ended fully filled with a DOM-correct plain-text question the submit keeps re-flagging as required
+  ("This field is required." + zero network requests). instawork = publications question (requires
+  links content; honest "No" rejected); telnyx = language-skills question. NO-LLM AUTOMATION RULE
+  written into docs/AUTOAPPLY-FORMS-20261211.md: submit once, watch Network, no POST + re-render =
+  park, never record. Both parked with full notes (never touched by the wrapper - q02_pre_submit only).
+- CHROME still up on 9333 (6 tabs: 4 confirmation pages + instawork + telnyx parked forms +
+  icapitalnetwork untouched). No double sends; gate UP, wrapper DOWN (by design), watchdog healthy,
+  poller paused per operator override. Goal 1000 intact (554/1000, 446 remaining).
 ## Fifty-first wave (04:15-05:10 IST, lanes 0): +5 conversions (DigitalOcean, ABACUS, Neural Concept, Plume, Sauce Labs) = 70 verified applied=550, paused pool CLOSED
 
 - Applied 545 -> **550** (progress 83/533), ledger 65 -> **70 verified** (second half-century).
