@@ -1,7 +1,33 @@
 # NIGHTLY HANDOFF ??? NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 23:45 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-12 00:45 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Fifty-second wave part B (23:15 IST 11-Dec onward, lanes 0): +15 conversions (through supplyhouse) = 87 verified applied=565, ELIGIBLE POOL DRAINED TO 0
+
+- Applied 550 -> **565** (progress 98/533 from the 467 baseline), ledger 76 -> **87 verified**. Rows:
+  quantbox DevOps, ABACUS Engineer-PS, zetaglobal QA, IMC Java SWE Strategy, icapitalnetwork Config
+  Dev, Protegrity SWE BigData (ashby), modulrfinance Backend, Bitwarden SDET, schrdinger DevExp,
+  xometry System Dev, konovo Data Processing, Netskope SDET-SASE, particle41 Data Eng-Elasticsearch,
+  DoorDash SE Data Engineering (perfect-fit Spark/Kafka row), supplyhouse Backend Engineer.
+- **WALL CLASSES ADDED (all documented in docs/AUTOAPPLY-FORMS-20261211.md Wave-52b):**
+  (1) UPLOAD-REMOUNT (newer job-boards remix: particle41 family, doordash, supplyhouse) - the file
+  input remounts after setFileInputFiles; chip shows but validator keeps "required"; DoorDash FIXED by
+  setting the surviving input (#cover_letter). (2) Ashby button-pair toggles must use element dispatch
+  + aria-pressed readback, not coordinates. (3) Ashby provider checkboxes in div._option_*. (4) Bjak
+  submit mystery = parked for side-by-side (empty-named missing field). (5) Education/consent/checkbox
+  groups surface AT SUBMIT on the option-input embeds (konovo tabulation tools, icapital Jaipur box,
+  supplyhouse hear-about group).
+- **HONEST PARKS (20+ this block)**: instawork + telnyx (remix-submit-wall), WPP (submit-disabled
+  variant), particle41-PowerBI/FE/DevOps/AI/Data (upload-remount), Twilio + economistgroup (dead
+  postings), Bjak (submit mystery), NK Securities (JEE/Codeforces ranks = real facts absent), Harrison
+  (PACS/DICOM facts), logos (k8s/libp2p facts), TogetherAI (GPU facts), Baya (VLSI), Chainguard
+  (container-security facts), Fuelerate (Shopify skill wall), Zimperium + 100MS (lever location wall),
+  GitLab People-Systems + Threat-Research, Elastic AI-tool-admin, northpoint SAP (verification gate),
+  ValGenesis (lever location wall).
+- STATE: **eligible fast-ATS pool = 0 rows** (every queued row is parked/excluded/duplicate); supply
+  comes from the next hourly hunt imports. applied=565/1000 (435 remaining); poller paused, gate DOWN,
+  wrapper DOWN (by design), watchdog healthy, Chrome up on 9333 (17 tabs); verification-gate forms
+  still wait on the mailbox restore (operator).
 ## Fifty-second wave (23:15 IST 11-Dec, lanes 0, session cont.): +4 conversions (Quantbox, ABACUS-PS, Zeta Global, IMC) = 74 verified applied=554; picker supply hole fixed; 2 parks on a NEW remix-submit-wall class
 
 - Applied 550 -> **554** (progress 87/533, remaining 446), ledger 72 -> **76 verified**. Rows:

@@ -1,6 +1,25 @@
 # Handoff
 
 ## Session continuation ??? "manual computer-use campaign", 02:50 IST, 11 December 2026
+## Session continuation — "continue till end", 00:45 IST, 12 December 2026
+
+Operator: continue lanes 0 till end. **RESULT: applied 550 -> 565 (+15 verified MANUAL conversions:
+quantbox, ABACUS-PS, zetaglobal, IMC, icapitalnetwork, Protegrity, modulrfinance, Bitwarden,
+schrdinger, xometry, konovo, Netskope, particle41-DataEng, DoorDash-DataEng, supplyhouse), ledger 87
+verified, goal 565/1000 (435 remaining). ELIGIBLE POOL = 0 — every queued row drained (20+ honest
+parks: remix-submit wall x2, upload-remount wall x5, dead postings x2, missing-fact x8, lever wall x3,
+submit-mystery x1 (Bjak, needs a side-by-side), verification gate x1).**
+
+- New wall class cracked live: UPLOAD-REMOUNT (newer job-boards remix) — DoorDash converted via the
+  surviving-input fix (#cover_letter); particle41 family stayed walled (parked with evidence). Ashby
+  button-pairs now commit via element-dispatch + aria-pressed readback (coordinate clicks toggle the
+  wrong member when rows shift — cost one honest row at Bjak). All rules + the 15-row template table
+  in docs/AUTOAPPLY-FORMS-20261211.md (Wave-52b); TOOLS doc updated. Parked file current (every row
+  has evidence; wrapper never touches them - all q02_pre_submit*).
+- The remaining hole is SUPPLY: hourly hunt imports are the only new rows until the mailbox restore
+  unblocks the 3 verification gates (northpoint/precisely/zscaler = instant +3 on the Gmail code).
+  Poller still paused (operator override), gate DOWN, wrapper DOWN by design, watchdog healthy,
+  Chrome alive on 9333 (17 tabs incl. 13 confirmation pages). No goal reached (565/1000).
 ## Session continuation — "lanes 0 continue", 23:45 IST, 11 December 2026
 
 Operator: continue lanes 0, use D:\computerusemcp + manual CDP apply, note corrections, document, make

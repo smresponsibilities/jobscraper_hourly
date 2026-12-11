@@ -167,6 +167,40 @@ settle-scroll*.js, vision-test/models.mjs.
   "Bachelor'  Degree". Chip readback is the ONLY trustworthy commit signal (input stays '' by design).
 - EU boards (job-boards.eu.greenhouse.io) = same remix class as job-boards; /embed/job_app dodge works
   (ABACUS redirected the tenant page; dodge -> job-boards.greenhouse.io/embed -> redirect to
+## Wave-52b additions (same session cont.: +15 conversions to applied=565; 20+ new parks; pool exhausted at 0 eligible)
+- UPLOAD-REMOUNT WALL (new remix build on job-boards.greenhouse.io for particle41/doordash/supplyhouse):
+  DOM.setFileInputFiles works at set-time (chip shows the filename + X), but the file input REMOUNTS
+  (input[type=file] count drops) and the validator keeps "Resume/CV is required." / cover-letter
+  required. Detection: after set, count inputs[type=file] — 0 = the remount happened. DoorDash FIX: set
+  the file on the input that SURVIVES (e.g. #cover_letter) — that committed and submitted. particle41
+  stayed walled (park). NO-LLM RULE: assert file-input presence after every set; if 0 -> set the
+  surviving input, resubmit once; still required -> park, never record.
+- SUPPLYHOUSE TEMPLATE (60 fields): education school via "Other" escape, degree "Bachelor's Degree",
+  discipline Computer Science, end-year 2026; India/legal Yes; notice #0 "Immediate joiner"; degree
+  select = [No, Yes] -> #1 = Yes; SDLC-role honest #3 "independently owned features end to end";
+  SQL "Schema design and complex queries, with some tuning"; AI-ship % "30-60%" (honest, AI-tool-heavy
+  workflow); complex-project #0 internal-tool; React #1 no-professional-interest-in-growing; SMS No;
+  salary-ack Yes; desired-salary plain TEXT; hear-about checkbox group REQUIRED (LinkedIn); cover
+  letter REQUIRED (attach resume PDF); resume input remounts like doorDash (cover_letter survives).
+- BJAK ASHBY SUBMIT-MYSTERY: fully honest form (Python prof=Yes via real click; LLM providers
+  OpenAI/Anthropic/Gemini checkboxes = the "_option_" pattern where the checkbox's label lives two
+  levels up; consent checkbox separate) but submit loops "Missing entry for required field: " with an
+  EMPTY field name and no aria-invalid anywhere. Parked for a side-by-side human pass.
+- AI-PROVIDER CHECKBOX PATTERN (ashby): provider options render input[type=checkbox] inside
+  div._option_xxx; labels are NOT in closest('label') — walk `cb.parentElement.parentElement.innerText`.
+- BUTTON-PAIR INVERSE BUG (ashby): a click at measured coords can hit the OTHER button of the pair
+  (toggle off). The ONLY safe ashby y/n commit = element-dispatch (mousedown/mouseup/click on the
+  exact button by label lookup) + aria-pressed readback; meaning: real-coordinate clicking pairs is
+  unreliable when rows shift after collisions.
+- CONVERTED-ROW TABLE this block: quantbox (EU embed, school Other), ABACUS-PS (/embed dodge),
+  zetaglobal QA, IMC Java SWE (gender #0=Female caught), icapitalnetwork (Jaipur checkbox required,
+  referral conditional "N/A" required), Protegrity ashby (error-panel loop: Email + "What color is the
+  sky"=Blue), modulrfinance (exp checkbox groups), Bitwarden (embed dodge, Noida relocation Yes,
+  regression years 0), schrdinger (old re-strike tenant now one-shot), xometry (night-shift Yes,
+  pronouns he/him), konovo (option-input embed: tabulation-tools checkbox group + Acknowledge-and-
+  confirm checkbox at submit), Netskope (cookie banner dismissed + embed dodge beats the 180s timeout),
+  particle41-ES (comp-band checkbox groups: desired #3 11-15L, current #2 7-10L), DoorDash Data Eng
+  (all template #0 picks + cover_letter upload fix), supplyhouse (60-field marathon above).
   job-boards.../embed/job_app/confirmation on success).
 - GENERIC FILL MISFIRE RE-CHECK (this wave): salary-expectation questions matched essay answers
   ("Manual loops that everyone accepts...") on ABACUS/non-compete/gender, and "Are you able to work
