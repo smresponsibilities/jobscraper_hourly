@@ -2,6 +2,32 @@
 
 Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Forty-second wave (18:26-19:00 IST, lanes 0): +4 VERIFIED conversions (Jibble, Gerson Lehrman, Capco x2), school-DB discovery
+
+- RESULT: applied 519 -> **523** (progress 56/533), ledger 39 -> **43 verified**. Rows:
+  Jibble SRE (breezy devops, /apply/submitted), GersonLehrmanGroup Data Engineer (the "GLG
+  blocked class" busted - gersonlehrmangroup greenhouse tenant is a normal embed: legal names +
+  data-consent "Yes" + hear-about "Listing on a Job Board" + EEO), Capco Full Stack Engineer
+  (the validation re-strike tenant, cracked: per-question year buckets, F2F sentence options,
+  "Acknowledge" privacy, preferred-location honest "Others"), Capco QA Testing & Automation
+  (same template + QA-specific Yes/No sets, EMEA shift Yes, hybrid WFO Yes, TestComplete No).
+- SCHOOL-DB DISCOVERY (major supply filter): tenant education DBs are inconsistent. Preflight
+  /v1/boards/<tenant>/education/schools?term=Chitkara -> total_count 0 on astspacemobile,
+  spacexglobal, sonicwall (US-centric subsets, IITs only for Indian names). Rows with required
+  School* that lack our school are inherently unsubmittable HONESTLY -> parked 4 rows (AST RAN
+  oc5lhe, spacexglobal gvrmvn/s8abwa/8qwk3z, sonicwall 5b7fij) via the new
+  scratch/parked-manual-rows.txt mechanism (idSuffix|reason; manual-next-row.mjs now skips them).
+  capco has NO education section - that's why both capco rows converted.
+- New utility: scratch/cu-menu-scroll.mjs (scroll-paginated menu picker - wheel + poll for the
+  option; for menus whose typing filters only loaded pages). cu-pick-option wait loop extended
+  8->16x700ms for slow remote menus.
+- capco holder class variants: '-required' AND '-requiredInput' both exist there; sweep both.
+  Picker "no-menu" + className=input input__single-line = plain text (setter not picker).
+- State: poller paused (operator override), gate down at last read (watchdog cycle), wrapper
+  down by design; manual Chrome alive on 9333; 28 eligible rows remain (worldquant, vonage,
+  doordash, cclfg, digicert, fivetran, mongo, marlabs-breezy, TSMG-lever, ...).
+
+## Forty-first wave (18:00-18:25 IST, lanes 0): +5 VERIFIED conversions (SambaNova, Sigmoid, Netradyne, InterviewEngineering, AST SpaceMobile)
 ## Forty-first wave (18:00-18:25 IST, lanes 0): +5 VERIFIED conversions (SambaNova, Sigmoid, Netradyne, InterviewEngineering, AST SpaceMobile)
 
 - Operator: "continue doing lanes 0, see and apply yourself manually, note for future corrections,

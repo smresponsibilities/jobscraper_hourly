@@ -59,6 +59,31 @@ lv-scan-all.js, record-manual-confirm.mjs, undo-record.mjs, mark-duplicate.mjs,
 gh-base.js/gh-fill-generic.js (label->answer fuzzy), probe-fast/fresh/manual-queue.mjs,
 settle-scroll*.js, vision-test/models.mjs.
 
+## Wave-42/43 addendum (jibble / gersonlehrmangroup / capco x2 / school-DB parks)
+- SCHOOL-DB GAP CLASS: tenant education DBs are inconsistent - sigmoid had full Chitkara; AST /
+  SpaceX / SonicWall are US-centric subsets (only IITs/IIITs flagged "Indian"). Preflight rule:
+  fetch /v1/boards/<tenant>/education/schools?term=Chitkara&page=1 -> total_count 0 => the row is
+  unsubmittable HONESTLY (no option = holder never commits; fabricating an IIT is forbidden) ->
+  park. capco has no education section (template win).
+- PARK MECHANISM: scratch/parked-manual-rows.txt (idSuffix|reason per line); manual-next-row.mjs
+  excludes them - keeps the eligible pool honest without re-probing dead rows.
+- CAPCO TEMPLATE (the historical validation re-strike tenant, now twice-converted):
+  - Per-question year buckets (0-8yrs overall / 0-2 API); Yes/No for tools (Selenium/Playwright,
+    TestComplete -> honest No); Functional+SIT+Regression+UAT -> Yes via SIT=integration testing;
+    EMEA-shift readiness -> Yes; hybrid-3-days-WFO -> Yes (profile maxDays 5); preferred-location
+    options ONLY Pune/Others -> honest "Others"; F2F-round options are sentences (exact
+    "Bangalore (Electronic City / Sarjapura) - Monday to Friday"); join "Immediate"; privacy-ack
+    option is exactly "Acknowledge"; UAN-discrepancy -> No; holding-offer -> "No offer in hand";
+    job-change reason -> apprenticeship-completed sentence; payroll -> Morgan Stanley.
+  - Holder classes on capco: BOTH '-required' and '-requiredInput' variants exist - sweep both.
+  - Misfire tells: picker "no-menu" + className=input input__single-line = plain text (setter,
+    not picker); a committed chip with unbound holder = native-setter display-only -> re-pick.
+- BREEZY note (jibble): honeypot hp_7f2b stays empty; radios via click()+change; resume on hidden
+  cResume input via DOM.setFileInputFiles; success = /apply/submitted.
+- GLG note: gersonlehrmangroup tenant = full plain embed (legal names, consent "Yes", hear-about
+  "Listing on a Job Board" - NOT the blocked 'glg' iframe class).
+
+## Wave-41 addendum (sambanova / sigmoid / netradyne / interviewengineering / astspacemobile)
 ## Wave-41 addendum (sambanova / sigmoid / netradyne / interviewengineering / astspacemobile)
 - REMIX-HOLDER COMMIT IS NOW CLOSED for react-selects: a REAL option click binds the holder and the
   holder element VANISHES from the DOM ("holders: []" == committed). The native setter is display-
