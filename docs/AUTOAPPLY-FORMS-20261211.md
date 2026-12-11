@@ -177,6 +177,25 @@ settle-scroll*.js, vision-test/models.mjs.
   surviving input, resubmit once; still required -> park, never record.
 - SUPPLYHOUSE TEMPLATE (60 fields): education school via "Other" escape, degree "Bachelor's Degree",
   discipline Computer Science, end-year 2026; India/legal Yes; notice #0 "Immediate joiner"; degree
+## Wave-53 additions (same session): lever location wall - the SOLUTION PATH (drivetrain-verified)
+- THE WALL IS NOT THE KEYUP: CDP `Input.insertText`/`dispatchKeyEvent` (synthetic) don't engage
+  lever's location search; the desktop MCP `press_key` (real OS VK) DOES. Verified end-to-end:
+  "Bengaluru, Bengaluru Urban, Karnataka, IND" dropdown row rendered with the typed text.
+- REQUIRED SEQUENCE (each part proven): (1) `cu-cdp-apply focus <tab>` before ANY MCP call (the MCP
+  targets the window's ACTIVE TAB - the #1 silent failure); (2) CDP scroll+real-click #location-input;
+  (3) `mcp-type.cjs <city> --chars --element "Current location"` (fresh UIA tree, per-char press_key);
+  (4) wait 2-6s for the geocode dropdown (cold proxy: retry once); (5) click the suggestion - prefer
+  UIA click_window on the (listitem) node; the "Current location..."-label container = dead zone.
+- VALUE-CLEAR TRAP: unselected typed text clears on ANY blur/re-render (hcaptcha frames, native
+  validation bubbles, repeat MCP activate). Dismiss bubbles/open dialogs first; re-type after
+  interruption; never poll the UIA tree while the dropdown is open (each poll can blur it).
+- LEVER HCAPTCHA: engages after a failed submit (2 enclave iframes). Solve order = location ->
+  submit -> hcaptcha grid -> captcha-agent chain (GEMINI_API_KEY live in .env; drive the MAIN window
+  with --title-hint, not just the HITL popup).
+- BREEZY DUPLICATE SCREEN = RECONCILIATION EVIDENCE: "It looks like maybe you've already applied to
+  this job?" on a paused AMBIGUOUS_DISPATCH row = employer received the submit (Transak
+  autoaply_1795145247512_toje0d converted via reconcile-transak.cjs,
+  receipt.source=employer_duplicate_screen_confirmation).
   select = [No, Yes] -> #1 = Yes; SDLC-role honest #3 "independently owned features end to end";
   SQL "Schema design and complex queries, with some tuning"; AI-ship % "30-60%" (honest, AI-tool-heavy
   workflow); complex-project #0 internal-tool; React #1 no-professional-interest-in-growing; SMS No;

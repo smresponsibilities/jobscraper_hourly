@@ -1,6 +1,26 @@
 # Handoff
 
 ## Session continuation ??? "manual computer-use campaign", 02:50 IST, 11 December 2026
+## Session continuation — "work toward 1000 manual submissions", 02:30 IST, 12 December 2026
+
+Operator: drive lanes 0 manually until the 1000-submission goal; use the desktop computer-use stack;
+document corrections; build utilities; note form classes for the no-LLM pipeline; clean applied tabs.
+
+**PROGRESS THIS SESSION: applied 566/1000 (434 remaining). Tabs cleaned 26 -> 6 (all applied + dead
+closed). LEVER LOCATION WALL CRACKED (+1 reconciled: Transak via the breezy duplicate screen).**
+
+- Lever-location = SOLVED (mechanism + recipe + utilities; docs/TOOLS-20261205.md Wave-53):
+  desktop MCP `press_key` (real OS VK) + tab-focus (cu-cdp-apply `focus` mode = Target.activateTarget)
+  + UIA-listitem click. Drivetrain = parked ONE step short (lever hcaptcha engaged post-submit-fail;
+  next session: captcha-agent with --title-hint on the main window, GEMINI key live).
+- Reconciliation precedent: AMBIGUOUS_DISPATCH + breezy "already applied" screen = real application
+  (reconcile-transak.cjs; ledger 88 verified).
+- Mailbox: IMAP creds configured but imap.gmail.com unreachable from this host (the 3 verification
+  gates + any employer-ack conversions stay operator-side until restored).
+- BLOCKED-ON: eligible pool = 0 (hourly hunt = next supply). Standing unlocks for the operator:
+  (a) Gmail restore -> northpoint/precisely/zscaler gates (+3) + ack conversions; (b) a fresh lever
+  window -> drivetrain + extreme + vlg + zimperium + 100MS via the cracked location path (+5);
+  (c) captcha-agent on the hcaptcha. All wall notes current in scratch/parked-manual-rows.txt.
 ## Session continuation — "continue till end", 00:45 IST, 12 December 2026
 
 Operator: continue lanes 0 till end. **RESULT: applied 550 -> 565 (+15 verified MANUAL conversions:

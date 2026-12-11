@@ -2,6 +2,26 @@
 
 Updated: 2026-12-12 00:45 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Fifty-third wave (01:00-02:30 IST 12-Dec, lanes 0): +1 reconciliation (Transak duplicate-screen) = 88 verified applied=566; LEVER LOCATION WALL CRACKED (OS-keystroke path); tab-focus gotcha documented
+
+- Applied 565 -> **566** (progress 99/533): Transak Backend SDE1-EM = the paused AMBIGUOUS_DISPATCH
+  row (Nov-23) whose breezy form now answers "It looks like maybe you've already applied to this
+  job?" - the duplicate screen = employer-received evidence; converted via reconcile-transak.cjs
+  (guarded, exact-id, BUSY-retry; receipt.employer_duplicate_screen_confirmation + OCR screenshot).
+- **LEVER LOCATION WALL: SOLUTION FOUND** (drivetrain-verified): the desktop-computer-use MCP
+  `press_key` = REAL OS VK keystrokes = lever's keyup search fires (CDP synthetic keys never did).
+  Sequence: focus-tab (NEW cu-cdp-apply `focus` mode = Target.activateTarget - the MCP types into
+  the window's ACTIVE TAB, not the addressed CDP tab; this also explains yesterday's p41b/Bjak
+  "empty-named missing entry" loops) -> CDP click #location-input -> mcp-type.cjs --chars (per-char
+  press_key) -> 2-6s geocode wait -> UIA (listitem) click on "Bengaluru, Bengaluru Urban" row.
+  New utilities: mcp-type/mcp-tree/mcp-ls/mcp-tools/lever-location.cjs + cu-cdp-apply `focus` mode
+  (docs/TOOLS-20261205.md Wave-53, FORMS doc Wave-53).
+- Drivetrain row = parked one step short (hcaptcha engaged after a failed submit; the captcha-agent
+  + Gemini chain = next step on a fresh window). Tabs cleaned: 26 -> 6 wall tabs (all applied/dead
+  closed; smartsheet/alphagrep/etc removed). Mailbox check: IMAP creds exist in .env but
+  imap.gmail.com unreachable from this host - the 3 verification gates (northpoint/precisely/zscaler)
+  remain operator-side. Eligible pool = 0; next rows = hourly hunt imports (check with
+  `node scratch/manual-next-row.mjs --list`). Goal: applied=566/1000, 434 remaining.
 ## Fifty-second wave part B (23:15 IST 11-Dec onward, lanes 0): +15 conversions (through supplyhouse) = 87 verified applied=565, ELIGIBLE POOL DRAINED TO 0
 
 - Applied 550 -> **565** (progress 98/533 from the 467 baseline), ledger 76 -> **87 verified**. Rows:
