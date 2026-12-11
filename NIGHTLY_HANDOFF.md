@@ -1,6 +1,11 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 18:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 18:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Thirty-first wave (18:00-18:30 IST, lanes 0): 0 conversions; quantbox dial-menu + school holder
+
+- quantbox round 3: the country dial-list opens on real-click ('British Indian Ocean Territory' visible, India +91 lower in the virtualized panel); the wheel wedges on the panel (the recurring embed crash); the school remix-holder unchanged. Recoverable: scroll the MENU's own container (not the page) or keyboard-ArrowDown inside it.
+- Supply: flat. Applied=504; remaining 496; ledger 23 verified.
 
 ## Thirtieth wave (17:30-18:00 IST, lanes 0): 0 conversions; quantbox re-parked (school remix-holder)
 
