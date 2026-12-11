@@ -1,6 +1,13 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 08:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 08:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Tenth wave (08:00-08:30 IST, lanes 0): 0 new conversions; 2 parks + 1 limit-wall
+
+- Supabase Multigres (ashby): form filled, submit -> "This job has application limits / Heads up on application limits..." - the per-applicant cap screen, NOT a submission. **Caught + undone** (rw-txt hasThanks false positive risk: rely on the EXACT success phrase 'Your application was successfully submitted', not the regex). Row queued; cap may reset.
+- Protegrity SWE Big Data (ashby, Navi Mumbai): nearly complete form (Last Name/address/phone/whatsapp/comp/notice + the 6 yes/no button pairs + 'What color is the sky' humor-question answered). Zero error links after the final submits but the form does not advance - ashby submit-noop on this tenant. Parked (row queued).
+- **ashby success-text rule**: the ONLY valid success markers per this session: Rwazi/Supabase style in-page 'Success - Your application was successfully submitted.' OR a /thanks-style redirect; 'application limits' + 'Autofill complete' + 'has corrections' = NOT submissions.
+- Applied=500 (481+19); remaining 500; ledger 19 verified.
 
 ## Ninth wave (07:30-08:00 IST, lanes 0): +1 = applied 500 (19 manual) - MILESTONE
 
