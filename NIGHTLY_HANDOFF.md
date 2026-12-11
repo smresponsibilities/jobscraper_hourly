@@ -1,6 +1,12 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 09:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 10:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Fourteenth wave (09:30-10:00 IST, lanes 0): 0 conversions; 1 uncertain retry
+
+- Zimperium Java Engineer (lever): SECOND chrome-error crash on submit (identical to the first attempt) - deterministic tenant-level behavior under CDP (the POST navigations fail at the network level). The application may or may not have landed; left queued + unrecorded (no evidence either way; the next visit resolves via already-received or a fresh fill).
+- Supply: no fresh fast-ATS arrivals in the last 3h (hunt catalogs continue to land non-fast-ATS roles).
+- Applied=502; remaining 498; ledger 21 verified.
 
 ## Thirteenth wave (09:15-09:30 IST, lanes 0): +1 = applied 502 (21 manual)
 
