@@ -30,6 +30,11 @@ Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no crede
   + holder sweep + the submit error panel.
 - State: poller paused (operator override), watchdog healthy (fresh heartbeats, ram 0.25-1.7GB
   fluctuating with gate cycles), chrome alive on 9333, no double sends, no goal reached.
+- WAVE-46 SAME SESSION: +1 more (VML/Wunderman SFCC Backend at VML = the row's posting evolved
+  from "SFCC Frontend Developer" - same embed token; CONVERTED #52, applied=532, progress 65/533).
+  VML template: website-password field (fill misfired the URL in - honest "N/A - no password"),
+  intern/WPP-work No, authorized Yes, sponsorship No, notice select "Immediately Available",
+  relocate Yes; salary text 12 LPA.
 
 ## Forty-fourth wave (20:10-21:25 IST, lanes 0): +2 conversions (DoorDash #45, CCLFG #46), SECOND live verification gate (precisely)
 ## Forty-fourth wave (20:10-21:25 IST, lanes 0): +2 conversions (DoorDash #45, CCLFG #46), SECOND live verification gate (precisely)
