@@ -1,6 +1,11 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 14:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 14:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Twenty-third wave (14:00-14:30 IST, lanes 0): 0 conversions; GLG 95% (legal names fixed; referral react-select ghost remains)
+
+- GLG round 2: legal names (Legal First/Last/Preferred via direct id sets - the _filled fuzzy had skipped them), country committed ("India" + the +91 dial pick), location via taky. The only remaining field: the referral-source react-select (select__input w=69) - its taky click lands in the GHOST (the location list again, pick 'Bengaluru, Karnataka, India'), and on submit it reverts to 'Select...'. The ghost = this embed renders the react-select menus over the location suggestion list. Parked.
+- applied=502; remaining 498; ledger 21 verified. All parked forms documented with their exact next-moves (per-row width<4 clicks, react-select keyboard Enter, Gmail-restore for the verification gates, vision key already live).
 
 ## Twenty-second wave (13:30-14:00 IST, lanes 0): 0 conversions; GLG location cracked, country ghost-menu parked
 
