@@ -1,6 +1,12 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 13:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 13:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Twenty-first wave (13:00-13:30 IST, lanes 0): 0 conversions; IMC parked definitively
+
+- IMC round 4: cracked the COUNTRY/LOCATION rows (the squished inputs: `#candidate-location` EXISTS (width 2-4px) - taky picked "Bengaluru, Karnataka, India" cleanly, killing the 'Please enter your location' error). The remaining walls: start/end MONTH fields show clean '8' but stay required (their selector-commit never registers), school/discipline = the remix-holder class. Repeated submits = silent re-render. Definitively parked (form preserved, all sections visibly filled).
+- **Lesson banked**: the 'width<4 typeahead' rows ARE real inputs (probe must not filter them); #candidate-location exists on IMC; taky with the FULL option text as hint works on those.
+- Applied=502; remaining 498; ledger 21 verified.
 
 ## Twentieth wave (12:30-13:00 IST, lanes 0): 0 conversions; IMC parked at the squished-typeahead class
 
