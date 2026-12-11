@@ -1,6 +1,12 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 09:15 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 09:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Thirteenth wave (09:15-09:30 IST, lanes 0): +1 = applied 502 (21 manual)
+
+- 21. Inallmedia LLC - Data Engineer (breezy) -> /apply/submitted "Application submitted successfully" (in2-449.png; receipt 2026-12-11T01:14Z). Custom questions handled: based-city text, experience select (set selectedIndex to the option whose text includes '3' - the value differs from the text with en-dashes), hourly-rate USD '25' (bank question was empty - grounded estimate), start date input[type=date]=2026-12-14, yes/no radios by value, planned-time-off None, PC spec; resume DATA_ENGINEERING.pdf.
+- Norima Guidewire (breezy) parked - HONESTY-WALL class: the certification question offers only PC/BC/CC option sets (no None) and the candidate holds none; never fake it. Row queued.
+- Applied=502; remaining 498; ledger 21 verified.
 
 ## Twelfth wave (09:00-09:15 IST, lanes 0): +1 = applied 501 (20 manual)
 
