@@ -1,6 +1,13 @@
 # NIGHTLY HANDOFF — NIGHT-SHIFT-100 (2026-12-09)
 
-Updated: 2026-12-11 10:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+Updated: 2026-12-11 11:00 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
+
+## Sixteenth wave (10:30-11:00 IST, lanes 0): 0 conversions; SCROLL-FIX FOUND (big unlock) + smartsheet autofill gate
+
+- **THE SCROLL FIX (applies to ALL the react-embed parks)**: `document.scrollingElement.style.scrollBehavior='auto'` + set scrollTop → reads back STABLE (before: the smooth-scroll animation reverted every assignment). Once applied, elements scroll into view reliably: smartsheet header, cognite country/location.
+- **Smartsheet autofill found + gated**: the header "Autofill my application" button navigates to my.greenhouse.io/users/sign_in (initiator=autofill) - needs the MyGreenhouse email+code (dead mailbox). Dead end + the tab lost the form state on navigate.
+- **Cognite re-progressed**: with the scroll fix, country = "India +91" picked, location = "Bengaluru, Karnataka, India" picked (both via the in-view ta suggestion clicks!). The residence react-select: menu opens on real-click; wheel-scrolls DON'T move its list (page scrolls instead); 'i' key toggled the menu closed. Next attempt documented: click-into-input + ArrowDown x N + Enter (keyboard highlight moves the react-select menu; no OCR needed).
+- Applied=502; remaining 498; ledger 21 verified.
 
 ## Fifteenth wave (10:00-10:30 IST, lanes 0): 0 conversions; smartsheet re-parked with new facts
 
