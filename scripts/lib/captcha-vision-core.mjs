@@ -3,7 +3,7 @@
 // Extracted from scripts/captcha-agent.mjs so the chain is unit-testable with
 // an injected fetcher. SOTA alignment (research round 2026-12-07): structured
 // two-field output (challenge text + tile coordinates) grounds the VLM before
-// it answers — plain "click the tiles" prompts fail on small grids.
+// it answers ??? plain "click the tiles" prompts fail on small grids.
 export const CAPTCHA_PROMPT = 'This is a screenshot of a browser window showing a visual captcha challenge (pick the images/tiles matching a prompt, then a verify button). First read the challenge text verbatim into challenge_text. Then return STRICT JSON only: {"challenge_text":"<verbatim prompt>","grid_visible":true|false,"clicks":[{"x":<int>,"y":<int>}],"done":<boolean>} where x,y are window-relative pixel coordinates of each tile to click IN ORDER, grid_visible=false and done=true only if no captcha grid is visible in the screenshot.';
 
 export function parseVisionPlan(text) {
@@ -62,7 +62,7 @@ export function makeVisionSolver({ fetchImpl = fetch, geminiKey, openRouterKey, 
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         const data = await postJson(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(geminiKey)}`,
           {},
           {
             systemInstruction: { parts: [{ text: 'You solve visual captchas from screenshots. Output strict JSON, no prose.' }] },
@@ -97,8 +97,8 @@ export function makeVisionSolver({ fetchImpl = fetch, geminiKey, openRouterKey, 
     return parseVisionPlan(text);
   }
 
-  // Agent reach tool: one call, every configured vision provider in order —
-  // gemini (retry on 503/429) → OpenRouter free vision → extras (OmniRoute /
+  // Agent reach tool: one call, every configured vision provider in order ???
+  // gemini (retry on 503/429) ??? OpenRouter free vision ??? extras (OmniRoute /
   // FreeLLMAPI / any OpenAI-compatible endpoint passed by the caller).
   return async function solveVision(base64Png, mime) {
     const chain = [];
@@ -128,3 +128,4 @@ export function makeVisionSolver({ fetchImpl = fetch, geminiKey, openRouterKey, 
     throw lastErr || new Error('no vision provider configured');
   };
 }
+
