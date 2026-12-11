@@ -2,6 +2,37 @@
 
 Updated: 2026-12-11 19:30 IST (every iteration, atomically). Sanitized: no credentials, no candidate facts, no email contents, no private application evidence.
 
+## Forty-seventh wave (23:00-00:45 IST, lanes 0): +4 conversions (CCLFG #2, Modus, Tower, WorldQuant) = 56 verified applied=536, eligible pool EXHAUSTED
+
+- Applied 532 -> **536** (progress 69/533), ledger 52 -> **56 verified**. Rows:
+  CCLFG Specialist Investment Data Management (#2 on the same template - texts 10.44/0/12 +
+  notice plain 0 + privacy "I acknowledge..."/data "I consent"/submit Yes + shift checkbox
+  All-of-the-above + new location text; total ~12 tool calls), Modus Create Data Engineer
+  Forward Deployed (country-of-residence select India, legal-right Yes, salary monthly-USD band
+  $1,000-$2,000 - honest 12LPA~$1.2k/mo, years 1-to-3, English Fluent, sponsorship No,
+  employment-type checkbox Full-time), Tower Research Quantitative Developer (hear-about/
+  authorized/employed/WQU selects, referral plain-text "No" - required despite "if so"), and
+  **WorldQuant Reference Data Operations Analyst**.
+- SCHOOL-DB GAP WORKAROUND DISCOVERED (WorldQuant): some forms' school list contains the
+  literal "Other" option + a conditional text box ("If your school selection was 'Other' please
+  write your school name here") - selecting "Other" + typing "Chitkara University" is the HONEST
+  path past a missing school entry. CHECK FOR "Other" BEFORE PARKING on the DB gap (WorldQuant
+  saves; AST/spacex/sonicwall/KKR/digicert/fivetran don't have it - parked with API evidence).
+- Wrong-band catch (modus): a #0 click committed "$10,000-$12,000" instead of "$1,000-$2,000";
+  caught by READING BACK THE CHIP after every pick (chip readouts are always reliable); fixed via
+  the precise "1,000" filter. Also caught the ta/.click() DISPLAY-ONLY country holder via the
+  holder sweep (worldquant) - real-mouse re-pick bound it.
+- DEAD SLUGS this wave: atlys (ashby -> board), nucleusteq (breezy -> openings), provenir
+  (ashby -> board) - all parked. Honesty skips: TSMG (Tamil requirement), shubhashray (civil
+  site role), aptura (medical/radiologist).
+- ELIGIBLE POOL EXHAUSTED (0 clean rows): digicert + fivetran confirmed school-DB gap via API
+  and parked. Campaign is SUPPLY-BOUND: next conversions come from the hourly hunt's fresh rows
+  (probe-manual-queue / manual-next-row will surface them). 16 parked rows carry operator notes
+  (2 verification-gate forms wait only for the Gmail code).
+- State: poller paused, watchdog healthy, chrome alive 9333, no double sends, goal not reached
+  (536/1000, 464 remaining).
+
+## Forty-sixth wave (21:25-23:00 IST, lanes 0): +5 conversions (Sporty, NICE, Vyn, MongoDB x2) = 51 verified applied=531
 ## Forty-fifth wave (21:25-23:00 IST, lanes 0): +5 conversions (Sporty, NICE, Vyn, MongoDB x2) = 51 verified applied=531
 
 - Applied 526 -> **531** (progress 64/533), ledger 46 -> **51 verified** (half-century). Rows:
