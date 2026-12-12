@@ -11,6 +11,7 @@ test('option translation uses only grounded unique matches', () => {
   assert.equal(translateCanonicalAnswerToOption('30', 'Notice period days', ['Immediate', '0-15 days']), null);
   assert.equal(translateCanonicalAnswerToOption('Bengaluru', 'City', ['Bangalore', 'Delhi']), 'Bangalore');
   assert.equal(translateCanonicalAnswerToOption('1', 'Years of experience', ['0-2 years', '3-5 years']), '0-2 years');
+  assert.equal(translateCanonicalAnswerToOption('1', 'Full SDLC experience', ['Less than 6 years', '6-10 years']), 'Less than 6 years');
 });
 
 test('native selection refuses unrelated and ambiguous options', async () => {

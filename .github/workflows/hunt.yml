@@ -295,6 +295,8 @@ jobs:
           fi
 
       - name: Email new roles
+        id: email_new_roles
+        continue-on-error: true
         if: steps.hunt.outputs.new_count != '0'
         uses: dawidd6/action-send-mail@v3
         with:

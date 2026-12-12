@@ -7,7 +7,28 @@ import { isSupportedDirectAtsJobUrl } from '../src/autoapply/priority-scheduler.
 import { unwrapDirectAtsApplicationUrl } from '../src/autoapply/url-unwrapper.js';
 import { evaluateCandidateJobFit } from '../src/autoapply/candidate-fit-filter.js';
 import { enforceQueueDatabaseInvariants } from '../src/contracts/system-invariants.js';
-import { PerDomainRateLimiter } from '../src/index.js';
+class LocalDomainRateLimiter {
+  private readonly minDelayMs: number;
+  private readonly nextAllowed = new Map<string, number>();
+  private readonly cooldown = new Map<string, number>();
+  constructor(minDelayMs = 600) { this.minDelayMs = minDelayMs; }
+  canRequest(domain: string): boolean {
+    const now = Date.now();
+    return now >= (this.nextAllowed.get(domain) || 0) && now >= (this.cooldown.get(domain) || 0);
+  }
+  getCooldown(domain: string): number {
+    return Math.max(0, Math.max(this.nextAllowed.get(domain) || 0, this.cooldown.get(domain) || 0) - Date.now());
+  }
+  recordRequest(domain: string): void {
+    this.nextAllowed.set(domain, Date.now() + this.minDelayMs);
+  }
+  penalize(domain: string, factor = 2): void {
+    const wait = this.minDelayMs * Math.max(1, factor);
+    const until = Date.now() + wait;
+    this.nextAllowed.set(domain, until);
+    this.cooldown.set(domain, until);
+  }
+}
 
 export const TARGET_DB_PATHS = [
   'state/autoapply/portal-review/queue.sqlite',
@@ -72,6 +93,7 @@ export function inferAts(url: string): string {
   if (/greenhouse\.io/i.test(url)) return 'greenhouse';
   if (/ashbyhq\.com/i.test(url)) return 'ashby';
   if (/lever\.co/i.test(url)) return 'lever';
+  if (/breezy\.hr/i.test(url)) return 'breezy';
   if (/smartrecruiters\.com/i.test(url)) return 'smartrecruiters';
   if (/myworkdayjobs\.com|myworkdaysite\.com/i.test(url)) return 'workday';
   return 'other';
@@ -82,7 +104,7 @@ export interface FetchResult {
   status: number;
 }
 
-async function fetchJsonFast(url: string, timeoutMs = 4500, postBody?: string): Promise<FetchResult> {
+async function fetchJsonFast(url: string, timeoutMs = 8000, postBody?: string): Promise<FetchResult> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -282,40 +304,80 @@ export async function harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards = 650)
   }
   const now = Date.now();
 
-  // Prioritize Greenhouse, Ashby, Lever, SmartRecruiters, and Workday boards
-  // Skip any board quarantined within the last 7 days
-  const fastBoards = companies.filter((c) => {
-    const ats = String(c.ats || c.provider || c.type || '').toLowerCase();
-    const slug = String(c.slug || c.board || c.id || c.token || '').trim().toLowerCase();
-    if (!['greenhouse', 'ashby', 'lever', 'smartrecruiters', 'workday'].includes(ats) || !slug) return false;
-    const deadTimestamp = deadSlugs[`${ats}:${slug}`];
-    if (deadTimestamp && now - deadTimestamp < SEVEN_DAYS_MS) {
-      return false;
-    }
-    return true;
-  });
+  // Prioritize fast zero-auth ATS (Greenhouse, Lever, Ashby, Breezy, SmartRecruiters)
+  // and boards with prior India hits. Skip any board quarantined within the last 7 days.
+  const atsRank: Record<string, number> = {
+    greenhouse: 0,
+    lever: 1,
+    ashby: 2,
+    breezy: 3,
+    smartrecruiters: 4,
+    workday: 5,
+  };
+  const fastBoards = companies
+    .filter((c) => {
+      const ats = String(c.ats || c.provider || c.type || '').toLowerCase();
+      const slug = String(c.slug || c.board || c.id || c.token || '').trim().toLowerCase();
+      if (!['greenhouse', 'ashby', 'lever', 'breezy', 'smartrecruiters'].includes(ats) || !slug) return false;
+      const deadTimestamp = deadSlugs[`${ats}:${slug}`];
+      if (deadTimestamp && now - deadTimestamp < SEVEN_DAYS_MS) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const aIndia = a.lastIndiaAt ? 1 : 0;
+      const bIndia = b.lastIndiaAt ? 1 : 0;
+      if (aIndia !== bIndia) return bIndia - aIndia;
+      const ra = atsRank[String(a.ats || a.provider || a.type || '').toLowerCase()] ?? 9;
+      const rb = atsRank[String(b.ats || b.provider || b.type || '').toLowerCase()] ?? 9;
+      return ra - rb;
+    });
 
-  // Rotate starting offset by current hour so every hour sweeps a fresh slice + top India boards
-  const hourOffset = (new Date().getUTCHours() * 150) % Math.max(1, fastBoards.length);
+  // Persistent cursor rotation across verifiedLiveBoards and fastBoards so consecutive harvests always sweep new boards
+  const cursorPath = path.resolve('state/harvest-cursor.json');
+  let cursor = { verifiedOffset: 0, companiesOffset: 0 };
+  try {
+    if (fs.existsSync(cursorPath)) cursor = { ...cursor, ...JSON.parse(fs.readFileSync(cursorPath, 'utf8')) };
+  } catch {}
+  const fastSet = new Set(['greenhouse', 'ashby', 'lever', 'breezy', 'smartrecruiters']);
+  const verifiedFast = verifiedLiveBoards.filter((b: any) => fastSet.has(String(b.ats || b.provider || b.type || '').toLowerCase()));
+  const verLimit = Math.min(verifiedFast.length, Math.max(40, Math.floor(maxBoards * 0.45)));
+  const verOffset = Number(cursor.verifiedOffset || 0) % Math.max(1, verifiedFast.length);
+  const rotatedVerified = [
+    ...verifiedFast.slice(verOffset, verOffset + verLimit),
+    ...verifiedFast.slice(0, Math.max(0, verLimit - (verifiedFast.length - verOffset))),
+  ];
+
+  const hourOffset = Number(cursor.companiesOffset || 0) % Math.max(1, fastBoards.length);
   const rotatedSlice = [
     ...fastBoards.slice(hourOffset, hourOffset + maxBoards),
     ...fastBoards.slice(0, Math.max(0, maxBoards - (fastBoards.length - hourOffset))),
-  ].slice(0, maxBoards);
+  ];
+  try {
+    fs.mkdirSync(path.dirname(cursorPath), { recursive: true });
+    fs.writeFileSync(cursorPath, JSON.stringify({
+      verifiedOffset: (verOffset + verLimit) % Math.max(1, verifiedFast.length),
+      companiesOffset: (hourOffset + maxBoards) % Math.max(1, fastBoards.length),
+      updatedAt: new Date().toISOString(),
+    }), 'utf8');
+  } catch {}
 
-  // Prepend Tier-0 High-Yield boards and persistent verified live boards, deduplicated by ats:slug
+  // Prepend Tier-0 High-Yield boards and capped verified live boards, strictly bounded by maxBoards
   const seenSlugs = new Set<string>();
   const selected: any[] = [];
-  for (const b of [...TIER_0_HIGH_YIELD_BOARDS, ...verifiedLiveBoards, ...rotatedSlice]) {
+  for (const b of [...TIER_0_HIGH_YIELD_BOARDS, ...rotatedVerified, ...rotatedSlice]) {
+    if (selected.length >= maxBoards) break;
     const ats = String(b.ats || b.provider || b.type || '').toLowerCase();
     const slug = String(b.slug || b.board || b.id || b.token || '').trim().toLowerCase();
     const key = `${ats}:${slug}`;
-    if (slug && !seenSlugs.has(key)) {
+    if (fastSet.has(ats) && slug && !seenSlugs.has(key)) {
       seenSlugs.add(key);
       selected.push(b);
     }
   }
 
-  const concurrency = 40;
+  const concurrency = 15;
   for (let i = 0; i < selected.length; i += concurrency) {
     const batch = selected.slice(i, i + concurrency);
     const batchResults = await Promise.all(
@@ -390,6 +452,15 @@ export async function harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards = 650)
             const url = `https://jobs.smartrecruiters.com/${slug}/${j.id}`;
             if (j.id) jobsOut.push({ company: companyName, title: String(j.name || ''), location: loc, url, ats: 'smartrecruiters', postedRecent: isPostedWithinHours(j.releasedDate, 72) });
           }
+        } else if (ats === 'breezy') {
+          const { data, status } = await fetchJsonFast(`https://${encodeURIComponent(slug)}.breezy.hr/json`);
+          if (status === 404) deadSlugs[`${ats}:${slug.toLowerCase()}`] = now;
+          const list = Array.isArray(data) ? data : [];
+          for (const j of list) {
+            const loc = [j.location?.name, j.location?.city, j.location?.country?.name, j.location?.is_remote ? 'Remote' : ''].filter(Boolean).join(', ');
+            const url = String(j.url || '');
+            if (url) jobsOut.push({ company: companyName, title: String(j.name || ''), location: loc, url, ats: 'breezy', postedRecent: isPostedWithinHours(j.published_date, 72) });
+          }
         } else if (ats === 'workday') {
           const tenant = slug;
           const site = String(b.site || 'External_Career_Site');
@@ -441,7 +512,7 @@ export const VERIFIED_WORKDAY_BENGALURU_GCCS: Array<{ name: string; origin: stri
   { name: 'Dell', origin: 'https://dell.wd1.myworkdayjobs.com', tenant: 'dell', site: 'External' },
 ];
 
-export const workdayRateLimiter = new PerDomainRateLimiter(600);
+export const workdayRateLimiter = new LocalDomainRateLimiter(600);
 
 export async function harvestLiveWorkdayBengaluruGccJobs(maxPages = 2): Promise<HarvestedJob[]> {
   const out: HarvestedJob[] = [];
@@ -546,9 +617,11 @@ export async function runHourly100JobsHarvester(): Promise<{
   targetFitMatched: number;
   insertedOrBoosted: number;
 }> {
+  const maxBoards = Number(process.env.HARVEST_MAX_BOARDS || 220);
+  const skipWorkday = process.env.HARVEST_SKIP_WORKDAY === '1';
   const [fastAtsJobs, workdayJobs] = await Promise.all([
-    harvestLiveFastAtsBoardsFromCompaniesJson(650),
-    harvestLiveWorkdayBengaluruGccJobs().catch(() => []),
+    harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards),
+    skipWorkday ? Promise.resolve([]) : harvestLiveWorkdayBengaluruGccJobs().catch(() => []),
   ]);
   const liveJobs = [...fastAtsJobs, ...workdayJobs];
   const fitJobs: HarvestedJob[] = [];
@@ -574,11 +647,13 @@ export async function runHourly100JobsHarvester(): Promise<{
     'data/queue.sqlite',
   ].filter((p) => fs.existsSync(p));
 
-  for (const dbPath of currentDbPaths) {
-    // 1. Run origin/main sync against this exact DB path
-    const syncRes = await syncHourlyFreshJobsFromOriginMain(dbPath);
+  // 1. Run origin/data + origin/main sync ONCE before DB upsert loop
+  try {
+    const syncRes = await syncHourlyFreshJobsFromOriginMain();
     totalInsertedOrBoosted += syncRes.insertedFresh + syncRes.boostedExisting;
+  } catch {}
 
+  for (const dbPath of currentDbPaths) {
     // 2. Upsert live harvested jobs into this DB path
     const db = new DatabaseSync(dbPath);
     db.exec('PRAGMA busy_timeout = 15000; PRAGMA journal_mode = WAL;');
@@ -619,50 +694,76 @@ export async function runHourly100JobsHarvester(): Promise<{
         const candidateId = (() => { try { const c = JSON.parse(fs.readFileSync('state/autoapply/portal-review/candidate.json', 'utf8')); return require('node:crypto').createHash('sha256').update(String(c.personal?.email || '').trim().toLowerCase()).digest('hex').slice(0, 20); } catch { return '2e533f7f49798b955338'; } })();
         const insertStmt = db.prepare(`
           INSERT OR IGNORE INTO applications (candidate_id, id, canonical_key, normalized_url, status, payload, owner, expires)
-          VALUES (?, ?, ?, ?, 'queued', ?, 'hourly_harvester', ?)
+          VALUES (?, ?, ?, ?, 'queued', ?, NULL, NULL)
         `);
         const updateStmt = db.prepare(`
-          UPDATE applications SET payload = ?, expires = ? WHERE id = ?
+          UPDATE applications SET payload = ?, owner = NULL, expires = NULL WHERE id = ?
         `);
         const resurrectAppStmt = db.prepare(`
-          UPDATE applications SET status = 'queued' WHERE id = ?
+          UPDATE applications SET status = 'queued', owner = NULL, expires = NULL WHERE id = ?
         `);
 
         for (const job of fitJobs) {
           const normUrl = job.url.trim();
           const existing = existingByUrl.get(normUrl) || existingByUrl.get(normUrl.replace(/\/$/, ''));
-          const expiresDate = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
           const freshTier = job.postedRecent ? 3 : 2;
+          const nowIso = new Date().toISOString();
 
           if (!existing) {
             const id = `harvest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+            const canonicalKey = `${job.ats}:${job.company.toLowerCase().replace(/[^a-z0-9]+/g, '-')}:${id}`;
             const payload = JSON.stringify({
+              id,
+              canonicalKey,
+              externalJobId: '',
               url: normUrl,
               jobUrl: normUrl,
               company: job.company,
               title: job.title,
               location: job.location,
               ats: job.ats,
-              discoveredAt: new Date().toISOString(),
-              is_hourly_fresh: 3,
+              jobBoard: job.ats,
+              provider: job.ats,
+              status: 'queued',
+              retryCount: 0,
+              postedAt: nowIso,
+              publishedAt: nowIso,
+              discoveredAt: nowIso,
+              isHourlyFresh: Boolean(job.postedRecent),
+              is_hourly_fresh: freshTier,
               priorityBonus: 5000,
             });
-            insertStmt.run(candidateId, id, normUrl, normUrl, payload, expiresDate);
+            insertStmt.run(candidateId, id, canonicalKey, normUrl, payload);
             totalInsertedOrBoosted++;
           } else if (existing.status === 'queued' || existing.status === 'skipped') {
             const p = existing.payload || {};
+            const sa = p.submissionAttempted === true && !String(p.submissionPhase || '').startsWith('q02_pre_submit');
+            const parkedOrReceipt = p.receipt || String(p.reasonCode || p.reason || '').toUpperCase().includes('MANUAL_PARKED');
+            if (sa || parkedOrReceipt) {
+              continue;
+            }
+            p.id = p.id || existing.id;
+            p.status = 'queued';
             p.url = p.url || normUrl;
             p.jobUrl = p.jobUrl || normUrl;
+            p.jobBoard = p.jobBoard || job.ats;
+            p.provider = p.provider || job.ats;
+            p.ats = p.ats || job.ats;
+            p.postedAt = p.postedAt || nowIso;
+            p.publishedAt = p.publishedAt || p.postedAt;
+            p.retryCount = p.retryCount ?? 0;
             p.location = job.location || p.location || 'India';
             p.title = job.title || p.title;
             p.company = job.company || p.company;
-            p.is_hourly_fresh = 3;
+            p.isHourlyFresh = Boolean(job.postedRecent || p.isHourlyFresh);
+            p.is_hourly_fresh = freshTier;
             p.priorityBonus = Math.max(p.priorityBonus || 0, 5000);
-            p.boostedAt = new Date().toISOString();
+            p.boostedAt = nowIso;
             delete p.last_error;
             delete p.error;
             delete p.reasonCode;
-            updateStmt.run(JSON.stringify(p), expiresDate, existing.id);
+            delete p.reason;
+            updateStmt.run(JSON.stringify(p), existing.id);
             if (existing.status === 'skipped') {
               resurrectAppStmt.run(existing.id);
             }

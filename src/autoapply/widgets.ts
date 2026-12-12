@@ -378,16 +378,21 @@ export function translateCanonicalAnswerToOption(
     if (otherSchool) return otherSchool.raw;
   }
 
-  // 3. Experience (1 year / 0 years) bucket matching BEFORE generic 4-char word-boundary match
-  if ((ans === '1' || ans === '1 year' || ans === '0' || ans === 'no') && /experience|years|yoe/i.test(q)) {
-    if (ans === '0' || ans === 'no') {
+  // 3. Experience (numeric / 0 years / less-than-N) bucket matching BEFORE generic 4-char word-boundary match
+  const yrsNum = /^(?:0|no)$/i.test(ans) ? 0 : /^(?:1|1\s*year)$/i.test(ans) ? 1 : /^\d+$/.test(ans) ? Number(ans) : NaN;
+  if (Number.isFinite(yrsNum) && /experience|years|yoe|sdlc|ci\/cd|coding|review|deployment|training/i.test(q)) {
+    if (yrsNum === 0) {
       const zeroOpt = opts.find((o) => /\b(?:0|none|no\s+experience|<\s*1|less\s+than\s+1|beginner|n\/a)\b/i.test(o.norm));
       if (zeroOpt) return zeroOpt.raw;
     }
-    const oneYrOpt = opts.find((o) =>
-      /\b(?:0\s*[-–to]+\s*[123]|1\s*[-–to]+\s*[2345]|less\s+than\s+[23]|<\s*[23]|entry|junior|fresher|1\s*\+?\s*year)\b/i.test(o.norm)
-    );
-    if (oneYrOpt) return oneYrOpt.raw;
+    const rangeHit = opts.find((o) => {
+      const lt = o.norm.match(/(?:less\s+than|under|up\s+to|<)\s*(\d+)/i);
+      if (lt && yrsNum < Number(lt[1])) return true;
+      const band = o.norm.match(/(\d+)\s*[-–to]+\s*(\d+)/i);
+      if (band && yrsNum >= Number(band[1]) && yrsNum <= Number(band[2])) return true;
+      return /\b(?:entry|junior|fresher|1\s*\+?\s*year)\b/i.test(o.norm);
+    });
+    if (rangeHit) return rangeHit.raw;
   }
 
   // 4. Notice Period ("Immediate" / "0") bucket matching BEFORE generic 4-char word-boundary match
@@ -1331,14 +1336,26 @@ export async function selectAshbyYesNoOrCheckboxGroup(
   }
 
   // 2. Checkbox Group (multiple <input type="checkbox"> inside cluster)
+  const ensureCheckboxChecked = async (cb: Locator): Promise<void> => {
+    if (await cb.isChecked().catch(() => false)) return;
+    await cb.check({ force: true }).catch(async () => await cb.click().catch(() => {}));
+    if (await cb.isChecked().catch(() => false)) return;
+    await cb.evaluate((el) => {
+      const inp = el as HTMLInputElement & { _valueTracker?: { setValue: (v: unknown) => void } };
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
+      if (setter) setter.call(inp, true);
+      else inp.checked = true;
+      if (inp._valueTracker) inp._valueTracker.setValue(false);
+      inp.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      if (!inp.checked) inp.closest('label')?.click();
+    }).catch(() => {});
+  };
   const checkboxes = cluster.locator('input[type="checkbox"]');
   const cbCount = await checkboxes.count().catch(() => 0);
   if (cbCount === 1) {
     if (/^(true|yes|1|check|i agree)$/i.test(normalizedWanted)) {
-      const cb = checkboxes.first();
-      if (!(await cb.isChecked().catch(() => false))) {
-        await cb.check({ force: true }).catch(async () => await cb.click());
-      }
+      await ensureCheckboxChecked(checkboxes.first());
       return true;
     }
   } else if (cbCount > 1) {
@@ -1362,10 +1379,7 @@ export async function selectAshbyYesNoOrCheckboxGroup(
           Boolean(wordBoundaryRe && wordBoundaryRe.test(it.labelTxt))
         );
     if (matched.length === 1) {
-      const cb = matched[0]!.cb;
-      if (!(await cb.isChecked().catch(() => false))) {
-        await cb.check({ force: true }).catch(async () => await cb.click());
-      }
+      await ensureCheckboxChecked(matched[0]!.cb);
       return true;
     }
   }

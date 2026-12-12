@@ -645,7 +645,11 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     }
     return result(true, 'explicit_profile', ['recruitmentPrivacyConsent'], 'sms_whatsapp_consent');
   }
-  if (!/\b(?:not|do\s*not|don['\u2019]?t|refuse|decline|opt\s*out|withdraw)\b/i.test(q) && profile.recruitmentPrivacyConsent === true && (
+  if (/\b(?:electronic|e\s*-?|digital)\s*signature\b|\bapplicant'?s?\s+signature\b/i.test(q) && (!context.fieldType || context.fieldType === 'text' || context.fieldType === 'textarea')) {
+    const fullName = [profile.personal?.firstName, profile.personal?.lastName].filter(Boolean).join(' ').trim();
+    if (fullName) return result(fullName, 'explicit_profile', ['personal.firstName', 'personal.lastName'], 'full_name');
+  }
+  if (!/\b(?:electronic|e\s*-?|digital)\s*signature\b|\bapplicant'?s?\s+signature\b/i.test(q) && !/\b(?:not|do\s*not|don['\u2019]?t|refuse|decline|opt\s*out|withdraw)\b/i.test(q) && profile.recruitmentPrivacyConsent === true && (
     /\b(?:candidate\s+)?privacy\s+(?:notice|policy|statement)\b.*\b(?:acknowledg(?:e|ement|ing)|agree|consent|accept|confirm|processing\s+of\s+(?:my|your)\s+(?:personal\s+)?data)\b/i.test(q) ||
     /\b(?:read\s+and\s+(?:understand|acknowledge|consent)|consent\s+(?:to\s+)?the\s+processing\s+of\s+(?:my|your)\s+(?:personal\s+)?data)\b/i.test(q) ||
     /^application\s+declaration$/i.test(q.trim()) ||
@@ -1307,14 +1311,17 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   if (profile.recruitmentPrivacyConsent !== undefined && isRecruitmentPrivacyAcknowledgement(context.question)) return result(profile.recruitmentPrivacyConsent, 'explicit_recruitment_privacy_authorization', ['recruitmentPrivacyConsent']);
   if (profile.adult !== undefined && /\b(?:at least|over|aged?|older than)\s+(?:18|eighteen)\b|\b(?:18|eighteen)\s+years?\s+(?:of age|old|or older)\b|\bage of majority\b/.test(q) && !/\b(?:under|not|less than|younger than)\b/.test(q)) return result(profile.adult, 'explicit_profile', ['adult'], 'adult');
   if (/\b(?:confirm|verify|re enter|reenter)\s+(?:your\s+)?e\s*mail\b/i.test(q)) return result(profile.personal.email, 'explicit_profile', ['personal.email'], 'email');
-  if ((category === 'full_name' || /^(?:full\s*name|name)$/i.test(q)) && profile.personal.firstName && profile.personal.lastName) return result(`${profile.personal.firstName} ${profile.personal.lastName}`, 'explicit_profile', ['personal.firstName', 'personal.lastName'], 'full_name');
+  if ((category === 'full_name' || /^(?:full\s*name|name)$/i.test(q) || /\b(?:electronic|e\s*-?|digital)\s*signature\b|\bapplicant'?s?\s+signature\b/i.test(q)) && (!context.fieldType || context.fieldType === 'text' || context.fieldType === 'textarea') && profile.personal.firstName && profile.personal.lastName) {
+    return result(`${profile.personal.firstName} ${profile.personal.lastName}`, 'explicit_profile', ['personal.firstName', 'personal.lastName'], 'full_name');
+  }
   if (/\b(?:salutation|honorific|name prefix)\b/.test(q) && profile.personal.prefix) return result(profile.personal.prefix, 'explicit_profile', ['personal.prefix'], 'prefix');
   if (/\b(?:phone|telephone) (?:device )?type\b/.test(q) || (category as string) === 'phone_device_type') {
     const device = profile.personal?.phoneDeviceType || ((category as string) === 'phone_device_type' ? 'Mobile' : undefined);
     if (device) return result(device, 'explicit_profile', ['personal.phoneDeviceType'], 'phone_device_type');
   }
   const declarations = profile.declarations;
-  if (declarations && !/\b(?:not|never|no|decline|disagree|refuse|withdraw|marketing|arbitration|recording)\b/.test(q)) {
+  const isSignaturePrompt = /\b(?:electronic|e\s*-?|digital)\s*signature\b|\bapplicant'?s?\s+signature\b/i.test(q);
+  if (declarations && !isSignaturePrompt && !/\b(?:not|never|no|decline|disagree|refuse|withdraw|marketing|arbitration|recording)\b/.test(q)) {
     let key: keyof NonNullable<CandidateExtendedProfile['declarations']> | undefined;
     if (/\b(?:talent pool|talent community|candidate community)\b/.test(q) && /\b(?:agree|consent|join|contact)\b/.test(q)) key = 'talentPoolConsent';
     else if (/\bbackground (?:check|screening|verification)\b/.test(q) && /\b(?:agree|consent|authorize|authorise)\b/.test(q)) key = 'backgroundCheckConsent';
@@ -1339,7 +1346,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   const authorization = useScoped ? scoped : (indiaOnly || (home && !outsideIndia ? profile.workAuthorization : undefined));
   const authSource = useScoped ? `workAuthorizationByCountry.${country}` : indiaOnly ? 'indiaOnlyWorkAuthorization' : 'workAuthorization';
   const authFact = (key: string) => !useScoped && indiaOnly ? authSource : `${authSource}.${key}`;
-  if (/\b(?:authorized|eligible|right) to work\b|\bwork authorization\b|\bsponsor(?:ship)?\b|\b(?:work\s*permit|valid\s+visa)\b|\bverif(?:ication|y)\b.*\bidenti(?:t|f)y\b|\bidenti(?:t|f)y\b.*\bupon\s+hire\b/.test(q) || ['work_authorization', 'sponsorship'].includes(category)) {
+  if (/\b(?:authorized|eligible|right)\s+(?:to\s+work|for\s+employment)\b|\blegally\s+eligible\b|\bwork\s+(?:authorization|eligibility)\b|\bsponsor(?:ship)?\b|\b(?:work\s*permit|valid\s+visa)\b|\bverif(?:ication|y)\b.*\bidenti(?:t|f)y\b|\bidenti(?:t|f)y\b.*\bupon\s+hire\b/.test(q) || ['work_authorization', 'sponsorship'].includes(category)) {
     if (!authorization) return result(undefined, 'jurisdiction_not_confirmed');
     if (/\bverif(?:ication|y)\b.*\bidenti(?:t|f)y\b|\bidenti(?:t|f)y\b.*\bupon\s+hire\b/i.test(q)) {
       const val = authorization.authorizedInCountry;
@@ -1381,7 +1388,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
       }
       return result(val, 'explicit_profile', [authFact('authorizedInCountry')], 'work_authorization');
     }
-    if (category === 'work_authorization' || /\b(?:authorized|eligible|right) to work\b/.test(q)) {
+    if (category === 'work_authorization' || /\b(?:authorized|eligible|right)\s+(?:to\s+work|for\s+employment)\b|\blegally\s+eligible\b|\bwork\s+eligibility\b/.test(q)) {
       const val = authorization.authorizedInCountry;
       if (context.options?.length) {
         const opt = context.options.find(o => val ? /^(?:yes|true|authorized|eligible)\b/i.test(o.trim()) : /^(?:no|false|not authorized|not eligible)\b/i.test(o.trim()));

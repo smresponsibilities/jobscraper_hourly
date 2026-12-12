@@ -24,6 +24,7 @@ function inferAtsProvider(url: string): string {
   if (/greenhouse\.io/i.test(url)) return 'greenhouse';
   if (/ashbyhq\.com/i.test(url)) return 'ashby';
   if (/lever\.co/i.test(url)) return 'lever';
+  if (/breezy\.hr/i.test(url)) return 'breezy';
   if (/smartrecruiters\.com/i.test(url)) return 'smartrecruiters';
   if (/myworkdayjobs\.com|myworkdaysite\.com/i.test(url)) return 'workday';
   return 'other';
@@ -51,7 +52,23 @@ async function loadCandidateJobArrays(fetchLatest: boolean): Promise<RawScrapedJ
   ];
 
   for (const relPath of candidatePaths) {
-    // Try git show origin/main:<path> first for freshest hourly GitHub Actions data
+    if (relPath === 'data/jobs.json' && fetchLatest) {
+      try {
+        const res = await fetch('https://raw.githubusercontent.com/smresponsibilities/jobscraper_hourly/data/jobs.json', {
+          signal: AbortSignal.timeout(12000),
+        });
+        if (res.ok) {
+          const parsed = await res.json();
+          const arr = Array.isArray(parsed) ? parsed : Array.isArray((parsed as any)?.jobs) ? (parsed as any).jobs : [];
+          if (arr.length > 0) {
+            results.push(...arr);
+            break;
+          }
+        }
+      } catch {}
+    }
+
+    // Try git show origin/data:jobs.json or origin/main:<path>
     try {
       const { stdout: gitRaw } = await runGit('git', ['show', relPath === 'data/jobs.json' ? 'origin/data:jobs.json' : 'origin/main:' + relPath], {
         encoding: 'utf8',

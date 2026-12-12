@@ -466,3 +466,29 @@ test('eeo prompts fill exactly from profile.eeo and park custom essays', () => {
   const withNoEeo = { ...profile, eeo: {} } as unknown as CandidateExtendedProfile;
   assert.equal(resolveCandidateAnswer('unknown', withNoEeo, { ...context, question: 'How would you describe your gender?' }).value, undefined);
 });
+
+test('electronic signature and eligible-for-employment stay grounded across jurisdictions', () => {
+  const withFullName = { ...profile, personal: { ...profile.personal, firstName: 'Synthetic', lastName: 'User' } } as unknown as CandidateExtendedProfile;
+  const sig = resolveCandidateAnswer('unknown', withFullName, {
+    ...context,
+    fieldType: 'text',
+    question: "I certify that the facts in this application are true and complete. Applicant's Electronic Signature:",
+  });
+  assert.equal(sig.value, 'Synthetic User');
+
+  const usEligible = resolveCandidateAnswer('unknown', withFullName, {
+    ...context,
+    location: 'United States',
+    country: 'United States',
+    question: 'Are you legally eligible for employment in the US?',
+  });
+  assert.equal(usEligible.value, undefined);
+
+  const indiaEligible = resolveCandidateAnswer('unknown', profile, {
+    ...context,
+    location: 'India',
+    country: 'India',
+    question: 'Are you legally eligible for employment in India?',
+  });
+  assert.equal(indiaEligible.value, true);
+});
