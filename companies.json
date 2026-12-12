@@ -56712,7 +56712,7 @@
     "token": "eqtcorporation",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-03T19:02:31.335Z"
+    "lastIndiaAt": "2026-12-12T01:09:50.739Z"
   },
   {
     "name": "Equal Ventures",
@@ -64562,7 +64562,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "loopio",
-    "lastIndiaAt": "2026-12-06T01:01:55.354Z"
+    "lastIndiaAt": "2026-12-12T01:09:50.739Z"
   },
   {
     "name": "Loot Labs",
@@ -66732,7 +66732,7 @@
     "token": "muonspace",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-04T16:02:17.325Z"
+    "lastIndiaAt": "2026-12-12T01:09:50.739Z"
   },
   {
     "name": "murex",
@@ -66860,7 +66860,7 @@
     "token": "nametag",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-05T00:01:50.398Z"
+    "lastIndiaAt": "2026-12-12T01:09:50.739Z"
   },
   {
     "name": "Nanonets",
@@ -68935,7 +68935,7 @@
     "token": "overflow",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-12T01:09:50.739Z"
   },
   {
     "name": "overline",
@@ -69733,7 +69733,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "phantom",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-12-12T01:09:50.739Z"
   },
   {
     "name": "Pharmaceutical Strategies Group LLC",
@@ -71139,7 +71139,7 @@
     "token": "radiclehealth",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-12T01:09:50.739Z"
   },
   {
     "name": "Raft Company Website",
@@ -71327,7 +71327,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "reactivate",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-12T01:09:50.739Z"
   },
   {
     "name": "Ready",
@@ -91391,7 +91391,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "hercules",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-12T01:09:50.739Z"
   },
   {
     "name": "3Commas",
@@ -126912,7 +126912,8 @@
     "ats": "ashby",
     "token": "deaa6ad2-d184-436b-b69e-17f761da1d94",
     "industry": "tech",
-    "source": "discovered"
+    "source": "discovered",
+    "lastIndiaAt": "2026-12-12T01:09:50.739Z"
   },
   {
     "name": "ALTANA Job Portal",
