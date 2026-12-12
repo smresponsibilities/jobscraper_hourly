@@ -47216,7 +47216,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "AbhiBus",
-    "lastIndiaAt": "2026-12-03T09:01:48.982Z"
+    "lastIndiaAt": "2026-12-12T00:02:17.454Z"
   },
   {
     "name": "Above Lending",
@@ -48506,7 +48506,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T21:01:57.105Z"
+    "lastIndiaAt": "2026-12-12T00:02:17.454Z"
   },
   {
     "name": "Ambi Robotics",
@@ -98462,13 +98462,6 @@
     "token": "jane"
   },
   {
-    "name": "Jane Street Events",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "janestreetevents"
-  },
-  {
     "name": "Jane Technologies",
     "ats": "lever",
     "industry": "tech",
@@ -120196,7 +120189,7 @@
     "token": "eeho",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-11T22:01:41.600Z"
+    "lastIndiaAt": "2026-12-12T00:02:17.454Z"
   },
   {
     "name": "MicroPyramid Informatics Pvt Ltd",
