@@ -20763,20 +20763,6 @@
     "token": "hs"
   },
   {
-    "name": "Headspace Providers",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "headspaceproviders"
-  },
-  {
-    "name": "Headspace Sourcing",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "headspacesourcing"
-  },
-  {
     "name": "Headstart",
     "ats": "ashby",
     "industry": "tech",
@@ -52856,7 +52842,7 @@
     "token": "careers.cisco.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-12T01:02:24.736Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "cision",
@@ -55898,7 +55884,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "EgisGroup",
-    "lastIndiaAt": "2026-12-10T06:02:03.174Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "DP World",
@@ -61778,7 +61764,7 @@
     "site": "infineon.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-12T06:01:54.750Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "Infinitum",
@@ -65182,7 +65168,7 @@
     "token": "ejwl",
     "host": "fa.us2",
     "siteNumber": "CX",
-    "lastIndiaAt": "2026-12-08T06:01:54.735Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "mars",
@@ -76883,7 +76869,7 @@
     "token": "tranetechnologies",
     "host": "wd12",
     "site": "Trane_Technologies_Careers",
-    "lastIndiaAt": "2026-12-10T13:01:59.007Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "transcendinc",
@@ -78400,7 +78386,7 @@
     "token": "egup",
     "host": "fa.us2",
     "siteNumber": "CX",
-    "lastIndiaAt": "2026-12-10T21:01:57.105Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "verto",
@@ -79740,7 +79726,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "yipitdata",
-    "lastIndiaAt": "2026-12-09T13:01:54.818Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "yipitdatajobs",
@@ -86555,7 +86541,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.nomura.com",
-    "lastIndiaAt": "2026-12-10T10:01:52.138Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "Careers Inc",
@@ -86563,7 +86549,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers-inc.nttdata.com",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "careers msg global solutions",
@@ -89945,7 +89931,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobsearch.insight.com",
-    "lastIndiaAt": "2026-12-10T12:01:46.639Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "International SOS Careers",
@@ -108688,7 +108674,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers-pinkerton.icims.com",
-    "lastIndiaAt": "2026-12-02T12:02:00.342Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "PLNU",
@@ -109054,7 +109040,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.thalesgroup.com",
-    "lastIndiaAt": "2026-12-08T22:02:07.771Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "The Children's Investment Fund Foundation",
@@ -119345,7 +119331,7 @@
     "token": "ibqbjb",
     "host": "fa.ocs",
     "siteNumber": "Honeywell",
-    "lastIndiaAt": "2026-12-10T16:01:55.437Z"
+    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
   },
   {
     "name": "JAGSAR",
@@ -124177,16 +124163,6 @@
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
-    "name": "Advocate Health",
-    "ats": "workday",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "aah",
-    "host": "wd115",
-    "site": "external",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
     "name": "21K School",
     "ats": "keka",
     "token": "21kschool",
@@ -125055,16 +125031,6 @@
     "industry": "tech",
     "source": "discovered",
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
-    "name": "Fragomen",
-    "ats": "workday",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "fragomen",
-    "host": "wd115",
-    "site": "FragomenCareers",
-    "lastIndiaAt": "2026-11-28T22:01:46.829Z"
   },
   {
     "name": "PCPL",
