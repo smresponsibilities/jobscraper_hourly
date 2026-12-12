@@ -47291,7 +47291,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "AccorHotel",
-    "lastIndiaAt": "2026-12-10T12:01:46.639Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "Accredited Labs",
@@ -52655,7 +52655,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "chownow",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "Chronograph",
@@ -59251,7 +59251,7 @@
     "token": "gitlab",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-12T06:01:54.750Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "givedirectly",
@@ -60979,7 +60979,7 @@
     "token": "ibqbjb",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-12T06:01:54.750Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "HONK",
@@ -62689,7 +62689,7 @@
     "token": "jiostar",
     "host": "wd102",
     "site": "JioStar",
-    "lastIndiaAt": "2026-12-10T21:01:57.105Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "Jitterbit",
@@ -63724,7 +63724,7 @@
     "token": "larsentoubrocareers",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "LAT Aerospace Private",
@@ -65271,7 +65271,7 @@
     "token": "careers.mastercard.com",
     "industry": "fintech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T21:01:57.105Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "Mastercard",
@@ -66096,7 +66096,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "miratech1",
-    "lastIndiaAt": "2026-12-11T20:23:18.771Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "miris",
@@ -73918,7 +73918,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "smarsh",
-    "lastIndiaAt": "2026-12-10T10:01:52.138Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "Smart Working Solutions",
@@ -80423,7 +80423,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "astrome-technologies",
-    "lastIndiaAt": "2026-12-07T05:01:54.427Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "Ather Energy",
@@ -84364,7 +84364,7 @@
     "token": "techsolengineers",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-06T14:02:02.999Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "The Apprentice Project",
@@ -84500,7 +84500,7 @@
     "token": "winfosolutions",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-10T12:01:46.639Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "Wishlink",
@@ -86702,7 +86702,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.dana.com",
-    "lastIndiaAt": "2026-12-08T13:02:07.775Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "DeepSource Technologies",
@@ -87544,7 +87544,7 @@
     "token": "coretek-services",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-28T07:01:44.066Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "Creativechaos",
@@ -89312,7 +89312,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.sbmoffshore.com",
-    "lastIndiaAt": "2026-12-07T15:02:03.643Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "Schaeffler",
@@ -89472,7 +89472,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.teradyne.com",
-    "lastIndiaAt": "2026-12-10T08:02:05.748Z"
+    "lastIndiaAt": "2026-12-12T10:01:31.000Z"
   },
   {
     "name": "Terumo BCT",
@@ -104775,13 +104775,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "omadaai"
-  },
-  {
-    "name": "timeproofusa",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "timeproofusa"
   },
   {
     "name": "Timmons Group",
