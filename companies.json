@@ -27030,13 +27030,6 @@
     "token": "dilitrust"
   },
   {
-    "name": "qgenda",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "qgenda"
-  },
-  {
     "name": "Qloo",
     "ats": "lever",
     "industry": "tech",
@@ -48485,7 +48478,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-12T00:02:17.454Z"
+    "lastIndiaAt": "2026-12-12T21:02:10.421Z"
   },
   {
     "name": "Ambi Robotics",
@@ -70924,7 +70917,7 @@
     "site": "qualcomm.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-06T00:01:46.366Z"
+    "lastIndiaAt": "2026-12-12T21:02:10.421Z"
   },
   {
     "name": "Qualia",
@@ -89536,7 +89529,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "opportunities.vodafone.com",
-    "lastIndiaAt": "2026-12-12T06:01:54.750Z"
+    "lastIndiaAt": "2026-12-12T21:02:10.421Z"
   },
   {
     "name": "Vodafoneidea",
@@ -108958,7 +108951,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.statestreet.com",
-    "lastIndiaAt": "2026-12-12T08:01:47.723Z"
+    "lastIndiaAt": "2026-12-12T21:02:10.421Z"
   },
   {
     "name": "StoneX",
