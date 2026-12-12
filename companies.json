@@ -53343,7 +53343,7 @@
     "token": "coherehealth",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-12T08:01:47.723Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Hcwp",
@@ -57510,7 +57510,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-12T01:02:24.736Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -57520,7 +57520,7 @@
     "token": "fa-ewmy-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-10T10:01:52.138Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Fa Ewto Saasfaprod1",
@@ -61112,7 +61112,7 @@
     "host": "career2.successfactors.eu",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-12T06:01:54.750Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Huawei Technologies",
@@ -62217,7 +62217,7 @@
     "token": "Intuitive",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-08T11:02:46.127Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Inventure Academy",
@@ -63088,7 +63088,7 @@
     "token": "kaseya",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-09T15:02:06.931Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Kastle",
@@ -63724,7 +63724,7 @@
     "token": "larsentoubrocareers",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-12T08:01:47.723Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "LAT Aerospace Private",
@@ -65585,7 +65585,7 @@
     "token": "meesho",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T08:02:05.748Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Megaport",
@@ -66831,7 +66831,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "nagarro1",
-    "lastIndiaAt": "2026-12-09T04:01:56.561Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "nametag",
@@ -73148,7 +73148,7 @@
     "token": "sentinellabs",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-05T07:02:39.970Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Sentry",
@@ -75338,7 +75338,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "sutherland",
-    "lastIndiaAt": "2026-12-09T07:01:55.793Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "svetness",
@@ -76862,7 +76862,7 @@
     "token": "tranetechnologies",
     "host": "wd12",
     "site": "Trane_Technologies_Careers",
-    "lastIndiaAt": "2026-12-12T07:02:09.999Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "transcendinc",
@@ -79971,7 +79971,7 @@
     "token": "jobs.zf.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T12:01:46.639Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Zillow",
@@ -83908,7 +83908,7 @@
     "token": "hr",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-06T12:01:53.162Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Ketto Online Ventures Pvt Ltd",
@@ -84532,7 +84532,7 @@
     "token": "yashrajbio",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-08T11:02:46.127Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "ZELIOT",
@@ -108925,7 +108925,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.snowflake.com",
-    "lastIndiaAt": "2026-12-08T11:38:04.103Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "Space Matrix Design Consultants",
@@ -113251,14 +113251,6 @@
     "lastIndiaAt": "2026-11-18T11:16:20.418Z"
   },
   {
-    "name": "Bough",
-    "ats": "keka",
-    "token": "bough",
-    "industry": "tech",
-    "source": "discovered",
-    "lastIndiaAt": "2026-11-27T03:01:56.322Z"
-  },
-  {
     "name": "Aspca (ContingentWorkersSourcedbyASPCA)",
     "ats": "workday",
     "industry": "tech",
@@ -113592,7 +113584,7 @@
     "token": "cygni",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "AdaptNXT Technology Solutions",
@@ -115402,7 +115394,7 @@
     "token": "techdome",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-04T19:02:09.642Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "The Whole Truth Foods",
@@ -121038,7 +121030,7 @@
     "token": "hctz",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-10T12:01:46.639Z"
+    "lastIndiaAt": "2026-12-12T09:01:45.544Z"
   },
   {
     "name": "PNP Polytex Pvt.Ltd.",
