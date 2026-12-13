@@ -46974,14 +46974,6 @@
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
-    "name": "3Pillar",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "3pillarglobal",
-    "lastIndiaAt": "2026-09-11T14:00:49.735Z"
-  },
-  {
     "name": "3Y Health",
     "ats": "ashby",
     "industry": "tech",
@@ -47511,7 +47503,7 @@
     "token": "abgcareers",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Adobe",
@@ -50895,7 +50887,7 @@
     "token": "blinkhealth",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-12T16:01:36.556Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Blip",
@@ -55370,7 +55362,7 @@
     "token": "dscareers",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-07T10:56:59.757Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Dscout",
@@ -61288,7 +61280,7 @@
     "token": "iaamcp",
     "host": "fa.ocs",
     "siteNumber": "CSB",
-    "lastIndiaAt": "2026-12-12T20:01:51.021Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "iabqiz.fa.ocs.oraclecloud.com",
@@ -63481,7 +63473,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "konradgroup",
-    "lastIndiaAt": "2026-12-05T08:02:14.873Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Kota",
@@ -64747,7 +64739,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "lyric",
-    "lastIndiaAt": "2026-12-13T17:01:47.394Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Lytx",
@@ -75886,7 +75878,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "techstars57",
-    "lastIndiaAt": "2026-12-13T00:02:10.870Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Techtorch",
@@ -78803,7 +78795,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "wmg",
-    "lastIndiaAt": "2026-12-10T21:01:57.105Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Warp",
@@ -78929,7 +78921,7 @@
     "token": "weekday-1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-13T11:01:44.848Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Weg",
@@ -82482,7 +82474,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "teladochealth_is_hiring",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Tentworks Interactive",
@@ -86504,7 +86496,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers-inc.nttdata.com",
-    "lastIndiaAt": "2026-12-13T17:01:47.394Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "careers msg global solutions",
@@ -88266,7 +88258,7 @@
     "token": "modemobile",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Moxehealth",
@@ -108496,7 +108488,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers-orange.icims.com",
-    "lastIndiaAt": "2026-12-13T11:01:44.848Z"
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Organon",
@@ -127162,7 +127154,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "aquia"
+    "token": "aquia",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Augment",
@@ -127225,7 +127218,8 @@
     "ats": "workable",
     "industry": "tech",
     "source": "discovered",
-    "token": "cognna"
+    "token": "cognna",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "DeepX",
@@ -127239,7 +127233,8 @@
     "ats": "icims",
     "industry": "tech",
     "source": "discovered",
-    "token": "hubcareers-docusign.icims.com"
+    "token": "hubcareers-docusign.icims.com",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Elior North America",
@@ -127281,7 +127276,8 @@
     "ats": "workable",
     "industry": "tech",
     "source": "discovered",
-    "token": "kooner-fleet-management-solutions"
+    "token": "kooner-fleet-management-solutions",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "La Solive",
@@ -127295,14 +127291,16 @@
     "ats": "breezy",
     "industry": "tech",
     "source": "discovered",
-    "token": "mapon"
+    "token": "mapon",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "MatX",
     "ats": "ashby",
     "industry": "tech",
     "source": "discovered",
-    "token": "matx"
+    "token": "matx",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Moss Consulting",
@@ -127351,7 +127349,8 @@
     "ats": "ashby",
     "industry": "tech",
     "source": "discovered",
-    "token": "reactivemarkets"
+    "token": "reactivemarkets",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Rhymetec",
@@ -127373,28 +127372,32 @@
     "industry": "tech",
     "source": "discovered",
     "token": "stmicroelectronics.eightfold.ai",
-    "site": "stmicroelectronics.com"
+    "site": "stmicroelectronics.com",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Talentopia",
     "ats": "ashby",
     "industry": "tech",
     "source": "discovered",
-    "token": "talentopia"
+    "token": "talentopia",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Urban Outfitters, Inc.",
     "ats": "icims",
     "industry": "tech",
     "source": "discovered",
-    "token": "homeoffice-na-urbn.icims.com"
+    "token": "homeoffice-na-urbn.icims.com",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Urban Outfitters, Inc.",
     "ats": "icims",
     "industry": "tech",
     "source": "discovered",
-    "token": "hub-urbn.icims.com"
+    "token": "hub-urbn.icims.com",
+    "lastIndiaAt": "2026-12-13T22:01:44.010Z"
   },
   {
     "name": "Veezu",
