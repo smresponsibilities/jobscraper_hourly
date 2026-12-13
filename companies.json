@@ -49847,7 +49847,7 @@
     "token": "automationanywhere",
     "host": "wd5",
     "site": "automationanywherejobs",
-    "lastIndiaAt": "2026-12-06T02:57:13.772Z"
+    "lastIndiaAt": "2026-12-13T20:01:33.891Z"
   },
   {
     "name": "Automatiq",
@@ -51197,7 +51197,7 @@
     "token": "BoschGroup",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-13T19:01:40.587Z"
+    "lastIndiaAt": "2026-12-13T20:01:33.891Z"
   },
   {
     "name": "bottomlinetechnologies",
@@ -55224,7 +55224,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "doordashindia",
-    "lastIndiaAt": "2026-12-01T06:01:57.373Z"
+    "lastIndiaAt": "2026-12-13T20:01:33.891Z"
   },
   {
     "name": "doordashusa",
@@ -55331,14 +55331,6 @@
     "source": "discovered",
     "token": "drivetrain",
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
-    "name": "drivewealth",
-    "ats": "greenhouse",
-    "token": "drivewealth",
-    "industry": "tech",
-    "source": "discovered",
-    "lastIndiaAt": "2026-12-09T15:02:06.931Z"
   },
   {
     "name": "DroneDeploy",
@@ -64485,7 +64477,7 @@
     "token": "lokal-app",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-03T14:02:44.159Z"
+    "lastIndiaAt": "2026-12-13T20:01:33.891Z"
   },
   {
     "name": "lolablankets",
@@ -75200,7 +75192,7 @@
     "token": "supabase",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-10T12:01:46.639Z"
+    "lastIndiaAt": "2026-12-13T20:01:33.891Z"
   },
   {
     "name": "SuperDial",
@@ -78299,7 +78291,7 @@
     "site": "verizon-careers",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-08T14:01:48.140Z"
+    "lastIndiaAt": "2026-12-13T20:01:33.891Z"
   },
   {
     "name": "Verkada",
@@ -80031,7 +80023,7 @@
     "token": "zocdoc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-08T10:01:51.190Z"
+    "lastIndiaAt": "2026-12-13T20:01:33.891Z"
   },
   {
     "name": "Zoetis",
