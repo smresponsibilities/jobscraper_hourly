@@ -127149,5 +127149,295 @@
     "source": "discovered",
     "token": "zyngaearlycareers",
     "lastIndiaAt": "2026-12-06T16:01:56.453Z"
+  },
+  {
+    "name": "Agave",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "agave"
+  },
+  {
+    "name": "Aquia",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "aquia"
+  },
+  {
+    "name": "Augment",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "go-augment"
+  },
+  {
+    "name": "Axiad",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "axiad"
+  },
+  {
+    "name": "Birkenstock",
+    "ats": "phenom",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers.birkenstock-group.com"
+  },
+  {
+    "name": "BrainPOP",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "brainpop"
+  },
+  {
+    "name": "Burns Engineering, Inc.",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "burnsengineeringinc"
+  },
+  {
+    "name": "Careers at Zespri",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers.zespri.com"
+  },
+  {
+    "name": "Channel Factory",
+    "ats": "workable",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "channel-factory"
+  },
+  {
+    "name": "COFCO International",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers.cofcointernational.com"
+  },
+  {
+    "name": "COGNNA",
+    "ats": "workable",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "cognna"
+  },
+  {
+    "name": "DeepX",
+    "ats": "breezy",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "deepx"
+  },
+  {
+    "name": "Docusign",
+    "ats": "icims",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "hubcareers-docusign.icims.com"
+  },
+  {
+    "name": "Elior North America",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers.elior-na.com"
+  },
+  {
+    "name": "Fulcrum",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "with-fulcrum"
+  },
+  {
+    "name": "InfoConsulting Group",
+    "ats": "recruitee",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "infoconsultinggroup"
+  },
+  {
+    "name": "Ironhack",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "ironhackers"
+  },
+  {
+    "name": "keychain",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "keychain"
+  },
+  {
+    "name": "Kooner Fleet Management Solutions",
+    "ats": "workable",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "kooner-fleet-management-solutions"
+  },
+  {
+    "name": "La Solive",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "nous-rejoindre-la-solive"
+  },
+  {
+    "name": "Mapon",
+    "ats": "breezy",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "mapon"
+  },
+  {
+    "name": "MatX",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "matx"
+  },
+  {
+    "name": "Moss Consulting",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "mossconsulting"
+  },
+  {
+    "name": "Nemak",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers.nemak.com"
+  },
+  {
+    "name": "North Star Network",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "northstarnetwork-1711439398"
+  },
+  {
+    "name": "Ontime Healthcare",
+    "ats": "workable",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "ontimedubai"
+  },
+  {
+    "name": "Puig",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "jobs.puig.com"
+  },
+  {
+    "name": "QBE",
+    "ats": "phenom",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "careers.qbe.com"
+  },
+  {
+    "name": "Reactive Markets",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "reactivemarkets"
+  },
+  {
+    "name": "Rhymetec",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "rhymetec"
+  },
+  {
+    "name": "SIREOS",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "sireos-1729689904"
+  },
+  {
+    "name": "STMicroelectronics",
+    "ats": "eightfold",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "stmicroelectronics.eightfold.ai",
+    "site": "stmicroelectronics.com"
+  },
+  {
+    "name": "Talentopia",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "talentopia"
+  },
+  {
+    "name": "Urban Outfitters, Inc.",
+    "ats": "icims",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "homeoffice-na-urbn.icims.com"
+  },
+  {
+    "name": "Urban Outfitters, Inc.",
+    "ats": "icims",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "hub-urbn.icims.com"
+  },
+  {
+    "name": "Veezu",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "veezu"
+  },
+  {
+    "name": "Vega",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "vegatech"
+  },
+  {
+    "name": "Whistleexpresscarwash",
+    "ats": "workday",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "whistleexpresscarwash",
+    "host": "wd108",
+    "site": "Take_5"
+  },
+  {
+    "name": "Willamette Dental",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "willamettedentalgroup"
+  },
+  {
+    "name": "Wowcher",
+    "ats": "teamtailor",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "wowcher-1676895404"
+  },
+  {
+    "name": "Your job at the Volkswagen Group",
+    "ats": "successfactors",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "jobs.volkswagen-group.com"
   }
 ]
