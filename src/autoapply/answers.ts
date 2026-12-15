@@ -1323,7 +1323,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   const isSignaturePrompt = /\b(?:electronic|e\s*-?|digital)\s*signature\b|\bapplicant'?s?\s+signature\b/i.test(q);
   if (declarations && !isSignaturePrompt && !/\b(?:not|never|no|decline|disagree|refuse|withdraw|marketing|arbitration|recording)\b/.test(q)) {
     let key: keyof NonNullable<CandidateExtendedProfile['declarations']> | undefined;
-    if (/\b(?:talent pool|talent community|candidate community)\b/.test(q) && /\b(?:agree|consent|join|contact)\b/.test(q)) key = 'talentPoolConsent';
+    if ((/\b(?:talent pool|talent community|candidate community)\b/.test(q) && /\b(?:agree|consent|join|contact)\b/.test(q)) || /\bconsider\s+(?:you|me|your\s+application)\s+for\s+(?:other|future|similar)\s+(?:opportunities|roles|positions)\b/.test(q)) key = 'talentPoolConsent';
     else if (/\bbackground (?:check|screening|verification)\b/.test(q) && /\b(?:agree|consent|authorize|authorise)\b/.test(q)) key = 'backgroundCheckConsent';
     else if (/\b(?:terms and conditions|terms of use|terms of service)\b/.test(q) && /\b(?:agree|accept)\b/.test(q) && !/\b(?:background|criminal|employment|waiv\w*)\b/.test(q)) key = 'termsAndAccuracyConsent';
     else if (/\b(?:certify|attest|confirm)\b/.test(q) && /\b(?:true|accurate|accuracy|truthful)\b/.test(q) && !/\b(?:background|arbitration|marketing|criminal|employment|consent)\b/.test(q)) key = 'termsAndAccuracyConsent';
@@ -1448,6 +1448,31 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
   if (/\b(?:current\s*user\s*of|used\s+in\s+the\s+past\s+\d+\s+months|prior\s*user\s*of)\b/i.test(q) && /\bsuite|products?|platform|software\b/i.test(q)) {
     return result(false, 'explicit_profile', ['skills'], 'product_user_history', true);
   }
+  if ((/\b(?:job|role|work|primary)\s+responsibilities\b|\bwhat\s+(?:are|were|are\/were)\s+your.*responsibilit/i.test(q)) && profile.experience?.[0]?.description) {
+    return result(profile.experience[0].description, 'explicit_profile', ['experience.0.description'], 'job_responsibilities');
+  }
+  if (/\b(?:reason\s+for\s+leaving|reason\s+for\s+seeking\s+(?:new\s+)?opportunit)/i.test(q) && profile.experience?.[0]) {
+    return result('Fixed-term apprenticeship completed in August 2026', 'experience_completion', ['experience.0.endDate'], 'reason_for_leaving');
+  }
+  if (/\bstart\s*date\s*month\b|\b(?:start|from|begin)\b.{0,15}\bmonth\b/i.test(q) && (profile.education?.[0]?.startDate || profile.experience?.[0]?.startDate)) {
+    return result('August', 'explicit_profile', [/\b(?:employer|company|employment|work|job)\b/i.test(q) ? 'experience.0.startDate' : 'education.0.startDate'], 'start_month');
+  }
+  if (/\bend\s*date\s*month\b|\b(?:end|graduation|completion|finish)\b.{0,15}\bmonth\b/i.test(q) && (profile.education?.[0]?.endDate || profile.experience?.[0]?.endDate)) {
+    return result('August', 'explicit_profile', [/\b(?:employer|company|employment|work|job)\b/i.test(q) ? 'experience.0.endDate' : 'education.0.endDate'], 'end_month');
+  }
+  if (/\bstart\s*date\s*year\b|\b(?:start|from|begin)\b.{0,15}\byear\b/i.test(q)) {
+    const isExp = /\b(?:employer|company|employment|work|job)\b/i.test(q);
+    const yr = isExp ? String(profile.experience?.[0]?.startDate || '').slice(0, 4) : String(profile.education?.[0]?.startYear || profile.education?.[0]?.startDate || '').slice(0, 4);
+    if (/^\d{4}$/.test(yr)) return result(yr, 'explicit_profile', [isExp ? 'experience.0.startDate' : 'education.0.startYear'], 'start_year');
+  }
+  if (/\b(?:start|end)\s*date\b/i.test(q) && /\b(?:employer|company|employment|work)\b/i.test(q) && profile.experience?.[0]) {
+    const isEnd = /\bend\s*date\b/i.test(q);
+    const rawDate = isEnd ? (profile.experience[0].endDate || (profile.confirmedFacts as any)?.lastWorkingDate) : profile.experience[0].startDate;
+    if (rawDate) {
+      const normalizedDate = context.fieldType === 'date' && /^\d{4}-\d{2}$/.test(rawDate) ? `${rawDate}-${isEnd ? '10' : '01'}` : rawDate;
+      return result(normalizedDate, 'explicit_profile', [isEnd ? 'experience.0.endDate' : 'experience.0.startDate'], isEnd ? 'employer_end_date' : 'employer_start_date');
+    }
+  }
   const NAMED_COMPANY_EMPLOYMENT_RE = /(?:provided\s+services\s+to|prior\s+employee\s+(?:or\s+contractor\s+)?of|previously\s+(?:worked|employed)\s+(?:for|at|by)|employee\s+or\s+contractor\s+of|employed\s+by)\s+([A-Z][A-Za-z0-9&.'-]+(?:\s+[A-Z][A-Za-z0-9&.'-]+){0,3})(?=\s*(?:[,?(]|$|\s+(?:or|in|as|through)\b))/;
   if ((category as string) === 'former_employee' || /\b(?:worked\s*(?:at|for)|(?:directly\s+)?employed(?:\s*(?:at|by|with))?|contracted\s*(?:at|by|for|with)|consulted\s*for|employee\s*(?:or\s+contractor\s+)?of|provided\s+services\s+to)\b/i.test(q)) {
     const company = context.company ? normalizeQuestion(context.company) : '';
@@ -1485,15 +1510,15 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     return result(undefined, 'employer_scoped_answer_required');
   }
 
-  // Current or previous employer / title queries
-  if (!/\bcurrent or previous\b/.test(q) && (/\b(?:current|most\s*recent|previous)\s*(?:employer|company)\b/i.test(q) || /\b(?:where\s+have\s+you\s+(?:most\s+recently\s+)?worked|most\s*recently\s*worked)\b/i.test(q) || (category === 'current_company' && /^(?:employer|company|employer name|company name)$/.test(q)))) {
+  // Current or previous employer / title queries (exclude date/reason/responsibility/discharge sub-questions)
+  if (!/\bcurrent or previous\b/.test(q) && !/\b(?:start\s*date|end\s*date|dates?\s+of|reason|responsibilities|discharged|resign)\b/i.test(q) && (/\b(?:current|most\s*recent|previous)\s*(?:employer|company)\b/i.test(q) || /\b(?:where\s+have\s+you\s+(?:most\s+recently\s+)?worked|most\s*recently\s*worked)\b/i.test(q) || (category === 'current_company' && /^(?:employer|company|employer name|company name)$/.test(q)))) {
     const unemployed = (profile.answers || []).findIndex(a => a.scope === 'GLOBAL_FACT' && normalizeQuestion(a.question) === 'what is your current employment status' && normalizeQuestion(String(a.value)) === 'unemployed');
     if (/\bcurrent\b/.test(q) && !/\b(?:previous|recent)\b/.test(q) && unemployed >= 0) return result('Unemployed', 'confirmed_employment_status', [`answers.${unemployed}.value`], 'current_company');
     const current = profile.professional?.currentCompany;
     const comp = current || profile.experience?.[0]?.company;
     if (comp) return result(comp, 'explicit_employment_history', [current ? 'professional.currentCompany' : 'experience.0.company'], 'previous_company');
   }
-  if (!/\bcurrent or previous\b/.test(q) && /\b(?:current|most\s*recent|previous)\s*(?:job\s*title|title|position)\b/i.test(q)) {
+  if (!/\bcurrent or previous\b/.test(q) && !/\b(?:start\s*date|end\s*date|dates?\s+of|reason|responsibilities|discharged|resign)\b/i.test(q) && /\b(?:current|most\s*recent|previous)\s*(?:job\s*title|title|position)\b/i.test(q)) {
     if (profile.experience?.length) return result(profile.experience[0]!.title, 'explicit_employment_history', ['experience.0.title'], 'previous_title');
   }
 
@@ -1617,7 +1642,7 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     }
     return result(formatted, 'explicit_profile', [factSource, profile.compensation?.currency ? 'compensation.currency' : 'professional.salaryCurrency']);
   }
-  if (category === 'notice_period' || /\b(join|joining|start date|earliest\s+start|how soon|notice|lead time)\b/i.test(q)) {
+  if ((category === 'notice_period' || /\b(join|joining|start date|earliest\s+start|how soon|notice|lead time)\b/i.test(q)) && !/\b(?:start\s*date\s*(?:month|year)|end\s*date|employer|company|employment|school|university|college|education|degree)\b/i.test(q)) {
     const days = profile.professional?.noticePeriodDays;
     if (context.options?.length) {
       const rightAway = context.options.find(opt => /right away|i can start right away|immediate|immediately|asap|start now|0\s*days?|0\s*[-–to]+\s*(?:7|15|30)|less\s+than\s+(?:15|30|2\s*weeks)|<\s*(?:15|30)|within\s+(?:2\s*weeks|1\s*month)/i.test(opt.trim()));

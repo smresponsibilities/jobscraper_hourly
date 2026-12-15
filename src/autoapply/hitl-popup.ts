@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, type Page } from 'patchright';
+import { isStopRequested } from './daemon-control.js';
 import { recordLearnedSuccess } from './self-learning.js';
 
 let activeHitlPopupOpen = false;
@@ -67,7 +68,8 @@ export async function runOnDemandHumanPopup(params: {
     return { intervened: false, captchaSolved: false, learnedFields: [] };
   };
   if (activeHitlPopupOpen) return skip('another popup holds the mutex (concurrent captcha lane)');
-  if (process.env.AUTOAPPLY_DISABLE_HITL_POPUP === '1' && !captchaAgentEnabled) return skip('AUTOAPPLY_DISABLE_HITL_POPUP=1');
+  if (isStopRequested(path.resolve('state/autoapply/portal-review'))) return skip('STOP_AUTOAPPLY.flag set');
+  if (process.env.AUTOAPPLY_DISABLE_HITL_POPUP === '1') return skip('AUTOAPPLY_DISABLE_HITL_POPUP=1');
   if (process.env.DRY_RUN === '1') return skip('DRY_RUN');
   if (!process.stdin?.isTTY && !(captchaAgentEnabled && params.reason === 'visual_captcha')) {
     return skip(`non-TTY and agent handles visual_captcha only (${params.reason})`);

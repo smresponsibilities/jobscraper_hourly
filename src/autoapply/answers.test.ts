@@ -492,3 +492,20 @@ test('electronic signature and eligible-for-employment stay grounded across juri
   });
   assert.equal(indiaEligible.value, true);
 });
+
+test('education dates, employer end date/responsibilities, and talent-pool consent resolve accurately', () => {
+  const richProfile = {
+    ...profile,
+    education: [{ school: 'Chitkara University', degree: 'Bachelor of Engineering', fieldOfStudy: 'CSE', graduationYear: '2026', startYear: '2022', startDate: '2022-08', endDate: '2026-08' }],
+    experience: [{ company: 'Morgan Stanley', title: 'Technology Apprentice', startDate: '2025-08', endDate: '2026-08', description: 'Built Big Data pipelines with Spark and Python ETL.' }],
+    declarations: { ...(profile.declarations || {}), talentPoolConsent: true },
+  } as unknown as CandidateExtendedProfile;
+
+  assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'number', question: 'Start date year' }).value, '2022');
+  assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'text', question: 'Start date month' }).value, 'August');
+  assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'text', question: 'End date month' }).value, 'August');
+  assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'text', question: 'End Date with current/most recent employer:' }).value, '2026-08');
+  assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'textarea', question: 'What are/were your job responsibilities?' }).value, 'Built Big Data pipelines with Spark and Python ETL.');
+  assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'text', question: 'If currently employed, reason for seeking new opportunity?' }).value, 'Fixed-term apprenticeship completed in August 2026');
+  assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'checkbox', question: 'Can AQR consider you for other opportunities?' }).value, true);
+});
