@@ -2537,11 +2537,13 @@ export function startDashboardServer(port = PORT): http.Server {
             const flagPath = path.resolve('state/autoapply/portal-review/STOP_AUTOAPPLY.flag');
             const dir = path.dirname(flagPath);
             if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-            fs.writeFileSync(flagPath, `STOP_REQUESTED_${new Date().toISOString()}`, 'utf8');
+            const stamp = `STOP_REQUESTED_${new Date().toISOString()}`;
+            fs.writeFileSync(flagPath, stamp, 'utf8');
+            fs.writeFileSync(path.resolve('STOP_AUTOAPPLY.flag'), stamp, 'utf8');
 
-            // Terminate running workers
+            // Invoke the canonical deep stop script (disables Scheduled Tasks + kills workers/popup trees)
             try {
-              execSync('powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match \'run-overnight-marathon|drain-backfill-and-hourly\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', { stdio: 'ignore' });
+              execSync('powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/stop-autoapply.ps1 -Silent', { stdio: 'ignore', timeout: 15_000 });
             } catch {}
 
             cachedTelemetry = null;

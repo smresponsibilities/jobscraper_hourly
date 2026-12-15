@@ -18,7 +18,7 @@ import { canonicalRequisition, canonicalEmployerKey } from '../src/autoapply/ide
 import { aiEngineeringTier } from '../shared/goal-ai-engineering.js';
 import { JobActivityWatchdog } from '../src/autoapply/watchdog-timer.js';
 import { loadProfile } from '../src/autoapply/profile.js';
-import { hasObservedApplicationReceipt } from '../src/autoapply/daemon-control.js';
+import { hasObservedApplicationReceipt, isStopRequested } from '../src/autoapply/daemon-control.js';
 import { mailboxFromEnvironment } from '../src/autoapply/mailbox.js';
 import { CredentialVault } from '../src/autoapply/vault.js';
 import { loadDotenv } from './lib/load-dotenv.js';
@@ -1028,6 +1028,10 @@ async function runJob(job: CandidateJob, args: ParsedArgs, prevEndMs: number, pr
 }
 
 async function main(): Promise<void> {
+  if (isStopRequested(STATE_DIR)) {
+    console.log('[PROVE-100] STOP_AUTOAPPLY.flag detected at startup; exiting cleanly.');
+    return;
+  }
   loadDotenv(); // PASS-3: .env never reached process.env before this — mailbox + model keys were silently absent in every gate run.
   const args = parseArgs();
   fs.mkdirSync(outputDir, { recursive: true });
@@ -1155,6 +1159,10 @@ async function main(): Promise<void> {
   const hostCooldownCap = (host: string): number => (SHARED_ATS_HOST_RE.test(host) ? 6 : 2);
   const laneWorker = async (lane: number): Promise<void> => {
     while (acc.eligibleEvaluated < args.target) {
+      if (isStopRequested(STATE_DIR)) {
+        console.log(`[PROVE-100] lane ${lane} stopping: STOP_AUTOAPPLY.flag detected.`);
+        return;
+      }
       if (lane >= assessSystemMemoryPressure().recommendedLaneCount) {
         console.log(`[PROVE-100] lane ${lane} retired before claiming another job due to memory pressure`);
         return;

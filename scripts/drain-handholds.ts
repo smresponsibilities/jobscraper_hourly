@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { handholdOne } from './handhold-job.js';
 import { canonicalRequisition } from '../src/autoapply/identity.js';
+import { isStopRequested } from '../src/autoapply/daemon-control.js';
 import { acquireWorkerLock, releaseWorkerLock } from '../src/autoapply/worker-lock.js';
 import { loadDotenv } from './lib/load-dotenv.js';
 
@@ -97,6 +98,10 @@ function park(entry: StruckEntry, verdict: string, evidence: string): void {
 }
 
 async function main(): Promise<void> {
+  if (isStopRequested(path.resolve('state/autoapply/portal-review'))) {
+    console.log('[DRAIN] STOP_AUTOAPPLY.flag detected at startup; exiting.');
+    return;
+  }
   loadDotenv(); // PASS-3: .env never reached process.env before this — handholds had no mailbox and no model keys.
   // T3: one owner at a time. acquireWorkerLock reclaims a dead owner's lock
   // under a SQLite BEGIN IMMEDIATE mutex and refuses a live owner.
@@ -118,6 +123,10 @@ async function drainLoop(): Promise<void> {
   let runs = 0;
   const processed = new Set<string>();
   for (;;) {
+    if (isStopRequested(path.resolve('state/autoapply/portal-review'))) {
+      console.log('[DRAIN] STOP_AUTOAPPLY.flag detected mid-loop; stopping cleanly.');
+      break;
+    }
     if (runs >= MAX_RUNS) { console.log('[DRAIN] run cap reached; stopping.'); break; }
     // T3: re-snapshot before every entry — a concurrent writer (the gate
     // appending strikes) is picked up mid-run instead of acting on a startup

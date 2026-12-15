@@ -10,11 +10,24 @@ New-Item -ItemType Directory -Force -Path $env:TEMP, $env:PLAYWRIGHT_BROWSERS_PA
 $env:WORKDAY_BROWSER_ENGINE = "camoufox"
 $env:CAMOUFOX_ATS = "workday,smartrecruiters"
 $stateDir = Join-Path $repoRoot "state/autoapply"
-$flagPath = Join-Path $stateDir "portal-review/STOP_AUTOAPPLY.flag"
+$flagPaths = @(
+    (Join-Path $stateDir "portal-review/STOP_AUTOAPPLY.flag"),
+    (Join-Path $repoRoot "STOP_AUTOAPPLY.flag")
+)
 
-if (Test-Path $flagPath) {
-    Remove-Item -Force $flagPath -ErrorAction SilentlyContinue
-    Write-Host "[START] Removed sentinel flag: $flagPath" -ForegroundColor Cyan
+foreach ($flagPath in $flagPaths) {
+    if (Test-Path $flagPath) {
+        Remove-Item -Force $flagPath -ErrorAction SilentlyContinue
+        Write-Host "[START] Removed sentinel flag: $flagPath" -ForegroundColor Cyan
+    }
+}
+
+foreach ($taskName in @("Jobscraper Autoapply", "jobscraper-watchdog")) {
+    try {
+        if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+            Enable-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Out-Null
+        }
+    } catch {}
 }
 
 # Clean stale locks

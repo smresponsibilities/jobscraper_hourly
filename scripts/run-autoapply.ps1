@@ -1,6 +1,13 @@
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+﻿[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = "Continue"
+
+foreach ($sf in @("D:\Jobscraper-next\state\autoapply\portal-review\STOP_AUTOAPPLY.flag", "D:\Jobscraper-next\STOP_AUTOAPPLY.flag")) {
+    if (Test-Path -LiteralPath $sf) {
+        Write-Output "[WATCHDOG] STOP_AUTOAPPLY.flag present at $sf — exiting without launch."
+        exit 0
+    }
+}
 
 # TICKET GEN-445: Check worker.lock liveness AT THE VERY TOP before touching any chrome.exe or doing any work!
 $AllLockFiles = @(
