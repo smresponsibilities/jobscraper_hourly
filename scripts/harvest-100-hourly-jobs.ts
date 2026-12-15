@@ -1,3 +1,4 @@
+import { boundedFetch } from '../src/fetchers/util.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -108,7 +109,7 @@ async function fetchJsonFast(url: string, timeoutMs = 8000, postBody?: string): 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
+    const res = await boundedFetch(url, {
       method: postBody ? 'POST' : 'GET',
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0',
@@ -540,7 +541,7 @@ export async function harvestLiveWorkdayBengaluruGccJobs(maxPages = 2): Promise<
           searchText: '',
         };
 
-        let res = await fetch(cxsUrl, {
+        let res = await boundedFetch(cxsUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -566,7 +567,7 @@ export async function harvestLiveWorkdayBengaluruGccJobs(maxPages = 2): Promise<
             offset,
             searchText: 'Bengaluru',
           };
-          const sRes = await fetch(cxsUrl, {
+          const sRes = await boundedFetch(cxsUrl, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -641,6 +642,12 @@ export async function runHourly100JobsHarvester(): Promise<{
     fitJobs.push({ ...j, url: unwrapped, ats: inferAts(unwrapped) });
   }
 
+  if (process.env.HARVEST_EXPORT_PATH) {
+    const dest = process.env.HARVEST_EXPORT_PATH;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, JSON.stringify(fitJobs));
+    return { databasesUpdated: [], rawHarvested: liveJobs.length, targetFitMatched: fitJobs.length, insertedOrBoosted: 0 };
+  }
   let totalInsertedOrBoosted = 0;
   const currentDbPaths = [
     'state/autoapply/portal-review/queue.sqlite',

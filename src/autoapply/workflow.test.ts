@@ -179,7 +179,7 @@ test('browser submits only after valid upload, verifies receipt, preserves sessi
     if (req.url === '/login') { res.end('<label>Password<input type="password"></label>'); return; }
     if (req.url === '/stuck') { res.end('<button>Next</button>'); return; }
     if (req.url === '/unknown') { res.end('<label>Required secret question<input required></label><button onclick="document.body.innerHTML=\'<h1>Application submitted</h1>\'">Submit application</button>'); return; }
-    if (req.url === '/unconfirmed') { res.end('<button onclick="this.disabled=true">Submit application</button>'); return; }
+    if (req.url === '/unconfirmed') { res.end('<label>Email<input name="email" type="email" required></label><button onclick="this.disabled=true">Submit application</button>'); return; }
     res.end(`<form onsubmit="event.preventDefault();fetch('/send',{method:'POST',body:new FormData(this)}).then(()=>document.body.innerHTML='<h1>Application submitted</h1>')">
       <label>Email<input name="email" required type="email"></label>
       <label>Resume<input name="resume" type="file" required></label>
@@ -259,6 +259,7 @@ test('browser submits only after valid upload, verifies receipt, preserves sessi
     assert.match(advanced.reason!, /Review before advancing/);
   } finally {
     await runner.close();
+    server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });

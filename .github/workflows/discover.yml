@@ -19,7 +19,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -32,7 +32,7 @@ jobs:
           pip install "scrapling[fetchers]==0.4.15" playwright
           playwright install --with-deps chromium
 
-      - run: npm install --no-audit --no-fund
+      - run: npm ci
 
       - run: npm run discover
 
@@ -94,7 +94,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -107,7 +107,7 @@ jobs:
           pip install "scrapling[fetchers]==0.4.15" playwright
           playwright install --with-deps chromium
 
-      - run: npm install --no-audit --no-fund
+      - run: npm ci
 
       # `india` rather than `fresher`: a board with senior-only India roles today
       # is a company with an India office, and it will post junior roles
@@ -165,7 +165,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -178,7 +178,7 @@ jobs:
           pip install "scrapling[fetchers]==0.4.15" playwright
           playwright install --with-deps chromium
 
-      - run: npm install --no-audit --no-fund
+      - run: npm ci
 
       # India only. The full directory is thousands of companies, overwhelmingly
       # US startups whose boards would add corpus size and no India roles —

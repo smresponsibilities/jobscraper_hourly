@@ -384,6 +384,7 @@ export function translateCanonicalAnswerToOption(
     if (yrsNum === 0) {
       const zeroOpt = opts.find((o) => /\b(?:0|none|no\s+experience|<\s*1|less\s+than\s+1|beginner|n\/a)\b/i.test(o.norm));
       if (zeroOpt) return zeroOpt.raw;
+      return null;
     }
     const rangeHit = opts.find((o) => {
       const lt = o.norm.match(/(?:less\s+than|under|up\s+to|<)\s*(\d+)/i);

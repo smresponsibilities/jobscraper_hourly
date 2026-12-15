@@ -1,3 +1,4 @@
+import { boundedFetch } from './util.js';
 import type { Company, RawJob } from '../types.js';
 import { UA, getJson, toPlainText } from './util.js';
 
@@ -105,7 +106,7 @@ async function fetchHtml(url: string): Promise<string> {
   };
 
   const secondary = async () => {
-    const res = await fetch(url, {
+    const res = await boundedFetch(url, {
       headers: { 'user-agent': UA, accept: 'text/html' },
       signal: AbortSignal.timeout(PORTAL_TIMEOUT_MS),
     });

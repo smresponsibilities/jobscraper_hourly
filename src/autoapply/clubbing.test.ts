@@ -76,21 +76,21 @@ test('buildCoordinatedFillPlan clubs phone controls and strips country code when
   ];
 
   const plan = buildCoordinatedFillPlan(fieldsWithDropdown);
-  assert.equal(plan[0].field.refKey, 'phone_dial_code');
-  assert.equal(plan[0].clubKind, 'PHONE_COMPOSITE');
-  assert.equal(plan[0].executionPriority, 15);
-  assert.equal(plan[0].postFillWaitMs, 300);
+  assert.equal(plan[0]!.field.refKey, 'phone_dial_code');
+  assert.equal(plan[0]!.clubKind, 'PHONE_COMPOSITE');
+  assert.equal(plan[0]!.executionPriority, 15);
+  assert.equal(plan[0]!.postFillWaitMs, 300);
 
-  assert.equal(plan[1].field.refKey, 'phone_num');
-  assert.equal(plan[1].clubKind, 'PHONE_COMPOSITE');
-  assert.equal(plan[1].executionPriority, 25);
-  assert.equal(plan[1].valueTransform, 'strip_country_code');
+  assert.equal(plan[1]!.field.refKey, 'phone_num');
+  assert.equal(plan[1]!.clubKind, 'PHONE_COMPOSITE');
+  assert.equal(plan[1]!.executionPriority, 25);
+  assert.equal(plan[1]!.valueTransform, 'strip_country_code');
 
   // Verify applyClubbedValueTransform strips +91 and spaces
-  const transformed = applyClubbedValueTransform('+91 9000000000', plan[1]);
+  const transformed = applyClubbedValueTransform('+91 9000000000', plan[1]!);
   assert.equal(transformed, '9000000000');
 
-  const transformedPlain = applyClubbedValueTransform('91 9000000000', plan[1]);
+  const transformedPlain = applyClubbedValueTransform('91 9000000000', plan[1]!);
   assert.equal(transformedPlain, '9000000000');
 });
 
@@ -104,10 +104,10 @@ test('buildCoordinatedFillPlan preserves phone number without country code dropd
   ];
 
   const plan = buildCoordinatedFillPlan(fieldsWithoutDropdown);
-  assert.equal(plan[0].field.refKey, 'phone_num');
-  assert.equal(plan[0].valueTransform, undefined);
+  assert.equal(plan[0]!.field.refKey, 'phone_num');
+  assert.equal(plan[0]!.valueTransform, undefined);
 
-  const val = applyClubbedValueTransform('+91 9000000000', plan[0]);
+  const val = applyClubbedValueTransform('+91 9000000000', plan[0]!);
   assert.equal(val, '+91 9000000000');
 });
 
@@ -127,17 +127,17 @@ test('buildCoordinatedFillPlan coordinates compensation fields and applies lpa_v
 
   const plan = buildCoordinatedFillPlan(fields);
   // Currency (45) before Amount (46)
-  assert.equal(plan[0].field.refKey, 'salary_curr');
-  assert.equal(plan[0].clubKind, 'COMPENSATION_COMPOSITE');
-  assert.equal(plan[0].executionPriority, 45);
+  assert.equal(plan[0]!.field.refKey, 'salary_curr');
+  assert.equal(plan[0]!.clubKind, 'COMPENSATION_COMPOSITE');
+  assert.equal(plan[0]!.executionPriority, 45);
 
-  assert.equal(plan[1].field.refKey, 'salary_amt');
-  assert.equal(plan[1].clubKind, 'COMPENSATION_COMPOSITE');
-  assert.equal(plan[1].executionPriority, 46);
-  assert.equal(plan[1].valueTransform, 'lpa_vs_annual');
+  assert.equal(plan[1]!.field.refKey, 'salary_amt');
+  assert.equal(plan[1]!.clubKind, 'COMPENSATION_COMPOSITE');
+  assert.equal(plan[1]!.executionPriority, 46);
+  assert.equal(plan[1]!.valueTransform, 'lpa_vs_annual');
 
   // Verify transform converts annual amount to LPA value
-  const transformed = applyClubbedValueTransform('1200000', plan[1]);
+  const transformed = applyClubbedValueTransform('1200000', plan[1]!);
   assert.equal(transformed, '12');
 
   // Non-LPA salary retains raw value
@@ -147,7 +147,7 @@ test('buildCoordinatedFillPlan coordinates compensation fields and applies lpa_v
     sectionHeading: 'Compensation',
   });
   const plan2 = buildCoordinatedFillPlan([nonLpaField]);
-  const transformed2 = applyClubbedValueTransform('1200000', plan2[0]);
+  const transformed2 = applyClubbedValueTransform('1200000', plan2[0]!);
   assert.equal(transformed2, '1200000');
 });
 
@@ -180,7 +180,7 @@ test('buildCoordinatedFillPlan separates Work Experience and Education blocks wi
   // Work experience (50) before Education (60) before Standalone (70)
   const workFields = plan.filter(p => p.clubKind === 'WORK_EXPERIENCE_BLOCK');
   assert.equal(workFields.length, 2);
-  assert.equal(workFields[0].executionPriority, 50);
+  assert.equal(workFields[0]!.executionPriority, 50);
 
   const workDatePlan = plan.find(p => p.field.refKey === 'work_start')!;
   assert.equal(workDatePlan.valueTransform, 'force_work_dates');

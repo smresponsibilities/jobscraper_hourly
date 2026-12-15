@@ -1,3 +1,4 @@
+import { fixtureProfessional, fixtureAuthorization, fixtureEeo, fixtureUrl } from './ci-test-fixtures.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,30 +20,28 @@ const mockProfile: CandidateExtendedProfile = {
     country: 'India',
   },
   professional: {
+    ...fixtureProfessional,
     totalYearsExperience: 1,
     currentCompany: 'Morgan Stanley',
     currentTitle: 'Technology Analyst',
     noticePeriodDays: 30,
   },
   workAuthorization: {
+    ...fixtureAuthorization,
     authorizedInCountry: true,
     requiresSponsorshipNowOrFuture: false,
   },
+  eeo: fixtureEeo,
   education: [
     {
       school: 'Chitkara University',
       degree: "Bachelor's Degree",
       fieldOfStudy: 'Computer Science',
-      graduationYear: 2026,
+      graduationYear: '2026',
     },
   ],
   experience: [],
   skills: ['TypeScript', 'Node.js', 'Playwright'],
-  links: {
-    linkedin: 'https://www.linkedin.com/in/mahajanshivam',
-    github: 'https://github.com/smresponsibilities',
-    portfolio: 'https://shivammahajan.com',
-  },
 };
 
 test('GEN-129: distiller.ts prevents radio/checkbox option labels from poisoning questionText', () => {
@@ -83,6 +82,7 @@ test('GEN-131: runner.ts enforces Lever core fields and location autocomplete be
 test('GEN-132: answers.ts and runner.ts normalize _systemfield_name and ISO date format', () => {
   // Test _systemfield_name mapping to "Shivam Mahajan"
   const nameRes = resolveCandidateAnswer('full_name', mockProfile, {
+    url: fixtureUrl,
     question: 'Candidate Name',
     aliases: ['_systemfield_name'],
   });
@@ -90,6 +90,7 @@ test('GEN-132: answers.ts and runner.ts normalize _systemfield_name and ISO date
 
   // Test start date mapping to ISO YYYY-MM-DD
   const dateRes = resolveCandidateAnswer('start_date' as any, mockProfile, {
+    url: fixtureUrl,
     question: 'Earliest start date',
     fieldType: 'date',
   });

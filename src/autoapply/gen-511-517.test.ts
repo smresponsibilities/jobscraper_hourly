@@ -1,3 +1,4 @@
+import { fixtureUrl } from './ci-test-fixtures.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isStrictTechRole, isStrictIndiaLocation } from '../../scripts/harvest-fast-ats-jobs.js';
@@ -55,13 +56,15 @@ test('GEN-511-517: isStrictIndiaLocation rejects foreign-restricted locations an
 
 test('GEN-511-517: U.S. Person status resolves to non-US selection', () => {
   const profile = loadProfile('state/autoapply/portal-review/candidate.json');
-  const res = resolveCandidateAnswer('custom', profile, {
+  const res = resolveCandidateAnswer('unknown', profile, {
+    url: fixtureUrl,
     question: 'A “U.S. person” is a citizen, legal permanent resident, or legal temporary resident of the United States. Which best describes your “U.S. person” status?',
     options: ['U.S. Citizen', 'U.S. Permanent Resident', 'I am not a U.S. person'],
   });
   assert.equal(res.value, 'I am not a U.S. person');
 
-  const resText = resolveCandidateAnswer('custom', profile, {
+  const resText = resolveCandidateAnswer('unknown', profile, {
+    url: fixtureUrl,
     question: 'Are you a U.S. person under ITAR / export control regulations?',
   });
   assert.equal(resText.value, 'No');

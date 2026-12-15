@@ -1,7 +1,7 @@
 import { spawn } from 'child_process';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { globalPythonSemaphore } from './concurrency.js';
+import { globalPythonSemaphore, globalHttpSemaphore } from './concurrency.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -74,7 +74,7 @@ export async function scraplingFetch(
 
   const timeoutMs = (options.timeout || 30) * 1000;
 
-  return globalPythonSemaphore.run(() => new Promise((resolvePromise, reject) => {
+  return globalPythonSemaphore.run(() => globalHttpSemaphore.run(() => new Promise<ScraplingResponse>((resolvePromise, reject) => {
     let timer: NodeJS.Timeout | undefined;
     let py: any;
     
@@ -118,17 +118,19 @@ export async function scraplingFetch(
       return settle(new ScraplingError(`Process spawn failed: ${err.message}`, 'process'));
     }
 
-    const MAX_STDOUT = 50 * 1024 * 1024;
+    const MAX_STDOUT = 20 * 1024 * 1024;
     const MAX_STDERR = 5 * 1024 * 1024;
     
     let stdout = Buffer.alloc(0);
     let stderr = Buffer.alloc(0);
     
     py.stdout.on('data', (data: Buffer) => {
-      stdout = Buffer.concat([stdout, data]);
-      if (stdout.length > MAX_STDOUT) {
-        settle(new ScraplingError('Worker stdout exceeded 50MB bound', 'process'));
+      if (settled) return;
+      if (stdout.length + data.length > MAX_STDOUT) {
+        settle(new ScraplingError('Worker stdout exceeded 20MB bound', 'process'));
+        return;
       }
+      stdout = Buffer.concat([stdout, data]);
     });
     
     py.stderr.on('data', (data: Buffer) => {
@@ -167,6 +169,9 @@ export async function scraplingFetch(
         return settle(new ScraplingError('Unsupported protocol version in response', 'protocol'));
       }
       
+      if (typeof parsed.body === 'string' && Buffer.byteLength(parsed.body) > 15 * 1024 * 1024) {
+        return settle(new ScraplingError('Decoded body exceeds 15MB bound', 'process'));
+      }
       settle(undefined, parsed as ScraplingResponse);
     });
 
@@ -180,7 +185,7 @@ export async function scraplingFetch(
     } catch (err: any) {
       settle(new ScraplingError(`Failed to write to worker stdin: ${err.message}`, 'process'));
     }
-  }), options.signal);
+  }), options.signal), options.signal);
 }
 
 export async function scraplingJson<T>(
@@ -196,6 +201,7 @@ export async function scraplingJson<T>(
     throw new ScraplingError('Empty body', 'validation');
   }
   
+  if (Buffer.byteLength(res.body) > 15 * 1024 * 1024) throw new ScraplingError('JSON response exceeds 15MB bound', 'process');
   try {
     return JSON.parse(res.body) as T;
   } catch (err) {

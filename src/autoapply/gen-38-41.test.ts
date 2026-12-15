@@ -131,10 +131,10 @@ test('partitionJobsIntoProviderLanes accurately shards jobs across ATS provider 
   ];
 
   const partitioned = partitionJobsIntoProviderLanes(jobs);
-  assert.equal(partitioned.greenhouse.length, 1);
-  assert.equal(partitioned.ashby.length, 1);
-  assert.equal(partitioned.workday.length, 1);
-  assert.equal(partitioned.other.length, 1);
+  assert.equal(partitioned.greenhouse!.length, 1);
+  assert.equal(partitioned.ashby!.length, 1);
+  assert.equal(partitioned.workday!.length, 1);
+  assert.equal(partitioned.other!.length, 1);
 
   // runWithHardTimeout success case
   const fastPromise = Promise.resolve('completed');

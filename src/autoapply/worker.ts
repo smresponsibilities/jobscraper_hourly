@@ -95,7 +95,7 @@ export async function runApplicationWorker(config: {
     await runner.parkReview(options, report);
     if (report.reviewKind === 'challenge' || report.logs?.includes('workday_reconcile:challenge')) queue.coolTenant(tenantHash(tenantFor(job)), Date.now() + 60 * 60 * 1000);
     queue.pauseForReview(job.id, report.reason);
-    if (config.headless) {
+    if (config.headless && !config.reviewSteps) {
       await runner.close().catch(() => {});
       parked.set(job.id, { job, runner: undefined, options, report, profileVersion: statSync(config.profileFile).mtimeMs, requested: false });
     } else {
@@ -345,7 +345,7 @@ export async function runApplicationWorker(config: {
       for (const [tenant, browser] of browsers) {
         if (!pendingTenants.has(tenant) && ![...parked.values()].some(entry => entry.runner && tenantFor(entry.job) === tenant)) { await browser.close(); browsers.delete(tenant); }
       }
-      if (config.submit && result.processed && ['applied', 'paused_for_review'].includes(result.status || '')) await delay(15000 + Math.floor(Math.random() * 30001), undefined, { signal: config.signal }).catch(() => {});
+      if (config.submit && !config.reviewSteps && result.processed && ['applied', 'paused_for_review'].includes(result.status || '')) await delay(15000 + Math.floor(Math.random() * 30001), undefined, { signal: config.signal }).catch(() => {});
       if (config.once && polled && !intakeTask && !result.processed && ![...parked.values()].some(entry => automaticReview(entry) && !outsideScopeBlockedTenants.has(tenantFor(entry.job))) && !queue.getPendingQueue().some(job => authorized(job) && !blockedTenants.has(tenantFor(job)) && (!acceptance || supported(job)))) break;
       if (!result.processed) await delay(500, undefined, { signal: config.signal }).catch(() => {});
     }

@@ -1543,8 +1543,8 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
       if (profile.professional?.totalYearsExperience === undefined) return result(undefined, 'total_experience_not_provided');
       if (/\bin\s*months\b/i.test(q)) return result(profile.professional.totalYearsExperience * 12, 'explicit_profile', ['professional.totalYearsExperience'], 'total_experience_months');
       if (context.options?.length) {
-        const opt = context.options.find(o => /\b(?:1|1\s*[-–to]+\s*[23]|0\s*[-–to]+\s*[12]|entry|junior|< ?2)\b/i.test(o));
-        if (opt) return result(opt, 'explicit_profile', ['professional.totalYearsExperience'], 'total_experience');
+        const opt = matchBestOption(profile.professional.totalYearsExperience, context.options.map(label => ({ value: label, label })));
+        if (opt) return result(opt.label, 'explicit_profile', ['professional.totalYearsExperience'], 'total_experience');
       }
       return result(profile.professional.totalYearsExperience, 'explicit_profile', ['professional.totalYearsExperience'], 'total_experience');
     }
@@ -1570,8 +1570,13 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
         const zeroOpt = context.options.find(opt => /^(?:0\b|0\s*-\s*1\b|none|no\b|no experience|limited|less than 1|< ?1\b|never)/i.test(opt.trim()));
         if (zeroOpt) return result(zeroOpt, 'explicit_profile', ['unlistedSkillYears'], 'unlisted_skill_experience');
       }
-      if (context.fieldType === 'number') return result(0, 'explicit_profile', ['unlistedSkillYears'], 'unlisted_skill_experience');
-      return result(0, 'explicit_profile', ['unlistedSkillYears'], 'unlisted_skill_experience');
+      return result(profile.unlistedSkillYears, 'explicit_profile', ['unlistedSkillYears'], 'unlisted_skill_experience');
+    }
+    if (category === 'total_experience' && /^years of experience\??$/i.test(q)) {
+      if (profile.professional?.totalYearsExperience !== undefined) return result(profile.professional.totalYearsExperience, 'explicit_profile', ['professional.totalYearsExperience'], 'total_experience');
+    }
+    if (category === 'total_experience') {
+      return result(undefined, 'skill_experience_not_confirmed');
     }
     if (category === 'total_experience') return result(undefined, 'skill_experience_not_confirmed');
   }

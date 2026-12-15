@@ -111,6 +111,7 @@ describe('GEN-56 to GEN-62 Moonshot Architecture', () => {
         options: null,
         profileEmail: 'test@example.com',
       });
+      assert.ok(openText);
       assert.match(openText, /Morgan Stanley/);
       assert.match(openText, /CIAM/);
       assert.match(openText, /Kafka/);

@@ -1,3 +1,4 @@
+import { fixtureProfessional, fixtureAuthorization, fixtureEeo, fixtureUrl } from './ci-test-fixtures.js';
 // src/autoapply/gen-79-88.test.ts
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,20 +24,21 @@ describe('Tickets GEN-79 through GEN-88 Test Suite', () => {
       {
         school: 'Chitkara University',
         degree: 'Bachelor of Engineering',
-        field: 'Computer Science',
+        fieldOfStudy: 'Computer Science',
         graduationYear: '2026',
         gpa: '9.35',
       },
     ],
     professional: {
+      ...fixtureProfessional,
       totalYearsExperience: 1,
       expectedSalary: 1200000,
       noticePeriodDays: 0,
       officeAttendance: { city: 'Bengaluru', maxDaysPerWeek: 5 },
     },
     experience: [],
-    workAuthorization: {} as any,
-    eeo: {} as any,
+    workAuthorization: fixtureAuthorization,
+    eeo: fixtureEeo,
   };
 
   describe('Ticket GEN-88: No False job_closed on Workday, Ashby, SmartRecruiters Preflight', () => {

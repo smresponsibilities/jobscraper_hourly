@@ -1,3 +1,4 @@
+import { fixtureUrl } from './ci-test-fixtures.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveCandidateAnswer } from './answers.js';
@@ -5,7 +6,8 @@ import { loadProfile } from './profile.js';
 
 test('GEN-506-510: "How do you weigh cash vs. equity?" resolves to balanced preference', () => {
   const profile = loadProfile('state/autoapply/portal-review/candidate.json');
-  const res = resolveCandidateAnswer('custom', profile, {
+  const res = resolveCandidateAnswer('unknown', profile, {
+    url: fixtureUrl,
     question: 'How do you weigh cash vs. equity in your compensation package?',
   });
   assert.ok(res.value, 'Must resolve cash vs equity question');
@@ -14,7 +16,8 @@ test('GEN-506-510: "How do you weigh cash vs. equity?" resolves to balanced pref
 
 test('GEN-506-510: "How do you weigh cash vs. equity?" resolves with options', () => {
   const profile = loadProfile('state/autoapply/portal-review/candidate.json');
-  const res = resolveCandidateAnswer('custom', profile, {
+  const res = resolveCandidateAnswer('unknown', profile, {
+    url: fixtureUrl,
     question: 'How do you weigh cash vs. equity?',
     options: ['All Cash', 'Balanced / competitive base with equity incentive', 'All Equity'],
   });
@@ -23,7 +26,8 @@ test('GEN-506-510: "How do you weigh cash vs. equity?" resolves with options', (
 
 test('GEN-506-510: "If you were to receive an offer from us today, how soon can you start?" resolves immediately', () => {
   const profile = loadProfile('state/autoapply/portal-review/candidate.json');
-  const res = resolveCandidateAnswer('custom', profile, {
+  const res = resolveCandidateAnswer('unknown', profile, {
+    url: fixtureUrl,
     question: 'If you were to receive an offer from us today, how soon can you start?',
   });
   assert.match(String(res.value), /immediately|0 days/i);
@@ -37,6 +41,7 @@ test('GEN-506-510: Ashby formId_fieldUuid splitting extracts UUID correctly', ()
 
 test('GEN-506-510: candidate.json and profile.ts populates website and portfolioUrl', () => {
   const profile = loadProfile('state/autoapply/portal-review/candidate.json');
+  assert.ok('website' in profile.personal);
   assert.equal(profile.personal.website, 'https://shivammahajan.com');
   assert.equal(profile.personal.portfolioUrl, 'https://shivammahajan.com/projects/');
 });

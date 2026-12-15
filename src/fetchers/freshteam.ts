@@ -1,3 +1,4 @@
+import { boundedFetch } from './util.js';
 import { route } from './routing.js';
 import { scraplingFetch } from './scrapling.js';
 
@@ -29,7 +30,7 @@ async function fetchHtml(url: string): Promise<string> {
   };
 
   const secondary = async () => {
-    const res = await fetch(url, {
+    const res = await boundedFetch(url, {
       headers: { 'user-agent': UA, accept: 'text/html' },
       signal: AbortSignal.timeout(30_000),
     });
@@ -47,7 +48,7 @@ async function fetchHtml(url: string): Promise<string> {
 
 export async function list(company: Company): Promise<RawJob[]> {
   const url = `https://${company.token}.freshteam.com/jobs`;
-  const res = await fetch(url, {
+  const res = await boundedFetch(url, {
     headers: { 'user-agent': UA, accept: 'text/html' },
     signal: AbortSignal.timeout(30_000),
   });
@@ -75,7 +76,7 @@ export async function list(company: Company): Promise<RawJob[]> {
 
 /** Detail pages carry a schema.org/JobPosting JSON-LD block with the full description. */
 export async function enrich(_company: Company, job: RawJob): Promise<string | undefined> {
-  const res = await fetch(job.url, {
+  const res = await boundedFetch(job.url, {
     headers: { 'user-agent': UA, accept: 'text/html' },
     signal: AbortSignal.timeout(30_000),
   });

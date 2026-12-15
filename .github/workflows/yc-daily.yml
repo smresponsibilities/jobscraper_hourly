@@ -26,9 +26,9 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - run: npm install --no-audit --no-fund
+      - run: npm ci
 
       # India only — same reasoning as the yc-directory job in discover.yml.
       - run: npm run yc-domains -- India > state/yc-india.txt

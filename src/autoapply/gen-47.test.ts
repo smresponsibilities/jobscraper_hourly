@@ -211,9 +211,9 @@ test('GEN-47: Overnight error logging & Morning Improvement Report generation', 
   assert.equal(reportJson.topFailureCategories.length, 2);
   assert.equal(reportJson.topUnknownQuestions.length >= 3, true);
   assert.equal(reportJson.missedButtonStalls.length, 2);
-  assert.equal(reportJson.missedButtonStalls[0].company, 'Acme AI');
-  assert.equal(reportJson.missedButtonStalls[0].visibleButtons[0].dataAutomationId, 'wizardNextButton');
-  assert.equal(reportJson.missedButtonStalls[1].visibleButtons[0].inShadowDom, true);
+  assert.equal(reportJson.missedButtonStalls[0]!.company, 'Acme AI');
+  assert.equal(reportJson.missedButtonStalls[0]!.visibleButtons[0]!.dataAutomationId, 'wizardNextButton');
+  assert.equal(reportJson.missedButtonStalls[1]!.visibleButtons[0]!.inShadowDom, true);
 });
 
 test('GEN-47: reapStrayChrome and countAutomationChrome run safely without throwing', () => {

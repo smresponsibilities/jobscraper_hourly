@@ -57,7 +57,7 @@ test('GEN-524: selectDiversifiedMultiLaneChunk caps Workday at max 2 and SmartRe
       status: 'queued' as const,
       location: 'Bengaluru, India',
     })),
-  ];
+  ].map(job => ({ ...job, externalJobId: job.id, postedAt: '2026-11-01T00:00:00Z' }));
 
   const chunk = selectDiversifiedMultiLaneChunk(dummyJobs, 20, () => true);
 

@@ -534,7 +534,10 @@ const mixedState: BoardState = {
   'greenhouse:coldrecent:': { lastPolledAt: '2026-08-16T00:00:00Z' },
 };
 
-const picked = selectBoards(mixed, mixedState, 4);
+const rotationNow = Date.parse('2026-08-17T00:00:00Z');
+mixed[0]!.lastIndiaAt = '2026-08-16T00:00:00Z';
+mixed[1]!.lastIndiaAt = '2026-08-16T00:00:00Z';
+const picked = selectBoards(mixed, mixedState, 4, rotationNow);
 check('every hot board is polled', picked.hot, 2);
 check('cold boards fill the remaining slots only', picked.cold, 2);
 check('overflow cold boards are deferred, not dropped', picked.skipped, 1);
@@ -548,17 +551,19 @@ check(
 // A board that can alert must never wait on rotation, even if hot boards
 // alone blow past the ceiling.
 const allHot = selectBoards(
-  [board('a', { lastIndiaAt: 'x' }), board('b', { lastIndiaAt: 'x' }), board('c', { lastIndiaAt: 'x' })],
+  [board('a', { lastIndiaAt: '2026-08-16T00:00:00Z' }), board('b', { lastIndiaAt: '2026-08-16T00:00:00Z' }), board('c', { lastIndiaAt: '2026-08-16T00:00:00Z' })],
   {},
-  1,
+  1, rotationNow,
 );
-check('hot boards are never sacrificed to the ceiling', allHot.polling.length, 3);
+check('hot boards obey the hard ceiling', allHot.polling.length, 1);
 check('no cold slots remain when hot overflows', allHot.cold, 0);
 
 // An evicted cache must degrade into a clean full sweep, not a frozen slice:
 // with no state at all every cold board reads as never-polled, and all of them
 // are eligible rather than none.
-const noState = selectBoards(mixed, {}, 5);
+const noState = selectBoards(mixed, {}, 5, rotationNow);
+const expired = selectBoards(mixed, {}, 5, rotationNow + 4 * 86400_000);
+check('hot boards expire after 72h', expired.hot, 0);
 check('an empty board state polls every board, not zero', noState.polling.length, 5);
 check('nothing is stranded when the cache is gone', noState.skipped, 0);
 

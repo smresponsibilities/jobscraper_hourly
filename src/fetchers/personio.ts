@@ -1,3 +1,4 @@
+import { boundedFetch } from './util.js';
 import type { Company, RawJob } from '../types.js';
 import { UA, safeIso, toPlainText } from './util.js';
 
@@ -118,7 +119,7 @@ export async function list(company: Company): Promise<RawJob[]> {
   };
 
   const secondary = async () => {
-    const res = await fetch(url, {
+    const res = await boundedFetch(url, {
       headers: { 'user-agent': UA, accept: 'application/xml, text/xml' },
       signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
     });

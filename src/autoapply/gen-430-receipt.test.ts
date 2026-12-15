@@ -9,21 +9,21 @@ import {
 } from './runner.js';
 
 test('GEN-430: attachNetworkReceiptListener sets verified only on HTTP 200..204 without error payload', async () => {
-  let responseHandler: ((resp: any) => Promise<void>) | null = null;
+  const handlers: { response?: (resp: any) => Promise<void> } = {};
   const mockPage = {
     on: (event: string, handler: any) => {
       if (event === 'response') {
-        responseHandler = handler;
+        handlers.response = handler;
       }
     },
   };
 
   const listener = attachNetworkReceiptListener(mockPage as any);
   assert.equal(listener.getStatus(), false, 'Initial state must be unverified');
-  assert.ok(responseHandler, 'Response handler should be registered');
+  assert.ok(handlers.response, 'Response handler should be registered');
 
   // Case 1: Non-submit endpoint (e.g. static assets) -> remains false
-  await responseHandler!({
+  await handlers.response!({
     url: () => 'https://example.com/assets/bundle.js',
     status: () => 200,
     text: async () => 'var x = 1;',
@@ -31,7 +31,7 @@ test('GEN-430: attachNetworkReceiptListener sets verified only on HTTP 200..204 
   assert.equal(listener.getStatus(), false, 'Non-submit endpoint should not verify');
 
   // Case 2: Submit endpoint with HTTP 500 error -> remains false
-  await responseHandler!({
+  await handlers.response!({
     url: () => 'https://boards-api.greenhouse.io/v1/applications',
     status: () => 500,
     text: async () => 'Internal Server Error',
@@ -39,7 +39,7 @@ test('GEN-430: attachNetworkReceiptListener sets verified only on HTTP 200..204 
   assert.equal(listener.getStatus(), false, 'HTTP 500 must not verify');
 
   // Case 3: Submit endpoint with HTTP 200 but validation error JSON -> remains false
-  await responseHandler!({
+  await handlers.response!({
     url: () => 'https://job-boards.greenhouse.io/api/v1/applications',
     status: () => 200,
     text: async () => '{"error": "invalid_phone_number"}',
@@ -47,7 +47,7 @@ test('GEN-430: attachNetworkReceiptListener sets verified only on HTTP 200..204 
   assert.equal(listener.getStatus(), false, 'HTTP 200 with error JSON must not verify');
 
   // Case 4: Submit endpoint with HTTP 200 and success response -> sets true
-  await responseHandler!({
+  await handlers.response!({
     url: () => 'https://job-boards.greenhouse.io/api/v1/applications',
     status: () => 200,
     text: async () => '{"success": true, "id": 12345}',
@@ -56,14 +56,14 @@ test('GEN-430: attachNetworkReceiptListener sets verified only on HTTP 200..204 
 
   // Case 5: Ashby /api/submitSingleApplicationForm
   const ashbyListener = attachNetworkReceiptListener(mockPage as any);
-  await responseHandler!({
+  await handlers.response!({
     url: () => 'https://jobs.ashbyhq.com/api/submitSingleApplicationForm',
     status: () => 200,
     text: async () => '{"isSuccess": false, "errors": ["invalid_resume"]}',
   });
   assert.equal(ashbyListener.getStatus(), false, 'Ashby with isSuccess: false must not verify');
 
-  await responseHandler!({
+  await handlers.response!({
     url: () => 'https://jobs.ashbyhq.com/api/submitSingleApplicationForm',
     status: () => 200,
     text: async () => '{"isSuccess": true}',
@@ -72,7 +72,7 @@ test('GEN-430: attachNetworkReceiptListener sets verified only on HTTP 200..204 
 
   // Case 6: SmartRecruiters /oneclick-ui/company/submit
   const srListener = attachNetworkReceiptListener(mockPage as any);
-  await responseHandler!({
+  await handlers.response!({
     url: () => 'https://www.smartrecruiters.com/oneclick-ui/company/submit',
     status: () => 201,
     text: async () => '{"id": "cand_123"}',
@@ -81,7 +81,7 @@ test('GEN-430: attachNetworkReceiptListener sets verified only on HTTP 200..204 
 
   // Case 7: Workday /apply/submit
   const wdListener = attachNetworkReceiptListener(mockPage as any);
-  await responseHandler!({
+  await handlers.response!({
     url: () => 'https://company.myworkdayjobs.com/en-US/job/apply/submit',
     status: () => 200,
     text: async () => '{"status": "SUBMITTED"}',

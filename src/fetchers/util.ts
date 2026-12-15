@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { BlockError, classifyFailure, classifyOkBody, headOf } from './block.js';
 import { scraplingFetch, scraplingJson } from './scrapling.js';
+import { Semaphore, globalHttpSemaphore } from './concurrency.js';
 import { route, FallbackError } from './routing.js';
 
 const run = promisify(execFile);
@@ -61,8 +62,58 @@ export async function curlJson<T>(
   if (body !== undefined) args.push('-d', body);
   args.push(url);
 
-  const { stdout } = await run('curl', args, { maxBuffer: 32 * 1024 * 1024 });
-  return JSON.parse(stdout) as T;
+  return globalHttpSemaphore.run(async () => {
+    const { stdout } = await run('curl', args, { maxBuffer: 15 * 1024 * 1024 });
+    return JSON.parse(stdout) as T;
+  });
+}
+
+// Bound decompressed response bytes before allocating a JSON string.
+export async function readBoundedResponse(res: Response, maxBytes = 15 * 1024 * 1024): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel();
+        throw new Error('Response exceeds byte limit: ' + maxBytes);
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join('');
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/** All direct HTTP adapter requests hold the shared permit until the decoded
+ * response is drained or cancelled. The returned response is bounded and
+ * preserves status, headers and final URL; adapters only consume text/JSON.
+ * No permit is held during retry sleeps. */
+export async function boundedFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const caller = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  return globalHttpSemaphore.run(async () => {
+    const timeout = AbortSignal.timeout(60_000);
+    const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
+    const upstream = await fetch(input, { ...init, signal });
+    const text = await readBoundedResponse(upstream);
+    const noBody = [204, 205, 304].includes(upstream.status);
+    const response = new Response(noBody ? null : text, {
+      status: upstream.status, statusText: upstream.statusText, headers: upstream.headers,
+    });
+    Object.defineProperties(response, {
+      url: { value: upstream.url }, redirected: { value: upstream.redirected },
+      type: { value: upstream.type },
+    });
+    return response;
+  }, caller ?? undefined);
 }
 
 const RETRY_STATUS = new Set([429, 503]);
@@ -99,7 +150,7 @@ export async function getJson<T>(url: string, init?: RequestInit & { adapter?: s
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         let res: Response;
         try {
-          res = await fetch(url, {
+          res = await boundedFetch(url, {
             ...init,
             headers,
             signal: AbortSignal.timeout(30_000),
@@ -183,6 +234,7 @@ export async function mapLimitByKey<T, R>(
   limitFor: (key: string) => number,
   fn: (item: T) => Promise<R>,
   maxBuckets?: number,
+  maxInFlight?: number,
 ): Promise<R[]> {
   const buckets = new Map<string, { item: T; index: number }[]>();
   items.forEach((item, index) => {
@@ -194,9 +246,10 @@ export async function mapLimitByKey<T, R>(
 
   const results: R[] = new Array(items.length);
   const groups = [...buckets.entries()];
+  const global = maxInFlight === undefined ? undefined : new Semaphore(maxInFlight);
   await mapLimit(groups, maxBuckets ?? groups.length, ([key, entries]) =>
     mapLimit(entries, limitFor(key), async ({ item, index }) => {
-      results[index] = await fn(item);
+      results[index] = await (global ? global.run(() => fn(item)) : fn(item));
     }),
   );
   return results;
