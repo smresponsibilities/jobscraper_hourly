@@ -5416,7 +5416,8 @@
     "ats": "ashby",
     "industry": "tech",
     "source": "discovered",
-    "token": "madhive"
+    "token": "madhive",
+    "lastIndiaAt": "2026-12-15T23:02:01.495Z"
   },
   {
     "name": "Maestro for Private Equity",
@@ -18691,7 +18692,7 @@
     "token": "availity",
     "host": "wd1",
     "site": "Availity_Careers_India",
-    "lastIndiaAt": "2026-12-01T05:01:46.526Z"
+    "lastIndiaAt": "2026-12-15T23:02:01.495Z"
   },
   {
     "name": "Cable One",
@@ -48440,7 +48441,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-15T22:01:55.350Z"
+    "lastIndiaAt": "2026-12-15T23:02:01.495Z"
   },
   {
     "name": "Ambi Robotics",
@@ -51004,7 +51005,7 @@
     "token": "bluevineindia",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-15T23:02:01.495Z"
   },
   {
     "name": "bmc",
@@ -55465,7 +55466,7 @@
     "token": "dynata",
     "host": "wd108",
     "site": "careers",
-    "lastIndiaAt": "2026-12-14T22:01:52.079Z"
+    "lastIndiaAt": "2026-12-15T23:02:01.495Z"
   },
   {
     "name": "dynetherapeutics",
@@ -56172,7 +56173,7 @@
     "token": "empower",
     "host": "wd12",
     "site": "empower",
-    "lastIndiaAt": "2026-12-10T09:02:00.359Z"
+    "lastIndiaAt": "2026-12-15T23:02:01.495Z"
   },
   {
     "name": "Empower Brands",
@@ -59190,7 +59191,7 @@
     "token": "gitlab",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-15T09:02:03.555Z"
+    "lastIndiaAt": "2026-12-15T23:02:01.495Z"
   },
   {
     "name": "givedirectly",
@@ -68021,7 +68022,7 @@
     "token": "okta",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-15T15:01:58.884Z"
+    "lastIndiaAt": "2026-12-15T23:02:01.495Z"
   },
   {
     "name": "oldcastlebuildingenvelope",
