@@ -12436,7 +12436,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "unanet"
+    "token": "unanet",
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "Unblocked",
@@ -53469,7 +53470,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "compassx",
-    "lastIndiaAt": "2026-11-11T13:01:55.423Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "Complex",
@@ -55485,7 +55486,7 @@
     "token": "earnin",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-16T15:47:44.817Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "Earth Species Project",
@@ -61283,7 +61284,7 @@
     "token": "icfcjb",
     "host": "fa.ocs",
     "siteNumber": "Aerospace",
-    "lastIndiaAt": "2026-12-18T16:01:52.637Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "iCIMS",
@@ -63380,7 +63381,7 @@
     "token": "konovo",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-18T16:01:52.637Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "konradgroup",
@@ -63691,7 +63692,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "leantechniques",
-    "lastIndiaAt": "2026-12-17T17:02:02.717Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "LeanTaaS",
@@ -67073,7 +67074,7 @@
     "token": "neweratech",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-17T22:02:14.582Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "Newfangled Studios",
@@ -68023,7 +68024,7 @@
     "token": "olsson",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-18T20:02:04.221Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "Oma Fertility",
@@ -68057,7 +68058,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "omnidian",
-    "lastIndiaAt": "2026-12-17T20:55:36.138Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "Omnify",
@@ -68175,7 +68176,7 @@
     "token": "onepath",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-10-27T15:01:59.237Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "OnePay",
@@ -68467,7 +68468,7 @@
     "token": "eeho",
     "host": "fa.us2",
     "siteNumber": "jobsearch",
-    "lastIndiaAt": "2026-12-18T18:01:36.791Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "oralsurgerypartners",
@@ -74979,7 +74980,7 @@
     "token": "suki",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
   },
   {
     "name": "Sulzer",
