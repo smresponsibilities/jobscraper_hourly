@@ -29464,13 +29464,6 @@
     "siteNumber": "CX"
   },
   {
-    "name": "Adventus",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "adventus"
-  },
-  {
     "name": "naturéO",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -48448,7 +48441,7 @@
     "token": "egug",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-18T12:01:35.731Z"
+    "lastIndiaAt": "2026-12-19T03:01:44.519Z"
   },
   {
     "name": "Fa Ewwt Saasfaprod1",
@@ -68017,7 +68010,7 @@
     "token": "olsson",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-18T21:01:45.408Z"
+    "lastIndiaAt": "2026-12-19T03:01:44.519Z"
   },
   {
     "name": "Oma Fertility",
@@ -68461,7 +68454,7 @@
     "token": "eeho",
     "host": "fa.us2",
     "siteNumber": "jobsearch",
-    "lastIndiaAt": "2026-12-19T00:02:11.099Z"
+    "lastIndiaAt": "2026-12-19T03:01:44.519Z"
   },
   {
     "name": "oralsurgerypartners",
