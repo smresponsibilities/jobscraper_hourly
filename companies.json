@@ -20632,13 +20632,6 @@
     "token": "regent"
   },
   {
-    "name": "regie",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "regie"
-  },
-  {
     "name": "Regional Center of the East Bay",
     "ats": "greenhouse",
     "industry": "tech",
@@ -54318,7 +54311,7 @@
     "token": "ejwe",
     "host": "fa.em2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-16T06:01:49.583Z"
+    "lastIndiaAt": "2026-12-19T14:05:59.707Z"
   },
   {
     "name": "Danaher",
@@ -60307,7 +60300,7 @@
     "siteNumber": "CX_1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-16T05:01:42.554Z"
+    "lastIndiaAt": "2026-12-19T14:05:59.707Z"
   },
   {
     "name": "Hdow (CX_1001)",
@@ -69460,7 +69453,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "perforce",
-    "lastIndiaAt": "2026-12-15T08:01:41.718Z"
+    "lastIndiaAt": "2026-12-19T14:05:59.707Z"
   },
   {
     "name": "PermitFlow",
