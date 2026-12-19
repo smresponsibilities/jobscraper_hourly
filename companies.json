@@ -47339,7 +47339,7 @@
     "token": "eibd",
     "host": "fa.em2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-18T16:01:52.637Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "adaption",
@@ -48575,7 +48575,7 @@
     "token": "anaplan",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-18T13:37:04.531Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Andercore",
@@ -50249,7 +50249,7 @@
     "token": "basf.jobs",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-09T14:02:23.760Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Basic Capital",
@@ -53223,7 +53223,7 @@
     "token": "cognite",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-17T16:01:46.073Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Cognition",
@@ -53654,7 +53654,7 @@
     "site": "Copart",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-08T12:02:34.243Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Copeland",
@@ -53870,7 +53870,7 @@
     "token": "coupang",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-18T10:02:06.818Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "coupanginternal",
@@ -53878,7 +53878,7 @@
     "token": "coupanginternal",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-18T10:02:06.818Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "CourseCareers",
@@ -54202,7 +54202,7 @@
     "token": "fa-espx-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-18T13:37:04.531Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Curai",
@@ -55545,7 +55545,7 @@
     "site": "eaton.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-18T13:37:04.531Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "ebanx",
@@ -59197,7 +59197,7 @@
     "token": "globalhealthcareexchangeinc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-10T10:01:52.138Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "globalizationpartners",
@@ -59385,7 +59385,7 @@
     "token": "hdpc",
     "host": "fa.us2",
     "siteNumber": "CampusHiring",
-    "lastIndiaAt": "2026-12-18T13:37:04.531Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Goldsky",
@@ -60851,7 +60851,7 @@
     "token": "ibqbjb",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-18T13:37:04.531Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "HONK",
@@ -61629,7 +61629,7 @@
     "site": "infineon.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-18T13:37:04.531Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Infinitum",
@@ -62944,7 +62944,7 @@
     "token": "karya",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-17T18:01:50.640Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "kasa",
@@ -70656,7 +70656,7 @@
     "token": "purestorage",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-18T12:01:35.731Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Purplle",
@@ -71548,7 +71548,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "renesaselectronics",
-    "lastIndiaAt": "2026-12-16T04:01:45.462Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "renewedvision",
@@ -73838,7 +73838,7 @@
     "token": "SmithsGroup2",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-18T13:01:44.859Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "smugmug",
@@ -79693,7 +79693,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "zeeco",
-    "lastIndiaAt": "2026-12-10T09:02:00.359Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Zeely Inc.",
@@ -79945,7 +79945,7 @@
     "token": "zscaler",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-19T05:01:32.125Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "zuora",
@@ -84090,7 +84090,7 @@
     "token": "softobiz",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-18T13:01:44.859Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Soho Dragon Solutions India Private Limited",
@@ -84472,7 +84472,7 @@
     "source": "discovered",
     "token": "hp.eightfold.ai",
     "site": "hp.com",
-    "lastIndiaAt": "2026-12-18T16:01:52.637Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Ace1950",
@@ -86412,7 +86412,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.computacenter.com",
-    "lastIndiaAt": "2026-12-15T09:02:03.555Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Corvias Corporate Services, LLC",
@@ -89238,7 +89238,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.teradyne.com",
-    "lastIndiaAt": "2026-12-13T11:01:44.848Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Terumo BCT",
@@ -89374,7 +89374,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.yash.com",
-    "lastIndiaAt": "2026-12-18T18:01:36.791Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Evorait",
@@ -107949,7 +107949,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.landisgyr.com",
-    "lastIndiaAt": "2026-12-02T12:02:00.342Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Liebherr",
@@ -108373,7 +108373,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "www.careers.philips.com",
-    "lastIndiaAt": "2026-12-18T09:01:50.216Z"
+    "lastIndiaAt": "2026-12-19T07:24:32.164Z"
   },
   {
     "name": "Pinkerton",
