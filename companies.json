@@ -52914,7 +52914,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "clera",
-    "lastIndiaAt": "2026-12-20T18:01:51.043Z"
+    "lastIndiaAt": "2026-12-20T23:01:49.092Z"
   },
   {
     "name": "Cleveland Clinic",
@@ -59086,14 +59086,6 @@
     "site": "gileadcareers",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
-    "name": "Girl Effect",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "girleffect",
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
@@ -65282,7 +65274,7 @@
     "token": "mcghealth",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-15T00:01:49.743Z"
+    "lastIndiaAt": "2026-12-20T23:01:49.092Z"
   },
   {
     "name": "McKesson",
@@ -68643,7 +68635,7 @@
     "token": "ouryahoo",
     "host": "wd5",
     "site": "careers",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-20T23:01:49.092Z"
   },
   {
     "name": "OutcomesAI",
