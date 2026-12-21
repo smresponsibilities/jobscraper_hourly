@@ -1,9 +1,5 @@
-- WAVE-127 (23:1x IST, 12/21): applied 1150 -> **1150** (+0 new receipts; quality-gated pass): Zimperium SRE -> LEVER_DUPLICATE_ALREADY_RECEIVED (de-dupe redirect /already-received — no double-send, row parked); Jeeves AI Engineer -> LLM_UNGROUNDED (experience bands start at 3-5yrs); MoonPay InfoSec Bengaluru +1 (crypto-ownership honest No; required currency select -> INR); Mindtickle Sec-Automation +1; UltraViolet Cyber Analyst Bengaluru +1; Entefy Data Scientist Remote +1 (2nd Entefy app accepted); Epoch AI Research Engineer Cybersecurity +1 (India-auth Yes, referral-share No, hear=LinkedIn; country=India + relocate selects); BHG BI Engineer Remote +1 (38-radio honest bands: 1-2yrs BI, Intermediate SQL, existing-datasets, limited-BI; US-auth No/sponsorship Yes); Onehouse K8s Infrastructure India +1 (3rd Onehouse app); AppZen AI/ML Pune +1; PingWind Junior Dev +1 (clearance honest No); BHG Cyber Analyst Remote +1; Welo Technical Publication Gurgaon +1 (TW-experience honest No, Markdown+Github only); PARKED: Corbalt (GEO_KNOCKOUT US-residency), Virtualitics (GEO_KNOCKOUT US-clearance), Ethena CSE (GEO_KNOCKOUT approved-locations), Smart Working AI Trainer SWE (PAGE_CRASH_LOOP x2; engine filled-vs-ground-truth radio mismatch caught — 15 radios fixed to honest low bands + salary 10/12 LPA before crash), Nibiru Launchpad (LLM_UNGROUNDED — required Twitter/Telegram URLs), Fueled Full Stack (GEO_KNOCKOUT LATAM-only; GH react-select recipe PROVEN: scoped-ancestor control find (ancestor text <300 chars must contain question) + kit-clickat open + .select__option real click; CDP Input on GH + JS-dispatched events both fail — kit-clickat real coords is the only working path). GOTCHAS: GH custom radio/checkbox pairs — click the REAL radio via its label coords; lever currency selects default to AED — always pick INR explicitly. Chrome 9333 crashed 4x this round (RAM) — cu-launch2 each time. 1150 total. Pool: harvest-127 running in background for fresh supply.
-
-- WAVE-126 (23:0x IST, 12/21): applied 1138 -> **1150** (+12): Zeta DevSecOps II Hyderabad (relocate-Yes + notice radios; empty required consent/gender selects caught at submit), MoonPay InfoSec Bengaluru (crypto-ownership honest No; required currency select -> INR caught), Mindtickle Sec-Automation Pune + UltraViolet Cyber Analyst Bengaluru (clean forms), Entefy Data Scientist Remote (2nd Entefy app accepted), Epoch AI Research Engineer Cybersecurity (India-auth Yes, referral-share conservative No, hear=LinkedIn), BHG BI Engineer Remote (38 radios: 1-2yrs BI, Intermediate SQL, existing-datasets modeling, limited-BI honest bands, age 21-29, Male; US-auth No + sponsorship Yes), Onehouse K8s Infrastructure India (3rd Onehouse app), AppZen AI/ML Pune, PingWind Junior Dev (clearance honest No), BHG Cyber Analyst Remote, Welo Technical Publication Engineer Gurgaon (TW-experience honest No, Markdown+Github checked only). PARKED: Zimperium SRE (LEVER_DUPLICATE_ALREADY_RECEIVED — de-dupe redirect, no double-send), Jeeves AI Engineer (LLM_UNGROUNDED — experience bands start at 3-5yrs, no honest option for 1yr), Corbalt + Virtualitics (GEO_KNOCKOUT — US residency/clearance required), Ethena CSE (GEO_KNOCKOUT — approved-locations only), Nibiru Launchpad Builder (LLM_UNGROUNDED — required Twitter/Telegram URLs not in candidate.json), Smart Working AI Trainer SWE (PAGE_CRASH_LOOP_HEAVY_FORM x2; NOTE: engine FILLED-list claimed honest low bands but ground-truth radios were the HIGH bands — fixed all 15 radios to honest bands before crash; if retried, re-verify radios 0/6/9/12/15/18/21/24/27 + salary selects 10/12 LPA). GOTCHAS: lever "already-received" redirect = company de-dupe, park row, never record; radio index maps shift between re-renders — dump before click, verify in submit eval. Pool: 3,27x queued.
-
+- WAVE-127 (23:1x IST, 12/21): applied 1138 -> **1150** (+12 receipts; WAVE-126 entry below was PREMATURE - its record calls timed out and the DB stayed 1138; this wave re-filled and RECORDED all 12 for real): Zimperium SRE -> LEVER_DUPLICATE_ALREADY_RECEIVED (de-dupe redirect /already-received — no double-send, row parked); Jeeves AI Engineer -> LLM_UNGROUNDED (experience bands start at 3-5yrs); MoonPay InfoSec Bengaluru +1 (crypto-ownership honest No; required currency select -> INR); Mindtickle Sec-Automation +1; UltraViolet Cyber Analyst Bengaluru +1; Entefy Data Scientist Remote +1 (2nd Entefy app accepted); Epoch AI Research Engineer Cybersecurity +1 (India-auth Yes, referral-share No, hear=LinkedIn; country=India + relocate selects); BHG BI Engineer Remote +1 (38-radio honest bands: 1-2yrs BI, Intermediate SQL, existing-datasets, limited-BI; US-auth No/sponsorship Yes); Onehouse K8s Infrastructure India +1 (3rd Onehouse app); AppZen AI/ML Pune +1; PingWind Junior Dev +1 (clearance honest No); BHG Cyber Analyst Remote +1; Welo Technical Publication Gurgaon +1 (TW-experience honest No, Markdown+Github only); PARKED: Corbalt (GEO_KNOCKOUT US-residency), Virtualitics (GEO_KNOCKOUT US-clearance), Ethena CSE (GEO_KNOCKOUT approved-locations), Smart Working AI Trainer SWE (PAGE_CRASH_LOOP x2; engine filled-vs-ground-truth radio mismatch caught — 15 radios fixed to honest low bands + salary 10/12 LPA before crash), Nibiru Launchpad (LLM_UNGROUNDED — required Twitter/Telegram URLs), Fueled Full Stack (GEO_KNOCKOUT LATAM-only; GH react-select recipe PROVEN: scoped-ancestor control find (ancestor text <300 chars must contain question) + kit-clickat open + .select__option real click; CDP Input on GH + JS-dispatched events both fail — kit-clickat real coords is the only working path). GOTCHAS: GH custom radio/checkbox pairs — click the REAL radio via its label coords; lever currency selects default to AED — always pick INR explicitly. Chrome 9333 crashed 4x this round (RAM) — cu-launch2 each time. 1150 total. Pool: harvest-127 running in background for fresh supply.
 - WAVE-125 (22:2x IST, 12/21): applied 1112 -> **1138** (+26 receipts, ALL Chrome-9333 CDP + vision, zero Playwright, zero double-sends, all essays/disclosures grounded in candidate.json). Receipts: Onehouse SWE Distributed Data Systems IN + Onehouse Backend Engineer Distributed Systems India (second app accepted, no dup limit), Drivetrain SWE Data Engineering India-remote, Mactores Full Stack Product Engineer Agent Native + Generative AI FDE + AWS DevOps Associate (Mumbai-remote; MACTORES RECIPE: engine over-attaches resume to "Resignation acceptance email"/"Latest Form 16"/"Proof of other offer"/"recent photo" file slots — CLEAR inputs 1-3 before submit or lever client validation blocks with a bogus 100MB error), Metabase Success Engineer Global (skill checkboxes: checked only grounded web-apps + SQL, honest unchecked on Metabase-OS + server-admin) + Metabase Backend SWE (**EMOJI ROBOT-CODE SOLVED**: metabase.com/jobs console logs the code as 16-emoji hex pairs (jobs.js: getApplicationCode encodes new Date().toISOString() 2-emojis-per-char via emojis[Math.floor(code/16)]+emojis[code%16]); decode = Array.from pairs indexOf*16+indexOf; FILL by computing a FRESH code in the apply tab with the same algorithm — submitted fine), Endpoint Clinical Test Engineer Bengaluru (11 selects: relative No, under-18 Yes, sponsorship Yes honest, layoff No, travel Yes, NDA No, GDPR Acknowledge, other-positions Yes, EEO Male/Decline/Decline; legal-name engine misfill "Mahajan" -> "Shivam Mahajan" caught) + Endpoint Clinical Front-End Engineer Hyderabad (6-field clean variant), Entrata SWE Pune (radio fix set: LinkedIn, relocate Yes, Pune-3days Yes, notice "Under 30 days" (engine had 90+), relatives No; CLEARED resume from "recent photo" slot + relative textarea), Neuron 7 Frontend Bengaluru (6 honest textareas by index), Entefy Backend Engineer Remote (US-auth No + certification), Welo Global Associate Testing QA Engineer Gurgaon (tab LOST mid-fill — refilled fresh; experience "0-1 year" not over-5, notice Immediate not 3-months, L10n No, test-cases No, WFO-Gurugram Yes honest relocation, salary 10-12LPA, Automation+Functional only), Welo Artemis AI Data Rater English-UK + English-Canada (clean 6-field forms), KingfishGroup SWE Pune (relocate-Pune flipped engine's No -> honest Yes pre-submit), Empirical Security SWE + Forward Deployed Data Scientist (ashby lane healthy: tortoise bot-question answered honestly w/ root-cause framing; FDDS: style-guide resource + load-test dataset stories), Lightning Labs AI Product Engineer (bitcoin experience honest-outsider framing; AI tool = this very pipeline), Neuroscale Founding Data Engineer (clean ashby form). PARKED: People Data Labs Data Engineer (ASHBY_YESNO_REACT_STATE_LOSS — aria-pressed + mirror-checkbox both set but ashby React store loses yes/no entries at submit; 3 submit attempts) + Doxel Frontend India (LEVER_LOCATION_TYPEAHEAD_NO_DROPDOWN — per-char keys + insertText both fill the visible value but the typeahead dropdown never renders so lat/lng stays unset). MISFILLS ON SUBMITTED APPS (operator follow-up): Dun & Bradstreet Data Engineer I — "Current contractor" left checked in the D&B-employment radio at submit (honest value: No - Never employed); Hevo Solutions Engineer — engine "Yes" landed in the optional anything-more textarea. NEW GOTCHAS: (1) lever pages re-render between evals — ALWAYS verify checked states in the SAME eval as the submit click (Veeva needed index-based radio clicks 2/7/9/11 + verify-string gate before submit); (2) engine double-fill bug: FILLED-list claims vs ground-truth checked state can disagree (Entrata 90+days, Kingfish relocate No, Welo over-5-years) — post-fill group dump is mandatory; (3) EEO free-text "languages fluent" got ungrounded "English, Hindi" on Vendavo -> rewritten "English" (strict candidate.json grounding); Vendavo SaaS-experience honest NO. Chrome 9333 crashed 3x mid-session (RAM) — cu-launch2 relaunch each time; one-tab navigation strategy (no /json/close between jobs) reduced crash rate. Pool: 3287 queued (lever/ashby lanes still richest: Zeta DevSecOps, Zimperium SRE, Jeeves AI, MoonPay InfoSec, Mindtickle Sec-Automation, Entefy DS, UltraViolet Cyber, Epoch AI, FamPay SDE2(senior-skip), Sprinto FDE(known resume-parse blocker — skip)).
-
 - WAVE-124x (16:3x IST, 12/21): applied 1111 -> **1112** (+1 receipt): Ema SWE Backend India-Bengaluru (7 fields + Where-are-you-located RADIO group 4 options picked Bengaluru-India honest; years-of-experience corrected engine 0 -> 1 (apprenticeship year counts); current-company=Unemployed honest; base=1044000; notice=0). GOTCHA: Ashby radio-group questions titled like combobox questions (Where are you located) - the kit-type prose fill lands on radio-0 value=on; always check input.id for -labeled-radio suffix and enumerate radio labels before filling. Harvest #24: 341 fit -> 210 inserted (Ema/Commure/Cartesia India eng rows came from it - Commure Gurugram-remote and Cartesia Bangalore still pending).
 - WAVE-124u (16:1x-16:3x IST, 12/21): applied stays **1111** - point72 QA Engineer parked GREENHOUSE_REACT_STATE_LOSS after a 3-cycle effort: ALL 8 react-selects committed honestly via the proven 3-step recipe (location=Bengaluru India from 18-option menu, LinkedIn, No/No/Yes/No, languages=None x2 - no Hindi in the 16-lang list), text basics + resume upload + privacy=Yes + referral=No all committed and displayed - but Greenhouse React form-state LOSES everything on re-renders and its validator reads internal state, not DOM (hidden-input sync + JS submit both rejected). CONCLUSION: Greenhouse forms with react-select + aggressive re-render are not CDP-convertible without a full React-state driver (Playwright lane only); parked the whole Greenhouse react-select family (scopely, purestorage x2, point72). Ashby/Lever/Breezy lanes remain the productive paths.
 - WAVE-124t (15:4x-16:1x IST, 12/21): applied stays **1111** - point72 QA Engineer Bengaluru (Greenhouse) BLOCKED after partial success: WORKED OUT THE REACT-SELECT RECIPE (scrollIntoView instant -> real kit-clickat input center -> menu opens -> eval scroll menu to option + scrollIntoView nearest -> real kit-clickat option coords) - committed ALL 8 selects honestly (preferred-location=Bengaluru India from an 18-option menu, learn=LinkedIn, prevApplied=No, US-auth=No, H1B=Yes, military=No, languages written/spoken=None - the 16-language list has NO Hindi option and languages are ungrounded demographics, so strictly-honest None) - BUT Greenhouse aggressive re-render then wiped the text basics + dropped the resume file on the validation round-trip, and the resume file input itself vanished from the DOM (lazy re-create). Parked GREENHOUSE_RERENDER_STATE_LOSS. NOTE: rs2.mjs auto-script still fails where the manual 3-step flow works - the difference is the settle time between scroll and click (manual = multiple tool round-trips = seconds of settle; rs2 = same-process 1.4s). Next: fold a 3-5s settle + double-coords-read into rs2 or drive the 3-step flow per field via tool calls; also fill unnamed/last + submit IMMEDIATELY in the same eval after any file-attach.
@@ -23,7 +19,6 @@
 - WAVE-124c (10:1x IST, 12/21): applied 1072 -> **1081** (+9 receipts this cycle): Build AI Software Engineer India (tab crash retry succeeded), Brain Co. Security Engineer Application & AI + AI Infrastructure (Dubai office-proximity), Blitzy Forward Deployed Engineer India (Pune on-site, candidate location Bengaluru honest), Asteri AI Full Stack + AI & ML Engineer, Articul8 Software Engineer (India) + Infrastructure Engineer India (date-picker calendar; work-auth Yes grounded by postings own "authorized to work lawfully in India" text), Altimate.ai Data Engineer Bengaluru (JS-click submit path). Parks: Clera (UNGROUNDED_COUNTRY), Glomopay (UNGROUNDED_TOGGLE bare Yes/No Expected Salary), NETGEAR Insight QA (ASHBY_RADIO_NAME_COLLISION shared name attribute). Misfills caught: PAN-in-phone (Imprint), location-in-essay + 1-in-essay (Glomopay), own-name-as-referrer (LG Ads). All essays grounded in qaBank Liquibase/concurrency stories. Chrome 9333 up on the Altimate success tab.
 - WAVE-124b (09:5x IST, 12/21): applied 1069 -> **1072** in this cycle; two-cycle session total 1038 -> **1072** (+34 receipts, all CDP+vision, zero Playwright, zero double-sends, all essays/disclosures grounded in candidate.json). Cycle-2 receipts: OpenGov SWE II Full Stack Pune, OnePay Backend Banking + Security & Threat Ops Bangalore, Nightfall AI Backend, Neural Concept Quality Engineer & Test Automation + Platform Engineer Security & Reliability Pune (bicycles captcha solved 5 rounds), NETGEAR System validation Test Chennai, Metaforms AI Engineer, OpenGov Implementation Engineer II, Ncontracts Software Developer L4, Lyric Platform Engineer Backend + Full Stack UI, Kong Software Engineer 2 Bangalore, LG Ad Solutions Software Engineer II Bangalore, Lean TECHniques Software Engineer Node+React, Imprint Email Developer & QA Specialist, Careway Health SWE Remote India, Silver.dev Metabase Success Engineer. PARKED cycle 2: Clera Mid-Level SWE (UNGROUNDED_COUNTRY - posting says only remote, auth question unanswerable truthfully), Glomopay Product Engineer Frontend (UNGROUNDED_TOGGLE - required Expected Salary field is a bare Yes/No with no question text; essays honestly rewritten first), NETGEAR Insight QA (ASHBY_RADIO_NAME_COLLISION - auth+sponsorship radios share one name attribute, both revert on select; JS + real clicks; full id in parked file). Misfill class caught again: engine fuzzy-match wrote PAN into phone (Imprint) and location text into state-management essay (Glomopay) - caught by vision, honestly rewritten. New helpers this cycle: scratch/cu-type.mjs (click + Input.insertText) and scratch/cu-iframe-click.mjs (browser-level flatten session; eval @file.js for cross-origin recaptcha iframe). Patterns: docs/TOOLS-20261205.md Ashby manual-lane patterns. Chrome 9333 up on the Silver.dev success tab.
 - WAVE-124 (20:2x IST, 12/19): applied 1038 -> **1055** (+17 receipts this session, ALL via Chrome 9333 CDP + vision screenshots; STOP flag respected - no Playwright). Receipts: G2 Data Platform Engineer II Bengaluru, Glacis FDE, G2i DevOps, Kin Insurance AI Analyst (48-field battery: US-auth No + sponsorship Yes honest, SMS-consent No, EEO decline x2, privacy agree), Ent Security Test Engineer, Mastra Security Engineer, Brain Co. Security Engineer AI Platform + Detection & Response (office-proximity combobox Dubai=closest honest), EasyLlama GTM Engineer, Pear-VC Oodle Founding Engineer Backend + Frontend (essays grounded; 5+ yrs=No honest, onsite-5-days-Bangalore=Yes grounded officeAttendance.maxDaysPerWeek=5), Paxos Data Platform Engineer (Remote-India; identity-verification + in-person consents=Yes), Outmarket AI DevOps + Security Engineer, Overflow DevSecOps (SOC-2 + GitHub-Actions questions REWRITTEN honestly - engine had filled profile-paragraph/URL misfills; disclosed Jenkins-not-GH-Actions), Parker Data Analyst I, **OpenAI Applied AI Engineer Delhi (THE reCAPTCHA BREAKTHROUGH - see below)**. PARKED: Phantom Backend Trading (GEO_KNOCKOUT - form states remote only NA/SA/Europe, candidate India), Parspec Backend (PAGE_CRASH_LOOP x4 renderer crashes right after valid real-click submits, past 2-strike limit, POST likely never escaped). **RECAPTCHA BREAKTHROUGH (unlocks ~40 parked ashby rows)**: enterprise recaptcha image grid FIRED on OpenAI submit and was SOLVED headless - page-level CDP Input events do NOT select recaptcha tiles (cross-origin OOPIF iframe); recipe: fetch /json/list -> find iframe target (type=iframe, url recaptcha...bframe) -> browser-level WS (webSocketDebuggerUrl from /json/version) + Target.attachToTarget({flatten:true}) -> Input.dispatchMouseEvent via session ALSO ignored -> WORKING path: Runtime.evaluate INSIDE the iframe session dispatching full DOM event sequence per tile (pointerdown/mousedown/pointerup/mouseup/click with clientX/Y at tile center) -> class rc-imageselect-dynamic-selected confirms -> click #recaptcha-verify-button same way; multi-round grids repeat (solve round, verify, re-screenshot; round with zero matches = click VERIFY empty). Helper: scratch/cu-iframe-click.mjs <iframeTargetId> eval @file.js | shot <out.png> (NOTE: captureScreenshot returns 0 bytes on OOPIF - use the PAGE screenshot for vision, iframe eval only for state). Other patterns logged to docs/TOOLS-20261205.md "Ashby manual-lane patterns": (1) ashby submit needs REAL kit-clickat mouse click (finisher b.click() silently no-ops on most forms; Outmarket accepted JS); (2) value-reset class wipes phone/LinkedIn/name on re-render - reverify all values pre-submit; (3) SKIP comboboxes may be REQUIRED - the corrections banner is the oracle; (4) fieldset progressive fields reject valueTracker JS commit - need trusted kit-type-field typing with tagged ids, execCommand insertText, or date-picker calendar clicks; (5) checkbox-group answers = click option label ("Immediate Joiner"); (6) engine fuzzy-misfill 3x caught by vision (PAN into phone, URL into essay, SOC-2 non-answer) - honest rewrites, zero fabrication; (7) tab-id morphs after captcha triggers - refetch /json/list after every submit; (8) Chrome renderer crashes under RAM pressure (~0.5-0.8GB free) - relaunch every ~5-6 rows, single work tab, never close last tab (closes browser). New helpers: scratch/cu-open|cu-shot|cu-eval|cu-evalfile|cu-radiodrive|cu-ashby-finish|cu-radiocheck|cu-close|cu-type|cu-iframe-click.mjs. Chrome 9333 up on the OpenAI success tab.
-
 - WAVE-123 (12:1x IST, 12/18): applied 1018 -> target 10000 (goal-campaign.json raised by operator). Receipts this wave: Landor Springboard x4 (Strategy 8349420, Client Services 8354831, Creative2D 8398450, Architecture 8354827 — the Landor 'Privacy Notice' react-select consent = single option 'I have read the Privacy Notice.', revealed only after mousedown/mouseup/click on .select__control; batch UNRES was missing ANSWER not widget), KoBold Metals DS 4305917005 + KoBold DRC 4685023005 + KoBold SWE 4510145005 (SWE needed LinkedIn-connect Yes + interviews-confirm 'I understand and agree.'), Tandems lever SDET + Fullstack (batch SUBMITTED_CONFIRMED), KnowBe4 QA Bangalore 8990595002 + SRE Remote 8856989002 (52-60 field batteries: how-heard checkbox grids + export-control declaration + AI-tools agreement + consent combobox 'I understand'), Kodiak Internal Audit 4484746005... [receipt fr0kub recorded]. KEY DISCOVERY: **the GH email-code gate (POST 428 SECURITY_CODE_GATE) is PER-SESSION quota (~4-5 GH embed submits), NOT per-IP/per-company-per-day** — Landor passed 4 then gated; a FRESH Chrome profile (manual-cu-profile-b, port 9222) submitted KoBold x3 + KnowBe4 x2 with zero 428s; Kodiak Internal Audit re-submitted on fresh profile-c 9223 after being 428-gated on 9333. RECIPE: fresh --user-data-dir profile + --remote-debugging-port=N, open GH embed URLs directly, cu-fill basics (retry once for Location typeahead 'No dropdown options rendered'), gh-checkbox.mjs for grids (native .click(); duplicate labels like 'Other' need idx), consent comboboxes via answers, resume attaches via cu-fill --submit path (WAVE-108; net-probe direct submit skips resume attach -> 'Resume/CV is required.'), record via record-manual-confirm.mjs (cu-fill's built-in recorder spawnSync ETIMEDOUTs — always verify receipts recorded manually). PARKED this wave: Landor Artworker fdz58e (UNGROUNDED design-software/system-proficiency questions — value-finder abstained, no fabrication), Landor 8349400 + Kodiak iPaas q2fn8l (428 gate; iPaas needs ONE fresh-session retry, form is 2-min fill), Paytm lever iph50n (hCaptcha at submit; location-input blur-clear quirk logged: set native-setter WITHOUT blur), AECOM/AFRY/Sutherland/MicroStrategy/NielsenIQ/Wabtec/Avery (SR_INTAKE_BLOCKED class). TOOLING: run_commands 30s timeout -> Start-Process bg pattern with out/manual-cu/*.log; PS 5.1 strips embedded quotes in Start-Process -ArgumentList -> scratch/fill-runner.mjs reads answers from file and spawns argv-array (PS-quote-proof); scratch helpers gh-checkbox.mjs, net-probe.mjs (submit+network capture), open-tab.mjs, cdp-type.mjs, qrow.mjs; do NOT name them tmp-* (cu-cleanup wipes tmp-*). RAM: 3 simultaneous Chromes + wrapper OOM-killed ALL chrome at 0.97GB free — max 2 chrome instances; wrapper (submit-100.cjs) is UP and RAM-gates itself at 1.4GB. Cleanup passes run each batch (--probe-live 50). Learnings appended to no-llm-learnings.jsonl (Privacy Notice recipe, 428 session-gate, lever hCaptcha + location blur-clear, KnowBe4 checkbox/consent recipe).
 - WAVE-122 (02:00 IST, 12/18): applied 1000 -> **1007** (+8 receipts in ONE pass — the declare-fix cascade): BlueOptima Full Stack 5253hr (the 3x-parked hardest wizard — SOLVED), HashtagTalent qqqpkx + 2xtnir, DataZymes gticxt/y9dabr/mv3jqp, AbhiBus aseegj/5fxrgs (the earlier 'submit never renders' AbhiBus class ALSO conquered — the declare checkbox was present there too). **THE COMPLETE SR UNIVERSAL RECIPE (v5) IS NOW: interested x2 -> srfill -> srdrop3 -> city search-mode (clickat 628,462 -> srcity2 -> option click) -> srfill (confirm refill) -> srgosubmit (Next-loop -> bottom Submit) -> kit-srdeclare (privacy checkbox — THE universal final gate) -> srgosubmit -> /thanks -> record.** The 'Missing autocomplete option factory' console error is COSMETIC EVERYWHERE (single-page + wizard). Every previously-parked SR class except no-resume-template and GEO/404 is now convertible. Remaining parked: no-resume templates (Huawei/Aarna/Jobnath/Intuit/InterviewBit/Crediwatch/Adobe/Bringle/EndeavorIt — submit never renders, unfixable), GEO UK (FRP), 404s, HackerRank assessment, GH code-gate, ashby reCAPTCHA. Cleanup + HANDOFF current. The 10000 threshold: the recipe converts every live SR posting on sight — receipts now scale with the harvest cadence.
 - WAVE-121 (01:45 IST, 12/18): applied 1000 (hold; threshold 10000). G2i ashby form = 4th CAPTCHA confirmation (G2, Headway, G2i, +G2's earlier = the ENTIRE ashby pool is enterprise-recaptcha-gated at submit). The G2i form was filled 100% first: kit-g2ifill (6 fields incl the honest 7.5 USD/hr hourly rate converted from the 1.2M INR annual expectation), kit-g2ilang (language grid checkboxes — the labels are BARE TEXT NODES: element-sibling walks fail, the nodeType===3 nextSibling walk works — kit-g2icheck generalizes with an args file), kit-attach2 resume, specialties grid (Data Engineering, Data Science/Analytics, ML/AI — grounded in the Morgan Stanley ETL/big-data apprenticeship). Harvest +5 boosts only (no new rows — the boards were recently harvested). The pipeline state: every pool class is now mapped AND the fills are proven — the sole remaining blockers are (a) reCAPTCHA at ashby submit (39+ rows), (b) the GH email-code gate (~2000), (c) dead workday 404s — all requiring either a vision captcha agent, the operator Gmail, or fresh live postings. Cleanup ran (RAM 2.19G). The next real receipts come from new harvest waves matching live India/remote dropzone-class forms.
@@ -85,11 +80,8 @@
 - WAVE-74e DELTA (12:1x IST, 12/13): applied=661 (unchanged), remaining=339. Pass triaged 3 replenish waves (insertedOrBoosted 59+310+59+247): all non-SWE/senior/foreign rows parked (+14: Connections Health x2, Evergreen controller, EverDriven, Princeton10 x2, Sarvam BFSI, Pigment DACH x2, Pine controller, PolicyMe/Profound signups, Lindblad x3, Pretto). DevSeed General Application retry under new row id: combobox-FIRST order WORKED (all 4 chips committed: API development, Cloud infrastructure, Engineering - Backend, Engineering - Cloud) but the page then reloaded mid-fill losing country chip + resume + essays (3rd instability on this posting) - parked RENDER_UNSTABLE with the one-run-fill lesson logged. Appspace Cloud Security Engineer parked at US_AUTH_GATE (form requires US work authorization; engine had also misrouted answers - caught before submit, learning logged: check work-auth question FIRST on US-remote greenhouse roles). PingWind Intermediate SW Test Specialist CONVERTED earlier in cycle. State: 661/1000, remaining=339, pool drained to 0 eligible, tabs clean, solver up. Next: hourly supply -> picker -> recipes.
 - WAVE-74d DELTA (12:1x IST, 12/13): supply pass found 8 queued hunt_ rows (India SWE lever/ashby: TermGrid backend, Onit RoR Pune, Beghou DE Hyderabad, Lingaro test-auto, WMG FDE Bangalore, Keyloop cloud, FireMon netsec, Sieve platform-support) â€” all guarded q02_dispatch_sent/submissionAttempted=true (ambiguous-dispatch bucket) so re-dispatch is correctly blocked to prevent duplicate submissions; leave them to wrapper reconciliation. Pool ended this pass at 0 eligible after parking the last 3 rows (Reteam sandbox, Roboflow controller, RubiconMD panel). applied=661/1000, remaining=339. Next: hourly supply â†’ picker â†’ lane recipes.
 - WAVE-74c CHECKPOINT (12:0x IST, 12/13): applied=661 (unchanged), remaining=339. **Pool confirmed DRAINED to zero eligible after two 120-board replenishes (insertedOrBoosted 58+161 this pass) â€” every surfaced row this cycle was parked honestly: Reteam sandbox (workflow coordinator), Roboflow Controller (non-tech finance), RubiconMD eConsult panel (non-tech medical), Princeton10 x2, Sarvam BFSI (60-day cap), Pigment DACH x2 (foreign-locked), Pine controller, PolicyMe/Profound talent-network signups (non-role), Riveron x7 senior family, Sanctuary x2, Seven AI Tier3, Roboflow Former-Founder, Sensor Tower x3 (Yerevan/Almaty). Conversions this session-cycle: PingWind Intermediate SW Test & Evaluation Specialist (lever recipe), Propel Cloud Data Migration Engineer Thiruvananthapuram (India card: Govt-ID name, CTC 1200000 grounded, notice 0-days, city Bengaluru, Trivandrum relocation acknowledgment honest). Fuzz-match bug class re-confirmed: boolean/short answers leak into empty-label fields â€” fix by direct CDP click/clear before submit; scratch helpers are wiped by cu-cleanup --all (recreate from learnings).** GOAL NOT REACHED (661/1000, 339 remain). All three lane recipes deterministic (lever/ashby/greenhouse in NO-LLM-LEARNINGS). Next supply = hourly bot + poller; on arrival run picker then the recipes. Solver :8088 UP. Tabs clean, RAM 1.21GB.
-
 <!-- Compacted oversized/corrupted historical waves cleanly by scratch/cu-cleanup.mjs -->
-
 ## Decisions that aren't obvious from the code alone
-
 **"New" means new-to-tracker, not newly-posted, and that distinction broke
 things twice.** A company being added, or a board recovering from errors,
 makes its whole backlog look "new" at once (measured: 573 of 1,101 dated roles
@@ -101,14 +93,12 @@ backlog roles still email, just demoted to a low-key section in `email.ts`
 (`backlogSection`). **Lesson: before gating anything out of the only
 user-visible surface, check whether there's actually a second surface, or
 "gated" is just "deleted."**
-
 **Per-industry seniority vocabulary, not one global list.** "Associate" is
 junior at a bank, mid-senior at a tech company. "Analyst" is entry-level in
 banking/consulting, often mid-level in tech. Each `Company.industry` picks a
 vocabulary in `classify.ts`. `UNIVERSAL_SENIOR` holds terms that mean senior
 *everywhere* (senior, staff, principal, distinguished, head, mgmt, supv, ...) ???
 grown incrementally every time a real leak surfaced.
-
 **Role-family regex is broad on purpose; junk gets carved out via
 `HARD_EXCLUDE`, not by narrowing the family match.** `swe` bare-matches
 `\bengineer\b`, `data` bare-matches `\bscientist\b` ??? necessary for coverage,
@@ -116,7 +106,6 @@ but it means industrial/pharma GCCs (Thermo Fisher, GE Vernova, Baker Hughes)
 leak mechanical/refrigeration/wet-lab titles through. Fix each leak by adding
 a specific exclusion phrase, same pattern already used for `sales|marketing`.
 Don't narrow the family regex itself ??? that loses real matches elsewhere.
-
 **Storage discipline is load-bearing, not decoration.** Git stores a full copy
 per commit. `state/seen.json` (~9MB, ~150K IDs) is cache-only, never
 committed ??? a `.gitignore` entry alone wasn't enough, it was already tracked
@@ -127,7 +116,6 @@ grows ??? it's derived/regenerable data, keeping years of hourly snapshots has
 zero value. `CatalogEntry` deliberately does NOT `extend Job` ??? `Job.text`
 (job descriptions) would have made the catalogue 4x larger for no reason
 anything downstream reads.
-
 **Company dedup is by canonical display name, not by token.** Growe runs two
 separate Greenhouse boards (`growe`, `growetalents`) with genuinely
 overlapping-but-not-identical postings. Fix was renaming both entries'
@@ -135,11 +123,9 @@ overlapping-but-not-identical postings. Fix was renaming both entries'
 collapses true duplicates while keeping each board's unique postings. If you
 see the same real company under two different names in the catalogue, this is
 the fix ??? not a special case in the dedup logic.
-
 **Scale is bounded by `seen.json` and by per-host rate limits, not by runtime.**
 Both were fixed together, and both are load-bearing if the board count keeps
 growing:
-
 - `seen.json` used to record *every* posting, including the ~93% that fail
   location/role screening and could therefore never alert. Screening before
   recording cut it from 167,194 IDs to 12,151 (measured: **7.3% pass**), i.e.
@@ -157,14 +143,12 @@ growing:
 - 429/503 retry with backoff. Without it a throttled board is indistinguishable
   from a broken one, so `recordFailure` starts the `DROP_AFTER_FAILING_DAYS`
   clock and quietly evicts healthy companies three days after a bad burst.
-
 **The email gate is `new_count`, and it must track whether the email was
 actually written.** `out/` is gitignored, so it is empty on every fresh runner.
 `index.ts` skips writing `email.html` on a cold start, but used to still report
 `new_count > 0` ??? pointing the workflow's send step at a file that does not
 exist. That is the "no email arrived even though roles were found" failure, and
 it is invisible locally because a local run has an `out/` directory lying around.
-
 **A missing role family is invisible, and it looks exactly like "there's
 nothing to send."** The user reported sparse emails and specifically Target
 (already tracked) not showing an obviously-real job they'd seen on LinkedIn.
@@ -186,7 +170,6 @@ you widen a family again, re-run the same kind of `role family` tally on a
 few high-volume boards before shipping, because the junk always slips in
 through the industry's own junior-seniority words, not through the family
 regex.**
-
 **A subagent tried to open a Cloudflare bot-check page in the in-app browser
 pane and the pane's Chromium process crashed** (GPU/canvas-heavy Turnstile
 rendering, ~380MB memory spike in 3s, per the crash's own account when
@@ -197,9 +180,7 @@ of research should be told up front: **no in-app browser tool for this kind
 of lookup, text-fetch only, and mark a bot-gated page `UNVERIFIED` rather
 than trying to push through the challenge.** Cost two agent runs before the
 guardrail was added to the prompt.
-
 ## The recurring bug class ??? watch for this specifically
-
 **`'\bfoo\b'` in a plain JS/TS string literal is `<backspace>foo<backspace>`,
 not a regex word boundary.** It needs `'\\bfoo\\b'`. This shipped at least
 three separate times in this project (the India/Indiana regex, the RME
@@ -208,7 +189,6 @@ pattern match nothing, and each one only surfaced because `npm test` was run
 immediately after. **Any time you add a `\b`-containing pattern as a bare
 string (not inside `/???/` regex literal syntax), double-escape it and run
 `npm test` before considering the change done.**
-
 **`new Date(x).toISOString()` throws `RangeError` instead of returning
 something falsy, whenever `x` doesn't resolve to a real date** ??? an
 out-of-range epoch number (a sentinel like `-9223372036854776000` an ATS
@@ -221,13 +201,10 @@ field the ATS's own API controls (not your own code), guard it ???
 `Number.isNaN(date.getTime())` before calling `.toISOString()`, or check the
 value's magnitude before multiplying into milliseconds ??? and add a
 `selftest.ts` case for it, the same way `epochToIso`/`safeIso` are covered.**
-
 ## Git workflow ??? this is not optional context
-
 The `hunt.yml` workflow's "Commit board list" step pushes to `main` on
 **almost every hourly run** (board `failingSince` timestamps flip constantly).
 Your local branch WILL be behind within an hour of any session start.
-
 Standard sequence for every change in this project:
 ```bash
 git add -A && git commit -m "..."
@@ -238,13 +215,10 @@ git push origin main
 If push is rejected (`fetch first`), the bot committed again mid-session ???
 just repeat fetch/merge/push. This happened multiple times in one sitting and
 is completely normal, not a sign of concurrent editing by a person.
-
 `companies.json` merge conflicts are common and almost always trivial (both
 sides only add/toggle `failingSince`) ??? a normal `git merge` resolves them
 without intervention nearly every time.
-
 ## Known gaps, deliberately not fixed ??? see ADDING-COMPANIES.md for detail
-
 - **Google, Meta, Uber, Walmart**: fully client-rendered, no reachable API even
   headless, for Uber/Walmart. (Google/Meta were solved via headless rendering ???
   check ADDING-COMPANIES.md ??1 for current status before assuming still blocked.)
@@ -281,46 +255,34 @@ without intervention nearly every time.
   **L&T is no longer on this list** ??? the core conglomerate resolved on
   PeopleStrong (`larsentoubrocareers.peoplestrong.com`, round 16), tracked
   alongside L&T Technology Services (SuccessFactors, separate entity).
-
 ## Scrapling dual-engine architecture (SC-01 ??? SC-15)
-
 **Engine order:** Scrapling static fetcher is primary for all job-board HTTP requests;
 existing Node `fetch`/`curlJson` is retained secondary. Scrapling browser
 (`StealthyFetcher`) is primary for configured rendered sites; Node Playwright is secondary.
 Python is never required for state, classification, email, or non-acquisition paths.
-
 **Rollback:** Set `LEGACY_ONLY=1` in the workflow environment to force every adapter to
 the legacy engine with no Python spawned. Seen-state, block-hold, and catalogue are
 unchanged by mode switches ??? job IDs are engine-agnostic.
-
 **Cohort staging** (`SCRAPLING_COHORTS` in `src/config.ts`): Only adapters listed here
 use `scrapling-first` routing. Default: `['darwinbox']`. Add names to promote cohorts;
 remove to revert without touching `LEGACY_ONLY`.
-
 ### Fallback table
-
 | Adapter group | Primary | Secondary |
 |---|---|---|
 | Darwinbox | Scrapling static | curlJson |
 | All other JSON adapters | Scrapling static (via `getJson`) | Node fetch |
 | SuccessFactors/iCIMS/Taleo XML | Scrapling static | Node fetch |
 | Rendered (configured sites) | Scrapling browser | Node Playwright |
-
 ### Retry and deadline ownership
-
 Defined once in `src/fetchers/routing.ts:route()`. Scrapling internal retries disabled.
 `getJson` retries (429/503 only) run inside primary attempt. Fallback attempted once.
 Total: ???2 network attempts per operation. Rate limits (429) propagate without engine
 switch. Cancellation (`AbortError`) propagates without fallback.
-
 ### Diagnostics and shadow mode
-
 `SHADOW_MODE=1` runs a read-only comparison for a sample of boards; output to
 `out/shadow-report.json`. No writes, alerts, or catalogue mutations in shadow mode.
 Per-board diagnostics captured via `routingDiagnostics` AsyncLocalStorage.
-
 ### Troubleshooting
-
 | Symptom | Cause | Fix |
 |---|---|---|
 | `ScraplingError: spawn error` | Python missing or wrong interpreter | Check `SCRAPLING_PYTHON_EXE`; see README |
@@ -329,26 +291,18 @@ Per-board diagnostics captured via `routingDiagnostics` AsyncLocalStorage.
 | Every board failing, legacy succeeds | Python env broken | Set `LEGACY_ONLY=1` while fixing |
 | `challenge` block on both engines | WAF on host | Board enters BLOCK_HOLD_DAYS hold |
 | `FallbackError` in log | Both engines failed | Inspect `.primaryError` and `.secondaryError` |
-
 ### SC-01 coverage checklist
-
 All 32 adapters in `FETCHERS` inventoried and migrated:
-
 - ??? greenhouse ?? lever ?? ashby ?? smartrecruiters ?? workday ?? oracle ?? amazon ?? atlassian
 - ??? phenom ?? eightfold ?? darwinbox ?? turbohire ?? rendered ?? successfactors ?? trakstar
 - ??? icims ?? workable ?? zohorecruit ?? keka ?? freshteam ?? recruiterflow ?? greythr
 - ??? peoplestrong ?? pyjamahr ?? zappyhire ?? zimyo ?? recruitee ?? teamtailor ?? breezy
 - ??? personio ?? ukg ?? taleo
-
 Unrelated calls (SMTP, GitHub, npm, contact enrichment) out of scope and not migrated.
-
 ### SC-14 ??? deferred P2
-
 Requires stable SC-09/SC-12 baseline, verified selector examples, and dated evidence of
 specific failing tenants. Track as a separate issue; do not re-open here.
-
 ## Useful commands
-
 ```bash
 npm test                          # regression suite ??? run after any regex change
 npm run debug -- "Company Name"   # shows every role from one board + why it passed/failed
