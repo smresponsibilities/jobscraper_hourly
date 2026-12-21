@@ -5332,7 +5332,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "forgebiologics"
+    "token": "forgebiologics",
+    "lastIndiaAt": "2026-12-21T23:01:50.026Z"
   },
   {
     "name": "Forge Health",
@@ -67982,7 +67983,7 @@
     "token": "olsson",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-19T04:01:46.579Z"
+    "lastIndiaAt": "2026-12-21T23:01:50.026Z"
   },
   {
     "name": "Oma Fertility",
@@ -74274,7 +74275,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "spektrum",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-21T23:01:50.026Z"
   },
   {
     "name": "Sphera",
@@ -84832,7 +84833,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "atlas-technica",
-    "lastIndiaAt": "2026-12-17T20:55:36.138Z"
+    "lastIndiaAt": "2026-12-21T23:01:50.026Z"
   },
   {
     "name": "Avyka",
@@ -88346,7 +88347,7 @@
     "token": "trexsolutions",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-19T01:01:37.874Z"
+    "lastIndiaAt": "2026-12-21T23:01:50.026Z"
   },
   {
     "name": "Trussworksinc",
@@ -91878,7 +91879,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "baseten",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-21T23:01:50.026Z"
   },
   {
     "name": "Alphalion",
