@@ -22103,7 +22103,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "astranis"
+    "token": "astranis",
+    "lastIndiaAt": "2026-12-21T19:01:54.395Z"
   },
   {
     "name": "Astrocade",
@@ -48360,7 +48361,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-21T16:01:42.587Z"
+    "lastIndiaAt": "2026-12-21T19:01:54.395Z"
   },
   {
     "name": "Ambi Robotics",
@@ -51860,7 +51861,7 @@
     "token": "capco",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-21T06:01:51.340Z"
+    "lastIndiaAt": "2026-12-21T19:01:54.395Z"
   },
   {
     "name": "capita",
@@ -61333,7 +61334,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "ifit",
-    "lastIndiaAt": "2026-12-21T06:01:51.340Z"
+    "lastIndiaAt": "2026-12-21T19:01:54.395Z"
   },
   {
     "name": "ifoodcarreiras",
@@ -66734,7 +66735,7 @@
     "token": "navapbc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-21T17:01:44.252Z"
+    "lastIndiaAt": "2026-12-21T19:01:54.395Z"
   },
   {
     "name": "Navi",
@@ -107589,7 +107590,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.hpe.com",
-    "lastIndiaAt": "2026-12-21T14:01:53.060Z"
+    "lastIndiaAt": "2026-12-21T19:01:54.395Z"
   },
   {
     "name": "Human Made, makers of Altis DXP",
@@ -108459,7 +108460,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.roche.com",
-    "lastIndiaAt": "2026-12-20T16:45:53.133Z"
+    "lastIndiaAt": "2026-12-21T19:01:54.395Z"
   },
   {
     "name": "Rolling Arrays Technologies",
