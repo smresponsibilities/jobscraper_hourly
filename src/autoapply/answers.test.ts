@@ -508,4 +508,61 @@ test('education dates, employer end date/responsibilities, and talent-pool conse
   assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'textarea', question: 'What are/were your job responsibilities?' }).value, 'Built Big Data pipelines with Spark and Python ETL.');
   assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'text', question: 'If currently employed, reason for seeking new opportunity?' }).value, 'Fixed-term apprenticeship completed in August 2026');
   assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'checkbox', question: 'Can AQR consider you for other opportunities?' }).value, true);
+  assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'select', question: 'Base Salary Currency *', options: ['USD', 'INR'] }).value, 'INR');
+  assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'number', question: 'Relevant Professional Experience*' }).value, richProfile.professional.totalYearsExperience);
+  assert.equal(resolveCandidateAnswer('unknown', richProfile, { ...context, fieldType: 'checkbox', question: 'Would you like to be considered for other open positions?' }).value, true);
+  assert.equal(resolveCandidateAnswer('school', richProfile, { ...context, question: 'School*', options: ['Aalborg University', 'College / University Not Listed', 'Other'] }).value, 'College / University Not Listed');
+  assert.equal(resolveCandidateAnswer('school', richProfile, { ...context, question: 'School*', options: ['Aalborg University', 'Stanford University'] }).value, 'Chitkara University');
+  const consentCandidate = { ...richProfile, recruitmentPrivacyConsent: true } as CandidateExtendedProfile;
+  assert.equal(resolveCandidateAnswer('unknown', consentCandidate, { ...context, question: 'Privacy Notice*', options: ['I have read the Privacy Notice.'] }).value, 'I have read the Privacy Notice.');
+
+  // Parity rules with value-finder: MCP servers, full SDLC, currently serving notice, bot-check letter count, and marketing SMS opt-out
+  assert.equal(
+    resolveCandidateAnswer('unknown', consentCandidate, { ...context, question: 'Experience with MCP servers and agent-based workflows', options: ['None', 'Limited exposure', 'Extensive'] }).value,
+    'Limited exposure'
+  );
+  assert.equal(
+    resolveCandidateAnswer('unknown', consentCandidate, { ...context, fieldType: 'number', question: 'Years of experience across the full SDLC' }).value,
+    richProfile.professional.totalYearsExperience
+  );
+  assert.equal(
+    resolveCandidateAnswer('unknown', { ...consentCandidate, professional: { ...consentCandidate.professional, noticePeriodDays: 0 } }, { ...context, question: 'Are you currently serving notice period?', options: ['Yes', 'No'] }).value,
+    'No'
+  );
+  assert.equal(
+    resolveCandidateAnswer('unknown', consentCandidate, { ...context, fieldType: 'text', question: 'How many E\'s are in "17"?' }).value,
+    '0'
+  );
+  assert.equal(
+    resolveCandidateAnswer('unknown', consentCandidate, { ...context, fieldType: 'text', question: 'How many e\'s are in "engineering"?' }).value,
+    '3'
+  );
+  assert.equal(
+    resolveCandidateAnswer('unknown', consentCandidate, { ...context, question: 'Opt-in to promotional SMS marketing updates?', options: ['Yes', 'No'] }).value,
+    'No'
+  );
+  assert.equal(
+    resolveCandidateAnswer('unknown', consentCandidate, { ...context, fieldType: 'text', question: 'What is the reason for job change?' }).value,
+    'Fixed-term apprenticeship completed in August 2026'
+  );
+  assert.match(
+    String(resolveCandidateAnswer('unknown', consentCandidate, { ...context, fieldType: 'textarea', question: 'Which profiling or observability tools have you used?' }).value),
+    /Splunk/
+  );
+  const phoneProfile = { ...consentCandidate, personal: { ...consentCandidate.personal, phone: '+91 9876543210' } } as CandidateExtendedProfile;
+  assert.equal(classifyAtsField({ label: 'Phone number with country code', type: 'tel' }).category, 'phone');
+  assert.equal(classifyAtsField({ label: 'Country Phone Code', type: 'text' }).category, 'phone_country_code');
+  assert.match(
+    String(resolveCandidateAnswer('unknown', phoneProfile, { ...context, fieldType: 'tel', question: 'Phone number with country code' }).value),
+    /\d{10}/
+  );
+  assert.match(
+    String(resolveCandidateAnswer('phone', phoneProfile, { ...context, fieldType: 'tel', question: 'Phone number with country code' }).value),
+    /\d{10}/
+  );
+  const smsOptOutProfile = { ...consentCandidate, applicationPreferences: { ...(consentCandidate as any).applicationPreferences, smsOptOut: true } } as CandidateExtendedProfile;
+  assert.equal(
+    resolveCandidateAnswer('unknown', smsOptOutProfile, { ...context, fieldType: 'checkbox', question: 'smsConsent' }).value,
+    false
+  );
 });

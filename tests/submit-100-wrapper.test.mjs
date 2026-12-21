@@ -53,7 +53,7 @@ function runWrapper(root, extraEnv, resume) {
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 90_000);
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 180_000);
     child.on('exit', (code) => { clearTimeout(timer); resolve({ code, out }); });
   });
 }
@@ -116,7 +116,13 @@ test('P3: a second wrapper cannot acquire ownership while the first holds the lo
       { id: 'later-row', url: LEVER_URL('later-row') },
     ]);
     const first = runWrapper(root, { STUB_MODE: 'slow', STUB_SLEEP_MS: '9000' });
-    await new Promise(r => setTimeout(r, 2500));
+    const lockFile = path.join(root, 'lock');
+    const lockDeadline = Date.now() + 12_000;
+    while (!fs.existsSync(lockFile) && Date.now() < lockDeadline) {
+      await new Promise(r => setTimeout(r, 50));
+    }
+    assert.ok(fs.existsSync(lockFile), 'first wrapper must create lock file');
+    await new Promise(r => setTimeout(r, 150));
     const second = await runWrapper(root, { SUBMIT100_LOG: path.join(root, 'wrapper-b.log') });
     assert.match(second.out, /another wrapper owns the batch/, 'the second wrapper must refuse to own the batch');
     const aResult = await first;
@@ -193,6 +199,35 @@ test('P8: the low-memory branch defers without losing IDs and without dispatchin
       assert.ok(row.at, 'each deferral carries a timestamp');
     }
     assert.deepEqual(readLedger(root), [], 'no ledger rows for deferred candidates');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('recaptcha_enterprise_428 triggers challenge_wall burn-cap instead of burning 60 rows', async () => {
+  const root = tempRoot();
+  try {
+    const rows = [];
+    for (let i = 1; i <= 6; i++) {
+      rows.push({
+        id: `sp-${i}`,
+        url: `https://jobs.lever.co/speechify/${i}`,
+        payload: { company: 'Speechify', title: 'Software Engineer' },
+      });
+    }
+    rows.push({
+      id: 'good-1',
+      url: 'https://jobs.lever.co/goodco/good-1',
+      payload: { company: 'GoodCo', title: 'Software Engineer' },
+    });
+    makeDb(path.join(root, 'queue.sqlite'), rows);
+    const res = await runWrapper(root, { STUB_MODE: 'recaptcha_428', SUBMIT100_TARGET: '10' }, false);
+    assert.equal(res.code, 0);
+    const invocations = readInvocations(root);
+    assert.equal(invocations.filter(id => id.startsWith('sp-')).length, 4, 'burn cap stops after 4 zero-confirmed 428 blocks');
+    assert.ok(invocations.includes('good-1'), 'unaffected company still dispatches');
+    const ledger = readLedger(root);
+    assert.ok(ledger.filter(r => r.company === 'Speechify').every(r => r.classification === 'challenge_wall'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

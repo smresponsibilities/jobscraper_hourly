@@ -234,7 +234,11 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
   // <500ms"). The old reason-text fail-safe classified these
   // dispatched_unconfirmed — same stranding as phantom clicks. Roll back.
   const hitlPopupOpened = dispatched?.hitlPopupOpened === true;
-  const captchaDeferredNoSend = captchaAmbiguous && !hitlPopupOpened && networkDispatchCount === 0 && !submitClicked;
+  const isHttp428Captcha = /recaptcha_enterprise_428/i.test(outcomeText);
+  const captchaDeferredNoSend = captchaAmbiguous && !hitlPopupOpened && (
+    (networkDispatchCount === 0 && !submitClicked) ||
+    isHttp428Captcha
+  );
   const writeUnconfirmedMarker = (): void => {
     if (!persistIntent) return;
     try {
@@ -283,11 +287,16 @@ export async function runSingleRequisition(job: Q02Requisition, options: Q02Opti
     return finish('dispatched_unconfirmed', 1, 'dispatch outcome unknown without a verified receipt; row stays non-applied for manual reconciliation');
   }
   const runnerReason = String(dispatched?.reason || '').slice(0, 180) || 'q02_pre_submit_blocked';
+  const isSkippedClosed = dispatched?.status === 'skipped' && /job_closed|ineligible_jd_experience|experience_gate|company_blocklist/i.test(runnerReason);
   if (persistIntent) {
     try {
       const write = new DatabaseSync(options.dbPath);
       try {
-        write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_blocked', '$.reason', ?) WHERE id = ?").run(runnerReason, job.jobId);
+        if (isSkippedClosed) {
+          write.prepare("UPDATE applications SET status = 'skipped', payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_skipped', '$.reason', ?) WHERE id = ?").run(runnerReason, job.jobId);
+        } else {
+          write.prepare("UPDATE applications SET payload = json_set(payload, '$.submissionAttempted', json('false'), '$.submissionPhase', 'q02_pre_submit_blocked', '$.reason', ?) WHERE id = ?").run(runnerReason, job.jobId);
+        }
       } finally {
         write.close();
       }
@@ -304,6 +313,7 @@ function isPreSubmitOutcome(dispatched?: Q02DispatchResult): boolean {
   const reason = String(dispatched.reason || '');
   if (/captcha|challenge|turnstile|hcaptcha|popup form submitted/i.test(reason)) return false;
   if (dispatched.status === 'blocked_circuit_break') return true;
+  if (dispatched.status === 'skipped' && dispatched.submissionAttempted !== true && Number(dispatched.networkDispatchCount ?? 0) <= 0) return true;
   if (/Validation or field errors require review|form-state divergence|form state divergence|No supported submit control/i.test(reason)) return true;
   return false;
 }

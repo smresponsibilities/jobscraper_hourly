@@ -4,6 +4,7 @@
 // Stop conditions: 100 processed, STOP file, or candidate pool exhausted.
 const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const { DatabaseSync } = require('node:sqlite');
 
 // Operator override (2026-12-07): SUBMIT100_TARGET extends the processed target
@@ -48,10 +49,14 @@ function acquireWrapperLock() {
           // then reports a live "owner" that is not ours. The lock owner must
           // actually be a submit-100 wrapper; anything else reclaims.
           let ownerCmd = '';
+          let lookupTimedOut = false;
           try {
-            ownerCmd = String(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${owner.pid}").CommandLine`], { encoding: 'utf8', timeout: 8000, windowsHide: true }));
-          } catch { ownerCmd = ''; }
-          if (/submit-100\.cjs/.test(ownerCmd)) {
+            ownerCmd = String(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${owner.pid}").CommandLine`], { encoding: 'utf8', timeout: 20000, windowsHide: true }));
+          } catch (cmdErr) {
+            if (cmdErr && (cmdErr.code === 'ETIMEDOUT' || cmdErr.killed)) lookupTimedOut = true;
+            ownerCmd = '';
+          }
+          if (/submit-100\.cjs/.test(ownerCmd) || lookupTimedOut) {
             log(`another wrapper owns the batch (pid=${owner.pid}); exiting without dispatching`);
             return false;
           }
@@ -84,8 +89,7 @@ function log(msg) {
 }
 function freeRamGb() {
   try {
-    const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory'], { encoding: 'utf8', timeout: 8000, windowsHide: true });
-    return Math.round((Number(out.trim()) / 1048576) * 100) / 100;
+    return Math.round((os.freemem() / (1024 ** 3)) * 100) / 100;
   } catch { return 0; }
 }
 // P8/P6: hard ceiling on one attempt. The live batch hung twice for 14+ minutes
@@ -101,7 +105,11 @@ function loadCandidates() {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const db = new DatabaseSync(process.env.SUBMIT100_DB || 'state/autoapply/portal-review/queue.sqlite', { readOnly: true });
-      rows = db.prepare("SELECT id, normalized_url, status, payload FROM applications WHERE status IN ('queued','paused_for_review')").all();
+      const cols = new Set(db.prepare('PRAGMA table_info(applications)').all().map(c => c.name));
+      const sql = cols.has('owner') && cols.has('expires')
+        ? "SELECT id, normalized_url, status, owner, expires, payload FROM applications WHERE status IN ('queued','paused_for_review')"
+        : "SELECT id, normalized_url, status, payload FROM applications WHERE status IN ('queued','paused_for_review')";
+      rows = db.prepare(sql).all();
       db.close();
       break;
     } catch (err) {
@@ -110,8 +118,13 @@ function loadCandidates() {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
     }
   }
+  const nowMs = Date.now();
   let out = [];
   for (const r of rows) {
+    if (r.owner) {
+      const expMs = typeof r.expires === 'number' ? r.expires : Date.parse(String(r.expires || '')) || 0;
+      if (expMs > nowMs) continue; // active lease owned by concurrent worker/Cline batch
+    }
     let p = {};
     try { p = JSON.parse(r.payload); } catch { continue; }
     const u = String(p.jobUrl || r.normalized_url || '');
@@ -171,8 +184,8 @@ function loadCandidates() {
         if (!co || Date.parse(rec.at || '') < cut) continue;
         if (!stallWindow.has(co)) stallWindow.set(co, { blocks: 0, sends: 0 });
         const s = stallWindow.get(co);
-        if (rec.classification === 'pre_submit_blocked') s.blocks++;
-        else if (rec.classification === 'submitted_confirmed' || rec.classification === 'submitted_unconfirmed') s.sends++;
+        if (rec.classification === 'pre_submit_blocked' || rec.classification === 'challenge_wall') s.blocks++;
+        else if (rec.classification === 'submitted_confirmed' || (rec.classification === 'submitted_unconfirmed' && !/captcha_deferred|recaptcha_enterprise_428/i.test(String(rec.outcome || '')))) s.sends++;
       }
     } catch { /* ledger absent — skip */ }
   }
@@ -208,7 +221,7 @@ function loadCandidates() {
         try { rec = JSON.parse(line); } catch { continue; }
         const co = String(rec.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
         if (!co || Date.parse(rec.at || '') < cut) continue;
-        if (rec.classification === 'pre_submit_blocked') deepWall.set(co, (deepWall.get(co) || 0) + 1);
+        if (rec.classification === 'pre_submit_blocked' || rec.classification === 'challenge_wall') deepWall.set(co, (deepWall.get(co) || 0) + 1);
       }
     } catch { /* ledger absent — skip */ }
   }
@@ -290,11 +303,12 @@ async function runLoop() {
   // (they are not marked seen), and a converting company (sends > 0) is never
   // burned. Wall-shaped = pre_submit_blocked / challenge_wall; attempt_timeout
   // is excluded because it is usually RAM pressure, not a company wall.
-  const cycleCompanyStats = new Map(); // normalized company -> { sends, blocks }
+  const cycleCompanyStats = new Map(); // normalized company -> { confirmed, unconfirmed, blocks }
   const coKey = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
   const companyBurned = (key) => {
     const s = cycleCompanyStats.get(key);
-    return !!s && s.blocks >= 5 && s.sends === 0;
+    if (!s || s.confirmed > 0) return false;
+    return s.blocks >= 4 || s.unconfirmed >= 6;
   };
   for (const cand of candidates) {
     // P3: stop on processed (distinct rows through the ledger) in BOTH modes.
@@ -346,24 +360,26 @@ child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.mes
     const durationMs = Date.now() - t0;
     const text = outcome.logText || '';
     const receiptConfirmed = /decision=dispatched_confirmed/.test(text);
-    const receiptUnconfirmed = /decision=dispatched_unconfirmed/.test(text);
+    const hasChallengeBlock = /captcha_deferred|recaptcha_enterprise_428|CAPTCHA needs browser review/i.test(text);
+    const receiptUnconfirmed = !hasChallengeBlock && /decision=dispatched_unconfirmed/.test(text);
     const preSubmitBlocked = /decision=pre_submit_blocked/.test(text);
     const reviewReady = /Ready for submission review/.test(text);
     const validationErrors = /Validation or field errors/.test(text);
-    const challengeWall = /CAPTCHA needs browser review/.test(text);
+    const challengeWall = hasChallengeBlock;
     let classification = 'other';
     if (receiptConfirmed) { classification = 'submitted_confirmed'; confirmed++; }
+    else if (challengeWall) { classification = 'challenge_wall'; failed++; }
     else if (receiptUnconfirmed) { classification = 'submitted_unconfirmed'; unconfirmed++; }
     else if (preSubmitBlocked) { classification = 'pre_submit_blocked'; preSubmit++; }
     else if (outcome.timedOut) { classification = 'attempt_timeout'; failed++; }
     else if (/no queue row|not claimable/.test(outcome.outcomeLine)) { classification = 'skipped_claimed_or_missing'; skipped++; }
-    else if (challengeWall) { classification = 'challenge_wall'; failed++; }
     else if (validationErrors) { classification = 'validation_errors'; failed++; }
     else if (/Ready for submission review/.test(outcome.outcomeLine)) { classification = 'review_ready_not_submitted'; failed++; }
     else { failed++; }
     {
-      const s = cycleCompanyStats.get(coKey(cand.company)) || { sends: 0, blocks: 0 };
-      if (classification === 'submitted_confirmed' || classification === 'submitted_unconfirmed') s.sends++;
+      const s = cycleCompanyStats.get(coKey(cand.company)) || { confirmed: 0, unconfirmed: 0, blocks: 0 };
+      if (classification === 'submitted_confirmed') s.confirmed++;
+      else if (classification === 'submitted_unconfirmed') s.unconfirmed++;
       else if (classification === 'pre_submit_blocked' || classification === 'challenge_wall') s.blocks++;
       cycleCompanyStats.set(coKey(cand.company), s);
     }
@@ -371,6 +387,11 @@ child.on('error',err=>{ clearTimeout(timer); resolve({code:1,outcomeLine:err.mes
     const record = { at: new Date().toISOString(), id: cand.id, company: cand.company, ats: cand.ats, classification, receiptConfirmed, durationMs, outcome: outcome.outcomeLine };
     fs.appendFileSync(RESULTS, JSON.stringify(record) + '\n');
     log(`[${processed}/${TARGET}] ${cand.company}: ${classification} (${(durationMs / 1000).toFixed(0)}s) — confirmed=${confirmed} unconfirmed=${unconfirmed} preSubmit=${preSubmit} failed=${failed} skipped=${skipped}`);
+    if (!process.env.SUBMIT100_RUNNER && processed % 25 === 0) {
+      try {
+        execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/browser-janitor.ps1'], { cwd: process.cwd(), timeout: 12000, windowsHide: true });
+      } catch {}
+    }
     await new Promise(r => setTimeout(r, 15000));
   }
   const minutes = ((Date.now() - startedAt) / 60000).toFixed(0);

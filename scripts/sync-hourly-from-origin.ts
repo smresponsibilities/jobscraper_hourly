@@ -26,12 +26,26 @@ function inferAtsProvider(url: string): string {
   if (/lever\.co/i.test(url)) return 'lever';
   if (/breezy\.hr/i.test(url)) return 'breezy';
   if (/smartrecruiters\.com/i.test(url)) return 'smartrecruiters';
+  if (/teamtailor\.com/i.test(url)) return 'teamtailor';
+  if (/recruitee\.com/i.test(url)) return 'recruitee';
+  if (/workable\.com/i.test(url)) return 'workable';
   if (/myworkdayjobs\.com|myworkdaysite\.com/i.test(url)) return 'workday';
   return 'other';
 }
 
 async function loadCandidateJobArrays(fetchLatest: boolean): Promise<RawScrapedJob[]> {
   const results: RawScrapedJob[] = [];
+  const localHuntPath = 'out/matches.json';
+  if (fs.existsSync(localHuntPath)) {
+    try {
+      const stat = fs.statSync(localHuntPath);
+      if (Date.now() - stat.mtimeMs <= 6 * 3600_000) {
+        const parsed = JSON.parse(fs.readFileSync(localHuntPath, 'utf8'));
+        const arr = Array.isArray(parsed) ? parsed : Array.isArray((parsed as any)?.jobs) ? (parsed as any).jobs : [];
+        if (arr.length > 0) results.push(...arr);
+      }
+    } catch {}
+  }
   // 1. Fetch latest origin/main non-destructively
   if (fetchLatest) try {
     await runGit('git', ['fetch', 'origin', '+refs/heads/main:refs/remotes/origin/main', '+refs/heads/data:refs/remotes/origin/data', '--quiet', '--no-tags'], {

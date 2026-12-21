@@ -535,8 +535,9 @@ export async function ensureStepReadyBeforeNext(frame: Frame, resumePath?: strin
   }
 
   // 5. Click any inline sub-section "Save" / "Done" buttons (not the main page Next/Submit)
+  // Includes Simplify 3.1.17 Workable pendingEntryCommitPaths ([data-ui="editor"] button[data-ui="save-section"]).
   const inlineSaves = frame.locator(
-    'button[data-automation-id="panel-save-button"], button[data-automation-id="saveButton"], button:has-text("Save and Close")'
+    'button[data-automation-id="panel-save-button"], button[data-automation-id="saveButton"], button:has-text("Save and Close"), form[data-ui="application-form"] div[data-ui="editor"] button[data-ui="save-section"], [data-ui="editor"] button[data-ui="save-section"]'
   ).filter({ visible: true });
   const saveCount = await inlineSaves.count().catch(() => 0);
   for (let i = 0; i < saveCount; i++) {
@@ -689,6 +690,11 @@ export async function ensureSmartRecruitersApplicationStarted(
       })
       .catch(() => {});
 
+    const confirmCookies = page.locator('button:has-text("Confirm my choices"), button:has-text("Accept All Cookies")').first();
+    if (await confirmCookies.isVisible().catch(() => false)) {
+      await confirmCookies.click({ timeout: 2500 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
     // Ticket GEN-160: SmartRecruiters a.js-oneclick + in-page location.assign(href) Referer Fallback
     const applySelectors = [
       'a#st-apply',
@@ -985,6 +991,12 @@ export class AutoApplyRunner {
               consent.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
             }
           }
+          // Never leave raw non-JSON text in Lever's hidden selectedLocation (causes backend JSON.parse error).
+          const hidLoc = document.querySelector<HTMLInputElement>('input[name="selectedLocation"]');
+          if (hidLoc && hidLoc.value && !hidLoc.value.trim().startsWith('{')) {
+            hidLoc.value = '';
+            hidLoc.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          }
         },
         { fullName, email, phone, linkedin, github, portfolio }
       )
@@ -1000,16 +1012,16 @@ export class AutoApplyRunner {
       }
     } catch {}
 
-    // If input[name="location"] on Lever is filled, ensure that if .itta-results .itta-item, .location-results li is visible, the first suggestion is clicked so Lever's hidden selectedLocation field is populated.
+    // If input[name="location"] on Lever is filled, click the first visible dropdown suggestion so selectedLocation gets structured JSON (never write plain text into selectedLocation).
     try {
       const locDropdown = page.locator('.itta-results .itta-item, .location-results li').first();
       if (await locDropdown.isVisible().catch(() => false)) {
         await locDropdown.click().catch(() => {});
         await page.evaluate(() => {
-          const locInput = document.querySelector<HTMLInputElement>('input[name="location"]');
           const hiddenLoc = document.querySelector<HTMLInputElement>('input[name="selectedLocation"]');
-          if (locInput && hiddenLoc && !hiddenLoc.value) {
-            hiddenLoc.value = locInput.value;
+          if (hiddenLoc && hiddenLoc.value && !hiddenLoc.value.trim().startsWith('{')) {
+            hiddenLoc.value = '';
+            hiddenLoc.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
           }
         }).catch(() => {});
       }
@@ -1427,7 +1439,7 @@ export class AutoApplyRunner {
    * If any dropzone/file-input was missed during step filling, ensure primary resume is uploaded before submit.
    */
   private async ensureResumeUploadedBeforeSubmit(page: Page, resumePath?: string, uploadedHashes: string[] = []): Promise<void> {
-    const input = page.locator(RESUME_INPUTS).first();
+    const input = page.locator('input[type="file"]').first();
     const inputCount = await input.count();
     if (!inputCount && !resumePath && !uploadedHashes.length) return;
     if (!resumePath || !existsSync(resumePath)) {
@@ -1449,8 +1461,8 @@ export class AutoApplyRunner {
     } catch {}
     if (fileInputCount === 0) return;
 
-    const input = await selectIdentifiedResumeInput(page);
-    if (!input) {
+    const resumeInput = await selectIdentifiedResumeInput(page);
+    if (!resumeInput) {
       if (knownHashes.some(hash => uploadedHashes.includes(hash))) return;
       const resumeBaseName = resumePath ? path.basename(resumePath) : '';
       const hasVisibleAck = await page.evaluate((names) => {
@@ -1460,7 +1472,7 @@ export class AutoApplyRunner {
       if (hasVisibleAck) return;
       throw new Error('Resume upload cannot be verified before submission');
     }
-    const accept = (await input.getAttribute('accept')) || '';
+    const accept = (await resumeInput.getAttribute('accept')) || '';
     const uploadPath = /\.docx?|msword|wordprocessingml/i.test(accept) && !/\.pdf|application\/pdf|\*/i.test(accept) ? docxPath : resumePath;
     if (!existsSync(uploadPath)) throw new Error('Compiled DOCX resume is unavailable');
     const expectedHash = sha256(readFileSync(uploadPath));
@@ -1690,13 +1702,26 @@ export class AutoApplyRunner {
   }
 
   /**
-   * Ticket GEN-125: Auto-check mandatory privacy/terms consent checkboxes across light and open shadow DOM.
+   * Ticket GEN-125 & WAVE-122: Auto-check mandatory privacy/terms/declare consent checkboxes across light and shadow DOM.
    */
   private async ensurePrivacyConsentCheckboxesChecked(page: Page): Promise<void> {
     for (const box of await page.locator('input[type="checkbox"]').all()) {
       if (!await box.isVisible().catch(() => false) || await box.isChecked().catch(() => true)) continue;
-      const label = await box.evaluate(el => Array.from((el as HTMLInputElement).labels || []).map(item => item.textContent || '').join(' ') || el.getAttribute('aria-label') || '').catch(() => '');
-      if (isAuthorizedConsentCheckbox(label)) await box.check().catch(() => {});
+      const label = await box.evaluate(el => {
+        const own = Array.from((el as HTMLInputElement).labels || []).map(item => item.textContent || '').join(' ') || el.getAttribute('aria-label') || '';
+        if (own.trim()) return own.trim();
+        let cur: Element | null = el;
+        for (let i = 0; i < 4 && cur; i++) {
+          const parent: Element | null = cur.parentElement || ((cur.getRootNode?.() as ShadowRoot)?.host ?? null);
+          if (!parent) break;
+          const txt = (parent.textContent || '').replace(/\s+/g, ' ').trim();
+          if (txt && txt.length <= 450 && /declare|privacy|consent|i agree|acknowledge|terms/i.test(txt)) return txt;
+          cur = parent;
+        }
+        return '';
+      }).catch(() => '');
+      const isSrDeclare = /\b(?:i\s+declare|declare\s+that|privacy\s+policy)\b/i.test(label) && !/\b(?:marketing|promotional|newsletter|future\s+opportunities|talent\s+community)\b/i.test(label);
+      if (isAuthorizedConsentCheckbox(label) || isSrDeclare) await box.check().catch(() => {});
     }
   }
 
@@ -3028,12 +3053,14 @@ export class AutoApplyRunner {
           return { url: page.url(), text: titleText.slice(0, 1000), verifiedAt: new Date().toISOString(), selector: 'title', applicationId, ...(EXISTING_APPLICATION.test(titleText) ? { existing: true } : {}) };
         }
         for (const frame of page.frames()) {
-          // Ticket GEN-487.1: Active-Frame 8-ATS direct terminal confirmation check
-          const terminalSuccess = frame.locator('[data-automation-id="thankYouMessage"], [data-ui="application-success"], .ashby-application-form-success, #application_confirmation, .application-confirmation');
+          // Ticket GEN-487.1 + Simplify 3.1.17 remoteConfig submittedSuccessPaths: Active-Frame ATS terminal confirmation check
+          const terminalSuccess = frame.locator(
+            '[data-automation-id="thankYouMessage"], [data-ui="application-success"], [data-ui="successful-submit"], .ashby-application-form-success, .application-form-success-container, [class*="application-form-success-container"], #application_confirmation, .application-confirmation, .confirmation__content, .call-to-action-get:not(.d-none), h2.intro-text-heading, h2.rich-text__title, .ant-result-success .ant-result-title, h3[data-qa="msg-submit-success"], h2[data-test="success-page-confirmation"], div[data-testid="action-card"] p, [data-automation-id="candidateHomeTaskModal"] [data-automation-id="returnToHome"], [data-automation-id="signInContent"] [data-automation-id="richText"]'
+          );
           for (const item of await terminalSuccess.all()) {
             if (!await item.isVisible().catch(() => false)) continue;
             const text = (await item.innerText().catch(() => '')).trim();
-            if (text.length > 0) {
+            if (text.length > 0 && (SUCCESS.test(text) || EXISTING_APPLICATION.test(text) || /application success|we got your application|successfully applied|successfully been submitted/i.test(text))) {
               this.page = page;
               const applicationId = new URL(page.url()).searchParams.get('applicationId') || new URL(page.url()).searchParams.get('application_id') || undefined;
               return { url: page.url(), text: text.slice(0, 1000), verifiedAt: new Date().toISOString(), selector: 'terminal_confirmation', applicationId };
@@ -3057,7 +3084,7 @@ export class AutoApplyRunner {
         const unmountedFormConfirmed = await page
           .evaluate(() => {
             const confirmEl = document.querySelector(
-              '#application_confirmation, .application-confirmation, oc-confirmation, [data-test*="confirmation" i], [data-automation-id="thankYouMessage"], [data-ui="application-success"], .ashby-application-form-success'
+              '#application_confirmation, .application-confirmation, .confirmation__content, oc-confirmation, [data-test*="confirmation" i], h2[data-test="success-page-confirmation"], [data-automation-id="thankYouMessage"], [data-ui="application-success"], [data-ui="successful-submit"], .ashby-application-form-success, .application-form-success-container, [class*="application-form-success-container"], h3[data-qa="msg-submit-success"]'
             ) as HTMLElement | null;
             if (confirmEl && confirmEl.offsetParent !== null && (confirmEl.innerText || '').trim().length > 5) {
               return (confirmEl.innerText || '').trim().slice(0, 140);
@@ -3925,8 +3952,12 @@ export class AutoApplyRunner {
                         const siblingQuestionLabel = findLeverSiblingQuestionLabel(el);
                         const parentLabel = el.closest('.application-question,.custom-question,[class*="application-question"],li.question,.question,.c-field')?.querySelector('.application-label,.field-label,.question-title,.question-text,.text,legend,h3,h4')?.textContent?.trim();
                         const leverQuestionLabel = el.closest('.application-question, li.application-question')?.querySelector('.application-label, .text, .question-text')?.textContent?.trim() || '';
+                        const rawTextSibling = isRadioOrCheckbox
+                          ? ((el.nextSibling?.nodeType === 3 ? el.nextSibling.textContent : '') || (el.previousSibling?.nodeType === 3 ? el.previousSibling.textContent : '') || '').trim()
+                          : '';
+                        const prevSiblingLabel = el.previousElementSibling?.tagName === 'LABEL' ? (el.previousElementSibling.textContent || '').trim() : '';
                         const rawFallbackId = !el.id || /^question_[a-f0-9-]{10,}$/i.test(el.id) || /^spl-form-element/i.test(el.id) ? '' : el.id;
-                        const fallback = siblingQuestionLabel || parentLabel || labels || leverQuestionLabel || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || rawFallbackId || 'Field';
+                        const fallback = siblingQuestionLabel || parentLabel || labels || leverQuestionLabel || prevSiblingLabel || rawTextSibling || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || rawFallbackId || 'Field';
                         question = fallback.replace(/\s+/g, ' ').trim();
                       }
                     }
@@ -4996,6 +5027,13 @@ return true;
               uploadName = isCoverLetter ? 'Shivam_Mahajan_Cover_Letter.docx' : 'Shivam_Mahajan_Resume.docx';
             }
             this.activeWatchdog?.recordActivity('resume_upload_start');
+            if (/greenhouse\.io/i.test(frame.url()) && (attempts.get(fieldKey) || 0) > 1) {
+              const removeChip = input.locator('xpath=ancestor::*[contains(@class,"attach-or-paste") or contains(@class,"field") or self::fieldset][1]').locator('button:has-text("Remove"), button[aria-label*="remove" i]').filter({ visible: true }).first();
+              if (await removeChip.count().catch(() => 0) > 0) {
+                await removeChip.click({ timeout: 1500 }).catch(() => {});
+                await frame.page().waitForTimeout(250).catch(() => {});
+              }
+            }
             await input.setInputFiles({
               name: uploadName,
               mimeType: /\.pdf$/i.test(docToUpload) ? 'application/pdf' : /\.docx$/i.test(docToUpload) ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : /\.txt$/i.test(docToUpload) ? 'text/plain' : 'application/octet-stream',
@@ -5021,21 +5059,27 @@ return true;
               }
             }
             const expectedHash = sha256(bytes);
-            let selectedBytes = await input.evaluate(async el => {
-              const file = (el as HTMLInputElement).files?.[0];
-              return file ? Array.from(new Uint8Array(await file.arrayBuffer())) : null;
-            }).catch(() => null);
+            let selectedBytes = await Promise.race([
+              input.evaluate(async el => {
+                const file = (el as HTMLInputElement).files?.[0];
+                return file ? Array.from(new Uint8Array(await file.arrayBuffer())) : null;
+              }).catch(() => null),
+              new Promise<null>(resolve => setTimeout(() => resolve(null), 2500)),
+            ]);
             if (!selectedBytes) {
               // Greenhouse's Remix uploader re-renders after accepting the file
               // and detaches the original node, so the stale handle has no files.
               // Read whichever file input now holds our exact filename.
-              selectedBytes = await frame.evaluate(async (name) => {
-                for (const candidateInput of Array.from(window.document.querySelectorAll<HTMLInputElement>('input[type="file"]'))) {
-                  const file = candidateInput.files?.[0];
-                  if (file && file.name === name) return Array.from(new Uint8Array(await file.arrayBuffer()));
-                }
-                return null;
-              }, uploadName).catch(() => null);
+              selectedBytes = await Promise.race([
+                frame.evaluate(async (name) => {
+                  for (const candidateInput of Array.from(window.document.querySelectorAll<HTMLInputElement>('input[type="file"]'))) {
+                    const file = candidateInput.files?.[0];
+                    if (file && file.name === name) return Array.from(new Uint8Array(await file.arrayBuffer()));
+                  }
+                  return null;
+                }, uploadName).catch(() => null),
+                new Promise<null>(resolve => setTimeout(() => resolve(null), 2500)),
+              ]);
             }
             let uploadVerified = Boolean(selectedBytes) && sha256(Buffer.from(selectedBytes!)) === expectedHash;
             if (!uploadVerified) {
@@ -5077,6 +5121,36 @@ return true;
               if (uploadErrorBanner === 0) {
                 uploadVerified = true;
                 this.log('Upload accepted by browser file input handle without error');
+              }
+            }
+            const ghUploadErrorVisible = /greenhouse\.io/i.test(frame.url()) && (await (this.page || frame).locator('.upload-error, [class*="file-error" i], [class*="upload-failed" i]').filter({ visible: true }).count().catch(() => 0)) > 0;
+            if ((!uploadVerified || ghUploadErrorVisible) && /greenhouse\.io/i.test(frame.url()) && !isCoverLetter) {
+              const enterManualBtn = input.locator('xpath=ancestor::*[contains(@class,"attach-or-paste") or contains(@class,"field") or self::fieldset][1]').locator('button:has-text("Enter manually"), a:has-text("Enter manually")').or(frame.locator('button:has-text("Enter manually")')).filter({ visible: true }).first();
+              if (await enterManualBtn.count().catch(() => 0) > 0) {
+                await enterManualBtn.click({ timeout: 2000 }).catch(() => {});
+                await frame.page().waitForTimeout(300).catch(() => {});
+                const pasteBox = frame.locator('textarea[id*="resume" i], textarea[name*="resume" i], #resume_text').filter({ visible: true }).first();
+                if (await pasteBox.count().catch(() => 0) > 0) {
+                  const edu0 = candidate.education?.[0];
+                  const exp0 = candidate.experience?.[0];
+                  const skillsList = Object.entries(candidate.skillYears || {}).filter(([, y]) => Number(y) > 0).map(([k]) => k).slice(0, 20).join(', ');
+                  const plainResume = [
+                    `${candidate.personal?.firstName || 'Shivam'} ${candidate.personal?.lastName || 'Mahajan'}`,
+                    `${candidate.personal?.city || 'Bengaluru'}, ${candidate.personal?.state || 'Karnataka'}, ${candidate.personal?.country || 'India'}`,
+                    `Email: ${candidate.personal?.email || ''} | Phone: ${candidate.personal?.phoneCountryCode || '+91'} ${candidate.personal?.phone || ''}`,
+                    candidate.personal?.linkedinUrl ? `LinkedIn: ${candidate.personal.linkedinUrl}` : '',
+                    candidate.personal?.githubUrl ? `GitHub: ${candidate.personal.githubUrl}` : '',
+                    exp0 ? `\nEXPERIENCE\n${exp0.title} - ${exp0.company} (${exp0.startDate || ''} to ${exp0.endDate || ''})\n${exp0.description || ''}` : '',
+                    edu0 ? `\nEDUCATION\n${edu0.degree} in ${edu0.fieldOfStudy || ''}, ${edu0.school} (${edu0.graduationYear || ''}, GPA: ${edu0.gpa || ''})` : '',
+                    skillsList ? `\nSKILLS\n${skillsList}` : '',
+                  ].filter(Boolean).join('\n');
+                  await pasteBox.fill(plainResume, { timeout: 3000 }).catch(() => {});
+                  const pastedLen = (await pasteBox.inputValue().catch(() => '')).trim().length;
+                  if (pastedLen >= 40) {
+                    uploadVerified = true;
+                    this.log('Greenhouse resume uploaded via Enter manually plain-text fallback');
+                  }
+                }
               }
             }
             if (!uploadVerified) throw new Error('Uploaded file bytes could not be verified');
@@ -7300,7 +7374,6 @@ return true;
               this.log('HITL: CAPTCHA encountered after filling fields; requesting quick human assist popup');
               const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
               if (storageStatePath) await this.context?.storageState({ path: storageStatePath }).catch(() => {});
-              report.hitlPopupOpened = true;
               const hitlPrefill = await collectHitlPrefillFields(this.page!);
               const res = await runOnDemandHumanPopup({
                 url: this.page!.url(),
@@ -7314,6 +7387,7 @@ return true;
                 // could finish, guaranteeing visual_grid_unsolved parks.
                 timeoutMs: process.env.AUTOAPPLY_CAPTCHA_AGENT === '1' ? 180_000 : 60_000,
               });
+              report.hitlPopupOpened = res.popupOpened === true;
               if (res.submitted) {
                 report.receipt = {
                   url: res.submittedUrl || this.page!.url(),
@@ -8085,7 +8159,6 @@ return true;
             const storageStatePath = options.sessionDir ? path.join(options.sessionDir, 'storage-state.json') : undefined;
             if (storageStatePath) await this.context?.storageState({ path: storageStatePath }).catch(() => {});
             const hitlPrefill = await collectHitlPrefillFields(this.page!);
-            report.hitlPopupOpened = true;
             const res = await runOnDemandHumanPopup({
               url: this.page!.url(),
               storageStatePath,
@@ -8095,6 +8168,7 @@ return true;
               // Same agent-mode budget as the mid-fill popup above.
               timeoutMs: process.env.AUTOAPPLY_CAPTCHA_AGENT === '1' ? 180_000 : 60_000,
             });
+            report.hitlPopupOpened = res.popupOpened === true;
             if (res.submitted) {
               report.receipt = {
                 url: res.submittedUrl || this.page!.url(),
@@ -8203,6 +8277,12 @@ return true;
             // PASS-2 (2026-12-04) Finding 14: do not probe OTP/mailbox or loop
             // the healer for a challenge headless cannot satisfy; the console
             // evidence (recaptcha clr CSP refusal + 428) already names it.
+            // HTTP 428 Precondition Required rejects the submit before acceptance.
+            const has2xxSubmit = (report.submission?.requests || []).some(r => typeof r.status === 'number' && r.status >= 200 && r.status < 400);
+            if (!has2xxSubmit) {
+              report.submissionAttempted = false;
+              if (report.submission) report.submission.phase = 'prepared';
+            }
             this.log('[SUBMIT-CAPTURE] recaptcha-enterprise + HTTP 428 detected; immediate captcha defer (Finding 14)');
             deferCaptcha(report, 'recaptcha_enterprise_428');
             break;
@@ -8310,6 +8390,10 @@ return true;
                 if (report.receipt) { report.status = 'submitted'; report.reason = 'Submission confirmation observed'; break; }
               }
             } else if (capAfter.detected && !capAfter.solved) {
+              if ((report.submission?.requests || []).length === 0 && !report.hitlPopupOpened) {
+                report.submissionAttempted = false;
+                if (report.submission) report.submission.phase = 'prepared';
+              }
               this.log('CAPTCHA visual grid deferred — rotating to next queued role');
               deferCaptcha(report);
               break;
@@ -8321,6 +8405,11 @@ return true;
           if (isRecaptchaEnterprise428()) {
             // PASS-2 (2026-12-04) Finding 14: same immediate defer in the poll
             // loop (the pre-loop probe may have run before the 428 landed).
+            const has2xxSubmit = (report.submission?.requests || []).some(r => typeof r.status === 'number' && r.status >= 200 && r.status < 400);
+            if (!has2xxSubmit) {
+              report.submissionAttempted = false;
+              if (report.submission) report.submission.phase = 'prepared';
+            }
             this.log('[SUBMIT-CAPTURE] recaptcha-enterprise + HTTP 428 seen in poll loop; immediate captcha defer (Finding 14)');
             deferCaptcha(report, 'recaptcha_enterprise_428');
             break;
@@ -8789,6 +8878,12 @@ export async function unlockZeroFieldApplicationPage(
       return { unlocked: true, targetFrame: page.mainFrame(), method: 'smartrecruiters_spl_button_pierced' };
     }
   }
+  if (/^https?:\/\/[^/]+\.breezy\.hr\/p\/[^/]+(?<!\/apply)\/?(?:\?.*)?$/i.test(url)) {
+    const applyUrl = url.replace(/\/?(?:\?.*)?$/, '/apply');
+    await page.goto(applyUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
+    await page.waitForTimeout(1200);
+    return { unlocked: true, targetFrame: page.mainFrame(), method: 'breezy_url_apply_suffix' };
+  }
   if (/^https:\/\/jobs\.ashbyhq\.com\/[^/]+\/[0-9a-f-]{36}\/?(?:\?.*)?$/i.test(url)) {
     const appUrl = url.replace(/\/?(?:\?.*)?$/, '/application');
     await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
@@ -8842,7 +8937,7 @@ export async function unlockZeroFieldApplicationPage(
   }
   const applyTrigger = page
     .locator(
-      'a:has-text("Apply for this job"), button:has-text("Apply for this job"), a:has-text("Apply for this Job"), button:has-text("Apply for this Job"), button:has-text("Apply Now"), a:has-text("Apply Now"), button:has-text("I Accept"), button:has-text("I Agree"), [data-automation-id="adventureButton"], #apply_button'
+      'a:has-text("Apply for this job"), button:has-text("Apply for this job"), a:has-text("Apply for this Job"), button:has-text("Apply for this Job"), a:has-text("Apply to Position"), button:has-text("Apply to Position"), a:has-text("Apply To Position"), button:has-text("Apply Now"), a:has-text("Apply Now"), a[href*="/apply"], button:has-text("I Accept"), button:has-text("I Agree"), [data-automation-id="adventureButton"], #apply_button'
     )
     .filter({ visible: true })
     .first();

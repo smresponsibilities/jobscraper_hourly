@@ -84,6 +84,20 @@ test('GEN-431: evaluateCandidateJobFit enforces zero-leak gating with whitelist 
   assert.equal(resWhitelisted.allowed, true, 'Software Engineer role must be whitelisted');
   assert.equal(evaluateCandidateJobFit({ title: 'Data Warehouse Engineer', location: 'Bengaluru, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'Software Sales Representative', location: 'Bengaluru, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Product Management - AI Payments', location: 'Bengaluru, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Software Developer - .NET Core', location: 'Bengaluru, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Software Engineer', location: 'Bologna or Remote, Bologna or Remote, hybrid' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Backend Engineer', location: 'US, Remote, Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Fullstack Engineer', location: 'Buenos Aires, Buenos Aires, Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Cloud Security Engineer', location: 'Miami, Miami, Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Software Engineer', location: 'Estonia, Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Agent Maestro', location: 'Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Open Application', location: 'Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Gainsight Engineer', company: 'Commvault', location: 'Bangalore, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Service Now - Developer', company: 'dunnhumby', location: 'Gurgaon' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'SOC Engineer II (Mexico)', company: 'dyopath', location: 'Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Software Engineer', location: 'Remote' }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ title: 'AI Engineer', location: 'Worldwide, Remote' }).allowed, true);
 });
 
 test('GEN-431: scrubNonTechJobs purges non-tech queued rows from SQLite database', () => {

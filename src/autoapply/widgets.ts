@@ -811,8 +811,39 @@ export async function selectHarvestedOption(
     await safeOp(() => frame.page().keyboard.press('Escape'), onWidgetErr('menu_close_escape'));
   }
 
-  const sel = await control.evaluate(comboboxSelection).catch(() => ({ values: [] as string[] }));
-  const validSelValues = sel.values.map(v => v.trim()).filter(v => v && !INVALID_OPTION_PLACEHOLDER_REGEX.test(v));
+  let sel = await control.evaluate(comboboxSelection).catch(() => ({ values: [] as string[] }));
+  let validSelValues = sel.values.map(v => v.trim()).filter(v => v && !INVALID_OPTION_PLACEHOLDER_REGEX.test(v));
+  // Fallback for Remix/React-Select (Greenhouse): invoke memoizedProps.onChange directly via React Fiber
+  if (!isWorkdaySelectInput && !validSelValues.some(v => v === option || v.toLowerCase().includes(targetOption.toLowerCase()))) {
+    const fiberApplied = await control.evaluate((el, wantList) => {
+      const norm = (s: string) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const fk = Object.keys(el).find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+      if (!fk) return false;
+      let node: any = (el as any)[fk];
+      for (let hop = 0; hop < 35 && node; hop++, node = node.return) {
+        const props = node.memoizedProps;
+        if (props && Array.isArray(props.options) && typeof props.onChange === 'function' && props.options.length > 0) {
+          for (const want of wantList) {
+            const w = norm(want);
+            if (!w) continue;
+            const hit =
+              props.options.find((o: any) => norm(o?.label ?? o?.value ?? o) === w) ||
+              props.options.find((o: any) => w.length >= 3 && norm(o?.label ?? o?.value ?? o).includes(w));
+            if (hit) {
+              props.onChange(hit, { action: 'select-option' });
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }, [targetOption, option]).catch(() => false);
+    if (fiberApplied) {
+      await frame.page().waitForTimeout(120);
+      sel = await control.evaluate(comboboxSelection).catch(() => ({ values: [] as string[] }));
+      validSelValues = sel.values.map(v => v.trim()).filter(v => v && !INVALID_OPTION_PLACEHOLDER_REGEX.test(v));
+    }
+  }
   if (isWorkdaySelectInput) {
     return validSelValues.length > 0;
   }
@@ -1167,7 +1198,9 @@ export async function fillAsyncLocationCombobox(frame: Frame, control: Locator, 
     }))),
     new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 1500)),
   ]);
-  const probed = probe as { tag: string; value: string } | undefined;
+  const probed = (probe && typeof probe === 'object' && 'value' in probe)
+    ? (probe as { ok: boolean; value?: { tag: string; value: string } }).value
+    : undefined;
   if (probed) {
     if (probed.tag === 'button') return false;
     if (String(probed.value ?? '').trim().length > 1) {
@@ -1364,8 +1397,18 @@ export async function selectAshbyYesNoOrCheckboxGroup(
     for (let i = 0; i < cbCount; i++) {
       const cb = checkboxes.nth(i);
       const labelTxt = await cb.evaluate(el => {
-        const lbl = el.closest('label') || (el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null) || el.parentElement;
-        return (lbl?.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const directLbl = el.closest('label') || (el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null);
+        if (directLbl?.textContent?.trim()) {
+          return directLbl.textContent.replace(/\s+/g, ' ').trim().toLowerCase();
+        }
+        // WAVE-121: Handle bare text-node checkbox options (e.g. Ashby `<input> OptionText`)
+        const nextText = el.nextSibling?.nodeType === 3 ? el.nextSibling.textContent?.trim() : '';
+        if (nextText) return nextText.replace(/\s+/g, ' ').toLowerCase();
+        const prevText = el.previousSibling?.nodeType === 3 ? el.previousSibling.textContent?.trim() : '';
+        if (prevText) return prevText.replace(/\s+/g, ' ').toLowerCase();
+        const nextSpan = el.nextElementSibling && !el.nextElementSibling.querySelector('input') ? el.nextElementSibling.textContent?.trim() : '';
+        if (nextSpan) return nextSpan.replace(/\s+/g, ' ').toLowerCase();
+        return (el.parentElement?.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
       }).catch(() => '');
       items.push({ cb, labelTxt });
     }

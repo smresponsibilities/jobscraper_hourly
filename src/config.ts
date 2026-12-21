@@ -222,9 +222,9 @@ export const REMOTE = /\b(remote|work from home|wfh|anywhere|distributed)\b/i;
 export const REGION_LOCKED =
   /\b(united states|u\.?s\.?a?\b|usa|canada|united kingdom|\buk\b|emea|latam|apac only|europe|germany|france|netherlands|poland|brazil|mexico|australia|singapore|japan|china)\b/i;
 
-/** Mass-hiring IT services firms — excluded by request. */
+/** Mass-hiring IT services & non-tech spam/agency firms — excluded by request. */
 export const SERVICE_COMPANIES =
-  /\b(tcs|tata consultancy|infosys|wipro|cognizant|accenture|capgemini|hcl|hcltech|tech mahindra|ltimindtree|mphasis|hexaware|birlasoft|coforge|persistent systems|zensar|mindtree|dxc|atos|virtusa|ust global|brillio|quess|randstad|adecco|manpower|delta capita|genpact|firstsource|wns global|conduent|concentrix|teleperformance)\b/i;
+  /\b(tcs|tata consultancy|infosys|wipro|cognizant|accenture|capgemini|hcl|hcltech|tech mahindra|ltimindtree|mphasis|hexaware|birlasoft|coforge|persistent systems|zensar|mindtree|dxc|atos|virtusa|ust global|brillio|quess|randstad|adecco|manpower|delta capita|genpact|firstsource|wns global|conduent|concentrix|teleperformance|ao garcia|aisles & abroad|aisles and abroad|careers in travel|destination knot|assist world|knight division)\b/i;
 
 /**
  * A role only alerts if its title matches one of these families.

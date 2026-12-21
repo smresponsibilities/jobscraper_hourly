@@ -112,6 +112,7 @@ export const CLASSIFICATION_RULES: FieldRuleDef[] = [
     mediumPatterns: [
       /isd[_\-\s]?code/i,
     ],
+    negativePatterns: [/\b(?:phone|mobile|telephone|contact)[_\-\s]?number\b/i],
   },
   {
     category: 'phone',
@@ -125,7 +126,7 @@ export const CLASSIFICATION_RULES: FieldRuleDef[] = [
     mediumPatterns: [
       /\bprimary[_\-\s]?phone\b/i,
     ],
-    negativePatterns: [/country[_\-\s]?code/i, /phone[_\-\s]?(?:device|type)/i, /extension/i],
+    negativePatterns: [/^(?:phone[_\-\s]?)?country[_\-\s]?(?:phone[_\-\s]?)?code\b/i, /\bcountry[_\-\s]?phone[_\-\s]?code\b/i, /\b(?:dial(?:ing)?|calling|isd)[_\-\s]?code\b/i, /phone[_\-\s]?(?:device|type)/i, /extension/i],
   },
   {
     category: 'phone_device_type' as ExtendedFieldCategory,

@@ -357,3 +357,63 @@ test('P6: an unrelated HTTP 200 without employer confirmation records zero recei
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('P6: skipped (job_closed) without click returns pre_submit_blocked, rolls back intent, and marks row skipped', async () => {
+  const root = tempRoot();
+  try {
+    const dbPath = makeDb(root);
+    insertRow(dbPath, 'closed-ashby-row', 'queued', { company: 'Anyone AI' });
+    const outcome = await runSingleRequisition(
+      { jobId: 'closed-ashby-row', url: 'https://jobs.ashbyhq.com/anyone/closed-ashby-row/application' },
+      {
+        dbPath,
+        dispatch: async () => ({
+          receipt: null,
+          submissionAttempted: false,
+          networkDispatchCount: 0,
+          hitlPopupOpened: false,
+          status: 'skipped',
+          reason: 'job_closed',
+        }),
+      }
+    );
+    assert.equal(outcome.decision, 'pre_submit_blocked');
+    assert.equal(outcome.sends, 1);
+    const row = readRow(dbPath, 'closed-ashby-row');
+    assert.equal(row.status, 'skipped', 'closed jobs should leave the retryable pool');
+    assert.equal(row.payload.submissionAttempted, false, 'intent rolled back on skipped pre-submit exit');
+    assert.equal(row.payload.submissionPhase, 'q02_pre_submit_skipped');
+    assert.equal(row.payload.reason, 'job_closed');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('P6: recaptcha_enterprise_428 without HITL popup rolls back intent as pre_submit_blocked', async () => {
+  const root = tempRoot();
+  try {
+    const dbPath = makeDb(root);
+    insertRow(dbPath, 'speechify-428', 'queued', { company: 'speechify' });
+    const outcome = await runSingleRequisition(
+      { jobId: 'speechify-428', url: 'https://job-boards.greenhouse.io/speechify/jobs/123' },
+      {
+        dbPath,
+        dispatch: async () => ({
+          receipt: null,
+          submissionAttempted: true,
+          networkDispatchCount: 1,
+          hitlPopupOpened: false,
+          status: 'paused_for_review',
+          reason: 'captcha_deferred:recaptcha_enterprise_428',
+        }),
+      }
+    );
+    assert.equal(outcome.decision, 'pre_submit_blocked');
+    const row = readRow(dbPath, 'speechify-428');
+    assert.equal(row.status, 'queued');
+    assert.equal(row.payload.submissionAttempted, false);
+    assert.equal(row.payload.submissionPhase, 'q02_pre_submit_captcha_deferred');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

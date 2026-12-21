@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { CandidateExtendedProfile } from '../types.js';
 import type { MinimalProfileShape } from './profile-defaults.js';
 import { QaSemanticCache } from './qa-cache.js';
@@ -243,6 +245,65 @@ async function callOpenAiCompatible(
   return parseJsonResponse(text).decisions ?? [];
 }
 
+async function withZaiConcurrencySlot<T>(fn: () => Promise<T>): Promise<T> {
+  const maxConcurrent = Math.max(1, Number(process.env.AUTOAPPLY_ZAI_MAX_CONCURRENT || 2));
+  const slotDir = path.resolve('state/autoapply/zai-slots');
+  fs.mkdirSync(slotDir, { recursive: true });
+  const staleMs = 25_000;
+  let acquiredFile: string | null = null;
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline && !acquiredFile) {
+    const now = Date.now();
+    try {
+      for (const name of fs.readdirSync(slotDir)) {
+        if (!name.endsWith('.lock')) continue;
+        const full = path.join(slotDir, name);
+        const st = fs.statSync(full);
+        if (now - st.mtimeMs > staleMs) fs.unlinkSync(full);
+      }
+    } catch (cleanupErr) {
+      void cleanupErr;
+    }
+    for (let slot = 0; slot < maxConcurrent; slot++) {
+      const candidate = path.join(slotDir, `slot-${slot}.lock`);
+      try {
+        fs.writeFileSync(candidate, JSON.stringify({ pid: process.pid, at: now }), { flag: 'wx' });
+        acquiredFile = candidate;
+        break;
+      } catch (lockErr) {
+        void lockErr;
+      }
+    }
+    if (!acquiredFile) await new Promise((r) => setTimeout(r, 250));
+  }
+  try {
+    return await fn();
+  } finally {
+    if (acquiredFile) {
+      try { fs.unlinkSync(acquiredFile); } catch (unlinkErr) { void unlinkErr; }
+    }
+  }
+}
+
+async function callZaiWithRateLimitRecovery(
+  model: string,
+  apiKey: string,
+  userJson: string
+): Promise<LlmFieldDecision[]> {
+  return withZaiConcurrencySlot(async () => {
+    try {
+      return await callOpenAiCompatible('https://api.z.ai/api/paas/v4/chat/completions', model, apiKey, userJson, false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/429/.test(msg)) {
+        await new Promise((r) => setTimeout(r, 1400));
+        return callOpenAiCompatible('https://api.z.ai/api/paas/v4/chat/completions', model, apiKey, userJson, false);
+      }
+      throw err;
+    }
+  });
+}
+
 /** Resolves a batch of unresolved ATS form fields using SQLite cache and a
  *  Z.ai GLM flash first failover chain (user-directed free-inference provider),
  *  falling back to Gemini -> Groq -> OpenRouter only when GLM is unavailable. */
@@ -297,7 +358,7 @@ export async function resolveUnresolvedFieldsBatch(
       for (const m of zaiModels) {
         providers.push({
           name: `zai/${m}`,
-          run: (json) => callOpenAiCompatible('https://api.z.ai/api/paas/v4/chat/completions', m, apiKey, json, false),
+          run: (json) => callZaiWithRateLimitRecovery(m, apiKey, json),
         });
       }
     }

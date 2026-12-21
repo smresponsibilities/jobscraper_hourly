@@ -12,7 +12,7 @@ $repo = 'D:\Jobscraper-next'
 Set-Location $repo
 $log = Join-Path $repo 'out\submit-100.log'
 $relaunch = {
-  $env:SUBMIT100_TARGET = '5000'
+  $env:SUBMIT100_TARGET = '20000'
   $env:SUBMIT100_MIN_RAM_GB = '0.8'
   $env:AUTOAPPLY_FORCE_SUBMIT = '1'
   $env:AUTOAPPLY_CAPTCHA_AGENT = '1'

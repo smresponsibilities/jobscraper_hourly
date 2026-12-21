@@ -91,6 +91,40 @@ test('distiller groups split dates as single DATE_SPLIT and strips radio option 
   }
 });
 
+test('distiller extracts Breezy .c-field group prompt without Yes/No leakage and skips image-only avatar uploaders', async () => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <form>
+        <div class="c-field">
+          <p class="question-text">Are you authorized to work in India?</p>
+          <label><input type="radio" name="section_1_question_0" value="Yes"> Yes</label>
+          <label><input type="radio" name="section_1_question_0" value="No"> No</label>
+        </div>
+        <div class="avatar-box">
+          <input type="file" id="avatar-upload" accept="image/*">
+        </div>
+        <div class="resume-box" data-test="resume-upload">
+          <input type="file" id="resume-upload" accept=".pdf,.doc">
+        </div>
+      </form>
+    `);
+
+    const fields = await distillFormStep(page.mainFrame());
+    const radio = fields.find(f => f.widgetKind === 'BOOLEAN_TOGGLE');
+    assert(radio, 'Expected Breezy radio field');
+    assert.match(radio.questionText, /Are you authorized to work in India/i);
+    assert.equal(radio.questionText.includes('Yes'), false);
+
+    const files = fields.filter(f => f.widgetKind === 'FILE_UPLOAD');
+    assert.equal(files.length, 1, 'Expected only resume file input, excluding image-only avatar input');
+    assert.equal(await page.locator(files[0]!.controlSelector).getAttribute('id'), 'resume-upload');
+  } finally {
+    await browser.close();
+  }
+});
+
 test('0 missing questionText labels across all non-empty saved HTML captures', async () => {
   const root = path.resolve('state/autoapply/portal-review');
   const directories = [path.join(root, 'applications'), path.resolve('out/portal-audit')];

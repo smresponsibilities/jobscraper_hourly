@@ -12,7 +12,7 @@
 param([switch]$DryRun)
 $repo = 'D:\Jobscraper-next'
 $browserRe = '^(?:chrome|chrome-headless-shell|headless_shell|msedge|firefox|camoufox)\.exe$'
-$nodeRe = '(prove-100-jobs|submit-100|submit-verified-ready-jobs|drain-handholds|handhold-one|drain-backfill)'
+$nodeRe = '(prove-100-jobs|submit-100|submit-verified-ready-jobs|drain-handholds|handhold-one|drain-backfill|autoapply\.test|distiller\.test|widgets-readback\.test|browser-and-pdf\.test|perf-and-event-loop\.test|submit-100-wrapper\.test|\.test\.(?:ts|mts|js|mjs|cjs)|--test\b)'
 $procs = Get-CimInstance Win32_Process
 $byId = @{}
 foreach ($p in $procs) { $byId[[int]$p.ProcessId] = $p }

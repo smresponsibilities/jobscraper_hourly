@@ -56,12 +56,14 @@ export function enforceQueueDatabaseInvariants(targetDbPath?: string): {
 
   // Collect all confirmed applied URLs across all DB files so neither DB ever loses an applied receipt
   const allAppliedUrls = new Set<string>();
+  const verifiedAppliedInDb = new Map<string, Set<string>>();
   for (const dbPath of dbPaths) {
     if (!fs.existsSync(dbPath)) continue;
     let db: DatabaseSync | null = null;
     try {
       db = new DatabaseSync(dbPath, { readOnly: true });
       db.exec('PRAGMA busy_timeout = 15000;');
+      const localApplied = new Set<string>();
 
       const hasJobs = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='jobs'").all() as any[]).length > 0;
       const hasApps = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='applications'").all() as any[]).length > 0;
@@ -69,21 +71,22 @@ export function enforceQueueDatabaseInvariants(targetDbPath?: string): {
       if (hasJobs) {
         const rows = db.prepare("SELECT url FROM jobs WHERE status = 'applied'").all() as Array<{ url?: string }>;
         for (const r of rows) {
-          if (r.url) allAppliedUrls.add(r.url.trim());
+          if (r.url) { allAppliedUrls.add(r.url.trim()); localApplied.add(r.url.trim()); }
         }
       }
 
       if (hasApps) {
-        const rows = db.prepare("SELECT normalized_url, payload FROM applications WHERE status = 'applied'").all() as Array<{ normalized_url?: string; payload?: string }>;
+        const rows = db.prepare("SELECT normalized_url, payload FROM applications WHERE status = 'applied' AND (json_extract(payload, '$.receipt') IS NOT NULL OR json_extract(payload, '$.submittedAt') IS NOT NULL OR json_extract(payload, '$.appliedAt') IS NOT NULL)").all() as Array<{ normalized_url?: string; payload?: string }>;
         for (const r of rows) {
-          if (r.normalized_url) allAppliedUrls.add(r.normalized_url.trim());
+          if (r.normalized_url) { allAppliedUrls.add(r.normalized_url.trim()); localApplied.add(r.normalized_url.trim()); }
           try {
             const p = JSON.parse(r.payload || '{}');
-            if (p.url) allAppliedUrls.add(String(p.url).trim());
-            if (p.jobUrl) allAppliedUrls.add(String(p.jobUrl).trim());
+            if (p.url) { allAppliedUrls.add(String(p.url).trim()); localApplied.add(String(p.url).trim()); }
+            if (p.jobUrl) { allAppliedUrls.add(String(p.jobUrl).trim()); localApplied.add(String(p.jobUrl).trim()); }
           } catch {}
         }
       }
+      verifiedAppliedInDb.set(dbPath, localApplied);
     } catch (err: any) {
       if (!/database is locked/i.test(err?.message || '')) throw err;
     } finally {
@@ -143,11 +146,13 @@ export function enforceQueueDatabaseInvariants(targetDbPath?: string): {
       }
 
       if (hasApps) {
-        // 1. Sync applied status across DBs using indexed normalized_url
+        // 1. Sync applied status ONLY when target row already carries verified receipt/submittedAt OR no duplicate applied row exists in this DB (never mint unreceipted phantoms).
+        const localApplied = verifiedAppliedInDb.get(dbPath) || new Set<string>();
         const promoteApp = db.prepare(
-          "UPDATE applications SET status = 'applied' WHERE normalized_url = ? AND status != 'applied'"
+          "UPDATE applications SET status = 'applied' WHERE normalized_url = ? AND status != 'applied' AND (json_extract(payload, '$.receipt') IS NOT NULL OR json_extract(payload, '$.submittedAt') IS NOT NULL)"
         );
         for (const url of allAppliedUrls) {
+          if (localApplied.has(url)) continue;
           const info = promoteApp.run(url) as { changes?: number };
           appliedSynced += (info.changes ?? 0);
         }

@@ -10,6 +10,7 @@ let activeHitlPopupOpen = false;
 export interface HitlInterventionResult {
   intervened: boolean;
   captchaSolved: boolean;
+  popupOpened?: boolean;
   submitted?: boolean;
   submittedUrl?: string;
   token?: string;
@@ -65,7 +66,7 @@ export async function runOnDemandHumanPopup(params: {
   const captchaAgentEnabled = process.env.AUTOAPPLY_CAPTCHA_AGENT === '1';
   const skip = (why: string) => {
     console.log(`[hitl] popup skipped: ${why}`);
-    return { intervened: false, captchaSolved: false, learnedFields: [] };
+    return { intervened: false, captchaSolved: false, popupOpened: false, learnedFields: [] };
   };
   if (activeHitlPopupOpen) return skip('another popup holds the mutex (concurrent captcha lane)');
   if (isStopRequested(path.resolve('state/autoapply/portal-review'))) return skip('STOP_AUTOAPPLY.flag set');
@@ -338,6 +339,7 @@ export async function runOnDemandHumanPopup(params: {
         return {
           intervened: true,
           captchaSolved: status.hasToken,
+          popupOpened: true,
           submitted: status.isSubmitted && !status.hasToken,
           submittedUrl: status.url || undefined,
           token: status.token || undefined,
@@ -349,10 +351,10 @@ export async function runOnDemandHumanPopup(params: {
     if (!solved && !page.isClosed()) {
       console.log(`[hitl] popup timed out after ${Math.round((Date.now() - start) / 1000)}s without token or receipt`);
     }
-    return { intervened: solved, captchaSolved: solved, learnedFields: [] };
+    return { intervened: solved, captchaSolved: solved, popupOpened: Boolean(popupBrowser), learnedFields: [] };
   } catch (err) {
     console.log(`[hitl] popup error: ${err instanceof Error ? err.message.slice(0, 140) : String(err)}`);
-    return { intervened: false, captchaSolved: false, learnedFields: [] };
+    return { intervened: false, captchaSolved: false, popupOpened: Boolean(popupBrowser), learnedFields: [] };
   } finally {
     if (popupBrowser) {
       if (params.storageStatePath) {

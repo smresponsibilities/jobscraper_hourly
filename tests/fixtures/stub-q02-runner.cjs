@@ -10,6 +10,11 @@ const record = () => {
   if (process.env.STUB_RECORD) fs.appendFileSync(process.env.STUB_RECORD, JSON.stringify({ id: jobId, at: new Date().toISOString() }) + '\n');
 };
 const writeDecision = () => {
+  if (mode === 'recaptcha_428') {
+    fs.writeSync(1, `[Q02] runner outcome: paused_for_review (captcha_deferred:recaptcha_enterprise_428) in 1s\n`);
+    fs.writeSync(1, `[Q02] decision=dispatched_unconfirmed sends=1 historyPreserved=true: recaptcha_enterprise_428\n`);
+    return;
+  }
   fs.writeSync(1, `[Q02] runner outcome: paused_for_review (Validation or field errors require review) in 1s\n`);
   fs.writeSync(1, `[Q02] FILL-ONLY validation pass complete (submit=false; nothing dispatched; shared row untouched): decision=pre_submit_blocked sends=1 historyPreserved=true: runner parked before any submit click (Validation or field errors require review); no dispatch happened, intent rolled back, row retryable\n`);
 };

@@ -18,12 +18,12 @@ try {
   # targetApplied 1000) and would have stopped relaunching the wrapper at 100
   # ledger receipts mid-campaign. The poller still stops everything on
   # GOAL_REACHED.
-  elseif ($receipts -ge 533) {$action='target reached'}
+  elseif ($receipts -ge 10000) {$action='target reached'}
   elseif ($workers.Count) {$action='existing worker owns batch'}
   else {
     $worker=Join-Path $PSScriptRoot 'submit-100.cjs'
     if (!(Select-String -LiteralPath $worker -SimpleMatch '--resume-to-receipts' -Quiet)) {throw 'Receipt-aware launcher missing'}
-    $env:SUBMIT100_TARGET='5000'; $env:SUBMIT100_MIN_RAM_GB='0.8'; $env:AUTOAPPLY_FORCE_SUBMIT='1'; $env:AUTOAPPLY_CAPTCHA_AGENT='1'
+    $env:SUBMIT100_TARGET='20000'; $env:SUBMIT100_MIN_RAM_GB='0.8'; $env:AUTOAPPLY_FORCE_SUBMIT='1'; $env:AUTOAPPLY_CAPTCHA_AGENT='1'
     $process=Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList @( ('"{0}"' -f $worker),'--resume-to-receipts') -WorkingDirectory $root -WindowStyle Hidden -PassThru
     $action="continuation launched pid=$($process.Id)"
   }

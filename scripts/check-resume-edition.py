@@ -7,21 +7,32 @@ import re
 import unicodedata
 from pathlib import Path
 from docx import Document
-import pypdfium2 as pdf
+try:
+    import pypdfium2 as pdf
+except ImportError:
+    pdf = None
+from pypdf import PdfReader
 
 ROOT = Path(__file__).resolve().parents[1] / "state/autoapply/resumes/metric-edition"
 ROLES = "MASTER GENERAL_SWE BACKEND_DISTRIBUTED DATA_ENGINEERING DEVOPS_CLOUD_PLATFORM FULLSTACK_REACT SYSTEMS_LOWLEVEL AI_ML_SYSTEMS ANDROID".split()
 def normalized(text):
     return "".join(unicodedata.normalize("NFKC", text).split()).casefold()
 
+def read_pdf_pages(final: Path) -> list[str]:
+    if pdf is not None:
+        with pdf.PdfDocument(final) as rendered:
+            return [rendered[i].get_textpage().get_text_range() for i in range(len(rendered))]
+    reader = PdfReader(str(final))
+    return [page.extract_text() or "" for page in reader.pages]
+
 def inspect(root):
     hashes = {}
     for role in ROLES:
         word, final = (root / (role + ext) for ext in (".docx", ".pdf"))
         doc = Document(word)
-        with pdf.PdfDocument(final) as rendered:
-            if len(rendered) != 1: raise ValueError(f"{role}: expected one page")
-            text = normalized(rendered[0].get_textpage().get_text_range())
+        pages = read_pdf_pages(final)
+        if len(pages) != 1: raise ValueError(f"{role}: expected one page (got {len(pages)})")
+        text = normalized(pages[0])
         if any(marker in text for marker in ("â€","ã©","ã—","�")):
             raise ValueError(f"{role}: corrupted punctuation or text encoding in exported PDF")
         section = ""
@@ -37,7 +48,14 @@ def inspect(root):
                 if verb in verbs or not re.search(r"\d",body): raise ValueError(f"{role}: repeated opening or missing metric: {body}")
                 verbs.add(verb)
                 counts[section] = counts.get(section,0)+1
-        if counts.get("EXPERIENCE",0)<4 or counts.get("PROJECTS",0)<3 or os.environ.get("CANDIDATE_EMAIL","") not in text:
+        cand_email = os.environ.get("CANDIDATE_EMAIL", "").strip()
+        if not cand_email:
+            cand_path = ROOT.parents[1] / "portal-review" / "candidate.json"
+            if cand_path.exists():
+                cand_email = json.loads(cand_path.read_text(encoding="utf8")).get("personal", {}).get("email", "").strip()
+        if not cand_email:
+            raise ValueError(f"{role}: missing candidate email for verification")
+        if counts.get("EXPERIENCE",0)<4 or counts.get("PROJECTS",0)<3 or normalized(cand_email) not in text:
             raise ValueError(f"{role}: incomplete résumé")
         for f in (word, final): hashes[f.name]=hashlib.sha256(f.read_bytes()).hexdigest()
     return hashes

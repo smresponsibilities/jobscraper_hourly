@@ -56,6 +56,7 @@ export function identifyOrphanedChromePids(
 
 let totalZombiesReaped = 0;
 let lastChromeSample = { remainingChromeCount: 0, chromeWorkingSetMb: 0 };
+let lastAsyncReapSweepMs = 0;
 
 export function hasJobsInFlight(): boolean {
   if (ActiveJobRegistry.size > 0) return true;
@@ -302,6 +303,62 @@ export function reapOrphanedAutomationBrowsers(repoRoot = process.cwd()): number
   return 0;
 }
 
+export async function scrubBrowserCachesAndTempDirsAsync(): Promise<number> {
+  if (hasJobsInFlight()) return 0;
+  let cleaned = 0;
+  const bases = ['state/autoapply', 'data'];
+  for (const base of bases) {
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(base, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    let baseReal = '';
+    try {
+      baseReal = await fs.promises.realpath(base);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith('browser-profile-lane')) continue;
+      const profDir = path.join(base, entry.name);
+      for (const sub of ['Default/Code Cache', 'Default/GPUCache', 'Default/Cache', 'GrShaderCache', 'ShaderCache']) {
+        const target = path.join(profDir, sub);
+        try {
+          const targetReal = await fs.promises.realpath(target);
+          const relative = path.relative(baseReal, targetReal);
+          if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
+          await fs.promises.rm(target, { recursive: true, force: true });
+          cleaned++;
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code && code !== 'ENOENT') {
+            console.warn(`[RAM] Async cache clean failed for ${target}:`, err instanceof Error ? err.message : String(err));
+          }
+        }
+      }
+    }
+  }
+  const tmpRoot = process.env.AUTOAPPLY_TMP_DIR || 'D:\\autoapply-tmp';
+  if (fs.existsSync(tmpRoot)) {
+    const cutoff = Date.now() - 3600_000;
+    try {
+      for (const entry of await fs.promises.readdir(tmpRoot, { withFileTypes: true })) {
+        const p = path.join(tmpRoot, entry.name);
+        try {
+          const st = await fs.promises.stat(p);
+          if (st.mtimeMs < cutoff) {
+            await fs.promises.rm(p, { recursive: true, force: true });
+            cleaned++;
+          }
+        } catch {}
+      }
+    } catch {}
+  }
+  return cleaned;
+}
+
 /**
  * Scrubs Chromium profile caches and stale temp folders to free disk & memory-mapped cache files
  */
@@ -334,6 +391,23 @@ export function scrubBrowserCachesAndTempDirs(): number {
     } catch (err) {
       console.warn(`[RAM] Cache directory scan failed for ${base}:`, err instanceof Error ? err.message : String(err));
     }
+  }
+
+  const tmpRoot = process.env.AUTOAPPLY_TMP_DIR || 'D:\\autoapply-tmp';
+  if (fs.existsSync(tmpRoot)) {
+    const cutoff = Date.now() - 3600_000;
+    try {
+      for (const entry of fs.readdirSync(tmpRoot, { withFileTypes: true })) {
+        const p = path.join(tmpRoot, entry.name);
+        try {
+          const st = fs.statSync(p);
+          if (st.mtimeMs < cutoff) {
+            fs.rmSync(p, { recursive: true, force: true });
+            cleaned++;
+          }
+        } catch {}
+      }
+    } catch {}
   }
 
   try {
@@ -449,9 +523,11 @@ export function evaluateSystemHealthAndAdaptiveLanes(runReaper = true): SystemRa
 
   // If RAM is tight (< 2.8 GB free or > 82% used), reap stale chrome processes > 140s old; otherwise > 200s old
   const maxChromeAgeSec = freeRamGb < 2.8 || usedRamPct > 82 ? 140 : 200;
-  const reaperStats = reapZombieChromeProcesses(runReaper ? maxChromeAgeSec : Infinity, runReaper && critical);
+  const reaperStats = runReaper
+    ? reapZombieChromeProcesses(maxChromeAgeSec, critical)
+    : { ...lastChromeSample, reapedCount: 0 };
 
-  if (!hasJobsInFlight() && (reaperStats.reapedCount > 0 || freeRamGb < 2.5)) {
+  if (runReaper && !hasJobsInFlight() && (reaperStats.reapedCount > 0 || freeRamGb < 2.5)) {
     scrubBrowserCachesAndTempDirs();
     freeBytes = os.freemem();
     freeRamGb = Number((freeBytes / 1073741824).toFixed(2));
@@ -495,6 +571,9 @@ export function evaluateSystemHealthAndAdaptiveLanes(runReaper = true): SystemRa
   return snapshot;
 }
 
+let pendingAsyncReapedCount = 0;
+let asyncSweepInFlight = false;
+
 /**
  * Fully Asynchronous Adaptive RAM & Health Evaluator (Non-Blocking Child Process Telemetry)
  */
@@ -506,29 +585,57 @@ export async function evaluateSystemHealthAndAdaptiveLanesAsync(runReaper = true
   let usedRamPct = Number((((totalBytes - freeBytes) / totalBytes) * 100).toFixed(1));
 
   const critical = freeRamGb < 0.8 || usedRamPct >= 95;
-  if (runReaper && freeRamGb < 1.2) {
-    reapOrphanedAutomationBrowsers();
-  }
-  if (critical) {
-    if (typeof (global as any).gc === 'function') {
-      try {
-        (global as any).gc();
-      } catch (err) {
-        console.warn('[RAM] Critical async GC failed:', err instanceof Error ? err.message : String(err));
-      }
-    }
+  const nowMs = Date.now();
+  const sweepDue = runReaper && (nowMs - lastAsyncReapSweepMs >= 15_000);
+  if (sweepDue) {
+    lastAsyncReapSweepMs = nowMs;
   }
 
-  let reaperStats = { remainingChromeCount: lastChromeSample.remainingChromeCount, chromeWorkingSetMb: lastChromeSample.chromeWorkingSetMb, reapedCount: 0 };
-  if (runReaper) {
+  const sample = await sampleChromeProcessesAsync();
+  const consumedReaps = pendingAsyncReapedCount;
+  pendingAsyncReapedCount = 0;
+  const reaperStats = { ...sample, reapedCount: consumedReaps };
+
+  if (sweepDue && !asyncSweepInFlight) {
     const maxChromeAgeSec = freeRamGb < 2.8 || usedRamPct > 82 ? 140 : 200;
-    reaperStats = await reapZombieChromeProcessesAsync(critical ? 0 : maxChromeAgeSec, critical);
-  } else {
-    reaperStats = await sampleChromeProcessesAsync().then(s => ({ ...s, reapedCount: 0 }));
+    asyncSweepInFlight = true;
+    const t = setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await reapZombieChromeProcessesAsync(critical ? 0 : maxChromeAgeSec, critical);
+          let reapedTotal = res.reapedCount;
+          if (freeRamGb < 1.2) {
+            const orphanReaps = await reapOrphanedAutomationBrowsersAsync().catch(() => 0);
+            totalZombiesReaped += orphanReaps;
+            reapedTotal += orphanReaps;
+          }
+          if (reapedTotal > 0) {
+            pendingAsyncReapedCount += reapedTotal;
+            if (!hasJobsInFlight()) {
+              await scrubBrowserCachesAndTempDirsAsync().catch(() => 0);
+            }
+            const outPath = path.resolve('state/autoapply/ram-health.json');
+            if (fs.existsSync(outPath)) {
+              try {
+                const cur = JSON.parse(await fs.promises.readFile(outPath, 'utf8'));
+                cur.zombiesReapedLastSweep = (Number(cur.zombiesReapedLastSweep) || 0) + reapedTotal;
+                cur.zombiesReapedTotal = totalZombiesReaped;
+                cur.chromeProcessCount = res.remainingChromeCount;
+                cur.chromeWorkingSetMb = res.chromeWorkingSetMb;
+                await fs.promises.writeFile(outPath, JSON.stringify(cur, null, 2));
+              } catch {}
+            }
+          }
+        } catch {} finally {
+          asyncSweepInFlight = false;
+        }
+      })();
+    }, 250);
+    t.unref?.();
   }
 
-  if (!hasJobsInFlight() && (reaperStats.reapedCount > 0 || freeRamGb < 2.5)) {
-    scrubBrowserCachesAndTempDirs();
+  if (sweepDue && !hasJobsInFlight() && (reaperStats.reapedCount > 0 || freeRamGb < 2.5)) {
+    await scrubBrowserCachesAndTempDirsAsync();
     freeBytes = os.freemem();
     freeRamGb = Number((freeBytes / 1073741824).toFixed(2));
     usedRamPct = Number((((totalBytes - freeBytes) / totalBytes) * 100).toFixed(1));
@@ -561,8 +668,8 @@ export async function evaluateSystemHealthAndAdaptiveLanesAsync(runReaper = true
 
   try {
     const outPath = path.resolve('state/autoapply/ram-health.json');
-    fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    fs.writeFileSync(outPath, JSON.stringify(snapshot, null, 2));
+    await fs.promises.mkdir(path.dirname(outPath), { recursive: true });
+    await fs.promises.writeFile(outPath, JSON.stringify(snapshot, null, 2));
   } catch (err) {
     console.warn('[RAM] Failed writing ram-health.json:', err instanceof Error ? err.message : String(err));
   }
@@ -579,7 +686,28 @@ export class ContinuousRamAndHealthWatchdog {
   private lastSharedBudgetRegisterMs = 0;
 
   constructor(private readonly intervalMs = 45_000) {
-    this.latestSnapshot = evaluateSystemHealthAndAdaptiveLanes(false);
+    const totalBytes = os.totalmem();
+    const freeBytes = os.freemem();
+    const totalRamGb = Number((totalBytes / 1073741824).toFixed(2));
+    const freeRamGb = Number((freeBytes / 1073741824).toFixed(2));
+    const usedRamPct = Number((((totalBytes - freeBytes) / totalBytes) * 100).toFixed(1));
+    const isSleep = isSleepModeEnabled();
+    const adaptive = computeRecommendedLanes(freeRamGb, usedRamPct, lastChromeSample.remainingChromeCount, isSleep);
+    const pressure = assessSystemMemoryPressure({ freeMemBytes: freeBytes });
+    const recommendedLaneCount = Math.min(adaptive.recommendedLaneCount, pressure.recommendedLaneCount, isSleep ? 3 : 1);
+    const healthStatus = pressure.pressureLevel === 'CRITICAL' ? 'CRITICAL_RAM_RECOVERY' : pressure.pressureLevel === 'ELEVATED' ? 'THROTTLE_DOWN_LOW_RAM' : adaptive.healthStatus;
+    this.latestSnapshot = {
+      timestamp: new Date().toISOString(),
+      totalRamGb,
+      freeRamGb,
+      usedRamPct,
+      chromeProcessCount: lastChromeSample.remainingChromeCount,
+      chromeWorkingSetMb: lastChromeSample.chromeWorkingSetMb,
+      recommendedLaneCount,
+      zombiesReapedLastSweep: 0,
+      zombiesReapedTotal: totalZombiesReaped,
+      healthStatus,
+    };
   }
 
   public start(): void {

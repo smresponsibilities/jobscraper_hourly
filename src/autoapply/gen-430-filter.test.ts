@@ -93,3 +93,10 @@ test('GEN-430: evaluateCandidateJobFit rejects sales/recruiting/operations roles
   }
 });
 
+test('candidate-fit-filter rejects documented non-tech polluter boards and comma foreign titles while keeping tech roles', () => {
+  assert.strictEqual(evaluateCandidateJobFit({ company: 'AO Garcia Agency', title: 'Appointment Setter', location: 'Remote' }).allowed, false);
+  assert.strictEqual(evaluateCandidateJobFit({ company: 'Alpaca Health', title: 'Behavior Technician', location: 'Remote' }).allowed, false);
+  assert.strictEqual(evaluateCandidateJobFit({ company: 'AcmeTech', title: 'Data Scientist, United Kingdom', location: 'Remote' }).allowed, false);
+  assert.strictEqual(evaluateCandidateJobFit({ company: 'Allara', title: 'Software Engineer', location: 'Bengaluru, India' }).allowed, true);
+});
+

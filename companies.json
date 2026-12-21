@@ -110500,12 +110500,5 @@
     "industry": "tech",
     "source": "verified-20261205",
     "token": "deel"
-  },
-  {
-    "name": "Stripe",
-    "ats": "greenhouse",
-    "token": "stripe",
-    "industry": "tech",
-    "source": "discovered"
   }
 ]

@@ -2,7 +2,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import type { Ats, Company } from './types.js';
 import { FETCHERS } from './fetchers/index.js';
 import { getJson, mapLimit, UA } from './fetchers/util.js';
-import { isServiceCompany, locationMatches } from './filter.js';
+import { isServiceCompany, locationMatches, roleFamily } from './filter.js';
+import { evaluateCandidateJobFit } from './autoapply/candidate-fit-filter.js';
 import { loadCompanies, readJson, saveCompanies } from './state.js';
 import { boardKey } from './board-url.js';
 import { CONCURRENCY } from './config.js';
@@ -10,7 +11,7 @@ import { CONCURRENCY } from './config.js';
 /** Safety cap on rows parsed from one block, to bound memory. */
 const MAX_ROWS_PER_BLOCK = 250_000;
 /** Ceiling on boards added per weekly run, so the corpus grows steadily. */
-const MAX_NEW_PER_RUN = 60;
+const MAX_NEW_PER_RUN = 120;
 /** Where the CDX page cursor lives, so successive runs scan new ground. */
 const CURSOR_PATH = 'state/discover-cursor.json';
 
@@ -23,11 +24,15 @@ const PATTERNS: { pattern: string; ats: Ats }[] = [
   { pattern: 'job-boards.greenhouse.io/*', ats: 'greenhouse' },
   { pattern: 'jobs.lever.co/*', ats: 'lever' },
   { pattern: 'jobs.ashbyhq.com/*', ats: 'ashby' },
+  { pattern: 'jobs.smartrecruiters.com/*', ats: 'smartrecruiters' },
+  { pattern: '*.breezy.hr/*', ats: 'breezy' },
+  { pattern: '*.recruitee.com/*', ats: 'recruitee' },
+  { pattern: '*.teamtailor.com/*', ats: 'teamtailor' },
   { pattern: '*.myworkdayjobs.com', ats: 'workday' },
 ];
 
-/** Board tokens that are Greenhouse/Lever plumbing rather than companies. */
-const NOT_A_COMPANY = /^(embed|api|v1|assets|static|images|css|js|robots|sitemap|favicon|_next)$/i;
+/** Board tokens that are ATS plumbing rather than companies. */
+const NOT_A_COMPANY = /^(embed|api|v1|assets|static|images|css|js|robots|sitemap|favicon|_next|www|app|cdn|mail|docs|blog|help|support|status|career|careers|jobs|oneclick-ui|ni|oauth|candidate)$/i;
 
 async function latestIndex(): Promise<string> {
   const collections = await getJson<{ 'cdx-api': string }[]>(
@@ -86,20 +91,39 @@ function parseCandidate(url: string, ats: Ats): Company | null {
     return { name: tenant, ats, token: tenant, host, site, industry: 'tech', source: 'discovered' };
   }
 
+  if (ats === 'breezy' || ats === 'recruitee' || ats === 'teamtailor') {
+    const sub = parsed.hostname.split('.')[0]?.toLowerCase();
+    if (!sub || NOT_A_COMPANY.test(sub)) return null;
+    return { name: sub, ats, token: sub, industry: 'tech', source: 'discovered' };
+  }
+
   const token = segments[0];
   if (!token || NOT_A_COMPANY.test(token)) return null;
   return { name: token, ats, token, industry: 'tech', source: 'discovered' };
 }
 
 /**
- * A board only earns a slot if it currently has at least one role in India or
- * genuinely-remote. Without this gate the harvest adds thousands of companies
- * that can never produce a single alert.
+ * A board only earns a slot if it currently has at least one eligible India/remote
+ * engineering role. Without this gate the harvest adds non-India or non-tech boards
+ * that dilute the queue.
  */
 async function isWorthKeeping(company: Company): Promise<boolean> {
   try {
     const jobs = await FETCHERS[company.ats].list(company);
-    return jobs.length > 0 && jobs.some((job) => locationMatches(job.location));
+    return (
+      jobs.length > 0 &&
+      jobs.some(
+        (job) =>
+          locationMatches(job.location) &&
+          roleFamily(job.title, company.industry) !== null &&
+          evaluateCandidateJobFit({
+            company: company.name,
+            title: job.title,
+            location: job.location,
+            url: job.url,
+          }).allowed,
+      )
+    );
   } catch {
     return false;
   }
@@ -147,6 +171,10 @@ async function main(): Promise<void> {
   // Advance the cursor whichever way the run went — wrapping to 0 once every
   // pattern comes back empty, so the sweep cycles rather than dead-ends.
   const nextPage = exhausted === PATTERNS.length ? 0 : cursor.page + 1;
+  if (process.env.DRY_RUN === '1') {
+    console.log(`[dry-run] would save cursor page=${nextPage} and append ${keep.length} boards; skipping disk writes`);
+    return;
+  }
   await mkdir('state', { recursive: true });
   await writeFile(CURSOR_PATH, `${JSON.stringify({ page: nextPage })}\n`, 'utf8');
   console.log(`next run scans CDX page ${nextPage}`);

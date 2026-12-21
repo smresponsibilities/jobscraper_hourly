@@ -69,6 +69,21 @@ export function composeGroundedNarrative(
   if (/\b(?:release tool|release tooling)\b/i.test(q) && /\b(?:go|golang|ruby)\b/i.test(q)) return null;
   const project = composePortfolioProjectNarrative(q, profile);
   if (project) return project.text;
+  const hasMorganExperience = (profile.experience || []).some(e => /morgan stanley/i.test(String(e.company || '')));
+  if (hasMorganExperience) {
+    if (/\b(?:which|what)\b.*\b(?:tools|profil(?:er|ing)\s+tools)\b/i.test(q)) {
+      const out = 'Splunk and Grafana for observability/latency telemetry, Python throughput benchmarking (tuning a 140-worker ETL pipeline to 3.9x throughput at Morgan Stanley), plus Snowflake query profiling and Jenkins CI metrics.';
+      if (verifyTruthfulNarrative(out, profile)) return out;
+    }
+    if (/\bslow\s+under\s+load\b|\bperformance\b.*\bbottleneck\b|\bdiagnose\s+and\s+fix\b/i.test(q)) {
+      const out = 'I start with latency and throughput telemetry in Splunk and Grafana to isolate whether the bottleneck is Snowflake query plans, Kafka lag, connection pools, or thread contention, then tune batch sizes and concurrency (which gave 3.9x ETL throughput at Morgan Stanley).';
+      if (verifyTruthfulNarrative(out, profile)) return out;
+    }
+    if (/\bliquibase\b|\bdatabase\s+(?:entitlements|grants)\b/i.test(q)) {
+      const out = 'At Morgan Stanley, I migrated manual database entitlements into deterministic Liquibase change sets covering 135 role-based grants across 7+ schemas so schema updates remain auditable by diff and repeatable in CI.';
+      if (verifyTruthfulNarrative(out, profile)) return out;
+    }
+  }
   const terms = q.toLowerCase().match(/jenkins|maven|git\b|ci\/?cd|continuous integration|release|deployment|build|spark|kafka|pyspark|snowflake|java\b|spring|rest|api\b|python|splunk|grafana|oauth|mtls|rbac|distributed|backend|data|etl/g) || [];
   const aliases: Record<string, string[]> = { 'ci/cd': ['continuous integration', 'jenkins'], release: ['jenkins', 'maven', 'git'], build: ['jenkins', 'maven', 'build'], deployment: ['jenkins', 'deployment'], distributed: ['kafka', 'spark'], backend: ['spring', 'rest', 'backend'], data: ['spark', 'snowflake', 'etl', 'data'] };
   const keywords = [...new Set(terms.flatMap(term => aliases[term] || [term]))];

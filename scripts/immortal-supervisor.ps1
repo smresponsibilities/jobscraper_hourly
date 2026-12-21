@@ -368,6 +368,10 @@ try {
     while (-not (Test-StopRequested)) {
         Ensure-ProgressMonitor
         Ensure-CaptchaSidecar
+        $clineResume = Join-Path $PSScriptRoot 'ensure-cline-auto-resume.ps1'
+        if (Test-Path -LiteralPath $clineResume) {
+            try { & $clineResume } catch {}
+        }
         Sync-SleepModeAndExecutionState
         if (Get-AutoApplyWorker) {
             Start-Sleep -Seconds 5

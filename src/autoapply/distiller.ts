@@ -1005,6 +1005,14 @@ export async function distillFormStep(frame: Frame): Promise<DistilledField[]> {
       const isChoice = el.getAttribute('role') === 'combobox' || el.getAttribute('role') === 'listbox' || el.getAttribute('data-uxi-widget-type') === 'selectinput' || !!el.getAttribute('aria-haspopup') || !!el.getAttribute('aria-controls') || !!el.getAttribute('aria-owns') || el.classList.contains('ashby-application-form-input-yesno-option') || isButtonToggle;
       if (input.readOnly && !isChoice) return false;
       if (input.tabIndex === -1 && !isChoice && (input.type === 'text' || input.type === 'email' || input.type === 'url')) return false;
+      if (input.type === 'file') {
+        const accept = (input.accept || '').toLowerCase();
+        const fileMeta = [el.id, input.name, el.getAttribute('aria-label') || '', el.className || ''].join(' ').toLowerCase();
+        const isImageOnly = accept.includes('image/') && !accept.includes('pdf') && !accept.includes('.doc');
+        const looksAvatar = /\b(avatar|photo|headshot|profile[-_\s]?(?:pic|picture|image))\b/i.test(fileMeta);
+        const insideResumeDrop = Boolean(el.closest('spl-dropzone, [data-test*="resume" i], [class*="resume" i], [id*="resume" i]'));
+        if ((isImageOnly || looksAvatar) && !insideResumeDrop) return false;
+      }
       if (input.type !== 'file' && (!el.getClientRects().length || el.closest('[hidden],[aria-hidden=true]'))) return false;
       const rect = el.getBoundingClientRect();
       if (rect.right < -1000 || rect.bottom < -1000 || rect.left < -5000) return false;
@@ -1074,7 +1082,38 @@ export async function distillFormStep(frame: Frame): Promise<DistilledField[]> {
         }
       }
       const target = el.getAttribute('data-autoapply-target');
-      let question = el.getAttribute('data-autoapply-question') || el.getAttribute('aria-label') || Array.from(input.labels || []).map(label => label.textContent).join(' ') || input.name || el.id || 'Field';
+      const rawInputLabels = Array.from(input.labels || []).map(label => label.textContent || '').join(' ').trim();
+      const resolveChoiceOrBreezyPrompt = (): string => {
+        if (input.type === 'radio' || input.type === 'checkbox') {
+          if (input.name) {
+            let node: Element | null = el.parentElement;
+            for (let depth = 0; depth < 6 && node; depth++) {
+              const sameGroup = node.querySelectorAll(`input[type="${input.type}"][name="${CSS.escape(input.name)}"]`).length;
+              if (sameGroup >= 2 || (input.type === 'radio' && node.matches('.c-field, li.question, .question, fieldset, [role="radiogroup"], .ashby-application-form-field-entry'))) {
+                const header = node.querySelector('.question-text, .application-label, .field-label, .question-title, .label, legend, h3, h4, p')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+                if (header && !/^(?:yes|no|select|choose)$/i.test(header)) return header;
+                const clone = node.cloneNode(true) as Element;
+                clone.querySelectorAll('input, select, textarea, button, label, script, style, [role="alert"], .error').forEach(n => n.remove());
+                const stripped = (clone.textContent || '').replace(/\s+/g, ' ').trim();
+                if (stripped && stripped.length >= 3 && !/^(?:select|choose)\b/i.test(stripped)) return stripped.slice(0, 300);
+              }
+              node = node.parentElement;
+              if (!node || node.matches('form, body, html')) break;
+            }
+          }
+          if (/^(?:yes|no|i have a|i do not have)$/i.test(rawInputLabels)) {
+            const cField = el.closest('.c-field, li.question, .question, fieldset');
+            const hdr = cField?.querySelector('.question-text, .field-label, legend, h3, h4, p')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+            if (hdr) return hdr;
+          }
+        } else if (!rawInputLabels && /^section_\d+_question_\d+$/i.test(input.name || '')) {
+          const cField = el.closest('.c-field, li.question, .question, fieldset');
+          const hdr = cField?.querySelector('.question-text, .field-label, .label, label, legend, h3, h4, p')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+          if (hdr) return hdr;
+        }
+        return '';
+      };
+      let question = el.getAttribute('data-autoapply-question') || el.getAttribute('aria-label') || resolveChoiceOrBreezyPrompt() || rawInputLabels || input.name || el.id || 'Field';
       const cleanQ = question.replace(/\s+/g, ' ').trim();
       if (/^(?:from|to|start\s*date|end\s*date|start\s*year|end\s*year|start\s*month|end\s*month|month|year|date|location|city|description|role\s*description)\s*\*?$/i.test(cleanQ)) {
         if (el.closest('[data-automation-id="educationSection"], [class*="education" i], [id*="education" i]')) {
@@ -1130,13 +1169,23 @@ export async function distillFormStep(frame: Frame): Promise<DistilledField[]> {
       const ghSchema = await fetchGreenhouseQuestionSchema(frame.url(), frame);
       if (ghSchema.size > 0) {
         for (const f of fields) {
+          const refParts = f.refKey.toLowerCase().split('|').map(s => s.trim()).filter(Boolean);
+          const idPart = refParts[0] || '';
+          const namePart = refParts[1] || '';
+          const isScalarTextIdentity = /^(?:first_name|last_name|email|phone|linkedin|github|portfolio|website|address)$/i.test(idPart) ||
+            /^(?:first_name|last_name|email|phone|linkedin|github|portfolio|website|address)\b/i.test(namePart) ||
+            /\b(?:first\s*name|last\s*name|linkedin(?:\s*profile)?|github|portfolio|website|email\s*address|street\s*address|address)\b/i.test(f.questionText);
           for (const [key, item] of ghSchema.entries()) {
-            const keyClean = key.toLowerCase();
-            const qIdMatch = keyClean.match(/question_\d+/i)?.[0];
+            const keyClean = key.toLowerCase().trim();
+            if (keyClean.length < 3) continue;
+            const qIdMatch = keyClean.match(/^question_(\d+)$/i)?.[1];
+            const escapedKey = keyClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const tokenRe = new RegExp(`(?:^|[^a-z0-9_])${escapedKey}(?:$|[^a-z0-9_])`, 'i');
+            const exactQIdRe = qIdMatch ? new RegExp(`(?:^|[^0-9])question_${qIdMatch}(?:$|[^0-9])`, 'i') : null;
             const matchesKey =
-              f.refKey.toLowerCase().includes(keyClean) ||
-              (Boolean(qIdMatch) && f.refKey.toLowerCase().includes(qIdMatch!)) ||
-              (f.controlSelector && (f.controlSelector.toLowerCase().includes(keyClean) || (Boolean(qIdMatch) && f.controlSelector.toLowerCase().includes(qIdMatch!))));
+              idPart === keyClean ||
+              namePart === keyClean ||
+              refParts.some(p => tokenRe.test(p) || (exactQIdRe ? exactQIdRe.test(p) : false));
             if (matchesKey) {
               const hasGenericLabel =
                 !f.questionText || /^(?:field|question_\d+|input_\d+|select_\d+|custom_fields_\d+)$/i.test(f.questionText.trim());
@@ -1146,7 +1195,7 @@ export async function distillFormStep(frame: Frame): Promise<DistilledField[]> {
               if (item.required) {
                 f.isRequired = true;
               }
-              if ((!f.options || f.options.length === 0) && item.options && item.options.length > 0) {
+              if ((!f.options || f.options.length === 0) && item.options && item.options.length > 0 && !isScalarTextIdentity) {
                 f.options = [...item.options];
                 if (f.widgetKind === 'TEXT') {
                   f.widgetKind = 'SINGLE_SELECT';
