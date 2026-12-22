@@ -27285,7 +27285,8 @@
     "ats": "ashby",
     "industry": "tech",
     "source": "discovered",
-    "token": "lemfi"
+    "token": "lemfi",
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Stifel",
@@ -48363,7 +48364,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-22T11:01:55.895Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Ambi Robotics",
@@ -51089,7 +51090,7 @@
     "token": "BoschGroup",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-22T11:01:55.895Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "bottomlinetechnologies",
@@ -51977,7 +51978,7 @@
     "token": "iaceiz",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-21T14:01:53.060Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Carefeed",
@@ -54184,7 +54185,7 @@
     "token": "fa-espx-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-21T13:01:46.149Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Curai",
@@ -56497,7 +56498,7 @@
     "token": "epiqsystems",
     "host": "wd503",
     "site": "epiq_careers",
-    "lastIndiaAt": "2026-12-21T22:01:40.064Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "episodesix",
@@ -56800,7 +56801,7 @@
     "token": "Eurofins",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-22T10:01:42.541Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Euronext",
@@ -57372,7 +57373,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-22T09:02:07.578Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -58005,7 +58006,7 @@
     "token": "flodesk",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-06T09:01:42.307Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "FloQast",
@@ -60235,7 +60236,7 @@
     "token": "hccz",
     "host": "fa.em3",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-21T11:01:46.846Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Hcdtgccprod Iayeqy",
@@ -61206,7 +61207,7 @@
     "token": "iblyjb",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-21T16:01:42.587Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "icapitalnetwork",
@@ -61857,7 +61858,7 @@
     "token": "innovaccer-analytics",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-19T17:01:42.240Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Innovative Solutions",
@@ -62700,7 +62701,7 @@
     "siteNumber": "CX_1001",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-22T11:01:55.895Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Jubilant Corporate",
@@ -66311,7 +66312,7 @@
     "site": "morganstanley.com",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-22T06:02:29.346Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "morganmorganjobsapplynow",
@@ -67246,7 +67247,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "nielseniq",
-    "lastIndiaAt": "2026-12-21T21:02:01.218Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Nightfall AI",
@@ -68428,7 +68429,7 @@
     "token": "eeho",
     "host": "fa.us2",
     "siteNumber": "jobsearch",
-    "lastIndiaAt": "2026-12-22T09:02:07.578Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "oralsurgerypartners",
@@ -78183,7 +78184,7 @@
     "token": "egup",
     "host": "fa.us2",
     "siteNumber": "CX",
-    "lastIndiaAt": "2026-12-22T11:01:55.895Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "verto",
@@ -79335,7 +79336,7 @@
     "token": "eedu",
     "host": "fa.em3",
     "siteNumber": "CX_1003",
-    "lastIndiaAt": "2026-12-21T14:01:53.060Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Wuerth India",
@@ -82744,7 +82745,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "Mobility",
-    "lastIndiaAt": "2026-12-21T21:02:01.218Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "MODIFI GmbH",
@@ -82890,7 +82891,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "Ohmium_Careers",
-    "lastIndiaAt": "2026-12-14T23:02:21.062Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "token": "onemagnify",
@@ -106857,7 +106858,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.abb",
-    "lastIndiaAt": "2026-12-22T10:01:42.541Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Accion International",
@@ -107835,7 +107836,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.kmart.com.au",
-    "lastIndiaAt": "2026-12-20T11:02:14.081Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Körber Group | Job Market",
@@ -108029,7 +108030,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.vibrantm.com",
-    "lastIndiaAt": "2026-12-22T09:02:07.578Z"
+    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
   },
   {
     "name": "Mindray Jobs",
