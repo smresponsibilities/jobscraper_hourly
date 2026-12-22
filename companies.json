@@ -36282,13 +36282,6 @@
     "token": "TeachMePersonnelLLC"
   },
   {
-    "name": "Teachable",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "teachablecareers"
-  },
-  {
     "name": "teachstone",
     "ats": "greenhouse",
     "industry": "tech",
@@ -49230,14 +49223,6 @@
     "lastIndiaAt": "2026-11-11T01:02:03.482Z"
   },
   {
-    "name": "armissecurity",
-    "ats": "greenhouse",
-    "token": "armissecurity",
-    "industry": "tech",
-    "source": "discovered",
-    "lastIndiaAt": "2026-09-23T04:31:16.431Z"
-  },
-  {
     "name": "armorcode",
     "ats": "greenhouse",
     "token": "armorcode",
@@ -54308,7 +54293,7 @@
     "token": "ejwe",
     "host": "fa.em2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-19T14:05:59.707Z"
+    "lastIndiaAt": "2026-12-22T13:26:03.000Z"
   },
   {
     "name": "Danaher",
@@ -54526,7 +54511,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "deepintent",
-    "lastIndiaAt": "2026-12-21T15:01:52.171Z"
+    "lastIndiaAt": "2026-12-22T13:26:03.000Z"
   },
   {
     "name": "Deepnote",
@@ -62694,7 +62679,7 @@
     "siteNumber": "CX_1001",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-22T13:01:43.749Z"
+    "lastIndiaAt": "2026-12-22T13:26:03.000Z"
   },
   {
     "name": "Jubilant Corporate",
@@ -75236,7 +75221,7 @@
     "token": "swiggy",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-21T13:01:46.149Z"
+    "lastIndiaAt": "2026-12-22T13:26:03.000Z"
   },
   {
     "name": "swoogo",
@@ -77086,7 +77071,7 @@
     "token": "turbineone",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-22T13:26:03.000Z"
   },
   {
     "name": "Turing",
@@ -80854,7 +80839,7 @@
     "token": "framestore",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T21:01:56.090Z"
+    "lastIndiaAt": "2026-12-22T13:26:03.000Z"
   },
   {
     "name": "Fullcreative",
@@ -108311,7 +108296,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "www.careers.philips.com",
-    "lastIndiaAt": "2026-12-22T08:01:56.489Z"
+    "lastIndiaAt": "2026-12-22T13:26:03.000Z"
   },
   {
     "name": "Pinkerton",
@@ -109043,7 +109028,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "companial",
-    "lastIndiaAt": "2026-12-09T11:02:09.952Z"
+    "lastIndiaAt": "2026-12-22T13:26:03.000Z"
   },
   {
     "name": "Datacom",
