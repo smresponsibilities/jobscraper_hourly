@@ -12135,13 +12135,6 @@
     "site": "ABSAcareersite"
   },
   {
-    "name": "Ventiva",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "ventiva"
-  },
-  {
     "name": "Veo",
     "ats": "lever",
     "industry": "tech",
@@ -48410,7 +48403,7 @@
     "token": "egug",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-23T06:01:42.234Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Fa Ewwt Saasfaprod1",
@@ -49838,7 +49831,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "averydennison",
-    "lastIndiaAt": "2026-12-18T07:02:23.100Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "aveva",
@@ -56404,7 +56397,7 @@
     "token": "eoje",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-22T15:06:22.091Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "EOS https://app2.greenhouse.io/job_boards/4008206002/settings",
@@ -57083,7 +57076,7 @@
     "token": "fa-ekwr-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1001",
-    "lastIndiaAt": "2026-12-19T11:02:11.202Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Fa Elxu Test Saasfaprod1",
@@ -57113,7 +57106,7 @@
     "token": "fa-emqh-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1001",
-    "lastIndiaAt": "2026-12-10T05:01:47.474Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Fa Epcb Saasfaprod1",
@@ -57213,7 +57206,7 @@
     "token": "fa-etqo-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-18T10:02:06.818Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Fa Etvl Saasfaprod1",
@@ -59764,7 +59757,7 @@
     "token": "jobs.gsk.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T13:01:40.773Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "gsknch",
@@ -61137,7 +61130,7 @@
     "token": "iabqiz",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-18T10:02:06.818Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Iadugs",
@@ -61177,7 +61170,7 @@
     "token": "iblyjb",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "icapitalnetwork",
@@ -66907,7 +66900,7 @@
     "token": "netskope",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-21T17:01:44.252Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Network Firms",
@@ -67217,7 +67210,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "nielseniq",
-    "lastIndiaAt": "2026-12-23T08:01:53.730Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Nightfall AI",
@@ -71421,7 +71414,7 @@
     "token": "reltio",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-18T13:37:04.531Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "remodelhealth",
@@ -75275,7 +75268,7 @@
     "token": "syneoshealth",
     "host": "wd12",
     "site": "syneos_health_external_site",
-    "lastIndiaAt": "2026-12-22T16:01:48.045Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Syner-G",
@@ -77145,7 +77138,7 @@
     "token": "twinhealth",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Two Circles",
@@ -79114,7 +79107,7 @@
     "token": "emcm",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-15T09:02:03.555Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "WNS Global Services",
@@ -79730,7 +79723,7 @@
     "token": "jobs.zf.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Zillow",
@@ -81941,7 +81934,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "secheron-s-dot-a",
-    "lastIndiaAt": "2026-12-21T10:02:12.914Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Seekho",
@@ -83507,7 +83500,7 @@
     "token": "afreespace",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-10T14:01:58.910Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Gameberry Labs",
@@ -83555,7 +83548,7 @@
     "token": "grexa",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Grow Solutions",
@@ -83939,7 +83932,7 @@
     "token": "satsure",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-17T09:31:40.973Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "SAVA HEALTHCARE",
@@ -84155,7 +84148,7 @@
     "token": "trenser",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-13T19:01:40.587Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Trip Jack Pvt Ltd",
@@ -84171,7 +84164,7 @@
     "token": "truagency",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-10T13:01:59.007Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Turno",
@@ -88863,7 +88856,7 @@
     "token": "TAPI",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-08T11:38:04.103Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Vroutes",
@@ -106805,7 +106798,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.abb",
-    "lastIndiaAt": "2026-12-23T11:01:45.313Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Accion International",
@@ -108613,7 +108606,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.tdsynnex.com",
-    "lastIndiaAt": "2026-12-16T11:01:47.252Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Teekay",
@@ -108775,7 +108768,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.united.com",
-    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
+    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
   },
   {
     "name": "Uofl",
