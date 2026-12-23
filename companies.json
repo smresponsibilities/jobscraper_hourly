@@ -56145,7 +56145,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "endpointclinical",
-    "lastIndiaAt": "2026-12-14T15:02:12.583Z"
+    "lastIndiaAt": "2026-12-23T22:02:28.829Z"
   },
   {
     "name": "energyexemplarllc",
@@ -58591,7 +58591,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "g2i",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-23T22:02:28.829Z"
   },
   {
     "name": "Gadventures",
@@ -60065,7 +60065,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "harvey",
-    "lastIndiaAt": "2026-12-14T21:05:06.703Z"
+    "lastIndiaAt": "2026-12-23T22:02:28.829Z"
   },
   {
     "name": "Hasbro",
@@ -60279,7 +60279,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "headway",
-    "lastIndiaAt": "2026-12-19T04:01:46.579Z"
+    "lastIndiaAt": "2026-12-23T22:02:28.829Z"
   },
   {
     "name": "Healthcare",
@@ -64903,7 +64903,7 @@
     "token": "marianaminerals",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-08-18T19:45:27.596Z"
+    "lastIndiaAt": "2026-12-23T22:02:28.829Z"
   },
   {
     "name": "mark43",
@@ -70988,7 +70988,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "rarecandy",
-    "lastIndiaAt": "2026-12-03T18:14:32.387Z"
+    "lastIndiaAt": "2026-12-23T22:02:28.829Z"
   },
   {
     "name": "Raspberry AI",
@@ -82908,7 +82908,7 @@
     "token": "Certa",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-12T11:01:51.185Z"
+    "lastIndiaAt": "2026-12-23T22:02:28.829Z"
   },
   {
     "name": "cerebras",
@@ -87746,7 +87746,7 @@
     "token": "divergehealth",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-01T19:01:53.461Z"
+    "lastIndiaAt": "2026-12-23T22:02:28.829Z"
   },
   {
     "name": "Dotmatics",
@@ -106465,7 +106465,8 @@
     "ats": "ashby",
     "industry": "tech",
     "source": "discovered",
-    "token": "radiant"
+    "token": "radiant",
+    "lastIndiaAt": "2026-12-23T22:02:28.829Z"
   },
   {
     "name": "Radiant Industries",
@@ -110078,7 +110079,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "spruceid",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-23T22:02:28.829Z"
   },
   {
     "name": "CodeNinja",
