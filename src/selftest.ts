@@ -2679,6 +2679,16 @@ check('GEN-431: catches HVAC tech title', NON_TECH_TITLE_REGEX.test('HVAC Tech')
 check('GEN-431: catches Civil Drafter title', NON_TECH_TITLE_REGEX.test('Civil Drafter'), true);
 check('GEN-431: catches Quality Inspector title', NON_TECH_TITLE_REGEX.test('Quality Inspector'), true);
 check('GEN-431: catches Hardware Technician title', NON_TECH_TITLE_REGEX.test('Hardware Technician'), true);
+check('GEN-431: catches PMO – Value, AI and Measurement title', NON_TECH_TITLE_REGEX.test('PMO – Value, AI and Measurement'), true);
+check('GEN-431: catches Service Desk Engineer title', NON_TECH_TITLE_REGEX.test('Service Desk Engineer, Technology'), true);
+check('GEN-431: catches IT Infrastructure & InfoSec Officer title', NON_TECH_TITLE_REGEX.test('IT Infrastructure & Information Security Officer'), true);
+check('GEN-431: catches Founding Design Engineer title', NON_TECH_TITLE_REGEX.test('Founding Design Engineer'), true);
+check('GEN-431: catches Always Recruiting / Talent Network titles', NON_TECH_TITLE_REGEX.test('Software Developer (Always Recruiting)'), true);
+check('GEN-431: catches Freelance AI Trainer / Language Specialist titles', NON_TECH_TITLE_REGEX.test('Urdu Language Specialist - Freelance AI Trainer Project'), true);
+check('GEN-431: catches AI Trainers Network titles', NON_TECH_TITLE_REGEX.test('AI Trainers Network - Sanskrit'), true);
+check('GEN-431: catches Channel Solutions / GTM Systems / Revenue Operations titles', NON_TECH_TITLE_REGEX.test('Channel Solutions Engineer') && NON_TECH_TITLE_REGEX.test('GTM Systems Engineer') && NON_TECH_TITLE_REGEX.test('Revenue Operations Engineer'), true);
+check('GEN-431: does not reject Cloud Infrastructure Engineer', NON_TECH_TITLE_REGEX.test('Cloud Infrastructure Engineer'), false);
+check('GEN-431: does not reject Founding Software Engineer', NON_TECH_TITLE_REGEX.test('Founding Software Engineer'), false);
 check('GEN-431: whitelists core SWE and Data roles', WHITELIST_SOFTWARE_TITLE_REGEX.test('Data Engineer'), true);
 check('GEN-431: zero-leak filter does not reject whitelisted SWE roles', NON_TECH_TITLE_REGEX.test('Software Engineer') && !WHITELIST_SOFTWARE_TITLE_REGEX.test('Software Engineer'), false);
 

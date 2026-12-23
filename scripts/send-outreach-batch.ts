@@ -30,6 +30,7 @@ import {
   sendVerifiedOutreachEmail,
   ZeroBounceBlockedError,
 } from '../src/outreach/zero-bounce-verifier.js';
+import { selectVerifiedResume } from '../src/resume/verified-edition.js';
 
 // Load .env variables into process.env if present
 export function loadEnvFile(envPath = '.env'): void {
@@ -182,6 +183,16 @@ export function resolveResumeAttachmentForArchetype(
   archetype: JobArchetype,
   resumesDir = 'state/autoapply/resumes'
 ): string {
+  if (resumesDir === 'state/autoapply/resumes') {
+    const titleHint: Record<JobArchetype, string> = {
+      AI_ML: 'Machine Learning AI Systems Engineer',
+      DATA: 'Data Engineer PySpark Snowflake',
+      DEVOPS: 'Platform DevOps Engineer',
+      FULLSTACK: 'Fullstack React TypeScript Engineer',
+      BACKEND: 'Backend Distributed Systems Engineer',
+    };
+    return selectVerifiedResume(titleHint[archetype] || 'Software Engineer', '');
+  }
   const fullDir = path.resolve(resumesDir);
   const candidates: string[] = [];
 

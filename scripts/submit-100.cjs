@@ -5,6 +5,7 @@
 const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
 // Operator override (2026-12-07): SUBMIT100_TARGET extends the processed target
@@ -19,6 +20,7 @@ function readProgress(){
 const STOP_FILE = process.env.SUBMIT100_STOP || 'out/submit-100.stop';
 const RESULTS = process.env.SUBMIT100_RESULTS || 'out/submit-100-results.jsonl';
 const LOG = process.env.SUBMIT100_LOG || 'out/submit-100.log';
+const ROW_LOG_DIR = process.env.SUBMIT100_ROW_LOG_DIR || 'out';
 const DEFERRALS = process.env.SUBMIT100_DEFERRALS || 'out/submit-100-deferrals.jsonl';
 const LOCK_FILE = process.env.SUBMIT100_LOCK || 'out/submit-100.lock';
 // P3 (post-run-100): the resume stop condition is `processed >= TARGET` — the
@@ -328,7 +330,8 @@ async function runLoop() {
       await new Promise(r => setTimeout(r, 30000));
       if (freeRamGb() < MIN_RAM_GB) { log(`RAM still low; skipping ${cand.id} this cycle`); recordDeferral(cand.id, freeRamGb()); skipped++; continue; }
     }
-    const rowFile = `out/submit100-row-${cand.id.replace(/[^a-z0-9_-]/gi, '_')}.log`;
+    fs.mkdirSync(ROW_LOG_DIR, { recursive: true });
+    const rowFile = path.join(ROW_LOG_DIR, `submit100-row-${cand.id.replace(/[^a-z0-9_-]/gi, '_')}.log`);
     log(`[${processed + 1}/${TARGET}] dispatching ${cand.company} (${cand.ats}) ${cand.id}`);
     const t0 = Date.now();
     const outcome = await new Promise((resolve) => {

@@ -58,6 +58,7 @@ if (-not $clineHost) {
         Write-Host '  Note: Open Cline Desktop or VS Code on D:\Jobscraper-next so Cline Auto-Resume can attach.' -ForegroundColor Yellow
     }
 }
+Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'cline_auto_continue\.py' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 $ensureScript = Join-Path $PSScriptRoot 'ensure-cline-auto-resume.ps1'
 if (Test-Path -LiteralPath $ensureScript) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ensureScript | Out-Null

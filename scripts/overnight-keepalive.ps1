@@ -96,42 +96,51 @@ public static class Win32SleepKeepalive {
     $cycle = 0
 
     while (-not (Test-Path -LiteralPath $stopFile)) {
-        try { [Win32SleepKeepalive]::SetThreadExecutionState(0x80000001) | Out-Null } catch {}
+        try {
+            try { [Win32SleepKeepalive]::SetThreadExecutionState(0x80000001) | Out-Null } catch {}
 
-        $chromeState = Ensure-Chrome9333
-        $ensureScript = Join-Path $PSScriptRoot 'ensure-cline-auto-resume.ps1'
-        if (Test-Path -LiteralPath $ensureScript) {
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ensureScript | Out-Null
-        }
-
-        if ($DeclutterDesktop -and (Test-Path -LiteralPath $vdScript)) {
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $vdScript -MoveAutomationBrowsers | Out-Null
-        }
-
-        $wrapperState = 'paused_by_flag'
-        if ($WithWrapper -and -not (Test-Path -LiteralPath (Join-Path $repoRoot 'STOP_AUTOAPPLY.flag')) -and -not (Test-Path -LiteralPath (Join-Path $repoRoot 'state\autoapply\portal-review\STOP_AUTOAPPLY.flag'))) {
-            $liveness = Join-Path $PSScriptRoot 'handhold-liveness.ps1'
-            if (Test-Path -LiteralPath $liveness) {
-                $wrapperState = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $liveness) -join ' '
+            $chromeState = Ensure-Chrome9333
+            $ensureScript = Join-Path $PSScriptRoot 'ensure-cline-auto-resume.ps1'
+            if (Test-Path -LiteralPath $ensureScript) {
+                & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ensureScript | Out-Null
             }
-        } elseif (-not $WithWrapper) {
-            $wrapperState = 'not_requested'
-        }
 
-        $cleanupState = 'skipped'
-        if ($cycle % $CleanupEveryCycles -eq 0) {
-            $nodeExe = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
-            if (-not $nodeExe) { $nodeExe = 'D:\nodejs\node.exe' }
-            & $nodeExe scratch/cu-cleanup.mjs --tabs --scratch --queue --ram --max-tabs 8 2>&1 | Out-Null
-            $cutoff = (Get-Date).AddHours(-6)
-            Get-ChildItem (Join-Path $repoRoot 'out') -Filter 'submit100-row-*.log' | Where-Object {
-                $_.LastWriteTime -lt $cutoff
-            } | Remove-Item -Force -ErrorAction SilentlyContinue
-            $cleanupState = 'ran'
-        }
+            if ($DeclutterDesktop -and (Test-Path -LiteralPath $vdScript)) {
+                & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $vdScript -MoveAutomationBrowsers | Out-Null
+            }
 
-        if ($chromeState -ne 'ok' -or $cleanupState -eq 'ran') {
-            Write-Keepalive "cycle=$cycle chrome=$chromeState wrapper=[$wrapperState] cleanup=$cleanupState"
+            $wrapperState = 'paused_by_flag'
+            if ($WithWrapper -and -not (Test-Path -LiteralPath (Join-Path $repoRoot 'STOP_AUTOAPPLY.flag')) -and -not (Test-Path -LiteralPath (Join-Path $repoRoot 'state\autoapply\portal-review\STOP_AUTOAPPLY.flag'))) {
+                $liveness = Join-Path $PSScriptRoot 'handhold-liveness.ps1'
+                if (Test-Path -LiteralPath $liveness) {
+                    $wrapperState = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $liveness) -join ' '
+                }
+            } elseif (-not $WithWrapper) {
+                $wrapperState = 'not_requested'
+            }
+
+            $cleanupState = 'skipped'
+            if ($cycle % $CleanupEveryCycles -eq 0) {
+                $nodeExe = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+                if (-not $nodeExe) { $nodeExe = 'D:\nodejs\node.exe' }
+                $cleanProc = Start-Process -FilePath $nodeExe -ArgumentList @('scratch/cu-cleanup.mjs','--tabs','--scratch','--queue','--probe-live','12','--ram','--max-tabs','8') -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
+                if ($cleanProc.WaitForExit(120000)) {
+                    $cleanupState = "ran(exit=$($cleanProc.ExitCode))"
+                } else {
+                    try { $cleanProc.Kill() } catch {}
+                    $cleanupState = 'timeout_120s_killed'
+                }
+                $cutoff = (Get-Date).AddHours(-6)
+                Get-ChildItem (Join-Path $repoRoot 'out') -Filter 'submit100-row-*.log' | Where-Object {
+                    $_.LastWriteTime -lt $cutoff
+                } | Remove-Item -Force -ErrorAction SilentlyContinue
+            }
+
+            if ($chromeState -ne 'ok' -or $cleanupState -ne 'skipped') {
+                Write-Keepalive "cycle=$cycle chrome=$chromeState wrapper=[$wrapperState] cleanup=$cleanupState"
+            }
+        } catch {
+            Write-Keepalive "Cycle $cycle warning: $($_.Exception.Message)"
         }
 
         $cycle++

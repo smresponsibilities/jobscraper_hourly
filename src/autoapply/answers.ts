@@ -1,5 +1,8 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { canonicalRequisition, canonicalEmployerKey } from './identity.js';
 import { classifyAtsField, resolveExtendedProfileValue } from './classifier.js';
+import { resumeEdition, selectVerifiedResume } from '../resume/verified-edition.js';
 import type { CandidateExtendedProfile, ExtendedFieldCategory, ScopedAnswer } from './types.js';
 import { matchBestOption } from './aihawk.js';
 import { composeGroundedNarrative, composePortfolioProjectNarrative } from './narrative-composer.js';
@@ -32,6 +35,8 @@ export interface AnswerContext {
   options?: string[];
   location?: string;
   isRequired?: boolean;
+  jobTitle?: string;
+  jobDescription?: string;
 }
 
 export interface ResolvedAnswer {
@@ -1890,7 +1895,13 @@ export function resolveCandidateAnswer(category: ExtendedFieldCategory | string,
     return result(rawVal, 'explicit_profile', [factKey]);
   }
   if ((context.fieldType?.toLowerCase() === 'file' || context.fieldType === 'FILE_UPLOAD' || /resume|\bcv\b/i.test(q)) && /resume|\bcv\b/i.test(q)) {
-    return result(profile.documents?.resume, 'explicit_profile', ['documents.resume']);
+    const rawDoc = profile.documents?.resume;
+    const isDefaultPlaceholder = !rawDoc || path.basename(rawDoc) === 'resume-current.pdf';
+    if (isDefaultPlaceholder && existsSync(path.join(resumeEdition, 'verified.json'))) {
+      const verifiedPdf = selectVerifiedResume(context.jobTitle || '', context.jobDescription || '');
+      return result(verifiedPdf, 'explicit_profile', ['documents.resume']);
+    }
+    return result(rawDoc, 'explicit_profile', ['documents.resume']);
   }
   if (category === 'state') {
     const matchedState = matchRegionStateOption(profile.personal?.state, context.options ?? []);

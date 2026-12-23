@@ -19,9 +19,14 @@ $running = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorA
 })
 
 $hosts = @(Get-Process -Name 'cline-app','Code','Code - Insiders' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
-if (-not $hosts.Count) { exit 0 }
+$headlessOk = $false
+if ($cfg -and $cfg.headless_attach -and $cfg.workspace_dir -and (Test-Path -LiteralPath $cfg.workspace_dir)) {
+    $cliCfg = if ($cfg.headless_cli_path) { [string]$cfg.headless_cli_path } else { 'D:\Cline\cline-cli.exe' }
+    $headlessOk = (Test-Path -LiteralPath $cliCfg) -or [bool](Get-Command cline-cli.exe -ErrorAction SilentlyContinue)
+}
+if (-not $hosts.Count -and -not $headlessOk) { exit 0 }
 
-$desired = [Math]::Min($maxConcurrent, $hosts.Count)
+$desired = if ($hosts.Count) { [Math]::Min($maxConcurrent, $hosts.Count) } else { 1 }
 $needed = $desired - $running.Count
 if ($needed -le 0) { exit 0 }
 

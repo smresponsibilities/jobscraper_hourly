@@ -1,13 +1,20 @@
 ﻿// scratch/cu.mjs â€” multi-command CDP driver for 9333. Usage:
+//   node scratch/cu.mjs tabs
+//   node scratch/cu.mjs close <match>
 //   node scratch/cu.mjs shot <match> <out.png>
 //   node scratch/cu.mjs enum <match>
 //   node scratch/cu.mjs fill <match> <idx> <text>
 //   node scratch/cu.mjs sel  <match> <idx> <substr>
 //   node scratch/cu.mjs click <match> <idx>
+//   node scratch/cu.mjs checkid <match> <id> [true|false]
+//   node scratch/cu.mjs upload <match> <filePath> [inputId]
+//   node scratch/cu.mjs submit <match> [buttonRegex]
 //   node scratch/cu.mjs js <match> <expr>
 //   node scratch/cu.mjs url <match>
 //   node scratch/cu.mjs nav <match> <url>
-import { connectCdp, listTargets, pickTarget, captureTabScreenshot } from './lib/cdp.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { closeTab, connectCdp, listTargets, pickTarget, captureTabScreenshot } from './lib/cdp.mjs';
 
 const PORT = 9333;
 const [cmd, match, a3, a4] = process.argv.slice(2);
@@ -47,12 +54,21 @@ const RECT = (idx) => `(() => {
 })()`;
 
 const tabs = await listTargets(PORT);
+if (cmd === 'tabs') {
+  console.log(JSON.stringify(tabs.filter((t) => t.type === 'page').map((t) => ({ id: t.id, title: (t.title || '').slice(0, 60), url: t.url })), null, 2));
+  process.exit(0);
+}
 let tab = pickTarget(tabs, { targetId: match, match });
 if (!tab) {
   const needle = String(match || '').toLowerCase();
   tab = tabs.find((t) => t.type === 'iframe' && (t.id === match || String(t.url || '').toLowerCase().includes(needle))) || null;
 }
 if (!tab) { console.log('TAB_NOT_FOUND'); process.exit(1); }
+if (cmd === 'close') {
+  await closeTab(tab.id, PORT);
+  console.log('CLOSED ' + tab.id);
+  process.exit(0);
+}
 const cdp = await connectCdp(tab.webSocketDebuggerUrl, 20000);
 
 if (cmd === 'shot') {
@@ -185,6 +201,45 @@ if (cmd === 'shot') {
     return JSON.stringify({ val: (f?.value || '').slice(0, 40), shown: (f?.closest('[data-value]')?.getAttribute('data-value') || '').slice(0, 40) });
   })()`, { timeout: 8000 });
   console.log('PICKED ' + JSON.stringify(rect.txt) + ' ' + chk);
+} else if (cmd === 'checkid') {
+  const want = a4 === undefined ? null : !/^false|0$/i.test(String(a4));
+  const expr = `(() => {
+    const f = document.getElementById(${JSON.stringify(a3)});
+    if (!f) return 'GONE';
+    if (${want === null ? 'true' : `Boolean(f.checked) !== ${Boolean(want)}`}) f.click();
+    return 'CHECKED:' + Boolean(f.checked);
+  })()`;
+  console.log(await cdp.evalJs(expr, { timeout: 8000 }));
+} else if (cmd === 'upload') {
+  const abs = path.resolve(a3 || '');
+  if (!fs.existsSync(abs)) { console.log('FILE_MISSING ' + abs); process.exit(1); }
+  await cdp.send('DOM.enable', {}, 4000);
+  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }, 10000);
+  const sel = a4 ? `input[type="file"][id=${JSON.stringify(a4)}]` : 'input[type="file"]';
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: sel }, 6000);
+  if (!nodeId) { console.log('NO_FILE_INPUT ' + sel); process.exit(1); }
+  await cdp.send('DOM.setFileInputFiles', { nodeId, files: [abs] }, 8000);
+  await sleep(600);
+  console.log('UPLOADED ' + path.basename(abs));
+} else if (cmd === 'submit') {
+  const pat = a3 || '^(submit|submit application|apply now|send application|send)$';
+  const rectJson = await cdp.evalJs(`(() => {
+    const re = new RegExp(${JSON.stringify(pat)}, 'i');
+    const btns = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')].filter((b) => !b.disabled && (b.offsetParent !== null || b.getClientRects().length > 0));
+    const b = btns.find((x) => re.test(String(x.innerText || x.value || '').trim())) || btns.find((x) => /submit|send application/i.test(String(x.innerText || x.value || '')));
+    if (!b) return JSON.stringify({ found: false });
+    b.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const r = b.getBoundingClientRect();
+    return JSON.stringify({ found: true, text: (b.innerText || b.value || '').trim().slice(0, 40), cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) });
+  })()`, { timeout: 8000 });
+  const rect = JSON.parse(rectJson);
+  if (!rect.found) { console.log('NO_SUBMIT_BUTTON'); process.exit(1); }
+  await sleep(300);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rect.cx, y: rect.cy, button: 'none', clickCount: 0 }, 6000);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.cx, y: rect.cy, button: 'left', clickCount: 1 }, 6000);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.cx, y: rect.cy, button: 'left', clickCount: 1 }, 6000);
+  await sleep(2200);
+  console.log(await cdp.evalJs(`JSON.stringify({ clicked: ${JSON.stringify(rect.text)}, url: location.href, errors: [...document.querySelectorAll('[class*=error], [aria-invalid=true]')].map((e) => (e.innerText || '').trim().slice(0, 80)).filter(Boolean).slice(0, 6), snippet: (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 260) })`, { timeout: 10000 }));
 } else if (cmd === 'js') {
   console.log(String(await cdp.evalJs(a3, { timeout: 15000 })).slice(0, 4000));
 }

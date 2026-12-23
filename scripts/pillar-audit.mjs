@@ -1,0 +1,273 @@
+#!/usr/bin/env node
+/**
+ * scripts/pillar-audit.mjs
+ * Single-pass <1.5s 8-pillar health & optimization audit across Jobscraper-next + Cline Auto-Resume.
+ * Usage: node scripts/pillar-audit.mjs [--json]
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..');
+const DB_PATH = path.join(REPO_ROOT, 'state/autoapply/portal-review/queue.sqlite');
+const QA_DB_PATH = path.join(REPO_ROOT, 'state/autoapply/qa-cache.sqlite');
+const LEDGER_PATH = path.join(REPO_ROOT, 'out/manual-cu/ledger.jsonl');
+const LEARNINGS_PATH = path.join(REPO_ROOT, 'out/manual-cu/no-llm-learnings.jsonl');
+const PARKED_PATH = path.join(REPO_ROOT, 'scratch/parked-manual-rows.txt');
+const COMPANIES_PATH = path.join(REPO_ROOT, 'companies.json');
+const BOARDS_PATH = path.join(REPO_ROOT, 'state/verified-live-boards.json');
+const CLINE_RESUME_DIR = process.env.CLINE_RESUME_DIR || 'D:\\cline-auto-resume';
+
+const jsonOut = process.argv.includes('--json');
+
+function atsOf(url) {
+  const u = String(url || '').toLowerCase();
+  if (u.includes('greenhouse')) return 'greenhouse';
+  if (u.includes('lever.co')) return 'lever';
+  if (u.includes('ashbyhq')) return 'ashby';
+  if (u.includes('smartrecruiters')) return 'smartrecruiters';
+  if (u.includes('myworkdayjobs')) return 'workday';
+  if (u.includes('breezy.hr')) return 'breezy';
+  if (u.includes('teamtailor')) return 'teamtailor';
+  if (u.includes('recruitee')) return 'recruitee';
+  if (u.includes('workable')) return 'workable';
+  if (u.includes('icims')) return 'icims';
+  return 'other';
+}
+
+function fileInfo(p) {
+  if (!fs.existsSync(p)) return { exists: false };
+  const st = fs.statSync(p);
+  return { exists: true, sizeKb: Math.round(st.size / 1024), ageHours: Math.round(((Date.now() - st.mtimeMs) / 3600_000) * 10) / 10 };
+}
+
+// P1 Board Sync
+const compInfo = fileInfo(COMPANIES_PATH);
+let companyCount = 0;
+if (compInfo.exists) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(COMPANIES_PATH, 'utf8'));
+    companyCount = Array.isArray(parsed) ? parsed.length : Object.keys(parsed || {}).length;
+  } catch {}
+}
+const boardsInfo = fileInfo(BOARDS_PATH);
+
+// P2/P3/P4/P6 DB Audit
+const db = new DatabaseSync(DB_PATH, { readOnly: true });
+db.exec('PRAGMA busy_timeout = 5000;');
+const byAts = {};
+const pausedReasons = {};
+let appliedNoReceipt = 0;
+let nonAppliedWithReceipt = 0;
+let q02Limbo = 0;
+let pausedOtp = 0;
+let activeLeases = 0;
+let staleLeases = 0;
+const now = Date.now();
+for (const r of db.prepare('SELECT id, normalized_url, status, payload, owner, expires, last_error FROM applications').all()) {
+  const ats = atsOf(r.normalized_url);
+  byAts[ats] ||= { total: 0, applied: 0, queued: 0, paused: 0, closed: 0, skipped: 0 };
+  byAts[ats].total++;
+  if (r.status === 'applied') byAts[ats].applied++;
+  else if (r.status === 'queued') byAts[ats].queued++;
+  else if (r.status === 'paused_for_review') byAts[ats].paused++;
+  else if (r.status === 'skipped_closed') byAts[ats].closed++;
+  else if (r.status === 'skipped') byAts[ats].skipped++;
+
+  if (r.owner && String(r.owner).trim()) {
+    const exp = typeof r.expires === 'number' ? r.expires : Date.parse(String(r.expires || '')) || 0;
+    if (exp > now) activeLeases++;
+    else staleLeases++;
+  }
+  const err = String(r.last_error || '');
+  if (r.status === 'paused_for_review') {
+    const k = `${ats}:${err.slice(0, 48)}`;
+    pausedReasons[k] = (pausedReasons[k] || 0) + 1;
+    if (/SECURITY_CODE_GATE/i.test(err)) pausedOtp++;
+  }
+  const pay = String(r.payload || '');
+  const hasReceipt = pay.includes('"receipt"') || pay.includes('"submittedAt"');
+  if (r.status === 'applied' && !hasReceipt) appliedNoReceipt++;
+  if (r.status !== 'applied' && pay.includes('"receipt"')) nonAppliedWithReceipt++;
+  if (r.status !== 'applied' && pay.includes('"q02_dispatch_sent"')) q02Limbo++;
+}
+db.close();
+
+// P5 QA Cache + Learnings
+let qaRows = 0;
+let qaHits = 0;
+if (fs.existsSync(QA_DB_PATH)) {
+  const qdb = new DatabaseSync(QA_DB_PATH, { readOnly: true });
+  const row = qdb.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(hits), 0) AS h FROM qa_cache').get();
+  qaRows = Number(row?.n || 0);
+  qaHits = Number(row?.h || 0);
+  qdb.close();
+}
+let learningsTotal = 0;
+let learnings24h = 0;
+const since24h = new Date(Date.now() - 24 * 3600_000).toISOString();
+if (fs.existsSync(LEARNINGS_PATH)) {
+  for (const l of fs.readFileSync(LEARNINGS_PATH, 'utf8').split(/\r?\n/)) {
+    if (!l.trim()) continue;
+    learningsTotal++;
+    try {
+      const obj = JSON.parse(l);
+      if (String(obj.at || '') >= since24h) learnings24h++;
+    } catch {}
+  }
+}
+
+// P6 Ledger 24h
+let ledgerTotal = 0;
+const ledger24hByAts = {};
+let ledger24h = 0;
+if (fs.existsSync(LEDGER_PATH)) {
+  for (const l of fs.readFileSync(LEDGER_PATH, 'utf8').split(/\r?\n/)) {
+    if (!l.trim()) continue;
+    ledgerTotal++;
+    try {
+      const r = JSON.parse(l);
+      if (String(r.at || '') >= since24h) {
+        ledger24h++;
+        const a = atsOf(r.url || r.confirmationUrl);
+        ledger24hByAts[a] = (ledger24hByAts[a] || 0) + 1;
+      }
+    } catch {}
+  }
+}
+
+// P7 Parked breakdown
+let parkedActive = 0;
+let parkedReady = 0;
+let parkedOtp = 0;
+if (fs.existsSync(PARKED_PATH)) {
+  for (const l of fs.readFileSync(PARKED_PATH, 'utf8').split(/\r?\n/)) {
+    if (!l.trim() || /RECOVERED_AT=/.test(l)) continue;
+    parkedActive++;
+    if (/FILLED_READY_FOR_SUBMIT/.test(l)) parkedReady++;
+    if (/SECURITY_CODE|EMAIL_CODE|EMAIL_OTP|OTP_OR_IMAP|OTP_GATE_NO_IMAP/i.test(l)) parkedOtp++;
+  }
+}
+
+// P8 Supervision + Live Procs
+let procSummary = { pythonw: 0, keepalive: 0, clineApp: 0, clineCli: 0 };
+try {
+  const out = execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='powershell.exe' OR Name='cline-app.exe' OR Name='cline-cli.exe'\" | Select-Object Name,CommandLine | ConvertTo-Json -Compress"],
+    { encoding: 'utf8', timeout: 4000, windowsHide: true }
+  ).trim();
+  const list = out ? JSON.parse(out) : [];
+  for (const p of Array.isArray(list) ? list : [list]) {
+    const n = String(p?.Name || '').toLowerCase();
+    const cmd = String(p?.CommandLine || '');
+    if (n.includes('pythonw') && cmd.includes('cline_auto_continue')) procSummary.pythonw++;
+    else if (n.includes('powershell') && /overnight-keepalive\.ps1/i.test(cmd) && !/Get-CimInstance|-Command\b/i.test(cmd)) procSummary.keepalive++;
+    else if (n.includes('cline-app')) procSummary.clineApp++;
+    else if (n.includes('cline-cli')) procSummary.clineCli++;
+  }
+} catch {}
+const keepaliveLogPath = path.join(REPO_ROOT, 'out/overnight-keepalive.log');
+let keepaliveLogAgeMin = null;
+try {
+  if (fs.existsSync(keepaliveLogPath)) {
+    keepaliveLogAgeMin = Math.round(((Date.now() - fs.statSync(keepaliveLogPath).mtimeMs) / 60000) * 10) / 10;
+  }
+} catch {}
+
+let chromeUp = false;
+let chromeTabs = 0;
+try {
+  const res = await fetch('http://127.0.0.1:9333/json', { signal: AbortSignal.timeout(1500) });
+  if (res.ok) {
+    chromeUp = true;
+    chromeTabs = (await res.json()).filter((t) => t.type === 'page').length;
+  }
+} catch {}
+
+const totalQueued = Object.values(byAts).reduce((s, a) => s + a.queued, 0);
+const workdayQueued = byAts.workday?.queued || 0;
+const fastQueued = totalQueued - workdayQueued - (byAts.other?.queued || 0);
+const appliedTotal = Object.values(byAts).reduce((s, a) => s + a.applied, 0);
+const freeRamMiB = Math.round(os.freemem() / 1048576);
+const stopFlag = fs.existsSync(path.join(REPO_ROOT, 'STOP_AUTOAPPLY.flag'));
+
+const report = {
+  now: new Date().toISOString(),
+  pillars: {
+    P1_board_sync: {
+      status: compInfo.exists && compInfo.ageHours <= 24 ? 'OPTIMIZED' : 'STALE',
+      companies: companyCount,
+      companiesAgeH: compInfo.ageHours ?? null,
+      liveBoardsAgeH: boardsInfo.ageHours ?? null,
+    },
+    P2_discovery_intake: {
+      status: fastQueued >= 200 ? 'PARTIAL_WORKDAY_HEAVY' : 'BOTTLENECK',
+      totalQueued,
+      fastQueued,
+      workdayQueued,
+      workdayPct: totalQueued ? Math.round((workdayQueued * 1000) / totalQueued) / 10 : 0,
+    },
+    P3_gate_selection: {
+      status: stopFlag ? 'PAUSED_BY_FLAG_CDP_ACTIVE' : 'ACTIVE',
+      stopPlaywrightFlag: stopFlag,
+      queuedByAts: Object.fromEntries(Object.entries(byAts).map(([k, v]) => [k, v.queued]).filter(([, n]) => n > 0)),
+      activeLeases,
+      staleLeases,
+    },
+    P4_liveness: {
+      status: (byAts.icims?.queued || 0) === 0 ? 'OPTIMIZED_API_AND_HTML_PREFLIGHT' : 'PARTIAL',
+      closedRetired: Object.values(byAts).reduce((s, a) => s + a.closed, 0),
+      coveredAts: ['greenhouse', 'lever', 'ashby', 'smartrecruiters', 'breezy', 'teamtailor', 'recruitee', 'workable'],
+      unprobedOtherQueued: byAts.other?.queued || 0,
+    },
+    P5_fill_grounding: {
+      status: qaRows > 0 ? 'OPTIMIZED_WITH_LEARNINGS' : 'PARTIAL',
+      qaCacheRows: qaRows,
+      qaCacheHits: qaHits,
+      learningsTotal,
+      learnings24h,
+    },
+    P6_submit_receipt: {
+      status: appliedNoReceipt === 0 && nonAppliedWithReceipt === 0 ? 'OPTIMIZED' : 'INVARIANT_DRIFT',
+      appliedTotal,
+      ledgerTotal,
+      ledger24h,
+      ledger24hByAts,
+      appliedNoReceipt,
+      nonAppliedWithReceipt,
+      q02Limbo,
+    },
+    P7_strike_recovery: {
+      status: parkedReady === 0 && pausedOtp < 200 ? 'PARTIAL' : 'RECOVERABLE_BACKLOG',
+      parkedActive,
+      parkedReadyStalled: parkedReady,
+      parkedOtp,
+      pausedGhSecurityCodeGate: pausedOtp,
+    },
+    P8_supervision: {
+      status: procSummary.pythonw > 0 && procSummary.keepalive > 0 && keepaliveLogAgeMin !== null && keepaliveLogAgeMin <= 15 && chromeUp ? 'OPTIMIZED' : 'NEEDS_START_OR_RELOAD',
+      freeRamMiB,
+      chromeUp,
+      chromeTabs,
+      keepaliveLogAgeMin,
+      procs: procSummary,
+      configPath: path.join(CLINE_RESUME_DIR, 'cline_auto_continue_config.json'),
+    },
+  },
+  topPausedReasons: Object.entries(pausedReasons).sort((a, b) => b[1] - a[1]).slice(0, 8),
+};
+
+if (jsonOut) {
+  console.log(JSON.stringify(report, null, 2));
+} else {
+  for (const [name, p] of Object.entries(report.pillars)) {
+    console.log(`${name} [${p.status}] ${JSON.stringify(p)}`);
+  }
+  console.log('TOP_PAUSED:', JSON.stringify(report.topPausedReasons));
+}

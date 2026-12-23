@@ -671,7 +671,19 @@ export async function runHourly100JobsHarvester(): Promise<{
   const maxBoards = Number(process.env.HARVEST_MAX_BOARDS || 500);
   const minNew = Number(process.env.HARVEST_MIN_NEW || 15);
   const maxWaves = process.env.HARVEST_EXPORT_PATH ? 1 : Number(process.env.HARVEST_MAX_WAVES || 3);
-  const skipWorkday = process.env.HARVEST_SKIP_WORKDAY === '1';
+  let skipWorkday = process.env.HARVEST_SKIP_WORKDAY === '1';
+  if (!skipWorkday && process.env.FORCE_WORKDAY_HARVEST !== '1' && !process.env.HARVEST_EXPORT_PATH) {
+    if (fs.existsSync('STOP_AUTOAPPLY.flag')) {
+      skipWorkday = true;
+    } else if (fs.existsSync('state/autoapply/portal-review/queue.sqlite')) {
+      try {
+        const wdb = new DatabaseSync('state/autoapply/portal-review/queue.sqlite', { readOnly: true });
+        const wdRow = wdb.prepare("SELECT COUNT(*) AS c FROM applications WHERE status = 'queued' AND (normalized_url LIKE '%myworkdayjobs.com%' OR normalized_url LIKE '%myworkdaysite.com%')").get() as { c?: number } | undefined;
+        wdb.close();
+        if (Number(wdRow?.c || 0) >= 800) skipWorkday = true;
+      } catch {}
+    }
+  }
 
   const currentDbPaths = [
     'state/autoapply/portal-review/queue.sqlite',

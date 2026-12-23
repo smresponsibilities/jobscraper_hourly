@@ -164,6 +164,7 @@ function syncJobsIntoDatabase(targetDbPath: string, rawJobs: RawScrapedJob[]): H
       INSERT OR IGNORE INTO applications (candidate_id, id, canonical_key, normalized_url, status, payload)
       VALUES (?, ?, ?, ?, 'queued', ?)
     `);
+    const skipWorkdaySync = process.env.SYNC_SKIP_WORKDAY === '1' || (process.env.FORCE_WORKDAY_HARVEST !== '1' && fs.existsSync('STOP_AUTOAPPLY.flag'));
     db.exec('BEGIN TRANSACTION');
     for (const raw of rawJobs) {
       if ((raw as any).closedAt) continue;
@@ -171,6 +172,7 @@ function syncJobsIntoDatabase(targetDbPath: string, rawJobs: RawScrapedJob[]): H
       if (!rawUrl) continue;
       const unwrappedUrl = unwrapDirectAtsApplicationUrl(rawUrl);
       if (!isSupportedDirectAtsJobUrl(unwrappedUrl)) continue;
+      if (skipWorkdaySync && /myworkday(?:jobs|site)\.com/i.test(unwrappedUrl)) continue;
 
       const fit = evaluateCandidateJobFit({
         company: raw.company,

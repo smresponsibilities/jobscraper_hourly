@@ -41,6 +41,7 @@ function runWrapper(root, extraEnv, resume) {
       SUBMIT100_STOP: path.join(root, 'stop'),
       SUBMIT100_RESULTS: path.join(root, 'results.jsonl'),
       SUBMIT100_LOG: path.join(root, 'wrapper.log'),
+      SUBMIT100_ROW_LOG_DIR: root,
       SUBMIT100_DEFERRALS: path.join(root, 'deferrals.jsonl'),
       SUBMIT100_LOCK: path.join(root, 'lock'),
       SUBMIT100_DB: path.join(root, 'queue.sqlite'),
