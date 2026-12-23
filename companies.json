@@ -47156,7 +47156,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "AccorHotel",
-    "lastIndiaAt": "2026-12-23T04:01:42.785Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Accredited Labs",
@@ -51195,14 +51195,6 @@
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
-    "name": "Breeze",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "breezecash",
-    "lastIndiaAt": "2026-09-04T21:45:56.361Z"
-  },
-  {
     "name": "brenntag",
     "ats": "workday",
     "token": "brenntag",
@@ -54591,7 +54583,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "deleteme",
-    "lastIndiaAt": "2026-09-24T08:31:25.638Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Delinea",
@@ -55506,7 +55498,7 @@
     "site": "eaton.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T09:01:43.656Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "ebanx",
@@ -57131,7 +57123,7 @@
     "token": "fa-epcb-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX",
-    "lastIndiaAt": "2026-12-22T11:01:55.895Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Fa Ermg Saasfaprod1",
@@ -60937,7 +60929,7 @@
     "host": "career2.successfactors.eu",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T11:01:45.313Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Huawei Technologies",
@@ -61155,7 +61147,7 @@
     "token": "iadugs",
     "host": "fa.ocs",
     "siteNumber": "CX_1001",
-    "lastIndiaAt": "2026-12-23T07:00:22.903Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Ialmme",
@@ -61165,7 +61157,7 @@
     "token": "ialmme",
     "host": "fa.ocs",
     "siteNumber": "ciklum",
-    "lastIndiaAt": "2026-12-21T22:01:40.064Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Iawmqy",
@@ -61223,7 +61215,7 @@
     "token": "icfcjb",
     "host": "fa.ocs",
     "siteNumber": "Aerospace",
-    "lastIndiaAt": "2026-12-23T09:01:43.656Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "iCIMS",
@@ -63362,7 +63354,7 @@
     "token": "ejgk",
     "host": "fa.em2",
     "siteNumber": "CX_3",
-    "lastIndiaAt": "2026-12-22T10:01:42.541Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Kraft Heinz",
@@ -67899,7 +67891,7 @@
     "token": "okta",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-21T13:01:46.149Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "oldcastlebuildingenvelope",
@@ -70977,7 +70969,7 @@
     "token": "ibwujb",
     "host": "fa.ocs",
     "siteNumber": "cx_1001",
-    "lastIndiaAt": "2026-12-22T05:01:46.065Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Ramboll",
@@ -73619,7 +73611,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "skylo",
-    "lastIndiaAt": "2026-12-21T21:02:01.218Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "SkySlope",
@@ -78750,7 +78742,7 @@
     "token": "weekday-1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T11:01:45.313Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Weg",
@@ -79210,7 +79202,7 @@
     "token": "workatbackbase",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-16T09:01:43.460Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "workato",
@@ -79746,7 +79738,7 @@
     "token": "jobs.zf.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-22T10:01:42.541Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Zillow",
@@ -86213,7 +86205,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.bt.com",
-    "lastIndiaAt": "2026-12-23T07:05:36.445Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Careers at Getinge",
@@ -86357,7 +86349,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "coupa",
-    "lastIndiaAt": "2026-12-22T05:01:46.065Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "CrossFit, LLC",
@@ -87151,7 +87143,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "gsstech-group",
-    "lastIndiaAt": "2026-12-21T14:01:53.060Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Maxwell Energy System Pvt Ltd",
@@ -89239,7 +89231,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.vodafoneidea.com",
-    "lastIndiaAt": "2026-12-22T20:01:46.991Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Wacker",
@@ -89303,7 +89295,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.yash.com",
-    "lastIndiaAt": "2026-12-23T06:01:42.234Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Evorait",
@@ -100589,13 +100581,6 @@
     "token": "intersystems"
   },
   {
-    "name": "Interwell Health",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "interwellhealth"
-  },
-  {
     "name": "Instil Software Ltd",
     "ats": "ashby",
     "industry": "tech",
@@ -108798,7 +108783,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.united.com",
-    "lastIndiaAt": "2026-12-22T09:02:07.578Z"
+    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
   },
   {
     "name": "Uofl",
