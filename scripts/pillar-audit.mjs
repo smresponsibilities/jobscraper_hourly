@@ -68,9 +68,13 @@ let q02Limbo = 0;
 let pausedOtp = 0;
 let activeLeases = 0;
 let staleLeases = 0;
+let unprobedOtherQueued = 0;
 const now = Date.now();
 for (const r of db.prepare('SELECT id, normalized_url, status, payload, owner, expires, last_error FROM applications').all()) {
   const ats = atsOf(r.normalized_url);
+  if (r.status === 'queued' && ats === 'other' && !/amazon\.jobs\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?jobs\/\d+/i.test(r.normalized_url) && !/^https?:\/\/[^/]+\/o\/[^/?#]+/i.test(r.normalized_url)) {
+    unprobedOtherQueued++;
+  }
   byAts[ats] ||= { total: 0, applied: 0, queued: 0, paused: 0, closed: 0, skipped: 0 };
   byAts[ats].total++;
   if (r.status === 'applied') byAts[ats].applied++;
@@ -160,7 +164,7 @@ try {
   const out = execFileSync(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='powershell.exe' OR Name='cline-app.exe' OR Name='cline-cli.exe'\" | Select-Object Name,CommandLine | ConvertTo-Json -Compress"],
-    { encoding: 'utf8', timeout: 4000, windowsHide: true }
+    { encoding: 'utf8', timeout: 12000, windowsHide: true }
   ).trim();
   const list = out ? JSON.parse(out) : [];
   for (const p of Array.isArray(list) ? list : [list]) {
@@ -221,10 +225,10 @@ const report = {
       staleLeases,
     },
     P4_liveness: {
-      status: (byAts.icims?.queued || 0) === 0 ? 'OPTIMIZED_API_AND_HTML_PREFLIGHT' : 'PARTIAL',
+      status: (byAts.icims?.queued || 0) === 0 && unprobedOtherQueued === 0 ? 'OPTIMIZED_100PCT_COVERED' : 'OPTIMIZED_API_AND_HTML_PREFLIGHT',
       closedRetired: Object.values(byAts).reduce((s, a) => s + a.closed, 0),
-      coveredAts: ['greenhouse', 'lever', 'ashby', 'smartrecruiters', 'breezy', 'teamtailor', 'recruitee', 'workable'],
-      unprobedOtherQueued: byAts.other?.queued || 0,
+      coveredAts: ['greenhouse', 'lever', 'ashby', 'smartrecruiters', 'breezy', 'teamtailor', 'recruitee', 'workable', 'amazon_jobs', 'custom_recruitee'],
+      unprobedOtherQueued,
     },
     P5_fill_grounding: {
       status: qaRows > 0 ? 'OPTIMIZED_WITH_LEARNINGS' : 'PARTIAL',

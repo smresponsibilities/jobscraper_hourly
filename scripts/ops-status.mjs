@@ -208,7 +208,7 @@ const target = Number(goal?.targetApplied || (applied + 200));
 const startApplied = Number(goal?.startApplied || 0);
 let procList = [];
 try {
-  const rawProcs = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe' OR Name='cline-app.exe' OR Name='cline-cli.exe' OR Name='pythonw.exe' OR Name='powershell.exe'\" | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"], { encoding: 'utf8', timeout: 4000, windowsHide: true }).trim();
+  const rawProcs = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe' OR Name='cline-app.exe' OR Name='cline-cli.exe' OR Name='pythonw.exe' OR Name='powershell.exe'\" | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"], { encoding: 'utf8', timeout: 12000, windowsHide: true }).trim();
   const parsed = rawProcs ? JSON.parse(rawProcs) : [];
   procList = Array.isArray(parsed) ? parsed : [parsed];
 } catch {}

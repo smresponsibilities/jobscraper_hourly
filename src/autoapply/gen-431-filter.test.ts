@@ -110,6 +110,8 @@ test('GEN-431: evaluateCandidateJobFit enforces zero-leak gating with whitelist 
   assert.equal(evaluateCandidateJobFit({ title: 'Channel Solutions Engineer', company: 'netcraft', location: 'Remote' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'GTM Systems Engineer', company: 'fleetio', location: 'Remote' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Revenue Operations Engineer', company: 'Acme', location: 'Bengaluru, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Engineer, Professional Services', company: 'Parallel Wireless', location: 'Bangalore' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Product Support Escalation Engineer', company: 'syndigo', location: 'Bengaluru, Karnataka, India' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Fortinet Network Security Engineer - North Central region', company: 'GuidePoint', location: 'Remote' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Founding Software Engineer', company: 'Startup', location: 'Remote' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'Cloud Infrastructure Engineer', company: 'Startup', location: 'Bengaluru, India' }).allowed, true);

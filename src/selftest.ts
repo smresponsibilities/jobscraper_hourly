@@ -2687,6 +2687,7 @@ check('GEN-431: catches Always Recruiting / Talent Network titles', NON_TECH_TIT
 check('GEN-431: catches Freelance AI Trainer / Language Specialist titles', NON_TECH_TITLE_REGEX.test('Urdu Language Specialist - Freelance AI Trainer Project'), true);
 check('GEN-431: catches AI Trainers Network titles', NON_TECH_TITLE_REGEX.test('AI Trainers Network - Sanskrit'), true);
 check('GEN-431: catches Channel Solutions / GTM Systems / Revenue Operations titles', NON_TECH_TITLE_REGEX.test('Channel Solutions Engineer') && NON_TECH_TITLE_REGEX.test('GTM Systems Engineer') && NON_TECH_TITLE_REGEX.test('Revenue Operations Engineer'), true);
+check('GEN-431: catches Professional Services / Support Escalation titles', NON_TECH_TITLE_REGEX.test('Engineer, Professional Services') && NON_TECH_TITLE_REGEX.test('Product Support Escalation Engineer'), true);
 check('GEN-431: does not reject Cloud Infrastructure Engineer', NON_TECH_TITLE_REGEX.test('Cloud Infrastructure Engineer'), false);
 check('GEN-431: does not reject Founding Software Engineer', NON_TECH_TITLE_REGEX.test('Founding Software Engineer'), false);
 check('GEN-431: whitelists core SWE and Data roles', WHITELIST_SOFTWARE_TITLE_REGEX.test('Data Engineer'), true);
