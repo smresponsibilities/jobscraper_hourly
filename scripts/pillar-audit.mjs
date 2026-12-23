@@ -158,22 +158,23 @@ if (fs.existsSync(PARKED_PATH)) {
   }
 }
 
-// P8 Supervision + Live Procs
+// P8 Supervision + Live Procs (aggregate in PowerShell to avoid multiline CommandLine JSON escaping issues)
 let procSummary = { pythonw: 0, keepalive: 0, clineApp: 0, clineCli: 0 };
 try {
+  const psScript = "$ps = @(Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='powershell.exe' OR Name='cline-app.exe' OR Name='cline-cli.exe'\"); [PSCustomObject]@{ pythonw = @($ps | Where-Object { $_.Name -like 'pythonw*' -and [string]$_.CommandLine -match 'cline_auto_continue' }).Count; keepalive = @($ps | Where-Object { $_.Name -like 'powershell*' -and [string]$_.CommandLine -match 'overnight-keepalive\\.ps1' -and [string]$_.CommandLine -notmatch 'Get-CimInstance|-Command\\b' }).Count; clineApp = @($ps | Where-Object { $_.Name -like 'cline-app*' }).Count; clineCli = @($ps | Where-Object { $_.Name -like 'cline-cli*' }).Count } | ConvertTo-Json -Compress";
   const out = execFileSync(
     'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='powershell.exe' OR Name='cline-app.exe' OR Name='cline-cli.exe'\" | Select-Object Name,CommandLine | ConvertTo-Json -Compress"],
+    ['-NoProfile', '-NonInteractive', '-Command', psScript],
     { encoding: 'utf8', timeout: 12000, windowsHide: true }
   ).trim();
-  const list = out ? JSON.parse(out) : [];
-  for (const p of Array.isArray(list) ? list : [list]) {
-    const n = String(p?.Name || '').toLowerCase();
-    const cmd = String(p?.CommandLine || '');
-    if (n.includes('pythonw') && cmd.includes('cline_auto_continue')) procSummary.pythonw++;
-    else if (n.includes('powershell') && /overnight-keepalive\.ps1/i.test(cmd) && !/Get-CimInstance|-Command\b/i.test(cmd)) procSummary.keepalive++;
-    else if (n.includes('cline-app')) procSummary.clineApp++;
-    else if (n.includes('cline-cli')) procSummary.clineCli++;
+  if (out) {
+    const parsed = JSON.parse(out);
+    procSummary = {
+      pythonw: Number(parsed?.pythonw || 0),
+      keepalive: Number(parsed?.keepalive || 0),
+      clineApp: Number(parsed?.clineApp || 0),
+      clineCli: Number(parsed?.clineCli || 0),
+    };
   }
 } catch {}
 const keepaliveLogPath = path.join(REPO_ROOT, 'out/overnight-keepalive.log');

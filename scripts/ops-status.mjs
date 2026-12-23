@@ -206,15 +206,21 @@ try {
 const applied = q.statusCounts.applied || 0;
 const target = Number(goal?.targetApplied || (applied + 200));
 const startApplied = Number(goal?.startApplied || 0);
-let procList = [];
+let procFlags = { gateUp: false, wrapperUp: false, pythonwUp: false, keepaliveUp: false };
 try {
-  const rawProcs = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe' OR Name='cline-app.exe' OR Name='cline-cli.exe' OR Name='pythonw.exe' OR Name='powershell.exe'\" | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"], { encoding: 'utf8', timeout: 12000, windowsHide: true }).trim();
-  const parsed = rawProcs ? JSON.parse(rawProcs) : [];
-  procList = Array.isArray(parsed) ? parsed : [parsed];
+  const psScript = "$ps = @(Get-CimInstance Win32_Process -Filter \"Name='node.exe' OR Name='cline-app.exe' OR Name='cline-cli.exe' OR Name='pythonw.exe' OR Name='powershell.exe'\"); [PSCustomObject]@{ gateUp = [bool](@($ps | Where-Object { $_.Name -eq 'node.exe' -and [string]$_.CommandLine -match 'prove-100' }).Count -gt 0); wrapperUp = [bool](@($ps | Where-Object { $_.Name -eq 'node.exe' -and [string]$_.CommandLine -match 'submit-100\\.cjs' }).Count -gt 0); pythonwUp = [bool](@($ps | Where-Object { $_.Name -eq 'pythonw.exe' -and [string]$_.CommandLine -match 'cline_auto_continue' }).Count -gt 0); keepaliveUp = [bool](@($ps | Where-Object { $_.Name -eq 'powershell.exe' -and [string]$_.CommandLine -match 'overnight-keepalive\\.ps1' -and [string]$_.CommandLine -notmatch 'Get-CimInstance|-Command\\b' }).Count -gt 0) } | ConvertTo-Json -Compress";
+  const rawProcs = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], { encoding: 'utf8', timeout: 12000, windowsHide: true }).trim();
+  if (rawProcs) {
+    const parsed = JSON.parse(rawProcs);
+    procFlags = {
+      gateUp: Boolean(parsed?.gateUp),
+      wrapperUp: Boolean(parsed?.wrapperUp),
+      pythonwUp: Boolean(parsed?.pythonwUp),
+      keepaliveUp: Boolean(parsed?.keepaliveUp),
+    };
+  }
 } catch {}
-const hasNodeProc = (re) => procList.some((p) => String(p?.Name || '').toLowerCase() === 'node.exe' && re.test(String(p?.CommandLine || '')));
-const pythonwUp = procList.some((p) => String(p?.Name || '').toLowerCase() === 'pythonw.exe' && /cline_auto_continue/i.test(String(p?.CommandLine || '')));
-const keepaliveUp = procList.some((p) => String(p?.Name || '').toLowerCase() === 'powershell.exe' && /overnight-keepalive\.ps1/i.test(String(p?.CommandLine || '')) && !/Get-CimInstance|-Command\b/i.test(String(p?.CommandLine || '')));
+const { pythonwUp, keepaliveUp } = procFlags;
 const keepaliveLogPath = path.join(REPO_ROOT, 'out/overnight-keepalive.log');
 let keepaliveLogAgeMin = null;
 try {
@@ -226,7 +232,7 @@ try {
 const out = {
   now: new Date().toISOString(),
   sinceIso,
-  goal: { applied, target, progressDone: Math.max(0, applied - startApplied), remaining: Math.max(0, target - applied), gateUp: hasNodeProc(/prove-100/), wrapperUp: hasNodeProc(/submit-100\.cjs/) },
+  goal: { applied, target, progressDone: Math.max(0, applied - startApplied), remaining: Math.max(0, target - applied), gateUp: procFlags.gateUp, wrapperUp: procFlags.wrapperUp },
   flags: {
     stopRoot: fs.existsSync(path.join(REPO_ROOT, 'STOP_AUTOAPPLY.flag')),
     stopPortal: fs.existsSync(path.join(REPO_ROOT, 'state/autoapply/portal-review/STOP_AUTOAPPLY.flag')),
