@@ -42540,7 +42540,8 @@
     "ats": "greenhouse",
     "industry": "tech",
     "source": "discovered",
-    "token": "aegisventures"
+    "token": "aegisventures",
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "VIPdesk Connect",
@@ -47136,7 +47137,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "AccorHotel",
-    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Accredited Labs",
@@ -47784,7 +47785,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "airtrunk",
-    "lastIndiaAt": "2026-12-10T08:02:05.748Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Airwallex",
@@ -48330,7 +48331,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-24T06:01:50.052Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Ambi Robotics",
@@ -57315,7 +57316,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-24T01:08:43.859Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -60901,7 +60902,7 @@
     "host": "career2.successfactors.eu",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T21:02:01.195Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Huawei Technologies",
@@ -64686,7 +64687,7 @@
     "token": "jobs.mahindracareers.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-24T06:01:50.052Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Main Street Health",
@@ -67189,7 +67190,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "nielseniq",
-    "lastIndiaAt": "2026-12-23T16:01:43.091Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Nightfall AI",
@@ -68179,7 +68180,7 @@
     "token": "opengov",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-21T13:01:46.149Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "OpenHands",
@@ -69177,7 +69178,7 @@
     "token": "paytm",
     "industry": "fintech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-18T10:02:06.818Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Paytm Payments Services",
@@ -69849,7 +69850,7 @@
     "token": "point72",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T06:01:50.052Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Pointr",
@@ -78512,7 +78513,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "wabtec",
-    "lastIndiaAt": "2026-12-23T11:01:45.313Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Wagmo",
@@ -78698,7 +78699,7 @@
     "token": "weekday-1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T16:01:43.091Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Weg",
@@ -86281,7 +86282,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.commscope.com",
-    "lastIndiaAt": "2026-12-16T15:01:59.626Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Computacenter",
@@ -107427,7 +107428,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.geaerospace.com",
-    "lastIndiaAt": "2026-12-23T09:01:43.656Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "GE HealthCare",
@@ -107435,7 +107436,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.gehealthcare.com",
-    "lastIndiaAt": "2026-12-22T09:02:07.578Z"
+    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
   },
   {
     "name": "Genetec",
