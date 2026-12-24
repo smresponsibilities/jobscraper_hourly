@@ -47263,7 +47263,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "acumatica",
-    "lastIndiaAt": "2026-12-01T14:01:52.404Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "acumen",
@@ -53788,7 +53788,7 @@
     "token": "couchbaseinc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-17T08:02:04.218Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "Counterpart",
@@ -55471,7 +55471,7 @@
     "site": "eaton.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T12:01:50.989Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "ebanx",
@@ -55979,7 +55979,7 @@
     "token": "hdjq",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-24T05:02:17.162Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "Emi Labs",
@@ -57086,7 +57086,7 @@
     "token": "fa-emqh-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1001",
-    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "Fa Epcb Saasfaprod1",
@@ -57196,7 +57196,7 @@
     "token": "fa-etvl-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-23T13:01:40.773Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "Fa Eugx Saasfaprod1",
@@ -60769,7 +60769,7 @@
     "token": "ibqbjb",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-23T11:01:45.313Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "HONK",
@@ -62479,7 +62479,7 @@
     "token": "jiostar",
     "host": "wd102",
     "site": "JioStar",
-    "lastIndiaAt": "2026-12-24T06:01:50.052Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "Jitterbit",
@@ -64805,7 +64805,7 @@
     "site": "External",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "Manifest",
@@ -65367,7 +65367,7 @@
     "token": "meesho",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T07:05:36.445Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "Megaport",
@@ -65846,7 +65846,7 @@
     "token": "miqdigital",
     "host": "wd3",
     "site": "MiQ_Careers",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "miqdigital",
@@ -66255,7 +66255,7 @@
     "site": "morganstanley.com",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-22T12:01:56.725Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "morganmorganjobsapplynow",
@@ -66613,7 +66613,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "nagarro1",
-    "lastIndiaAt": "2026-12-17T07:02:15.025Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "nametag",
@@ -76764,7 +76764,7 @@
     "token": "trinitylifesciences",
     "host": "wd108",
     "site": "trinity",
-    "lastIndiaAt": "2026-12-21T16:01:42.587Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "trinityhealth",
@@ -78691,7 +78691,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "weekdayworks",
-    "lastIndiaAt": "2026-12-23T11:01:45.313Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "Weekday AI",
@@ -78699,7 +78699,7 @@
     "token": "weekday-1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-24T07:02:26.822Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "Weg",
@@ -82268,7 +82268,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "the-missing-link",
-    "lastIndiaAt": "2026-12-07T04:02:11.543Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "token": "theaccessgroup",
@@ -85226,7 +85226,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "solvative",
-    "lastIndiaAt": "2026-12-21T16:35:47.113Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "StartupBlink",
@@ -106764,7 +106764,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.abb",
-    "lastIndiaAt": "2026-12-23T14:01:55.058Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "Accion International",
@@ -107116,7 +107116,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.thecignagroup.com",
-    "lastIndiaAt": "2026-12-23T09:01:43.656Z"
+    "lastIndiaAt": "2026-12-24T08:01:47.724Z"
   },
   {
     "name": "CIP Terra Technologies",
