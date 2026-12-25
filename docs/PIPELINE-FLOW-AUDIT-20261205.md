@@ -41,9 +41,13 @@ Flow: scraped postings -> `applications` rows (status=queued, payload carries
 jobUrl/company/title). The gate reads ONLY `queued` + `paused_for_review` rows
 with zero submit attempts and no captcha/login blocker.
 
-Health: WORKING but supply-shaped. The queue is dominated by workday rows
-(hundreds) that never convert; fast-ATS rows arrive through the hourly hunt.
-The poller and watchdog do not add rows — supply comes from the hunt pillar only.
+Health: EXPANDED & SCHEDULED. The queue historically leaned toward Workday rows,
+while fast-ATS rows came from the hourly hunt. `scripts/harvest-100-hourly-jobs.ts`
+now schedules `runBestJobsHarvest` (`scripts/harvest-best-jobs.ts`), combining
+Tier-0/AI-Lab ATS feeds, multi-threaded `scripts/harvest-jobspy.py` unwrapping,
+and headed CDP paginated `hiringcafe.com/classic` (`/_next/data/<buildId>/classic.json`)
+harvests (`harvestHiringCafeViaCdp`). The poller and watchdog still rely on the
+hunt pillar for ongoing intake.
 
 ## P3 — Gate selection (prove-100-jobs.ts)
 
@@ -83,10 +87,14 @@ rows and some new honest `value_not_retained` parks on maxlength-truncating
 sites — watch for those; if a real truncation class appears, add a bounded
 prefix rule (first 12 chars) back ONLY for maxlength inputs.
 
-Resume flow: replaced runtime-tailored resume compilation with
-`selectVerifiedResume`/`verifyResumePair` (`src/resume/verified-edition.ts`,
-new tests). Verified locally by the audit session's dry runs; live acceptance
-open.
+Resume & Q&A integrity (WAVE-159 update): static paired builds remain governed
+by `selectVerifiedResume`/`verifyResumePair` (`src/resume/verified-edition.ts`)
+with specialized role-to-PDF routing (`Security Engineer` -> `DEVOPS_CLOUD_PLATFORM.pdf`,
+`Quant Research Development`/`Desk Quant` -> `AI_ML_SYSTEMS.pdf`, `Software Engineer, BPA`
+-> `BACKEND_DISTRIBUTED.pdf`). Deterministic no-LLM answers now span 310 rules in
+`scratch/lib/value-finder.mjs`, semantic cache rows are validated via `isQaCacheEntrySafe`
+(`scratch/lib/llm-cache-bridge.mjs`), and `scripts/audit-qa-retrospective.mjs` runs
+inside `scripts/document-qa.mjs` to catch and scrub misresolved Q&As.
 
 ## P6 — Submit + receipt
 
@@ -108,13 +116,15 @@ Flow: paused/failed rows -> `pass-1-struck.jsonl` -> `drain-handholds.ts`
 (HANDHELD_SUBMITTED / PARKED_* / HANDHELD-FAIL gap lines) -> named gaps become
 grounded rules.
 
-Health: materially hardened on 2026-12-05 — handhold-job no longer auto-runs
-on import (the rogue concurrent handhold + `process.exit(3)` drain kills),
-drain ordering is receipt-class first, PARKED_FORM_STATE_DIVERGENCE is
-sanctioned, and six new grounded rules landed from named gaps (current-company
-conditional, experience thresholds, PEP declarations, bonus-if-applicable,
-referral phrasing, bare Summary). Aggregate counted submits this session: 3
-(HANDHELD_SUBMITTED) + gate receipts; baseline 5 before the session.
+Health: materially hardened on 2026-12-05 and extended in WAVE-159 — handhold-job
+no longer auto-runs on import, drain ordering is receipt-class first,
+`PARKED_FORM_STATE_DIVERGENCE` is sanctioned, and grounded rules cover conditional/PEP/
+referral/experience gaps. In the manual CDP lane, `scratch/lib/sr-oneclick.mjs`
+now resolves `<oc-button>`/`<spl-button>` slotted shadow DOM, `resume-upload` dropzones,
+Angular CVA `blur` binding, `+91` Country Code, and `spl-dropdown-item` city
+autocomplete; `scratch/cu-fill.mjs` + `scratch/lib/gh-otp.mjs` + `scratch/cu-run-batch.mjs`
+add Workday SPA hydration polling, Candidate Profile OTP, Create Account + IMAP
+verification (`workday-accounts.json`), and saved-account priority with fallback.
 
 ## P8 — Supervision
 
@@ -124,9 +134,13 @@ restart (only when log stale >25 min), drain start (RAM-gated), hub keep-alive
 In-chat: 30-minute watcher re-invokes; Cline schedule
 `jobscraper-handhold-poller` (free-inference/glm-5.3-flash) every 30 min.
 
-Health: WORKING. Watch out: the watchdog restarts the gate only when the log
-is >25 min stale, so manual restarts after a fix batch remain the operator's
-job.
+Health: WORKING & ISOLATED. Keep-alive/watcher supervision pairs Windows Task
+Scheduler `jobscraper-watchdog` with `D:\cline-auto-resume` two-tab watcher
+isolation (`Cline` + `Dots`), explicit `Open Cline` / `Open ChatGPT/Dot` /
+`Close Apps` controls, `handover_after_sends: 5` prompt rotation in Cline,
+and `stop_on_limit: true` on ChatGPT/Dots with Night Repair clearing
+`expected_active`. Watch out: manual restarts or clean doc-verified pushes
+remain explicit after multi-file fix batches.
 ## Where the "0% ready" came from
 
 `readyToSubmit` requires `reachesReviewStep` AND reason "Ready for submission
