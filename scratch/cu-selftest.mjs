@@ -1119,6 +1119,22 @@ check('Quant/Tier-1 unlock + priority + Senior/US(Remote)/DC/Ops reject + Quant 
     const missionRes = resolveField({ label: 'What makes you excited about the ElevenLabs mission?', type: 'textarea' }, { url: 'https://jobs.ashbyhq.com/ElevenLabs/ce3d5a59-fb8c-482b-bc3f-60e44576c5e0/application', company: 'ElevenLabs' });
     assert.equal(missionRes.rule, 'para.motivation_company');
     assert.ok(String(missionRes.value).includes('ElevenLabs'));
+
+    // SmartRecruiters expired button text + inactive JSON active:false must close cleanly
+    assert.equal(classifyPageState({ url: 'https://jobs.smartrecruiters.com/nielseniq/744000168890949', title: 'Job not found', bodySnippet: '', closedDetected: true, fields: [], buttons: [{ text: 'See open jobs' }] }), 'CLOSED_OR_EXPIRED');
+    assert.equal(classifyPageState({ url: 'https://jobs.smartrecruiters.com/nielseniq/744000168890949', title: 'Careers', bodySnippet: 'Sorry, this job has expired. View open roles.', fields: [], buttons: [] }), 'CLOSED_OR_EXPIRED');
+    assert.equal(classifyPageState({ url: 'https://jobs.smartrecruiters.com/nielseniq/744000168890949', title: 'NielsenIQ Software Engineer | SmartRecruiters', bodySnippet: 'Job Description...', fields: [], buttons: [{ text: 'Sorry, this job has expired' }, { text: 'Cookies Settings' }] }), 'CLOSED_OR_EXPIRED');
+
+    // Workday auth gate & unified fit filter parity assertions
+    assert.equal(classifyPageState({ url: 'https://cisco.wd5.myworkdayjobs.com/en-US/Cisco_Careers/job/x/apply/applyManually', title: 'Careers', bodySnippet: 'Create Account Sign In Email Password Verify New Password', fields: [{ type: 'email' }, { type: 'password' }], buttons: [{ text: 'Create Account' }] }), 'LOGIN_OR_AUTH_WALL');
+    const secOpsDb = path.join(tmpDir, 'secops.sqlite');
+    const sdb = new DatabaseSync(secOpsDb);
+    sdb.exec('CREATE TABLE applications (candidate_id TEXT, id TEXT PRIMARY KEY, canonical_key TEXT, normalized_url TEXT, status TEXT, owner TEXT, expires INTEGER, last_error TEXT, payload TEXT)');
+    sdb.prepare('INSERT INTO applications VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?)').run('c1', 'v1_secops', 'k1', 'https://jobs.smartrecruiters.com/Version1/123', 'queued', JSON.stringify({ company: 'Version 1', title: 'Security Operations Analyst', location: 'Bengaluru, India' }));
+    sdb.prepare('INSERT INTO applications VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?)').run('c1', 'v1_swe_ok', 'k2', 'https://jobs.smartrecruiters.com/Version1/124', 'queued', JSON.stringify({ company: 'Version 1', title: 'Software Engineer', location: 'Bengaluru, India', postedAt: new Date().toISOString() }));
+    sdb.close();
+    const secOpsPicked = selectNextCandidates(10, { dbPath: secOpsDb, includeRemote: true, includeSr: true });
+    assert.deepEqual(secOpsPicked.map((x) => x.id), ['v1_swe_ok']);
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }

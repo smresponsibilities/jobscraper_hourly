@@ -20,7 +20,7 @@ const PAGE_EXTRACT_EXPR = L(
   '    return out;',
   '  };',
   '  const roots = collectRoots(document);',
-  '  const all = roots.flatMap((r) => [...r.querySelectorAll(\'input, select, textarea, [role="combobox"]\')]);',
+  '  const all = roots.flatMap((r) => [...r.querySelectorAll(\'input, select, textarea, [role="combobox"], [role="spinbutton"], button[aria-haspopup="listbox"]\')]);',
   "  const closestShadow = (el, sel) => { let cur = el; while (cur) { const h = cur.closest?.(sel); if (h) return h; cur = cur.getRootNode?.()?.host || null; } return null; };",
   "  const hasNamedFile = all.some((f) => f.type === 'file' && (f.id || f.name || f.getAttribute('aria-label') || f.getAttribute('data-test')));",
   "  const labelFor = (el) => {",
@@ -34,7 +34,7 @@ const PAGE_EXTRACT_EXPR = L(
   "    if (prevSib && /^(label|span|p|div|strong|h3|h4)$/i.test(prevSib.tagName)) p.push(prevSib.innerText);",
   "    const subWrap = el.closest('.sub-field, .column, .input-wrap, .field-row, li > div');",
   "    if (subWrap) { const sl = subWrap.querySelector('label, .label, span'); if (sl && !sl.querySelector('input, select, textarea')) p.push(sl.innerText); }",
-  "    const fw = el.closest('.field, .application-field, [class*=\"field\"], [class*=\"Field\"], fieldset, [class*=\"Question\"], [class*=\"question\"], [class*=\"ashby-application-form-field\"], .c-field, li.question, .question, spl-form-element, oc-form-element');",
+  "    const fw = el.closest('[data-automation-id^=\"formField-\"], .field, .application-field, [class*=\"field\"], [class*=\"Field\"], fieldset, [class*=\"Question\"], [class*=\"question\"], [class*=\"ashby-application-form-field\"], .c-field, li.question, .question, spl-form-element, oc-form-element');",
   "    const elType = el.tagName === 'INPUT' ? (el.type || 'text').toLowerCase() : el.tagName.toLowerCase();",
   "    const fwMulti = fw ? fw.querySelectorAll('input:not([type=\"hidden\"]):not([type=\"radio\"]):not([type=\"checkbox\"]), select, textarea, [role=\"combobox\"]').length > 1 : false;",
   "    const fwHasGroupChoices = fw && elType !== 'radio' && elType !== 'checkbox' && elType !== 'file' ? fw.querySelectorAll('input[type=\"checkbox\"], input[type=\"radio\"]').length >= 2 : false;",
@@ -86,8 +86,11 @@ const PAGE_EXTRACT_EXPR = L(
   '  for (const el of all) {',
   '    if (done.has(el)) continue;',
   '    const tag = el.tagName.toLowerCase();',
-  "    const type = tag === 'input' ? (el.type || 'text').toLowerCase() : tag;",
-  "    if (type === 'hidden' || type === 'submit' || type === 'button') continue;",
+  "    const role = (el.getAttribute('role') || '').toLowerCase();",
+  "    const isAriaListboxBtn = tag === 'button' && el.getAttribute('aria-haspopup') === 'listbox';",
+  "    if (isAriaListboxBtn && (el.closest('[data-automation-id=\"utilityButtonBar\"], [data-automation-id=\"utilityButtonBarLanguageMenu\"], spl-phone-field, [class*=\"iti\"]') || /^(utilityMenuButton|navigationItem-)/i.test(el.getAttribute('data-automation-id') || ''))) continue;",
+  "    const type = isAriaListboxBtn ? 'aria_listbox' : role === 'spinbutton' ? 'spinbutton' : tag === 'input' ? (el.type || 'text').toLowerCase() : tag;",
+  "    if (!isAriaListboxBtn && (type === 'hidden' || type === 'submit' || type === 'button')) continue;",
   "    const hpMeta = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.className || '')).toLowerCase();",
   "    if (/^hp[_-]/.test((el.name || '').toLowerCase()) || /\\bhoneypot\\b/.test(hpMeta)) continue;",
   '    if (type === "file") {',
@@ -126,6 +129,8 @@ const PAGE_EXTRACT_EXPR = L(
   "      }",
   "    }",
   "    if (cur) {}",
+  "    else if (isAriaListboxBtn) { const t = norm(el.innerText || el.getAttribute('aria-label') || ''); cur = /^select\\s*(?:one|option|value)?$|^choose\\b|^--$/i.test(t) ? '' : t; }",
+  "    else if (role === 'spinbutton') cur = norm(el.value ?? el.getAttribute('aria-valuenow') ?? '');",
   "    else if (tag === 'select') cur = el.selectedIndex >= 0 ? norm(el.options[el.selectedIndex]?.text || el.value) : '';",
   "    else if (type === 'checkbox' || type === 'radio') cur = el.checked ? (choiceLbl || 'true') : '';",
   "    else if (type === 'file') cur = el.files?.length ? [...el.files].map((f) => f.name).join(', ') : '';",
@@ -149,24 +154,29 @@ const PAGE_EXTRACT_EXPR = L(
   "    }",
   "    const rsReqMark = Boolean(isRS && el.closest('.field, [class*=\"field\"]')?.querySelector('input[class*=\"requiredInput\"][required], label [class*=\"required\"], span.asterisk'));",
   "    const req = Boolean(el.required || el.getAttribute('aria-required') === 'true' || rsReqMark || /\\*/.test(lbl) || (type === 'checkbox' && choiceLbl && /\\*/.test(choiceLbl)));",
-  "    fields.push({ index: fields.length, widget: isRS ? 'combobox' : tag === 'select' ? 'select' : type, tag, type, name: el.name || '', id: el.id || '', label: lbl, choiceLabel: choiceLbl, isMultiCheckbox, groupKey, ariaLabel: norm(el.getAttribute('aria-label') || ''), placeholder: norm(el.getAttribute('placeholder') || ''), required: req, value: cur, checked: (type === 'checkbox' || type === 'radio') ? Boolean(el.checked) : undefined, empty: (type === 'checkbox' || type === 'radio') ? !el.checked : !cur, invalid: el.getAttribute('aria-invalid') === 'true', options: opts, rect: rect(el) });",
+  "    const automationId = el.getAttribute('data-automation-id') || el.closest('[data-automation-id^=\"formField-\"]')?.getAttribute('data-automation-id') || '';",
+  "    fields.push({ index: fields.length, widget: isAriaListboxBtn ? 'aria_listbox' : role === 'spinbutton' ? 'spinbutton' : isRS ? 'combobox' : tag === 'select' ? 'select' : type, tag, type, name: el.name || '', id: el.id || '', automationId, label: lbl, choiceLabel: choiceLbl, isMultiCheckbox, groupKey, ariaLabel: norm(el.getAttribute('aria-label') || ''), placeholder: norm(el.getAttribute('placeholder') || ''), required: req, value: cur, checked: (type === 'checkbox' || type === 'radio') ? Boolean(el.checked) : undefined, empty: (type === 'checkbox' || type === 'radio') ? !el.checked : !cur, invalid: el.getAttribute('aria-invalid') === 'true', options: opts, rect: rect(el) });",
   '  }',
-  '  const buttons = roots.flatMap((r) => [...r.querySelectorAll(\'button, [role="button"], input[type="submit"], a#st-apply, a.js-oneclick, a[href*="/apply"], spl-button, oc-button\')]).filter(vis).map((b) => { const inPhonePicker = Boolean(closestShadow(b, \'spl-phone-field, [class*="phone"], [class*="iti"]\')); const rawTxt = b.innerText || b.shadowRoot?.textContent || b.textContent || b.value || b.getAttribute(\'aria-label\') || \'\'; return { text: norm(rawTxt), type: (b.type || \'\').toLowerCase(), disabled: Boolean(b.disabled || b.getAttribute(\'aria-disabled\') === \'true\'), inPhonePicker, rect: rect(b) }; }).filter((b) => b.text.length > 0 && b.text.length < 80 && !b.inPhonePicker).slice(0, 45);',
+  '  const buttons = roots.flatMap((r) => [...r.querySelectorAll(\'button, [role="button"], input[type="submit"], a#st-apply, a.js-oneclick, a[href*="/apply"], spl-button, oc-button, [data-automation-id="adventureButton"], [data-automation-id="applyManually"], [data-automation-id="bottom-navigation-next-button"]\')]).filter(vis).map((b) => { const inPhonePicker = Boolean(closestShadow(b, \'spl-phone-field, [class*="phone"], [class*="iti"]\')); const rawTxt = b.innerText || b.shadowRoot?.textContent || b.textContent || b.value || b.getAttribute(\'aria-label\') || \'\'; return { text: norm(rawTxt), type: (b.type || \'\').toLowerCase(), automationId: b.getAttribute(\'data-automation-id\') || \'\', disabled: Boolean(b.disabled || b.getAttribute(\'aria-disabled\') === \'true\'), inPhonePicker, rect: rect(b) }; }).filter((b) => b.text.length > 0 && b.text.length < 80 && !b.inPhonePicker).slice(0, 45);',
   '  const hiddenSubmit = roots.some((r) => [...r.querySelectorAll(\'button[type="submit"], input[type="submit"], button.submit\')].some((b) => /submit|apply|\\bsend\\b/i.test(norm(b.innerText || b.value || \'\'))));',
   '  const errors = roots.flatMap((r) => [...r.querySelectorAll(\'[role="alert"], .field-error, .error-message, .helper-text--error, .label--error, .validation-error, .select__control--error, [class*="validationError"], [aria-invalid="true"]\')]).filter(vis).map((e) => norm(e.innerText)).filter((t) => t.length > 1 && t.length < 300).slice(0, 20);',
   "  const bodyText = norm(document.body?.innerText || '').slice(0, 6000);",
+  "  const shadowText = norm(roots.slice(1).map((r) => r.textContent || '').filter(Boolean).join(' ')).slice(0, 6000);",
+  "  const fullText = norm(document.title + ' ' + bodyText + ' ' + shadowText);",
+  "  const closedDetected = /job posting you are looking for is no longer open|sorry,?\\s*this job has expired|this job has expired|this job is no longer available|no longer accepting applications|position has been filled|form has been expired|session has expired|due to inactivity/i.test(fullText);",
   "  const iframes = [...document.querySelectorAll('iframe')].map((f) => { const r = f.getBoundingClientRect(); return { src: f.src || '', title: f.title || '', w: r.width, h: r.height }; });",
   "  const ghScriptSrc = [...document.querySelectorAll('script[src*=\"greenhouse.io\"]')].map((s) => s.src || '').find((s) => /[?&]for=/.test(s)) || '';",
   '  const captchaDetected = iframes.some((f) => { const t = f.src + \' \' + f.title; if (/hcaptcha|turnstile|arkoselabs/i.test(t) && (f.w > 20 || f.h > 20)) return true; if (/recaptcha/i.test(t) && /bframe/i.test(t) && f.w > 120 && f.h > 120) return true; if (/recaptcha\\/api2?\\/anchor/i.test(t) && !/size=invisible/i.test(t) && f.w > 180 && f.h > 50) return true; return false; }) || [...document.querySelectorAll(\'[class*="h-captcha"], [class*="cf-turnstile"], [class*="g-recaptcha"]\')].some((el) => el.getAttribute(\'data-size\') !== \'invisible\' && vis(el));',
   '  const securityCodePrompt = /security code|verification code|enter the code|emailed you a code/i.test(bodyText);',
-  "  return { url: location.href, title: document.title, fields, buttons, hiddenSubmit, errors, iframes, ghScriptSrc, captchaDetected, securityCodePrompt, bodySnippet: bodyText.slice(0, 1200) };",
+  "  return { url: location.href, title: document.title, fields, buttons, hiddenSubmit, errors, iframes, ghScriptSrc, captchaDetected, securityCodePrompt, closedDetected, bodySnippet: (bodyText || shadowText).slice(0, 1200) };",
   '})()'
 );
 // __PART2__
 
 export function classifyPageState(snap) {
   const url = String(snap.url || '').toLowerCase();
-  const txt = String((snap.title || '') + ' ' + (snap.bodySnippet || '')).toLowerCase();
+  const btnText = (snap.buttons || []).map((b) => b.text || '').join(' ');
+  const txt = String((snap.title || '') + ' ' + (snap.bodySnippet || '') + ' ' + btnText).toLowerCase();
   const isGhErrorOrBoardRoot = /greenhouse\.io/i.test(url) && (
     /[?&]error=true\b/i.test(url) ||
     (/^https?:\/\/(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io\/[a-z0-9_-]+\/?(?:\?.*)?$/i.test(url) && !(snap.fields || []).some((f) => f.type === 'file' || f.type === 'email'))
@@ -175,7 +185,7 @@ export function classifyPageState(snap) {
   const hasActionBtn = (snap.buttons || []).some((b) => /submit|apply|next|continue|\bsend\b|save and continue/i.test(b.text)) || Boolean(snap.hiddenSubmit);
   const hasForm = ((snap.fields || []).length >= 2 && hasActionBtn) || (snap.fields || []).length >= 4;
   if (/thank you for applying|application submitted|application has been received|we have received your application|you have already applied|already applied/i.test(txt) && !hasForm) return 'APPLIED_CONFIRMATION';
-  if (/oneclick-ui\/session\/expired/i.test(url) || (/^https?:\/\/[^/]+\.breezy\.hr\/?(?:\?.*)?$/i.test(url) && !hasForm) || (/job posting you are looking for is no longer open|no longer accepting applications|no longer available|position has been filled|job not found|page not found|\b404\b|form has been expired|session has expired|due to inactivity|this job has expired/i.test(txt) && !hasForm)) return 'CLOSED_OR_EXPIRED';
+  if ((snap.closedDetected && !hasForm) || /oneclick-ui\/session\/expired/i.test(url) || (/^https?:\/\/[^/]+\.breezy\.hr\/?(?:\?.*)?$/i.test(url) && !hasForm) || (/job posting you are looking for is no longer open|sorry,?\s*this job has expired|this job is no longer available|no longer accepting applications|no longer available|position has been filled|job not found|page not found|\b404\b|form has been expired|session has expired|due to inactivity|this job has expired/i.test(txt) && !hasForm)) return 'CLOSED_OR_EXPIRED';
   const isWorkdayAuth = /myworkday(?:jobs|site)\.com/i.test(url) && /\bcreate account\b/i.test(txt) && /\bsign in\b/i.test(txt) && ((snap.fields || []).length <= 5 || /\bverify new password\b/i.test(txt));
   if (/(?:hackerrank\.com\/test|codesignal\.com|codility\.com\/test|testgorilla\.com)/i.test(url) || isWorkdayAuth || (/sign in to apply|log in to continue|create an account to apply|oneclick-ui|sign in with indeed|hackerrank test login/i.test(txt) && !hasForm)) return 'LOGIN_OR_AUTH_WALL';
   if (snap.securityCodePrompt) return 'SECURITY_CODE_GATE';
@@ -270,6 +280,22 @@ export async function inspectTab(opts = {}) {
   const cdp = await connectCdp(target.webSocketDebuggerUrl);
   try {
     let snap = await cdp.evalJs(PAGE_EXTRACT_EXPR, { timeout: 12000 });
+    // AXTree fallback enrichment when DOM field extraction finds 0 interactive controls or opts.axTree is requested
+    if (opts.axTree || ((snap.fields || []).length === 0 && !snap.closedDetected)) {
+      try {
+        const ax = await cdp.send('Accessibility.getFullAXTree', { depth: 8 }, 5000);
+        const interactiveAx = [];
+        for (const n of ax?.nodes || []) {
+          const role = n?.role?.value || '';
+          if (!/^(textbox|combobox|listbox|checkbox|radio|spinbutton|switch)$/i.test(role)) continue;
+          const name = String(n?.name?.value || '').trim();
+          const val = String(n?.value?.value || '').trim();
+          if (n.ignored || (!name && !val)) continue;
+          interactiveAx.push({ role, name: name.slice(0, 120), value: val.slice(0, 120), backendDOMNodeId: n.backendDOMNodeId || null });
+        }
+        if (interactiveAx.length) snap.axControls = interactiveAx.slice(0, 40);
+      } catch {}
+    }
     let embedUrl = deriveCustomEmbedUrl(snap);
     if ((snap.fields || []).length < 2 && (/[?&]gh_jid=\d+/i.test(snap.url || '') || embedUrl)) {
       if (!embedUrl) {

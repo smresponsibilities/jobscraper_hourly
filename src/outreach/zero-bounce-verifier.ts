@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as net from 'node:net';
 import * as path from 'node:path';
 import dns from 'node:dns';
-import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import {
   isPoisonPrefixEmail,
   verifyDomainMxRecords,
@@ -228,8 +229,17 @@ export async function verifyMailboxExistsBeforeSend(
   }
 
   const domain = cleanEmail.split('@')[1]?.toLowerCase().trim() || '';
+  const localPart = cleanEmail.split('@')[0]?.toLowerCase().trim() || '';
+  const domainClass = isDisposableOrFreeEmailDomain(domain);
+  if (domainClass.isDisposable) {
+    return {
+      deliverable: false,
+      tier: 'TIER_C_UNVERIFIED_GUESS',
+      reason: `Disposable email domain blocked (${domain})`,
+    };
+  }
   const isVerbatim = isVerbatimObservedSource(rawStep);
-  const isRoleGuess = INVENTED_ROLE_GUESS_REGEX.test(cleanEmail);
+  const isRoleGuess = INVENTED_ROLE_GUESS_REGEX.test(cleanEmail) || getEmailMetadataSets().roles.has(localPart);
 
   // 1. Block Invented Role Guesses (TIER_C_UNVERIFIED_GUESS)
   // Any role prefix not scraped verbatim MUST be blocked unless rapid-email-verifier
@@ -280,14 +290,38 @@ export async function verifyMailboxExistsBeforeSend(
     };
   }
 
-  // 3. Named / Non-Role Emails: Check DNS MX & rapid-email-verifier
-  const mxOk = await verifyDomainMxRecords(domain);
+  // 3. Named / Non-Role Emails: Check DNS MX, direct SMTP probe, and rapid-email-verifier fallback
+  const mx = await checkDomainMxDeliverability(domain);
+  const mxOk = mx.hasValidMx || await verifyDomainMxRecords(domain);
   if (!mxOk) {
     return {
       deliverable: false,
       tier: 'TIER_C_UNVERIFIED_GUESS',
       reason: `No MX records found for domain ${domain}`,
     };
+  }
+
+  const primaryMx = mx.mxHosts[0];
+  if (primaryMx && process.env.DISABLE_DIRECT_SMTP_PROBE !== 'true') {
+    const smtpRes = await probeSmtpMailbox(primaryMx, cleanEmail, { checkCatchAll: true }).catch(() => null);
+    if (smtpRes && smtpRes.answered) {
+      if (smtpRes.hardRejected) {
+        return {
+          deliverable: false,
+          tier: 'TIER_C_UNVERIFIED_GUESS',
+          smtpVerified: false,
+          reason: `Direct SMTP RCPT rejected (${smtpRes.replyCode} ${smtpRes.replyText.slice(0, 80)})`,
+        };
+      }
+      if (smtpRes.deliverable && !smtpRes.catchAll) {
+        return {
+          deliverable: true,
+          tier: 'TIER_B_MAILBOX_VERIFIED',
+          smtpVerified: true,
+          reason: 'Direct SMTP RCPT verified (non-catchall)',
+        };
+      }
+    }
   }
 
   try {
@@ -355,7 +389,116 @@ export async function checkGravatarExists(email: string, fetcher: typeof fetch =
   try { return (await fetcher(computeGravatarAvatarUrl(email).url, { method: 'HEAD', signal: AbortSignal.timeout(2500) })).status === 200; } catch { return false; }
 }
 
+let cachedEmailSets: { disposable: Set<string>; free: Set<string>; roles: Set<string> } | null = null;
+function loadWordSet(relFile: string, fallback: string[]): Set<string> {
+  const out = new Set<string>(fallback);
+  try {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    const p = path.join(dir, relFile);
+    if (fs.existsSync(p)) {
+      for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/)) {
+        const v = line.trim().toLowerCase();
+        if (v) out.add(v);
+      }
+    }
+  } catch {}
+  return out;
+}
+
+export function getEmailMetadataSets(): { disposable: Set<string>; free: Set<string>; roles: Set<string> } {
+  if (!cachedEmailSets) {
+    cachedEmailSets = {
+      disposable: loadWordSet('disposable-domains.txt', ['mailinator.com', 'guerrillamail.com', '10minutemail.com', 'tempmail.com', 'yopmail.com', 'trashmail.com', 'sharklasers.com', 'getnada.com', 'maildrop.cc']),
+      free: loadWordSet('free-domains.txt', ['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'aol.com', 'protonmail.com', 'zoho.com', 'rediffmail.com']),
+      roles: loadWordSet('role-prefixes.txt', ['talent', 'careers', 'recruiting', 'recruitment', 'hr', 'jobs', 'hiring', 'people', 'info', 'contact', 'hello', 'team', 'office', 'admin']),
+    };
+  }
+  return cachedEmailSets;
+}
+
+export async function probeSmtpMailbox(
+  mxHost: string,
+  targetEmail: string,
+  opts: { timeoutMs?: number; checkCatchAll?: boolean; fromEmail?: string; helloHost?: string } = {}
+): Promise<{ answered: boolean; deliverable: boolean; catchAll: boolean; hardRejected: boolean; replyCode: number; replyText: string }> {
+  const timeoutMs = Number(opts.timeoutMs || 3000);
+  const fromEmail = opts.fromEmail || 'verify@localhost.localdomain';
+  const helloHost = opts.helloHost || 'localhost';
+  const domain = targetEmail.split('@')[1] || '';
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res: { answered: boolean; deliverable: boolean; catchAll: boolean; hardRejected: boolean; replyCode: number; replyText: string }) => {
+      if (settled) return;
+      settled = true;
+      try { sock.destroy(); } catch {}
+      resolve(res);
+    };
+
+    const sock = net.createConnection({ host: mxHost, port: 25 });
+    sock.setTimeout(timeoutMs, () => finish({ answered: false, deliverable: false, catchAll: true, hardRejected: false, replyCode: 0, replyText: 'timeout' }));
+    sock.on('error', (err) => finish({ answered: false, deliverable: false, catchAll: true, hardRejected: false, replyCode: 0, replyText: err?.message || 'error' }));
+
+    let stage = 0; // 0=greeting, 1=helo, 2=mail, 3=catchall_rcpt, 4=target_rcpt
+    let catchAll = true;
+    let buf = '';
+
+    sock.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || '';
+      for (const rawLine of lines) {
+        const m = rawLine.match(/^(\d{3})([ -])(.*)$/);
+        if (!m || m[2] === '-') continue; // Wait for final line of multi-line SMTP reply
+        const code = Number(m[1]);
+        const msg = m[3] || '';
+        if (stage === 0) {
+          if (code >= 400) return finish({ answered: false, deliverable: false, catchAll: true, hardRejected: false, replyCode: code, replyText: msg });
+          stage = 1;
+          sock.write(`EHLO ${helloHost}\r\n`);
+        } else if (stage === 1) {
+          if (code >= 400) return finish({ answered: false, deliverable: false, catchAll: true, hardRejected: false, replyCode: code, replyText: msg });
+          stage = 2;
+          sock.write(`MAIL FROM:<${fromEmail}>\r\n`);
+        } else if (stage === 2) {
+          if (code >= 400) return finish({ answered: false, deliverable: false, catchAll: true, hardRejected: false, replyCode: code, replyText: msg });
+          if (opts.checkCatchAll && domain) {
+            stage = 3;
+            const randUser = `chk_${randomUUID().slice(0, 12)}`;
+            sock.write(`RCPT TO:<${randUser}@${domain}>\r\n`);
+          } else {
+            catchAll = false;
+            stage = 4;
+            sock.write(`RCPT TO:<${targetEmail}>\r\n`);
+          }
+        } else if (stage === 3) {
+          const bounce = classifySmtpBounceReply(code, msg);
+          if (code === 250 || !bounce.shouldQuarantinePermanently) {
+            sock.write('QUIT\r\n');
+            return finish({ answered: true, deliverable: code === 250, catchAll: true, hardRejected: false, replyCode: code, replyText: msg });
+          }
+          catchAll = false;
+          stage = 4;
+          sock.write(`RCPT TO:<${targetEmail}>\r\n`);
+        } else if (stage === 4) {
+          const bounce = classifySmtpBounceReply(code, msg);
+          sock.write('QUIT\r\n');
+          return finish({
+            answered: true,
+            deliverable: code === 250,
+            catchAll,
+            hardRejected: bounce.shouldQuarantinePermanently,
+            replyCode: code,
+            replyText: msg,
+          });
+        }
+      }
+    });
+  });
+}
+
 export function isDisposableOrFreeEmailDomain(domain: string): { isDisposable: boolean; isFreeConsumer: boolean } {
   const key = domain.trim().toLowerCase().replace(/\.$/, '');
-  return { isDisposable: new Set(['mailinator.com', 'guerrillamail.com', '10minutemail.com', 'tempmail.com', 'yopmail.com', 'trashmail.com', 'sharklasers.com', 'getnada.com', 'maildrop.cc']).has(key), isFreeConsumer: new Set(['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'aol.com', 'protonmail.com', 'zoho.com', 'rediffmail.com']).has(key) };
+  const sets = getEmailMetadataSets();
+  return { isDisposable: sets.disposable.has(key), isFreeConsumer: sets.free.has(key) };
 }

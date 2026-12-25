@@ -607,6 +607,125 @@ async function setRadioOrToggle(cdp, field, desiredValue) {
   return { ok: false, reason: `Radio/toggle did not commit "${desiredValue}"` };
 }
 
+async function setAriaListbox(cdp, field, desiredValue) {
+  await cdp.send('Page.bringToFront', {}, 2500).catch(() => {});
+  const pt = await cdp.evalJs(`(() => {
+    const id = ${JSON.stringify(field.id || '')};
+    const aid = ${JSON.stringify(field.automationId || '')};
+    let btn = id ? document.getElementById(id) : null;
+    if (!btn && aid) btn = document.querySelector('[data-automation-id="' + aid.replace(/"/g, '\\"') + '"] button[aria-haspopup="listbox"], button[data-automation-id="' + aid.replace(/"/g, '\\"') + '"][aria-haspopup="listbox"]');
+    if (!btn && ${field.rect ? 'true' : 'false'}) {
+      btn = [...document.querySelectorAll('button[aria-haspopup="listbox"]')].find((b) => {
+        const r = b.getBoundingClientRect();
+        return Math.abs(Math.round(r.left) - ${field.rect?.x ?? -9999}) <= 18 && Math.abs(Math.round(r.top) - ${field.rect?.y ?? -9999}) <= 18;
+      });
+    }
+    if (!btn) return null;
+    btn.scrollIntoView({ behavior: 'instant', block: 'center' });
+    const r = btn.getBoundingClientRect();
+    return { cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) };
+  })()`, { timeout: 3500 }).catch(() => null);
+  if (!pt) return { ok: false, reason: 'aria_listbox button not found' };
+
+  await dispatchMouseClick(cdp, pt.cx, pt.cy);
+  let opts = [];
+  for (let i = 0; i < 6; i++) {
+    await new Promise((r) => setTimeout(r, 180));
+    opts = await cdp.evalJs(`(() => {
+      const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      return [...document.querySelectorAll('[role="option"], [role="listbox"] li, [data-automation-id="promptOption"]')]
+        .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; })
+        .slice(0, 120)
+        .map((el, idx) => {
+          const r = el.getBoundingClientRect();
+          return { idx, label: norm(el.innerText || el.textContent || ''), cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) };
+        })
+        .filter((o) => o.label && !/^select\\s*(?:one|option)?$/i.test(o.label));
+    })()`, { timeout: 3000 }).catch(() => []);
+    if (opts.length) break;
+  }
+  if (!opts.length) {
+    await closeOpenMenus(cdp, true);
+    return { ok: false, reason: 'No ARIA listbox options rendered' };
+  }
+  const m = matchOption(desiredValue, opts.map((o) => o.label), field);
+  if (!m) {
+    await closeOpenMenus(cdp, true);
+    return { ok: false, reason: `No ARIA listbox match for "${desiredValue}"` };
+  }
+  const chosen = opts[m.option.index];
+  await dispatchMouseClick(cdp, chosen.cx, chosen.cy);
+  await new Promise((r) => setTimeout(r, 220));
+  return { ok: true, actual: chosen.label };
+}
+
+async function setSpinbutton(cdp, field, desiredValue) {
+  const val = String(desiredValue ?? '').trim();
+  if (!val) return { ok: false, reason: 'empty_spinbutton_value' };
+  const ok = await cdp.evalJs(`(() => {
+    const id = ${JSON.stringify(field.id || '')};
+    const aid = ${JSON.stringify(field.automationId || '')};
+    let el = id ? document.getElementById(id) : null;
+    if (!el && aid) el = document.querySelector('[data-automation-id="' + aid.replace(/"/g, '\\"') + '"] [role="spinbutton"], [role="spinbutton"][data-automation-id="' + aid.replace(/"/g, '\\"') + '"]');
+    if (!el && ${field.rect ? 'true' : 'false'}) {
+      el = [...document.querySelectorAll('[role="spinbutton"]')].find((s) => {
+        const r = s.getBoundingClientRect();
+        return Math.abs(Math.round(r.left) - ${field.rect?.x ?? -9999}) <= 18 && Math.abs(Math.round(r.top) - ${field.rect?.y ?? -9999}) <= 18;
+      });
+    }
+    if (!el) return false;
+    el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    el.focus();
+    const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (el instanceof HTMLInputElement && s) s.call(el, ${JSON.stringify(val)});
+    else el.textContent = ${JSON.stringify(val)};
+    el.setAttribute('aria-valuenow', ${JSON.stringify(val)});
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+    return true;
+  })()`, { timeout: 3000 }).catch(() => false);
+  return ok ? { ok: true, actual: val } : { ok: false, reason: 'spinbutton_not_found' };
+}
+
+function loadWorkdayCredential(jobUrl) {
+  try {
+    const host = new URL(String(jobUrl || '')).hostname.toLowerCase();
+    const credPath = path.join(__dirname, '..', 'state', 'autoapply', 'portal-review', 'workday-accounts.json');
+    if (!fs.existsSync(credPath)) return null;
+    const store = JSON.parse(fs.readFileSync(credPath, 'utf8'));
+    const entry = store?.[host];
+    return entry?.email && entry?.password ? { email: String(entry.email), password: String(entry.password) } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function tryWorkdayAuthSignIn(cdp, jobUrl) {
+  const cred = loadWorkdayCredential(jobUrl);
+  if (!cred) return { ok: false, reason: 'no_stored_workday_account' };
+  await cdp.evalJs(`(() => {
+    const link = document.querySelector('[data-automation-id="signInLink"]');
+    if (link) link.click();
+  })()`, { timeout: 2500 }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 700));
+  const filledCreds = await cdp.evalJs(`(() => {
+    const emailEl = document.querySelector('[data-automation-id="email"] input, input[data-automation-id="email"], input[type="email"]:not([data-automation-id="beecatcher"])');
+    const passEl = document.querySelector('[data-automation-id="password"] input, input[data-automation-id="password"], input[type="password"]:not([data-automation-id="beecatcher"])');
+    if (!emailEl || !passEl) return false;
+    const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    const setVal = (el, v) => { el.focus(); if (s) s.call(el, v); else el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+    setVal(emailEl, ${JSON.stringify(cred.email)});
+    setVal(passEl, ${JSON.stringify(cred.password)});
+    const btn = document.querySelector('[data-automation-id="signInSubmitButton"], button[type="submit"]');
+    if (btn) btn.click();
+    return Boolean(btn);
+  })()`, { timeout: 4000 }).catch(() => false);
+  if (!filledCreds) return { ok: false, reason: 'workday_signin_inputs_missing' };
+  await new Promise((r) => setTimeout(r, 3800));
+  return { ok: true };
+}
+
 async function closeOpenMenus(cdp, sendEscape = false) {
   if (sendEscape) {
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, 2000).catch(() => {});
@@ -1253,6 +1372,19 @@ export async function fillTab(opts = {}) {
       }
     }
   }
+  if (beforeReport.ats === 'workday' && beforeReport.pageState === 'LOGIN_OR_AUTH_WALL' && !opts.dryRun) {
+    const authCdp = await connectCdp(target.webSocketDebuggerUrl).catch(() => null);
+    if (authCdp) {
+      try {
+        const authRes = await tryWorkdayAuthSignIn(authCdp, beforeReport.url || opts.url);
+        if (authRes.ok) {
+          beforeReport = await inspectTab({ ...opts, port, targetId: target.id });
+        }
+      } finally {
+        authCdp.close();
+      }
+    }
+  }
   if (['APPLIED_CONFIRMATION', 'CLOSED_OR_EXPIRED', 'LOGIN_OR_AUTH_WALL'].includes(beforeReport.pageState)) {
     let tabClosed = false;
     if (!opts.keepTab && ['APPLIED_CONFIRMATION', 'CLOSED_OR_EXPIRED'].includes(beforeReport.pageState)) {
@@ -1388,7 +1520,7 @@ export async function fillTab(opts = {}) {
     // do not clear #resume; keep file uploads before plain text so autofill parsers do not
     // later overwrite candidate fields.
     const stageOrder = (f) => {
-      if (f.widget === 'combobox' || f.widget === 'select' || f.id === 'location-input' || (f.name === 'location' && beforeReport.ats === 'lever')) return 0;
+      if (f.widget === 'combobox' || f.widget === 'select' || f.widget === 'aria_listbox' || f.id === 'location-input' || (f.name === 'location' && beforeReport.ats === 'lever')) return 0;
       if (f.type === 'file') return 1;
       if (f.type === 'radio' || f.type === 'checkbox' || f.widget === 'radio_group' || f.widget === 'toggle_buttons') return 3;
       return 2;
@@ -1408,6 +1540,10 @@ export async function fillTab(opts = {}) {
           res = await setRadioOrToggle(cdp, { ...f, widget: 'radio_group' }, f.choiceLabel || item.value);
         } else if (f.widget === 'radio_group' || f.widget === 'toggle_buttons') {
           res = await setRadioOrToggle(cdp, f, item.value);
+        } else if (f.widget === 'aria_listbox') {
+          res = await setAriaListbox(cdp, f, item.value);
+        } else if (f.widget === 'spinbutton') {
+          res = await setSpinbutton(cdp, f, item.value);
         } else if (f.widget === 'combobox') {
           res = await setCombobox(cdp, f, item.value);
           if (res?.ok && beforeReport.ats === 'greenhouse') {
@@ -1758,15 +1894,21 @@ export async function fillTab(opts = {}) {
         }
       };
 
+      let realPostSettledAt = 0;
+      const isNonTelemetryPostUrl = (u) => Boolean(u && !/sentry|analytics|datadog|segment|hcaptcha|recaptcha|SetFormValueToFile|Upload|assets?\.|static\.|fonts?|\.png|\.svg|\.css|\.js/i.test(u));
       const waitSubmitOutcome = async () => {
         const deadline = Date.now() + 14000;
         let snap = null;
         while (Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, 900));
+          const tick = realPostSettledAt > 0 ? 220 : 280;
+          await new Promise((r) => setTimeout(r, tick));
+          const settledSincePost = realPostSettledAt > 0 && (Date.now() - realPostSettledAt >= 320);
+          if (!settledSincePost && (deadline - Date.now()) > 11000 && Date.now() % 900 >= 300) continue;
           snap = await inspectTab({ port, targetId: target.id, noMeta: true }).catch(() => null);
           if (snap?.pageState === 'APPLIED_CONFIRMATION') break;
           if (snap?.securityCodePrompt) break;
           if (snap?.errors?.length) break;
+          if (settledSincePost && snap?.pageState !== 'ACTIVE_FORM') break;
         }
         return snap;
       };
@@ -1832,7 +1974,13 @@ export async function fillTab(opts = {}) {
         };
         const onResp = (ev) => {
           const info = reqUrls.get(ev.requestId);
-          if (info) networkPosts.push({ ...info, status: ev.response?.status || 0 });
+          if (info) {
+            const status = ev.response?.status || 0;
+            networkPosts.push({ ...info, status });
+            if (status >= 200 && status < 400 && isNonTelemetryPostUrl(info.url)) {
+              realPostSettledAt = Date.now();
+            }
+          }
         };
         cdp.on('Network.requestWillBeSent', onReq);
         cdp.on('Network.responseReceived', onResp);
@@ -2049,6 +2197,32 @@ export async function fillTab(opts = {}) {
     }, opts.auditPath);
     if (!opts.auditPath && opts.documentQa !== false) {
       try { buildQaDocumentation(); } catch {}
+    }
+
+    // Workday multi-step wizard progression: advance Save & Continue / Next up to 5 steps
+    const wdDepth = Number(opts._wdDepth || 0);
+    const shouldAdvanceWorkday = Boolean(
+      afterReport.ats === 'workday' &&
+      opts.submit &&
+      !submitResult?.confirmed &&
+      submitResult?.attempted &&
+      !(submitResult?.errors?.length) &&
+      !submitResult?.securityCodePrompt &&
+      !submitResult?.captchaDetected &&
+      wdDepth < 5 &&
+      submitResult?.pageState !== 'APPLIED_CONFIRMATION' &&
+      submitResult?.pageState !== 'LOGIN_OR_AUTH_WALL'
+    );
+    if (shouldAdvanceWorkday) {
+      await new Promise((r) => setTimeout(r, 1200));
+      cdp.close();
+      const nextStep = await fillTab({ ...opts, url: '', targetId: target.id, _wdDepth: wdDepth + 1 });
+      return {
+        ...nextStep,
+        filledCount: filled.length + Number(nextStep?.filledCount || 0),
+        failedCount: Number(nextStep?.failedCount || 0),
+        wdStepsAdvanced: (Number(nextStep?.wdStepsAdvanced || 0)) + 1,
+      };
     }
 
     return {

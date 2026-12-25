@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -35,12 +37,43 @@ def _clean_str(val: Any) -> str:
     return "" if s.lower() in ("nan", "none", "nat") else s
 
 
+DIRECT_ATS_LINK_RE = re.compile(
+    r"https?://(?:(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io/[^\s\"'<>]+|"
+    r"jobs\.lever\.co/[^\s\"'<>]+|jobs\.ashbyhq\.com/[^\s\"'<>]+|"
+    r"jobs\.smartrecruiters\.com/[^\s\"'<>]+|[a-z0-9-]+\.breezy\.hr/[^\s\"'<>]+|"
+    r"[a-z0-9-]+\.wd\d+\.myworkday(?:jobs|site)\.com/[^\s\"'<>]+|"
+    r"[a-z0-9-]+\.teamtailor\.com/jobs/[^\s\"'<>]+|[a-z0-9-]+\.recruitee\.com/o/[^\s\"'<>]+|"
+    r"apply\.workable\.com/[^\s\"'<>]+)",
+    re.I,
+)
+
+
+def _unwrap_career_page_to_ats(url: str, timeout_s: float = 3.5) -> str:
+    if not url or DIRECT_ATS_LINK_RE.search(url):
+        return ""
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            final_url = str(getattr(resp, "url", "") or "")
+            if DIRECT_ATS_LINK_RE.search(final_url):
+                return final_url
+            raw = resp.read(250_000).decode("utf-8", "ignore")
+            m = DIRECT_ATS_LINK_RE.search(raw)
+            return m.group(0).rstrip(").,'\"") if m else ""
+    except Exception:
+        return ""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Harvest best SWE/AI/Quant roles via JobSpy")
     parser.add_argument("--out", default="out/harvest/jobspy-latest.json", help="Output JSON path")
     parser.add_argument("--sites", default="naukri,indeed,google,linkedin", help="Comma-separated JobSpy sites")
     parser.add_argument("--results-per-query", type=int, default=15, help="Results per query per site")
     parser.add_argument("--hours-old", type=int, default=72, help="Max posting age in hours")
+    parser.add_argument("--no-unwrap", action="store_true", help="Skip secondary career-page ATS link unwrapping")
     args = parser.parse_args()
 
     sites = [s.strip() for s in args.sites.split(",") if s.strip()]
@@ -94,6 +127,21 @@ def main() -> int:
             "uniqueAdded": q_count,
             "errors": {k: str(v)[:180] for k, v in q_errors.items()},
         })
+
+    if not args.no_unwrap:
+        unwrapped_count = 0
+        probed_unwrap = 0
+        for row in rows:
+            if probed_unwrap >= 25:
+                break
+            cand = row.get("directUrl") or row.get("jobUrl") or ""
+            if not cand or DIRECT_ATS_LINK_RE.search(cand):
+                continue
+            probed_unwrap += 1
+            ats_url = _unwrap_career_page_to_ats(cand)
+            if ats_url:
+                row["directUrl"] = ats_url
+                unwrapped_count += 1
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

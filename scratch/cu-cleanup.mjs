@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { classifyPageState } from './cu-inspect.mjs';
 import { closeTab, connectCdp, DEFAULT_CDP_PORT, listTargets, openTab } from './lib/cdp.mjs';
 import { fetchAtsPostingMetadata, REPO_ROOT } from './lib/value-finder.mjs';
+import { evaluateCandidateJobFit } from '../src/autoapply/fit-rules.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -619,7 +620,9 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
     db.exec('BEGIN IMMEDIATE');
     const badLeases = db.prepare(`UPDATE applications SET owner = NULL, expires = NULL WHERE status IN ('queued', 'paused_for_review') AND owner IS NOT NULL AND (owner = 'hourly_harvester' OR typeof(expires) = 'text' OR expires IS NULL OR CAST(expires AS INTEGER) < ?)`).run(Date.now());
     const terminalLeases = db.prepare(`UPDATE applications SET owner = NULL, expires = NULL WHERE status IN ('applied', 'submitted', 'skipped', 'skipped_closed') AND (owner IS NOT NULL OR expires IS NOT NULL)`).run();
-    fixedOwners = Number(badLeases.changes || 0) + Number(terminalLeases.changes || 0);
+    const clearedTransientErrs = db.prepare(`UPDATE applications SET last_error = NULL WHERE status = 'queued' AND (last_error LIKE 'Runner timed out%' OR last_error LIKE 'Runner interrupted%' OR last_error LIKE 'Job timed out%' OR last_error = 'unparked_mislabeled_gh_gate')`).run();
+    const pausedValidationErrs = db.prepare(`UPDATE applications SET status = 'paused_for_review', owner = NULL, expires = NULL WHERE status = 'queued' AND last_error LIKE 'Validation or field errors%' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`).run();
+    fixedOwners = Number(badLeases.changes || 0) + Number(terminalLeases.changes || 0) + Number(clearedTransientErrs.changes || 0) + Number(pausedValidationErrs.changes || 0);
     // Recover stale expired 'applying' rows that have NOT reached dispatch/receipt
     const nowMs = Date.now();
     const staleApplying = db.prepare(`SELECT id, owner, expires, payload FROM applications WHERE status = 'applying'`).all();
@@ -638,18 +641,6 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
     const queuedRows = db.prepare(`SELECT id, normalized_url, payload FROM applications WHERE status = 'queued'`).all();
     const markClosedStmt = db.prepare(`UPDATE applications SET status = 'skipped_closed', owner = NULL, expires = NULL, last_error = ? WHERE id = ? AND status = 'queued' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
     const markNonFitStmt = db.prepare(`UPDATE applications SET status = 'skipped', owner = NULL, expires = NULL, last_error = ? WHERE id = ? AND status = 'queued' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
-
-    const indiaRe = /\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|delhi(?:\s*[-/,]?\s*ncr)?|noida|gurgaon|gurugram|chennai|kolkata)\b/i;
-    const globalRe = /\b(worldwide|anywhere|global|remote\s*-\s*global|global\s*remote)\b/i;
-    const usStateRe = /(?:,|\s)(?:AL|AK|AZ|AR|CA|CO|CT|DC|DE|FL|GA|HI|IA|ID|IL|IN|KS|KY|LA|MA|MD|ME|MI|MN|MO|MS|MT|NC|ND|NE|NH|NJ|NM|NV|NY|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VA|VT|WA|WI|WV|WY)\b/;
-    const isoForeignRe = /(?:,\s*(?:gb|uk|de|fr|nl|au|sg|ie|es|it|se|no|dk|fi|pl|cz|pt|ch|at|be|jp|kr|ph|my|id|vn|br|mx|ar|cl|co|ua|il|za|eg|tr|ro|bg|hu|lt|lv|ee|hr|si|sk|gr))(?=\s|$|,)/i;
-    const upperForeignRe = /\b(?:US|UK|GB|EU|CET|CEST|EET|EST|PST|MST|CST|EDT|PDT|CDT|MDT|EMEA|LATAM|APJ|AMER|NAMER|NORAM)\b|\bU\.S\.(?=\s|$|[),:/-])/;
-    const foreignCityRe = /\b(?:united states|u\.s\.|usa|canada|canadian|mississauga|toronto|vancouver|ontario|montreal|ottawa|calgary|edmonton|winnipeg|halifax|united kingdom|london|europe|european|estonia|tallinn|slovenia|ljubljana|poland|germany|singapore|ksa|saudi|uae|australia|san mateo|east bay|el cerrito|midwest|east coast|massachusetts|california|north\s+central(?:\s+region)?|south\s+central(?:\s+region)?|mid[- ]?atlantic|new\s+england|pacific\s+northwest|tri[- ]state|bucharest|romania|vilnius|lithuania|paris|france|qu[eé]bec|spain|italy|italian|bologna|milan|milano|rome|roma|belgium|brussels|sofia|bulgaria|warsaw|lisbon|porto|portugal|luxembourg|riga|krakow|zagreb|madrid|barcelona|berlin|munich|amsterdam|netherlands|stockholm|sweden|copenhagen|denmark|dublin|ireland|mexico|brazil|s[aã]o paulo|buenos aires|argentina|santiago|chile|bogot[aá]|colombia|helsinki|finland|oslo|norway|prague|czech|budapest|hungary|vienna|austria|zurich|switzerland|tel aviv|israel|dubai|abu dhabi|doha|cairo|lagos|nairobi|philippines|manila|vietnam|bangkok|kuala lumpur|jakarta|palo alto|mountain view|san francisco|boston|seattle|austin|chicago|denver|atlanta|miami|dallas|philadelphia|sacramento|latam|latin\s+america|south\s+america|north\s+america|central\s+america|emea|americas)\b/i;
-    const openPoolRe = /\b(?:agent\s+maestro|open\s+application|general\s+application|talent\s+pool|talent\s+community|talent\s+network|always\s+recruiting|future\s+opportunities|speculative\s+application|freelance\s+ai\s+trainer|ai\s+trainers?(?:\s+network|\s+project)?|ai\s+training|language\s+specialist|voice\s+act(?:or|ing)|data\s+annotat(?:or|ion))\b/i;
-    const seniorTitleRe = /\b(?:senior|sr\.?|staff|principal|lead|leader|leadership|tech\s+lead|team\s+lead|engineering\s+manager|manager|director|vice\s+president|\bvp\b|head\s+of|chief|cto|cio|ciso|architect|distinguished|fellow|sde\s*(?:iii|3|iv|4)|engineer\s*(?:iii|3|iv|4|v|5)|analyst\s*(?:iii|3|iv|4)|iii|iv|level\s*[45678]|expert|advisor)\b/i;
-    const juniorOverrideRe = /\b(?:intern|internship|apprentice|apprenticeship|new\s+grad|graduate|fresher|trainee|entry[\s-]*level|junior|jr\.?|associate)\b/i;
-    const nonFitTitleRe = /\b(?:agent\s+maestro|open\s+application|general\s+application|talent\s+pool|talent\s+community|talent\s+network|always\s+recruiting|future\s+opportunities|speculative\s+application|revenue\s+cycle|pmo|project\s+management\s+office|service\s*desk|help\s*desk|it\s+infrastructure|information\s+security\s+officer|security\s+officer|channel\s+solutions?|gtm\s+systems?|revenue\s+operations|revops|professional\s+services|support\s+escalation|duty\s+engineer|calibration\s+engineer|sage\s+x3|amazon\s+connect|dialogflow|founding\s+design(?:\s+engineer|er)?|business\s+analyst|storyline\s+developer|instructional\s+designer|customer\s+relationship\s+executive|field\s+quality\s+engineer|freelance\s+ai\s+trainer|ai\s+trainers?(?:\s+network|\s+project)?|ai\s+training|language\s+specialist|voice\s+act(?:or|ing)|data\s+annotat(?:or|ion)|linguistic|translator|transcriber|native[- ]language\s+contributor|annotation\s+specialist|operations\s+engineer|linux\s+administrator|actuarial|infrastructure\s+support|system\s+support|trading\s+system\s+support|detection\s*(?:&|and)\s*response|it\s+engineer|z\/os|zlinux|mainframe|fpga|trust\s*(?:&|and)\s*edge|ios|android|embedded|firmware|salesforce|sap|workday|guidewire|erp\s+consultant|cad|solidworks|revit|graphic|copywriter|brand\s+designer|creative\s+director|executive\s+assistant|office\s+manager|receptionist|customer\s+(?:service|support)|lecturer|instructor|teacher|professor|costing|apparel|textile|garment|fashion|merchandising|technical\s+support|desktop\s+support|call\s+center|hydrology|geology|environmental|physical\s+design|static\s+timing|layout\s+engineer|photonic|photonics|optical\s+engineer|wafer|cleanroom|polymer|field\s+service|power\s+platform|sharepoint|service\s*now|gainsight|hubspot|marketo|pardot|zuora|anaplan|netsuite|dynamics\s*365|home\s+health|registered\s+nurse|\brn\b|\brcm\b|intake|statistical\s+programmer|quant(?:itative)?\s+trader|\btrader\b|product\s+management|product\s+manager|program\s+management|program\s+manager|project\s+manager|scrum\s+master|product\s+owner|staff|principal|director|vice\s+president|head\s+of|senior\s+manager|distinguished|civil\s+engineer|structural\s+engineer|mechanical\s+engineer|electrical\s+engineer|chemical\s+engineer|manufacturing|warehouse|assembler|recruiter|human\s+resources|accountant|paralegal|account\s+executive|nurse|medical|pharmacist|veterinar\w+|psychotherapist|physiotherapist|bcba)\b|(?:^|[\s(/\-])(?:\.net(?:\s+core)?|asp\.net|c#)(?=$|[\s)/,\-])/i;
-    const techSignalRe = /\b(?:software|sde|sdet|swe|mts|member\s+of\s+technical\s+staff|engineer|developer|programmer|architect|devops|sre|site\s+reliability|mlops|devsecops|secops|sysadmin|dba|full[- ]?stack|fullstack|back[- ]?end|backend|front[- ]?end|frontend|machine\s+learning|deep\s+learning|artificial\s+intelligence|data\s+scientist|data\s+analyst|data\s+engineer|analytics\s+engineer|applied\s+scientist|research\s+scientist|computer\s+vision|nlp|llm|genai|gen[- ]ai|rag|\bai\b|\bml\b|qa|quality\s+assurance|automation|security|appsec|infosec|cybersecurity|pentest|cloud|platform|infrastructure|kubernetes|k8s|terraform|python|typescript|javascript|node\.?js|react|next\.?js|golang|rust|java|kotlin|swift|ios|android|mobile|flutter|embedded|firmware|robotics|quant|quantitative|forward\s+deployed|solutions?\s+architect|tech\s+lead|technical\s+lead|linux|distributed\s+systems|r&d)\b/i;
 
     const parkedReasonMap = new Map();
     if (parkedPath && fs.existsSync(parkedPath)) {
@@ -674,29 +665,17 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
       }
       const sa = p.submissionAttempted === true && !String(p.submissionPhase || '').startsWith('q02_pre_submit');
       if (!sa && !p.receipt) {
-        const polluterHaystack = `${String(p.company || '')} ${r.normalized_url || ''}`;
         const title = String(p.title || '');
         const loc = String(p.location || '');
-        const isSpamBoard = /ao\s*garcia|aisles?\s*(?:&|and)?\s*abroad|aisle_and_abroad|careers\s*in\s*travel|destination\s*knot|assist\s*world|knightdivisiontactical|knight\s*division|invisible\s+agency|greenhouse\.io\/agency\b|prolific\s+academic|prolificacademicltd/i.test(polluterHaystack);
-        const isClinicalOnly = /\b(?:alpaca health|allara)\b/i.test(polluterHaystack) && /\b(?:behaviou?r technician|aba therapist|registered nurse|nurse practitioner|physician|clinician|dietitian|endocrinologist)\b/i.test(title);
-        if (isSpamBoard || isClinicalOnly) {
-          markClosedStmt.run('POLLUTER_NON_TECH_RETIRED', r.id);
-          movedPolluters++;
-          continue;
-        }
-        const explicitSw = /\b(?:software|backend|back[- ]end|frontend|front[- ]end|full[- ]?stack|machine\s+learning|devops|cloud|platform)\s+(?:engineer|developer)\b/i.test(title);
-        const isSeniorTitle = seniorTitleRe.test(title) && !juniorOverrideRe.test(title);
-        const isBadTitle = title.trim().length > 0 && (openPoolRe.test(`${title} ${String(p.company || '')}`) || /devfuturetalent/i.test(r.normalized_url || '') || isSeniorTitle || (nonFitTitleRe.test(title) && !explicitSw) || !techSignalRe.test(title));
-        const isIndiaLoc = indiaRe.test(loc) || indiaRe.test(title);
-        const hasForSuf = isoForeignRe.test(loc) && !isIndiaLoc;
-        const hasForTok = foreignCityRe.test(loc) || upperForeignRe.test(loc) || usStateRe.test(loc);
-        const hasTitleLock = !isIndiaLoc && ((/(?:^|\s|[a-z0-9])(?:[-\u2013|]|,)\s*[^-\u2013|,]+$/i.test(title) || /\([^)]*\)/.test(title)) && (foreignCityRe.test(title) || upperForeignRe.test(title) || usStateRe.test(title) || isoForeignRe.test(title)));
-        const isGlobalRem = globalRe.test(loc) && !hasForTok && !hasForSuf && !hasTitleLock;
-        const isExclusive = /\b(?:us only|u\.s\. only|usa only|canada only|uk only|eu only|must reside in|security clearance|u\.s\. citizen)\b/i.test(`${loc} ${title}`);
-        const isForeign = isExclusive || hasTitleLock || hasForSuf || (Boolean(loc.trim()) && !isIndiaLoc && !isGlobalRem && hasForTok);
-        if (isBadTitle || isForeign) {
-          markNonFitStmt.run('QUEUE_HYGIENE_NON_FIT', r.id);
-          movedNonFit++;
+        const fit = evaluateCandidateJobFit({ company: p.company, title, location: loc, url: r.normalized_url, description: p.description || '', allowPlainRemote: true });
+        if (!fit.allowed) {
+          if (fit.reasons?.[0] === 'isolated_tenant' || fit.reasons?.[0] === 'clinical_non_tech_polluter') {
+            markClosedStmt.run('POLLUTER_NON_TECH_RETIRED', r.id);
+            movedPolluters++;
+          } else {
+            markNonFitStmt.run('QUEUE_HYGIENE_NON_FIT', r.id);
+            movedNonFit++;
+          }
           continue;
         }
         if (parkedReasonMap.has(r.id)) {
@@ -835,11 +814,6 @@ export async function recoverVerifiedLiveGhOtpRows({ limit = 25, dryRun = false,
   if (!fs.existsSync(dbPath)) return { scanned: 0, liveRequeued: 0, closedRetired: 0, nonFitRetired: 0, skippedQ02OrFit: 0 };
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA busy_timeout = 15000;');
-  const nonTechRe = /\b(?:pmo|project\s+management\s+office|service\s*desk|help\s*desk|it\s+infrastructure|information\s+security\s+officer|channel\s+solutions?|gtm\s+systems?|revenue\s+operations|revops|professional\s+services|support\s+escalation|field\s+quality|freelance\s+ai\s+trainer|ai\s+trainers?|ai\s+training|language\s+specialist|voice\s+act(?:or|ing)|storyline|business\s+analyst|sales|account\s+executive|recruiter|therapist|nurse|clinical|driver|warehouse|mechanical|civil|electrical|architect(?!.*software)|director|vp|vice\s+president|principal|staff|product\s+manager|marketing|payroll|legal)\b/i;
-  const goodTitleRe = /\b(?:software|backend|full.?stack|frontend|ai|ml|machine\s+learning|data|platform|cloud|devops|sde|sre|qa|sdet|security|engineer|developer|python|java)\b/i;
-  const indiaOrGlobalRe = /\b(?:india|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|ncr|noida|gurgaon|chennai|remote|worldwide|anywhere|global)\b/i;
-  const foreignRe = /\b(?:united\s+states|usa|u\.s\.|canada|united\s+kingdom|london|europe|germany|france|italy|spain|singapore|australia|north\s+central|south\s+central|sacramento)\b/i;
-
   let scanned = 0;
   let liveRequeued = 0;
   let closedRetired = 0;
@@ -858,9 +832,8 @@ export async function recoverVerifiedLiveGhOtpRows({ limit = 25, dryRun = false,
       if (sa || p.receipt || p.submittedAt) { skippedQ02OrFit++; continue; }
       const title = String(p.title || '');
       const loc = String(p.location || '');
-      const badFit = nonTechRe.test(title) || !goodTitleRe.test(title);
-      const badGeo = !indiaOrGlobalRe.test(loc) || (foreignRe.test(loc) && !/\bindia\b/i.test(loc));
-      if (badFit || badGeo) {
+      const fit = evaluateCandidateJobFit({ company: p.company || '', title, location: loc, url: r.normalized_url, allowPlainRemote: true });
+      if (!fit.allowed) {
         skippedQ02OrFit++;
         if (retireNonFit) nonFitIds.push(r.id);
         continue;

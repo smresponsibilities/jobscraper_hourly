@@ -4,10 +4,11 @@ import dns from 'node:dns';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { checkDomainMxDeliverability, sendVerifiedOutreachEmail, ZeroBounceBlockedError } from './zero-bounce-verifier.js';
+import { checkDomainMxDeliverability, getEmailMetadataSets, isDisposableOrFreeEmailDomain, sendVerifiedOutreachEmail, verifyMailboxExistsBeforeSend, ZeroBounceBlockedError } from './zero-bounce-verifier.js';
 
 test('MX cache blocks null and missing MX, handles transient errors, and gates every recipient', async () => {
   const previous = process.cwd();
+  const prevOutreachEnv = process.env.ENABLE_OUTREACH_EMAIL;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mx-gate-test-'));
   const original = dns.promises.resolveMx;
   const originalNow = Date.now;
@@ -39,6 +40,9 @@ test('MX cache blocks null and missing MX, handles transient errors, and gates e
     let sent = 0;
     const transporter = { sendMail: async () => { sent++; return { messageId: 'fixture' }; } };
     const payload = { transporter, to: 'person@valid.fixture.test', mailOptions: { to: 'person@valid.fixture.test' }, provenanceTier: 'TIER_A_VERBATIM_OBSERVED' as const, evidenceUrl: 'https://example.test/evidence' };
+    delete process.env.ENABLE_OUTREACH_EMAIL;
+    await assert.rejects(sendVerifiedOutreachEmail(payload), ZeroBounceBlockedError);
+    process.env.ENABLE_OUTREACH_EMAIL = 'true';
     await sendVerifiedOutreachEmail(payload);
     await assert.rejects(sendVerifiedOutreachEmail({ ...payload, to: 'person@null.fixture.test', mailOptions: { to: 'person@null.fixture.test' } }), ZeroBounceBlockedError);
     await assert.rejects(sendVerifiedOutreachEmail({ ...payload, mailOptions: { to: 'other@valid.fixture.test' } }), ZeroBounceBlockedError);
@@ -47,6 +51,8 @@ test('MX cache blocks null and missing MX, handles transient errors, and gates e
   } finally {
     dns.promises.resolveMx = original;
     Date.now = originalNow;
+    if (prevOutreachEnv === undefined) delete process.env.ENABLE_OUTREACH_EMAIL;
+    else process.env.ENABLE_OUTREACH_EMAIL = prevOutreachEnv;
     process.chdir(previous);
     const cache = path.join(dir, 'state/outreach/domain-mx-cache.json');
     if (fs.existsSync(cache)) fs.unlinkSync(cache);
@@ -54,4 +60,19 @@ test('MX cache blocks null and missing MX, handles transient errors, and gates e
     fs.rmdirSync(path.join(dir, 'state'));
     fs.rmdirSync(dir);
   }
+});
+
+test('Email verifier parity sets block disposable domains and role prefixes', async () => {
+  const sets = getEmailMetadataSets();
+  assert.ok(sets.disposable.size > 50000);
+  assert.ok(sets.free.size > 4000);
+  assert.ok(sets.roles.size > 800);
+  assert.equal(isDisposableOrFreeEmailDomain('0-mail.com').isDisposable, true);
+  assert.equal(isDisposableOrFreeEmailDomain('gmail.com').isFreeConsumer, true);
+  assert.equal(isDisposableOrFreeEmailDomain('cloudflare.com').isDisposable, false);
+  const disp = await verifyMailboxExistsBeforeSend('candidate@0-mail.com');
+  assert.equal(disp.deliverable, false);
+  assert.match(disp.reason || '', /Disposable/i);
+  const roleRes = await verifyMailboxExistsBeforeSend('accountspayable@cloudflare.com');
+  assert.equal(roleRes.deliverable, false);
 });

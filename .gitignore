@@ -81,6 +81,11 @@ state/autoapply/portal-review/outreach-leads.json
 state/autoapply/portal-review/applications/
 state/outreach/
 data/*.sqlite*
+data/applications.db
+STOP_AUTOAPPLY.flag
+scripts/state/
+__pycache__/
+*.pyc
 scratch/
 scripts/test-temp.mjs
 tests/canaries/tenants.local.json

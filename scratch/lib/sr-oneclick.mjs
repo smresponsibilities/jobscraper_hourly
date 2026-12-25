@@ -9,7 +9,7 @@ const OUTCOME_OK_JS = `(() => {
   const url = location.href;
   const txt = String(document.body?.innerText || '').slice(0, 3500);
   const ok = /\\/(?:thanks|success|confirmation|submitted)/i.test(url) || /thank you for applying|application (?:has been )?(?:submitted|received)|we(?:'ve| have) received your application/i.test(txt);
-  const expired = /session\\/expired/i.test(url) || /form has been expired|due to inactivity|no longer accepting/i.test(txt);
+  const expired = /session\\/expired/i.test(url) || /form has been expired|due to inactivity|no longer accepting|sorry,?\\s*this job has expired|this job has expired|this job is no longer available/i.test(txt);
   return { url, ok, expired };
 })()`;
 

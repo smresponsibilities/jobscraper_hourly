@@ -481,12 +481,17 @@ export async function fetchAtsPostingMetadata(rawUrl, timeoutMs = 5000) {
         `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(parsed.slug)}/postings/${encodeURIComponent(parsed.jobId)}`,
         { signal: ctrl.signal }
       );
-      out.live = res.ok ? true : res.status === 404 || res.status === 410 ? false : null;
-      if (res.ok) {
-        const d = await res.json();
-        out.title = d.name || '';
-        out.company = d.company?.name || parsed.slug;
-        out.location = [d.location?.city, d.location?.country].filter(Boolean).join(', ');
+      if (res.status === 404 || res.status === 410) {
+        out.live = false;
+      } else if (res.ok) {
+        const d = await res.json().catch(() => null);
+        const closedStatus = d?.active === false || /closed|expired|filled|inactive/i.test(String(d?.status || ''));
+        out.live = !closedStatus;
+        if (d) {
+          out.title = d.name || '';
+          out.company = d.company?.name || parsed.slug;
+          out.location = [d.location?.city, d.location?.country].filter(Boolean).join(', ');
+        }
       }
     } else if (parsed.ats === 'breezy' && parsed.jobId) {
       const targetUrl = `https://${encodeURIComponent(parsed.slug)}.breezy.hr/p/${encodeURIComponent(parsed.jobId)}/apply`;

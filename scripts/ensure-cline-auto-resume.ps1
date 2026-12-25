@@ -15,7 +15,8 @@ if (Test-Path -LiteralPath $cfgPath) {
 }
 
 $running = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorAction SilentlyContinue | Where-Object {
-    $_.CommandLine -match 'cline_auto_continue\.py'
+    $_.CommandLine -match 'cline_auto_continue\.py' -and
+    $_.CommandLine -notmatch '--night-guardian|--mode(?:=|\s+)chatgpt|chatgpt_dots_config'
 })
 
 $hosts = @(Get-Process -Name 'cline-app','Code','Code - Insiders' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })

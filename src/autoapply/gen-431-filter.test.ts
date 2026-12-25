@@ -121,12 +121,16 @@ test('GEN-431: evaluateCandidateJobFit enforces zero-leak gating with whitelist 
   assert.equal(evaluateCandidateJobFit({ title: 'DevSecOps Engineer', company: 'eudia', location: 'Washington, DC, Remote' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Duty Engineer @ Ibis Mumbai BKC', company: 'AccorHotel', location: 'Mumbai, MH, in' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Software Engineer - Level II', company: 'Arch', location: 'Quezon City, NCR, ph' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Kajabi Website Development & Automation Virtual Assistant', company: '20four7VA', location: 'Worldwide, Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Backend Software Engineer', company: 'Inallmedia', location: 'Costa Rica, Remote' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'eAxle EMC & HV safety engineer', company: 'BoschGroup', location: 'Bengaluru, Karnataka, in' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'ELV Design Engineer', company: 'Johnson Controls', location: 'Gurgaon-Haryana-India' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'GPU Logic Design Engineer', company: 'Intel', location: 'India, Bangalore' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Software Design Engineer - LabVIEW', company: 'Applied', location: 'Bengaluru, India' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Software Engineer - LabVIEW', company: 'Applied', location: 'Bengaluru, India' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Trade Desk Support Engineer (Night Shift)', company: 'dvtrading', location: 'India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Security Operations Analyst', company: 'Version 1', location: 'Bengaluru, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'SOC Analyst', company: 'Version 1', location: 'India' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Junior Quant Researcher - ML Alpha Research', company: 'Squarepoint Capital', location: 'Bangalore, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'C++ Software Engineer', company: 'IMC', location: 'Mumbai, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'Quantitative Researcher', company: 'WorldQuant', location: 'Mumbai' }).allowed, true);

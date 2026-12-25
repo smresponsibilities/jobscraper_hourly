@@ -12,6 +12,16 @@ import { getImapConfig } from './lib/gh-otp.mjs';
 import { captureAndRecordConfirmation } from './record-manual-confirm.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { fetchAtsPostingMetadata, loadCandidate, parseAtsUrl, REPO_ROOT } from './lib/value-finder.mjs';
+import {
+  evaluateCandidateJobFit,
+  FOREIGN_ONLY_LOCATION_REGEX,
+  FOREIGN_UPPER_TOKEN_RE,
+  INDIA_LOCATION_REGEX,
+  ISO_FOREIGN_SUFFIX_RE,
+  NON_TECH_TITLE_REGEX,
+  TECH_ROLE_SIGNAL_REGEX,
+  US_STATE_SUFFIX_RE,
+} from '../src/autoapply/fit-rules.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,18 +29,8 @@ const DB_PATH = path.join(REPO_ROOT, 'state/autoapply/portal-review/queue.sqlite
 const PARKED_PATH = path.join(__dirname, 'parked-manual-rows.txt');
 const ATTEMPTS_PATH = path.join(__dirname, 'cu-batch-attempts.json');
 
-const ATS_PRIORITY = { greenhouse: 0, lever: 1, ashby: 2, breezy: 3, smartrecruiters: 4, teamtailor: 5, recruitee: 5, workable: 5, icims: 6 };
-const INDIA_LOC_RE = /\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|delhi(?:\s*[-/,]?\s*ncr)?|noida|gurgaon|gurugram|chennai|kolkata)\b/i;
-const GLOBAL_REMOTE_RE = /\b(worldwide|anywhere|global)\b/i;
-const US_STATE_SUFFIX_RE = /(?:,|\s)(?:AL|AK|AZ|AR|CA|CO|CT|DC|DE|FL|GA|HI|IA|ID|IL|IN|KS|KY|LA|MA|MD|ME|MI|MN|MO|MS|MT|NC|ND|NE|NH|NJ|NM|NV|NY|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VA|VT|WA|WI|WV|WY)\b/;
-const FOREIGN_UPPER_TOKEN_RE = /\b(?:US|UK|GB|EU|CET|CEST|EET|ET|EST|PST|MST|CST|EDT|PDT|CDT|MDT|EMEA|LATAM|APJ|AMER|NAMER|NORAM)\b|\bU\.S\.(?=\s|$|[),:/-])/;
-const ISO_FOREIGN_SUFFIX_RE = /(?:,\s*(?:gb|uk|de|fr|nl|au|sg|ie|es|it|se|no|dk|fi|pl|cz|pt|ch|at|be|jp|kr|ph|my|id|vn|br|mx|ar|cl|co|ua|il|za|eg|tr|ro|bg|hu|lt|lv|ee|hr|si|sk|gr))(?=\s|$|,)/i;
-const FOREIGN_LOCKED_RE = /\b(?:united states|u\.s\.|usa|us|canada|canadian|mississauga|toronto|vancouver|ontario|montreal|ottawa|calgary|edmonton|winnipeg|halifax|uk|united kingdom|london|europe|european|emea|latam|americas|south america|north america|latin america|america|north\s+central(?:\s+region)?|south\s+central(?:\s+region)?|mid[- ]?atlantic|new\s+england|pacific\s+northwest|tri[- ]state|estonia|slovenia|latvia|croatia|hungary|slovakia|poland|germany|singapore|ksa|saudi|uae|australia|san mateo|east bay|el cerrito|midwest|east coast|massachusetts|california|bucharest|romania|vilnius|kaunas|lithuania|paris|france|québec|quebec|spain|españa|italy|italian|bologna|milan|milano|rome|roma|turin|naples|florence|venice|belgium|brussels|senegal|dakar|costa rica|sofia|bulgaria|warsaw|lisbon|porto|braga|aveiro|portugal|luxembourg|tallinn|riga|krakow|wroclaw|gdansk|brno|zagreb|ljubljana|madrid|barcelona|berlin|munich|amsterdam|netherlands|stockholm|sweden|copenhagen|denmark|dublin|ireland|mexico|brazil|são paulo|sao paulo|buenos aires|argentina|santiago|chile|bogotá|bogota|colombia|lima|peru|helsinki|finland|oslo|norway|prague|czech|budapest|hungary|vienna|austria|zurich|switzerland|tel aviv|israel|dubai|abu dhabi|qatar|doha|egypt|cairo|nigeria|lagos|kenya|nairobi|south africa|cape town|philippines|manila|vietnam|ho chi minh|thailand|bangkok|malaysia|kuala lumpur|indonesia|jakarta|pakistan|karachi|lahore|bangladesh|dhaka|sri lanka|colombo|nepal|kathmandu|alabama|alaska|arizona|arkansas|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new york|new york city|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming|palo alto|mountain view|san francisco|boston|seattle|austin|chicago|denver|atlanta|miami|dallas|philadelphia|sacramento)(?![a-z])/i;
-const SENIOR_TITLE_RE = /\b(?:senior|sr\.?|staff|principal|lead|leader|leadership|tech\s+lead|team\s+lead|engineering\s+manager|manager|director|vice\s+president|\bvp\b|head\s+of|chief|cto|cio|ciso|architect|distinguished|fellow|sde\s*(?:iii|3|iv|4)|engineer\s*(?:iii|3|iv|4|v|5)|analyst\s*(?:iii|3|iv|4)|iii|iv|level\s*[45678]|expert|advisor)\b/i;
-const JUNIOR_OVERRIDE_RE = /\b(?:intern|internship|apprentice|apprenticeship|new\s+grad|graduate|fresher|trainee|entry[\s-]*level|junior|jr\.?|associate)\b/i;
+const ATS_PRIORITY = { greenhouse: 0, lever: 1, ashby: 2, breezy: 3, smartrecruiters: 4, teamtailor: 5, recruitee: 5, workable: 5, icims: 6, workday: 4 };
 const TIER1_QUANT_MAANG_RE = /\b(?:point72|squarepoint|imc(?:\s+trading)?|aqr|qube(?:\s+research)?|worldquant|jump\s+trading|jumptrading|hudson\s+river\s+trading|wehrtyou|hrttalentcommunity|akuna(?:\s+capital)?|tower\s+research|jane\s+street|janestreet|drw|five\s+rings|fiverings|xtx\s+markets|citadel|two\s+sigma|twosigma|d\.?\s*e\.?\s*shaw|millennium|balyasny|optiver|radix|susquehanna|sig\.com|openai|anthropic|perplexity|databricks|snowflake|confluent|cloudflare|clickhouse|modal|baseten|together\s*ai|elevenlabs|sarvam|linear|vercel|posthog|supabase|neon|turso|google|meta|microsoft|amazon|nvidia|apple|netflix|figma|scale\s*ai|ramp|notion|adobe|salesforce|cisco|rubrik|harness|browserstack|razorpay|postman|zscaler)\b/i;
-const MISMATCH_TITLE_RE = /\b(agent\s+maestro|open\s+application|general\s+application|talent\s+pool|talent\s+community|talent\s+network|always\s+recruiting|future\s+opportunities|speculative\s+application|revenue\s+cycle|pmo|project\s+management\s+office|service\s*desk|help\s*desk|it\s+infrastructure|information\s+security\s+officer|security\s+officer|channel\s+solutions?|gtm\s+systems?|revenue\s+operations|revops|professional\s+services|support\s+escalation|duty\s+engineer|calibration\s+engineer|sage\s+x3|amazon\s+connect|dialogflow|founding\s+design(?:\s+engineer|er)?|business\s+analyst|storyline\s+developer|instructional\s+designer|customer\s+relationship\s+executive|field\s+quality\s+engineer|freelance\s+ai\s+trainer|ai\s+trainers?(?:\s+network|\s+project)?|ai\s+training|language\s+specialist|voice\s+act(?:or|ing)|data\s+annotat(?:or|ion)|linguistic|translator|transcriber|native[- ]language\s+contributor|annotation\s+specialist|operations\s+engineer|linux\s+administrator|actuarial|trade\s+desk\s+support|logic\s+design|gpu\s+logic|labview|eaxle|hv\s+safety|elv\s+design|\bemc\b|infrastructure\s+support|system\s+support|trading\s+system\s+support|detection\s*(?:&|and)\s*response|it\s+engineer|z\/os|zlinux|mainframe|fpga|trust\s*(?:&|and)\s*edge|service\s*now|gainsight|hubspot|marketo|pardot|zuora|anaplan|netsuite|dynamics\s*365|home\s+health|registered\s+nurse|\brn\b|\brcm\b|intake|statistical\s+programmer|quant(?:itative)?\s+trader|\btrader\b|staff|principal|director|vp|vice president|head of|manager|distinguished|architect|senior manager|ios|android|embedded|firmware|hardware|pcb|c\+\+ kernel|salesforce|sap|workday|servicenow|guidewire|warehouse|manufacturing|production associate|assembler|designer|artworker|branding|brand designer|copywriter|creative director|creative associate|creative 2d|springboard|client services|insolvency|internal audit|volunteer|partnership operations|triage associate|do you want to work|graphic|driver|mechanic|technician|nurse|medical|pharmacist|recruiter|hr|human resources|accountant|legal|paralegal|sales|marketing|account executive|customer support|tier\s*1|spacecraft|administration|administrative|billing and invoicing|installer|installers|coordinator|field service|construction|maintenance|welder|electrician|plumber|hvac|janitor|cleaner|cashier|clerk|talent|representative|receptionist|concierge|collector|statistician|specialist|consultant|associate director|behavior analyst|bcba|psychotherapist|physiotherapist|veterinary|veterinarian|therapist|credentialing|controller|assistant|product\s+management|product\s+manager|program\s+management|program\s+manager|project\s+manager|scrum\s+master|product\s+owner|analog\s+(?:and\s+|&\s+)?mixed\s+signal|layout\s+engineer|physical\s+design|epoxy|photonic|photonics|optical\s+engineer|wafer|cleanroom|polymer|rtl\b|asic|vlsi|bridge\s+engineer|bridges|structures?\s+horizontal|plant\s+quality|product\s+certification|power\s+tools|graduate\s+engineer\s+trainee|engineer\s+trainee|civil\s+engineer|structural\s+engineer|mechanical\s+engineer|electrical\s+engineer|process\s+engineer|industrial\s+engineer|chemical\s+engineer|mining\s+engineer|aerospace\s+engineer|automotive\s+engineer|robotics\s+engineer|mechatronics|geotechnical|quantity\s+surveyor|cad|solidworks|revit|erp\s+consultant)\b|(?:^|[\s(/\-])(?:\.net(?:\s+core)?|asp\.net|c#)(?=$|[\s)/,\-])|(?:insolvency|office|sales|hr|benefits|payroll|contracts|clinical|operations)\s+(?:administrator|associate)\b|(?<!security\s|it\s|code\s|system\s)\baudit\b|(?<!software\s|cloud\s|system\s|systems\s|data\s|solution\s|solutions\s|enterprise\s|network\s|platform\s|ai\s|ml\s)\barchitecture\b/i;
-const GOOD_TITLE_RE = /\b(software|backend|full.?stack|frontend|ai|ml|machine learning|data|platform|cloud|devops|sde|sdet|swe|mts|sre|site reliability|qa|sdet|automation|security|systems|analytics|engineer|developer|python|java|typescript|react|new grad|apprentice|research)\b/i;
 
 function loadParkedIds() {
   if (!fs.existsSync(PARKED_PATH)) return new Set();
@@ -250,7 +250,7 @@ export function selectNextCandidates(limit = 20, opts = {}) {
       const polluterHaystack = `${String(p.company || '')} ${r.normalized_url}`;
       const rawTitle = String(p.title || '');
       if (/aisles?\s*(&|and)?\s*abroad|aisle_and_abroad|careers\s*in\s*travel|destination\s*knot|assist\s*world|knightdivisiontactical|knight\s*division|ao\s*garcia|go\s*rh|cclfg|connor,? clark|vetto|capco|partner\s*sandbox|rsc\s*testing|bug\s*bash/i.test(polluterHaystack) ||
-          (/\b(?:alpaca health|allara)\b/i.test(polluterHaystack) && !GOOD_TITLE_RE.test(rawTitle)) ||
+          (/\b(?:alpaca health|allara)\b/i.test(polluterHaystack) && !TECH_ROLE_SIGNAL_REGEX.test(rawTitle)) ||
           /dev\s*talent\s*network|devfuturetalent|invisible\s+agency|greenhouse\.io\/agency\b|prolific\s+academic|prolificacademicltd/i.test(polluterHaystack) ||
           /\b(?:talent\s+network|always\s+recruiting|freelance\s+ai\s+trainer|ai\s+trainers?\s+(?:network|project)|ai\s+training|language\s+specialist|voice\s+act(?:or|ing))\b/i.test(`${rawTitle} ${polluterHaystack}`)) {
         diag.polluter++;
@@ -280,36 +280,29 @@ export function selectNextCandidates(limit = 20, opts = {}) {
 
       let score = 0;
       score += (5 - (ATS_PRIORITY[parsed.ats] ?? 5)) * 100;
-      const isIndiaLoc = INDIA_LOC_RE.test(loc);
-      const isTitleIndia = INDIA_LOC_RE.test(title);
       // Skip rows currently leased by a sibling concurrent batch worker
       const expMs = typeof r.expires === 'number' ? r.expires : Date.parse(String(r.expires || '')) || 0;
       if (r.owner && expMs > Date.now()) continue;
-      // Title city/country suffix gate ("Software Engineer - Anaheim", "Data Scientist, United Kingdom")
-      const hasTitleCityLock = !isIndiaLoc && !isTitleIndia && ((/(?:^|\s|[a-z0-9])(?:[-\u2013|]|,)\s*[^-\u2013|,]+$/i.test(title) || /\([^)]*\)/.test(title)) && (FOREIGN_LOCKED_RE.test(title) || FOREIGN_UPPER_TOKEN_RE.test(title) || US_STATE_SUFFIX_RE.test(title) || ISO_FOREIGN_SUFFIX_RE.test(title)));
-      // "Anywhere in France/Belgium" or "Remote, gb" style strings are NOT global-remote (learnings #36/#119).
-      const hasForeignSuffix = ISO_FOREIGN_SUFFIX_RE.test(loc) && !isIndiaLoc;
-      const hasForeignToken = FOREIGN_LOCKED_RE.test(loc) || FOREIGN_UPPER_TOKEN_RE.test(loc) || US_STATE_SUFFIX_RE.test(loc);
-      const isGlobalRemote = GLOBAL_REMOTE_RE.test(loc) && !hasForeignToken && !hasForeignSuffix && !hasTitleCityLock;
-      const isExclusiveLock = /\b(?:us only|u\.s\. only|usa only|canada only|uk only|eu only|must reside in|security clearance|u\.s\. citizen)\b/i.test(loc + ' ' + title);
-      const isPlainRemote = /\bremote\b/i.test(loc) && !hasForeignToken && !hasForeignSuffix && !hasTitleCityLock;
-      const isRemoteApacOrOpen = Boolean(opts.includeRemote) && /\bremote\b/i.test(loc) && !hasForeignToken && !hasForeignSuffix && !isExclusiveLock && !hasTitleCityLock && !MISMATCH_TITLE_RE.test(title) && GOOD_TITLE_RE.test(title);
-      const isForeignLocked = hasTitleCityLock || hasForeignSuffix || (!isIndiaLoc && !isGlobalRemote && !isPlainRemote && !isRemoteApacOrOpen && hasForeignToken);
-      if ((isForeignLocked || isExclusiveLock) && !opts.includeForeign) { diag.foreignLocked++; continue; }
-      const isSeniorLocked = !opts.includeSenior && !opts.includeMismatched && SENIOR_TITLE_RE.test(title) && !JUNIOR_OVERRIDE_RE.test(title);
-      if (isSeniorLocked) { diag.seniorFiltered = (diag.seniorFiltered || 0) + 1; diag.negScore++; continue; }
-      const isTitleMismatch = MISMATCH_TITLE_RE.test(title);
-      if ((isTitleMismatch || !GOOD_TITLE_RE.test(title)) && !opts.includeMismatched) { diag.negScore++; continue; }
+      const fit = evaluateCandidateJobFit({
+        company: p.company || '',
+        title,
+        location: loc,
+        url: r.normalized_url,
+        description: p.description || '',
+        allowSenior: Boolean(opts.includeSenior || opts.includeMismatched),
+        allowMismatched: Boolean(opts.includeMismatched),
+        allowForeign: Boolean(opts.includeForeign),
+        allowPlainRemote: Boolean(opts.includeRemote) || !opts.includeForeign,
+      });
+      if (!fit.allowed) {
+        if (fit.reasons?.[0] === 'isolated_tenant' || fit.reasons?.[0] === 'clinical_non_tech_polluter') diag.polluter++;
+        else if (fit.reason === 'foreign_geo_locked_remote' || String(fit.reason || '').startsWith('foreign_location')) diag.foreignLocked++;
+        else if (String(fit.reason || '').startsWith('senior_title_filtered')) { diag.seniorFiltered = (diag.seniorFiltered || 0) + 1; diag.negScore++; }
+        else diag.negScore++;
+        continue;
+      }
       if (TIER1_QUANT_MAANG_RE.test(`${p.company || ''} ${r.normalized_url || ''}`)) score += 220;
-      if (isIndiaLoc) score += 220;
-      else if (isGlobalRemote) score += 160;
-      else if (isPlainRemote) score += 110;
-      else if (isRemoteApacOrOpen) score += 60;
-      else if (isForeignLocked) score -= 320;
-      else if (!loc.trim()) score += 40;
-      if (GOOD_TITLE_RE.test(title)) score += 90;
-      if (MISMATCH_TITLE_RE.test(title)) score -= 220;
-      if (!opts.includeMismatched && score < 0) { diag.negScore++; continue; }
+      score += Math.round(fit.priorityBonus / 10);
       if (p.isHourlyFresh || p.is_hourly_fresh || recentlyVerifiedLive) score += 120;
       if (ageDays > 240) score -= 120;
       else if (ageDays > 120) score -= 60;
