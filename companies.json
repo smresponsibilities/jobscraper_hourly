@@ -54706,7 +54706,7 @@
     "token": "careers.dhl.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-25T14:01:48.532Z"
+    "lastIndiaAt": "2026-12-25T15:01:41.110Z"
   },
   {
     "name": "Diageo",
@@ -57294,7 +57294,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-25T13:01:52.711Z"
+    "lastIndiaAt": "2026-12-25T15:01:41.110Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -60912,7 +60912,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "humanarchive",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-25T15:01:41.110Z"
   },
   {
     "name": "humaninterest",
@@ -62780,16 +62780,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "kano",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
-    "name": "Kansashealthsystem",
-    "ats": "workday",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "kansashealthsystem",
-    "host": "wd1",
-    "site": "careers",
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
