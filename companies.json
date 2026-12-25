@@ -26557,13 +26557,6 @@
     "token": "pryon"
   },
   {
-    "name": "Airia",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "airia"
-  },
-  {
     "name": "PS Logistics",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -60850,7 +60843,7 @@
     "token": "horizonindustrieslimited",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-21T23:26:24.427Z"
+    "lastIndiaAt": "2026-12-25T07:01:39.362Z"
   },
   {
     "name": "House Buyers of America",
