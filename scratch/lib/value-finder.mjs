@@ -31,13 +31,13 @@ export function loadCandidate(candidatePath = DEFAULT_CANDIDATE_PATH) {
 const METRIC_EDITION_DIR = path.join(REPO_ROOT, 'state/autoapply/resumes/metric-edition');
 
 const ARCHETYPE_MATRIX = {
-  DATA_ENGINEERING: ['data engineer', 'data engineering', 'pyspark', 'apache spark', 'spark', 'snowflake', 'etl', 'data warehouse', 'hive', 'olap', 'clickhouse', 'data pipeline', 'airflow', 'databricks', 'dbt', 'kafka', 'quant developer', 'quantitative developer'],
-  AI_ML_SYSTEMS: ['ml engineer', 'machine learning', 'deep learning', 'tensorflow', 'pytorch', 'scikit-learn', 'xgboost', 'llm', 'genai', 'rag', 'nlp', 'ai engineer', 'ai developer', 'ai/ml', 'applied ai', 'ai deployment', 'ai product', 'ai researcher', 'ai agent', 'mlops', 'fine-tuning', 'ml alpha', 'alpha research', 'quantitative researcher', 'quant researcher', 'deep researcher', 'research scientist'],
-  DEVOPS_CLOUD_PLATFORM: ['devops', 'sre', 'site reliability', 'kubernetes', 'k8s', 'terraform', 'docker', 'ci/cd', 'jenkins', 'aws', 'cloud engineer', 'platform engineer', 'prometheus', 'grafana'],
+  DATA_ENGINEERING: ['data engineer', 'data engineering', 'pyspark', 'apache spark', 'spark', 'snowflake', 'etl', 'data warehouse', 'hive', 'olap', 'clickhouse', 'data pipeline', 'data pipelines', 'airflow', 'databricks', 'dbt', 'kafka', 'quant developer', 'quantitative developer', 'analytics engineer'],
+  AI_ML_SYSTEMS: ['ml engineer', 'machine learning', 'deep learning', 'tensorflow', 'pytorch', 'scikit-learn', 'xgboost', 'llm', 'genai', 'rag', 'nlp', 'ai engineer', 'ai developer', 'ai/ml', 'applied ai', 'ai deployment', 'ai product', 'ai researcher', 'ai agent', 'mlops', 'fine-tuning', 'ml alpha', 'alpha research', 'quantitative researcher', 'quant researcher', 'quant research', 'quantitative research', 'research development', 'quantitative', 'quant', 'deep researcher', 'research scientist'],
+  DEVOPS_CLOUD_PLATFORM: ['devops', 'sre', 'site reliability', 'kubernetes', 'k8s', 'terraform', 'docker', 'ci/cd', 'jenkins', 'aws', 'cloud engineer', 'platform engineer', 'prometheus', 'grafana', 'security engineer', 'application security', 'appsec', 'cloud security', 'infosec', 'devsecops', 'cybersecurity'],
   FULLSTACK_REACT: ['fullstack', 'react', 'next.js', 'nextjs', 'typescript', 'frontend', 'full stack', 'full-stack', 'node.js', 'html5', 'css3', 'redux', 'tailwind', 'websocket'],
   SYSTEMS_LOWLEVEL: ['c++', 'c99', 'rust', 'webassembly', 'wasm', 'embedded', 'kernel', 'systems programming', 'low-level', 'low latency', 'low-latency', 'hpc', 'multithreading', 'posix', 'simd'],
-  BACKEND_DISTRIBUTED: ['java', 'spring boot', 'kafka', 'microservices', 'rest api', 'distributed systems', 'golang', 'postgresql', 'redis', 'oauth', 'mtls', 'rbac', 'backend'],
-  GENERAL_SWE: ['software engineer', 'data structures', 'algorithms', 'object oriented', 'git'],
+  BACKEND_DISTRIBUTED: ['java', 'spring boot', 'kafka', 'microservices', 'rest api', 'distributed systems', 'golang', 'postgresql', 'redis', 'oauth', 'mtls', 'rbac', 'backend', 'bpa', 'automation', 'workflow', 'python', 'api', 'risk technology'],
+  GENERAL_SWE: ['software engineer', 'software developer', 'sde', 'developer', 'data structures', 'algorithms', 'object oriented', 'git'],
 };
 
 function verifyMetricPair(pdfPath, hashes) {
@@ -1087,7 +1087,7 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\bwhere are you based\b/i.test(fullHint) && fType === 'textarea') {
     return hit(`${facts.currentLocationOnForms || `${p.city}, ${p.state}, ${p.country}`} (IST, UTC+5:30)`, 'personal.basedFreeText', 0.94);
   }
-  if ((/^(?:country|country\/region)\b/.test(cleanQuestionText(field.label || '')) || field.id === 'country' || /\b(country\/region.*based|which country.*based|where do you currently live|where is your current location|country of residence|citizenship|nationality|choose the country|what is your location|your location|are you based in)\b/.test(fullHint)) && !/phone|code|dial|authorized|sponsor/.test(fullHint)) {
+  if ((/^(?:country|country\/region)\b/.test(cleanQuestionText(field.label || '')) || field.id === 'country' || /\b(country\/region.*based|which country.*based|(?:in\s+)?what\s+country\s+(?:do|are)\s+you\b|country\s+(?:you\s+)?(?:currently\s+)?(?:live|reside)|where do you currently live|where is your current location|country of residence|citizenship|nationality|choose the country|what is your location|your location|are you based in)\b/.test(fullHint)) && !/phone|code|dial|authorized|sponsor/.test(fullHint)) {
     const opts = (field.options || []).map((o) => String((o && o.label) ?? (o && o.value) ?? o));
     const hasCountryOpt = opts.some((o) => /^(?:india|united states|afghanistan)$/i.test(o.trim()));
     if (opts.length >= 20 || hasCountryOpt || /country|nationality|citizenship/.test(fullHint)) {
@@ -1103,6 +1103,15 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     if (/\bus state\b|state will you (?:be working|work|relocate)/i.test(fullHint) && !/\bindia\b/.test(fullHint)) {
       return { value: null, confidence: 0, source: 'rule', rule: 'personal.usState_abstain', optionMatch: null, abstained: true, reason: 'US-state question but candidate is India-based' };
     }
+    if (/\bregion\b/i.test(fullHint) && (field.options?.length || field.widget === 'combobox' || ['select', 'combobox'].includes(fType))) {
+      if (field.options?.length) {
+        const regPick = ['India', 'APAC', 'Asia', 'Asia-Pacific', 'AMER', p.state].find((r) => r && matchOption(r, field.options, field));
+        if (regPick) return hit(regPick, 'personal.region', 0.95);
+      }
+      if (/\b(?:located|based|reside|live|currently)\b/i.test(fullHint)) {
+        return hit('APAC', 'personal.region', 0.93);
+      }
+    }
     return hit(p.state, 'personal.state', 0.96);
   }
   if (/\b(postal|zip|pin.?code|pincode)\b/.test(fullHint)) return hit(p.postalCode, 'personal.postalCode', 0.98);
@@ -1111,7 +1120,7 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   // Residency yes/no questions: answer ONLY from geography, never from the
   // hybrid QA bank (it once answered "Do you live in Texas?" Yes via the
   // "do you currently live in india" bank entry - WAVE-107 bugfix).
-  if (/\b(?:live|lives|reside|residing|based|located|local to)\b/i.test(fullHint) && (field.options?.length || fType === 'radio' || field.widget === 'combobox' || ['select', 'combobox'].includes(fType)) && !/work|authorized|sponsor|legally/.test(fullHint)) {
+  if (/\b(?:live|lives|reside|residing|based|located|local to)\b/i.test(fullHint) && !/\b(?:what|which)\s+country\b/i.test(fullHint) && (field.options?.length || fType === 'radio' || field.widget === 'combobox' || ['select', 'combobox'].includes(fType)) && !/work|authorized|sponsor|legally/.test(fullHint)) {
     if (/\b(?:india|bangalore|bengaluru|karnataka)\b/i.test(fullHint)) return hit(true, 'personal.livesInIndia', 0.97);
     if (/\b(?:hyderabad|mumbai|pune|chennai|delhi|ncr|noida|gurgaon)\b/i.test(fullHint)) {
       return hit(/\b(relocat|willing|open to|commute)\b/i.test(fullHint), 'personal.otherIndianCityCheck', 0.94);
@@ -1242,6 +1251,54 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\b(discharged|asked to resign)\b/.test(fullHint)) {
     return hit(false, 'experience.neverDischarged', 0.95);
   }
+  if (/\bdrivers?(?:'?s|\s+s)?\s+licen[cs]e\b/i.test(fullHint)) {
+    return hit(false, 'personal.driversLicenseNo', 0.95);
+  }
+  if (/\b(?:lift|carry)\b.*\b(?:\d+\s*(?:lbs?|pounds?)|heavy)\b/i.test(fullHint)) {
+    return hit(false, 'personal.liftingNo', 0.95);
+  }
+  if (/\b(?:possess|have|hold|any)\b.*\b(?:azure|aws|gcp|google\s+cloud|cloud|security)\s+certifications?\b/i.test(fullHint)) {
+    if (field.options?.length && matchOption('None', field.options, field)) return hit('None', 'certifications.none', 0.95);
+    return hit(field.options?.length ? false : 'None', 'certifications.none', 0.95);
+  }
+  if (/\b(?:nature\s+of\s+(?:the\s+)?violations?|any\s+violations?)\b/i.test(fullHint)) {
+    return hit('N/A', 'workAuthorization.noViolations', 0.95);
+  }
+  if (/\bworked\s+(?:at|for|with)\s+(?:a\s+|an\s+|the\s+)?[a-z0-9.&_-]{2,30}\s+in\s+the\s+past\b/i.test(fullHint) && !/morgan\s+stanley/i.test(fullHint)) {
+    return hit(false, 'workAuthorization.formerEmployee', 0.94);
+  }
+  if (/\bpessoa\s+com\s+defici/i.test(fullHint)) {
+    return hit(field.options?.length ? false : 'Não aplicável', 'eeo.disabilityPt', 0.94);
+  }
+  if (!/\b(?:answer|application|disclos|this form)\b/i.test(fullHint) && /\b(?:use|using|experience with)\b.*\b(?:ai\s+(?:platforms?|tools?)|ai-assisted\s+dev|copilot|cursor|chatgpt|claude)\b/i.test(fullHint)) {
+    if (field.options?.length) {
+      const mYes = matchOption('Yes, regularly', field.options, field) || matchOption('Yes', field.options, field);
+      return hit(mYes?.option?.label || true, 'skills.aiToolsUsage', 0.94);
+    }
+    return hit(
+      fType === 'checkbox' || fType === 'radio'
+        ? true
+        : 'Yes, I use AI coding and evaluation tools (GitHub Copilot, Cursor, Claude, ChatGPT) daily for development, debugging, and test automation.',
+      'skills.aiToolsUsage',
+      0.94,
+    );
+  }
+  if (/\bmanaging\s+linux\s+systems?\b.*\b(?:monitoring|elk|prometheus|grafana|splunk|new relic)\b/i.test(fullHint)) {
+    return hit(true, 'skills.linuxMonitoring', 0.92);
+  }
+  if (/^(?:ai evaluation|api integration\s*(?:&|and)?\s*automation|workflow design|workflow creation and optimization|machine learning support|data analysis and reporting|data validation and quality assurance|data organization and cleaning|analytic interpretation|predictive analytics)$/i.test(labelClean)) {
+    return hit(true, 'skills.verifiedCapability', 0.93);
+  }
+  if (/^(?:standard compliance|data labelling and annotation|data annotation|advanced nlp annotation|proofreading|editing|quality rating|data entry|keyword research and tagging|image\s*(?:&|and)?\s*video tagging|social media engagement|insights generation|taxonomy development|large-scale project management)$/i.test(labelClean)) {
+    return hit(false, 'skills.unverifiedNonCoreCapability', 0.92);
+  }
+  if (!/\b(?:sms|text\s*messag|whatsapp|marketing|promotional)\b/i.test(fullHint) && /\bspecifically be advised\b.*\binterviews?\b|\binterview(?:s)?\s+(?:conducted|process).*\bopt\b|\brecord(?:ed|ing)\b.*\binterviews?\b/i.test(fullHint)) {
+    if (field.options?.length) {
+      const mOpt = matchOption('Opt in', field.options, field) || matchOption('Yes', field.options, field);
+      if (mOpt?.option?.label) return hit(mOpt.option.label, 'declarations.interviewConsentOptIn', 0.94);
+    }
+    return hit('Opt in', 'declarations.interviewConsentOptIn', 0.93);
+  }
   if (/\b(opt[\s-]?in|consent|receive|subscribe)\b.*\b(text\s*messag|sms|whatsapp)\b|\b(?:receive|provide you)\s*(?:text|sms|whatsapp)\b|\btext\/sms updates\b|\bsms[-_ ]?(?:consent|opt|updates?)\b|\bsmsconsent\b/i.test(fullHint)) {
     const isMarketing = /\b(marketing|promotional|newsletter|commercial|special\s+offers|advertising)\b/i.test(fullHint);
     const isApplicationJourney = /\b(?:(?:your|this|the)\s+application(?:\s+(?:journey|status|updates?|process))?|application\s*(?:journey|status|updates?|process)|interview)\b/i.test(fullHint);
@@ -1275,8 +1332,8 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     if (field.options?.length) return hit(matchOption('No', field.options, field) ? 'No' : false, 'professional.servingNoticeNo', 0.96);
     return hit('No', 'professional.servingNoticeNo', 0.96);
   }
-  if (/\b(notice.?period|how soon (?:can you|you can|will you|you will) (?:join|start)|when (?:can you|you can|will you|you will) (?:start|join|be available(?:\s+to\s+join)?)|availabilit?y to join|available to join|days notice|earliest (?:start|available|joining))\b/.test(fullHint)) {
-    if (fType === 'date') return hit(new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10), 'professional.noticeDate', 0.92);
+  if (/\b(notice.?period|how soon (?:can you|you can|will you|you will) (?:join|start)|when (?:can you|you can|will you|you will) (?:start|join|be available(?:\s+to\s+join)?)|availabilit?y to join|available to join|days notice|earliest (?:start|available|joining)|(?:target|desired|preferred|anticipated)\s+start\s+date)\b/.test(fullHint)) {
+    if (fType === 'date' || /\bstart\s+date\b/.test(fullHint)) return hit(new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10), 'professional.noticeDate', 0.94);
     if (field.options?.length || fType === 'radio') return hit('Immediate', 'professional.noticePeriodOptions', 0.96);
     if (/\bdays|numeric|number|months|weeks\b/.test(fullHint) || fType === 'number') return hit('0', 'professional.noticePeriodDays', 0.97);
     return hit('Immediate (0 days notice period; available right away)', 'professional.noticePeriodText', 0.94);
@@ -1289,7 +1346,7 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     return hit(field.options?.length ? 'Graduated' : 'Graduated (2026)', 'education.graduated2026', 0.93);
   }
   if (/\bweekdays per week\b/i.test(fullHint)) return hit(String(prof.officeAttendance?.maxDaysPerWeek || 5), 'professional.maxWeekdays', 0.94);
-  if (/\bwhat\s+(?:speaking\s+)?language\(?s\)?\s+(?:can you speak|are you fluent in)\b|\blanguages? (?:do|can) you speak\b|\bfluent\b.*\bother\s+than\s+english\b|\bfluent\s+languages?\b/i.test(fullHint)) {
+  if (/\bwhat\s+(?:speaking\s+)?language\(?s\)?\s+(?:can you speak|are you fluent in)\b|\blanguages? (?:do|can) you speak\b|\bfluent\b.*\bother\s+than\s+english\b|\bfluent\s+languages?\b|\bproficient\s+in\s+any\s+other\s+languages?\b|\b(?:indicate|list)\s+(?:the\s+)?languages?\s+(?:that\s+)?you\s+speak\b/i.test(fullHint)) {
     if (field.options?.length) {
       if (/\bother\s+than\s+english\b/i.test(fullHint)) {
         const langPick = ['Hindi', 'Hindustani', 'None'].find((candLang) => matchOption(candLang, field.options, field));
@@ -1324,8 +1381,9 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     return hit(needsSponsor, `auth.sponsorship_${ctxLoc.target}`, 0.94);
   }
   if (/\b(legally (?:authorized|eligible)|authorized to work|eligible (?:to work|for employment)|right to work|work authorization|work eligibility)\b/.test(fullHint)) {
-    const authorized = ctxLoc.target === 'india';
-    return hit(authorized, `auth.authorized_${ctxLoc.target}`, 0.94);
+    const qForeignWork = /\b(?:in|within|for)\s+(?:the\s+)?(?:u\.?\s*s\.?|united\s+states|usa|u\.?\s*k\.?|united\s+kingdom|canada|australia|germany|europe|eu|singapore|ireland|uae|dubai|netherlands|france|spain|japan)\b/i.test(fullHint) && !/\bindia\b/i.test(fullHint);
+    const authorized = qForeignWork ? false : ctxLoc.target === 'india';
+    return hit(authorized, `auth.authorized_${qForeignWork ? 'foreign_q' : ctxLoc.target}`, 0.95);
   }
 
   // Compliance / background / consent / EEO / referrals
@@ -1413,6 +1471,9 @@ export function composeGroundedParagraph(field, context = {}, candidate = loadCa
   const rawLabel = normalizeText([field.label, field.ariaLabel, field.placeholder].filter(Boolean).join(' '));
   const q = cleanQuestionText(rawLabel);
   if (!q || q.length < 6) return null;
+  if (fType !== 'textarea' && q.split(/\s+/).length <= 5 && !/\b(describe|explain|tell us|elaborate|why|summary|motivation|ambitions)\b/i.test(q)) {
+    return null;
+  }
 
   // Never hallucinate PII, short dates/salaries, referrals, or excluded skills
   if (/\b(pan|aadhaar|aadhar|ssn|passport|social security|date of birth|dob|salary|ctc|compensation|expected pay|notice period|referr?er|which city|postal|zip|phone|email)\b/.test(q)) {

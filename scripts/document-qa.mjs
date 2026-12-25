@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { runRetrospectiveQaAudit } from './audit-qa-retrospective.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -120,6 +121,13 @@ export function buildQaDocumentation(opts = {}) {
     .map(([ans, qs]) => ({ answer: ans, questionCount: qs.size }))
     .sort((a, b) => b.questionCount - a.questionCount);
 
+  const retro = runRetrospectiveQaAudit({
+    qaCacheDbPath: qaDbPath,
+    fillsPath,
+    candidatePath,
+    fixCache: false,
+  });
+
   const fillFailures = [];
   for (const run of fills.slice(-40)) {
     for (const item of run.items || []) {
@@ -138,13 +146,21 @@ export function buildQaDocumentation(opts = {}) {
   lines.push(`- Recent LLM cache writes (\`qa-cache-writes.jsonl\`): **${qaWrites.length}**`);
   lines.push(`- Profile \`qaBank\` static pairs: **${Object.keys(qaBank).length}**`);
   lines.push(`- Flagged duplicate cached answers (>35 chars across >=2 distinct questions): **${duplicateAnswers.length}**`);
+  lines.push(`- Retrospective unsafe/poisoned cache rows: **${retro.unsafeCacheRows}**`);
+  lines.push(`- Retrospective suboptimal historical resume picks: **${retro.suboptimalResumeCount}/${retro.resumeAudits.length}**`);
   lines.push(`- Recent failed field fills: **${fillFailures.length}**`);
   lines.push('');
 
   lines.push('## 1. Anomaly & Duplicate Answer Audit');
-  if (!anomalies.length && !duplicateAnswers.length && !fillFailures.length) {
+  if (!anomalies.length && !duplicateAnswers.length && !fillFailures.length && !retro.unsafeDetails.length && !retro.fillIssues.length) {
     lines.push('- None flagged.');
   } else {
+    for (const u of retro.unsafeDetails.slice(0, 20)) {
+      lines.push(`- **[${u.reason} x${u.hits}]** Q="${mdCell(u.question, 60)}" -> \`${mdCell(u.answer, 50)}\` (\`${u.provider}\`)`);
+    }
+    for (const fi of retro.fillIssues.slice(-15)) {
+      lines.push(`- **[RETRO_${fi.kind} ${mdCell(fi.title, 30)}]** Q="${mdCell(fi.label, 50)}" val=\`${mdCell(fi.value, 40)}\` (${mdCell(fi.reason, 40)})`);
+    }
     for (const a of anomalies.slice(0, 20)) {
       lines.push(`- **[${a.kind}]** ${a.detail}`);
     }
@@ -153,6 +169,18 @@ export function buildQaDocumentation(opts = {}) {
     }
     for (const f of fillFailures.slice(-20)) {
       lines.push(`- **[FILL_FAILED ${mdCell(f.company || f.ats, 24)}]** Q="${mdCell(f.label, 55)}" reason=\`${mdCell(f.reason, 70)}\``);
+    }
+  }
+  lines.push('');
+
+  lines.push('## 1b. Retrospective Resume Selection Audit (`fills.jsonl`)');
+  if (!retro.resumeAudits.length) {
+    lines.push('_No recorded resume selections yet._');
+  } else {
+    lines.push('| Title | Used PDF | Expected Best Verified PDF | Status |');
+    lines.push('|---|---|---|---|');
+    for (const ra of retro.resumeAudits.slice(-20).reverse()) {
+      lines.push(`| ${mdCell(ra.title, 55)} | \`${ra.usedPdf || '-'}\` | \`${ra.expectedPdf || '-'}\` | \`${ra.status}\` |`);
     }
   }
   lines.push('');
@@ -207,6 +235,8 @@ export function buildQaDocumentation(opts = {}) {
     qaBankCount: Object.keys(qaBank).length,
     duplicateAnswersCount: duplicateAnswers.length,
     anomaliesCount: anomalies.length,
+    unsafeCacheRows: retro.unsafeCacheRows,
+    suboptimalResumeCount: retro.suboptimalResumeCount,
     recentFailuresCount: fillFailures.length,
   };
 }

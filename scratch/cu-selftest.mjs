@@ -9,6 +9,7 @@ import { pickTarget } from './lib/cdp.mjs';
 import { resolveGreenhouseEmbedUrl, selectNextCandidates, unparkFixableRows, parkAndCloseRows, loadAttemptMap, bumpAttemptCount, clearAttemptCount } from './cu-run-batch.mjs';
 import { ITI_CONTAINER_SELECTOR, appendFillAuditRecord, buildPlainResumeText, isOtpSecurityField, isUploadTriggerLabel } from './cu-fill.mjs';
 import { ensureEnvLoaded, isQaCacheEntrySafe, resolveWithLlmAndCache } from './lib/llm-cache-bridge.mjs';
+import { runRetrospectiveQaAudit } from '../scripts/audit-qa-retrospective.mjs';
 import { recordManualConfirmation } from './record-manual-confirm.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { decodeQuotedPrintableMime, extractSecurityOtpFromMime, getImapConfig } from './lib/gh-otp.mjs';
@@ -1135,6 +1136,56 @@ check('Quant/Tier-1 unlock + priority + Senior/US(Remote)/DC/Ops reject + Quant 
     sdb.close();
     const secOpsPicked = selectNextCandidates(10, { dbPath: secOpsDb, includeRemote: true, includeSr: true });
     assert.deepEqual(secOpsPicked.map((x) => x.id), ['v1_swe_ok']);
+
+    // Role-resume specialization & newly ported deterministic Q&A + retrospective audit
+    assert.equal(path.basename(selectVerifiedRoleResume({ title: 'Engineering - Security Engineer - Associate', company: 'AQR' })), 'DEVOPS_CLOUD_PLATFORM.pdf');
+    assert.equal(path.basename(selectVerifiedRoleResume({ title: 'Engineering - Quant Research Development - GSS - Associate', company: 'AQR' })), 'AI_ML_SYSTEMS.pdf');
+    assert.equal(path.basename(selectVerifiedRoleResume({ title: 'Software Engineer, BPA', company: 'Point72' })), 'BACKEND_DISTRIBUTED.pdf');
+    assert.equal(path.basename(selectVerifiedRoleResume({ title: 'Desk Quant Analyst', company: 'Squarepoint Capital' })), 'AI_ML_SYSTEMS.pdf');
+    assert.equal(path.basename(selectVerifiedRoleResume({ title: 'Software Developer - Risk Technology', company: 'Squarepoint Capital' })), 'GENERAL_SWE.pdf');
+    assert.equal(path.basename(selectVerifiedRoleResume({ title: 'Software Engineer', company: 'Acme' })), 'GENERAL_SWE.pdf');
+
+    const genericCtx = { company: 'Acme', title: 'Software Engineer', url: 'https://boards.greenhouse.io/acme/jobs/1' };
+    assert.equal(resolveField({ label: 'Do you possess any Azure certifications? *', type: 'text' }, genericCtx).value, 'None');
+    assert.equal(resolveField({ label: "Do you currently hold a valid driver's license?*", type: 'text' }, genericCtx).value, 'No');
+    assert.equal(resolveField({ label: 'Are you able to safely lift up to 100 pounds?*', type: 'text' }, genericCtx).value, 'No');
+    assert.equal(resolveField({ label: 'In what country do you currently live? *', type: 'select', options: ['Select...', 'Afghanistan', 'French Southern Territories', 'India'] }, genericCtx).value, 'India');
+    assert.equal(resolveField({ label: 'Please select the region you are currently located in', type: 'select', options: ['EMEA', 'AMERICAS', 'APAC'] }, genericCtx).value, 'APAC');
+    assert.equal(resolveField({ label: 'Please select the region you are currently located in*', type: 'text', widget: 'combobox', options: [] }, genericCtx).value, 'APAC');
+    assert.equal(resolveField({ label: 'Please specifically be advised that interviews conducted during our interview process may be recorded', type: 'text', widget: 'combobox', options: [] }, genericCtx).value, 'Opt in');
+    assert.equal(resolveField({ label: 'Are you legally eligible for employment in the US?*', type: 'text' }, genericCtx).value, 'No');
+    const startRes = resolveField({ label: 'Please provide your target start date.', type: 'text' }, genericCtx);
+    assert.match(String(startRes.value), /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(String(startRes.value) >= new Date().toISOString().slice(0, 10));
+    assert.equal(resolveField({ label: 'Have you worked at a DIG in the past?*', type: 'text' }, genericCtx).value, 'No');
+    assert.equal(resolveField({ label: 'If yes, how many and what were the nature of the violations? If no, enter N/A*', type: 'text' }, genericCtx).value, 'N/A');
+    assert.equal(resolveField({ label: 'AI Evaluation', type: 'checkbox' }, genericCtx).value, true);
+    assert.equal(resolveField({ label: 'Workflow Design', type: 'checkbox' }, genericCtx).value, true);
+    assert.equal(resolveField({ label: 'API Integration & Automation', type: 'checkbox' }, genericCtx).value, true);
+    assert.equal(resolveField({ label: 'Data Annotation', type: 'checkbox' }, genericCtx).value, false);
+    assert.equal(resolveField({ label: 'Standard Compliance', type: 'checkbox' }, genericCtx).value, false);
+
+    assert.equal(isQaCacheEntrySafe('What is your annual salary expectation?', ['Select...', '₹12L'], { action: 'select_indices', optionIndices: [0] }), false);
+    assert.equal(isQaCacheEntrySafe('What country do you currently live in?', ['Select...', 'French Southern Territories', 'India'], { action: 'select_indices', optionIndices: [1] }), false);
+    assert.equal(isQaCacheEntrySafe('Please provide your target start date.', [], { action: 'fill_text', textValue: '2026-08-11' }), false);
+    assert.equal(isQaCacheEntrySafe('Workflow Design', [], { action: 'fill_text', textValue: 'No' }), false);
+
+    const retroDb = path.join(tmpDir, 'retro-qa.sqlite');
+    const rdb = new DatabaseSync(retroDb);
+    rdb.exec('CREATE TABLE qa_cache (cache_key TEXT PRIMARY KEY, question TEXT NOT NULL, options_json TEXT NOT NULL, decision_json TEXT NOT NULL, provider TEXT NOT NULL, hits INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, last_hit_at TEXT NOT NULL)');
+    rdb.prepare('INSERT INTO qa_cache VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run('bad1', 'What country do you currently live in?', JSON.stringify(['Select...', 'French Southern Territories', 'India']), JSON.stringify({ action: 'select_indices', optionIndices: [1], confidence: 0.95 }), 'gemini', 3, '2026-12-20T00:00:00Z', '2026-12-25T00:00:00Z');
+    rdb.prepare('INSERT INTO qa_cache VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run('good1', 'Do you enjoy distributed architecture?', JSON.stringify(['Yes', 'No']), JSON.stringify({ action: 'select_indices', optionIndices: [0], confidence: 0.95 }), 'gemini', 2, '2026-12-20T00:00:00Z', '2026-12-25T00:00:00Z');
+    rdb.close();
+    const retroFills = path.join(tmpDir, 'fills.jsonl');
+    fs.writeFileSync(retroFills, JSON.stringify({ at: '2026-12-25T21:45:00Z', title: 'Engineering - Security Engineer - Associate at AQR', company: 'AQR', items: [{ label: 'Attach', value: 'D:\\resumes\\MASTER.pdf', rule: 'resume_pdf', ok: true }, { label: 'Please provide your target start date.', value: '2026-08-11', ok: true }] }) + '\n', 'utf8');
+    const retroBefore = runRetrospectiveQaAudit({ qaCacheDbPath: retroDb, fillsPath: retroFills, fixCache: true });
+    assert.equal(retroBefore.unsafeCacheRows, 1);
+    assert.equal(retroBefore.fixedDeletedCount, 1);
+    assert.equal(retroBefore.suboptimalResumeCount, 1);
+    assert.equal(retroBefore.fillIssues.some((x) => x.kind === 'PAST_TARGET_DATE'), true);
+    const retroAfter = runRetrospectiveQaAudit({ qaCacheDbPath: retroDb, fillsPath: retroFills, fixCache: false });
+    assert.equal(retroAfter.unsafeCacheRows, 0);
+    assert.equal(retroAfter.totalCacheRows, 1);
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
