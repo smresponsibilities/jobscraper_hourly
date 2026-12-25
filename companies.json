@@ -20465,13 +20465,6 @@
     "token": "omgnetherlands"
   },
   {
-    "name": "omnicomhealth",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "omnicomhealth"
-  },
-  {
     "name": "Omnisend",
     "ats": "lever",
     "industry": "tech",
@@ -56451,7 +56444,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "epoch-ai",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-25T23:02:15.514Z"
   },
   {
     "name": "EQ Bank | Equitable Bank",
@@ -81548,7 +81541,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "Priceline",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-25T23:02:15.514Z"
   },
   {
     "name": "ProArch",
