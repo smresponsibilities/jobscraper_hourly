@@ -287,6 +287,95 @@ export async function pollGreenhouseOtp({ companyHint = '', sinceMs = Date.now()
 }
 
 /**
+ * Extract Workday verification activation URL or OTP code from decoded MIME content.
+ */
+export function extractWorkdayVerificationFromMime(decoded) {
+  const clean = String(decoded || '').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
+  const urlMatches = [...clean.matchAll(/https?:\/\/[^\s"'<>]+\.myworkday(?:jobs|site)\.com\/[^\s"'<>]+/gi)]
+    .map((m) => m[0].replace(/[),.]+$/, ''));
+  const activationUrl = urlMatches.find((u) => /activate|verify|confirm|token=|email/i.test(u) && !/\.(?:png|jpg|svg|css|js|ico)\b/i.test(u)) || null;
+  const otpCode = extractSecurityOtpFromMime(clean) || null;
+  return { activationUrl, otpCode };
+}
+
+/**
+ * Poll IMAP INBOX for a fresh unconsumed Workday verification link or OTP code.
+ */
+export async function pollWorkdayVerificationEmail({ hostHint = '', sinceMs = Date.now() - 180_000, maxWaitMs = 28_000 } = {}) {
+  const cfg = getImapConfig();
+  if (!cfg.configured) {
+    return { found: false, reason: 'IMAP_NOT_CONFIGURED' };
+  }
+  const tenantSlug = String(hostHint || '').split('.')[0].toLowerCase();
+  const deadline = Date.now() + maxWaitMs;
+  const minEpoch = sinceMs - 10_000;
+
+  while (Date.now() < deadline) {
+    const result = await withCrossProcessImapLock(async () => {
+      const consumed = loadConsumedOtpCodes();
+      const client = new ImapFlow({
+        host: cfg.host,
+        port: cfg.port,
+        secure: true,
+        auth: { user: cfg.user, pass: cfg.pass },
+        logger: false,
+        connectionTimeout: 15_000,
+        greetingTimeout: 15_000,
+        socketTimeout: 30_000,
+      });
+      client.on('error', () => {});
+      try {
+        await client.connect();
+        const lock = await client.getMailboxLock('INBOX');
+        try {
+          const total = client.mailbox ? client.mailbox.exists : 0;
+          if (total <= 0) return null;
+          const resUids = await client.search({ since: new Date(Date.now() - 20 * 60 * 1000) }, { uid: true }).catch(() => []);
+          const uids = Array.isArray(resUids) ? resUids : [];
+          const messages = [];
+          for (const uid of uids.slice(-15).reverse()) {
+            try {
+              const msg = await client.fetchOne(String(uid), { envelope: true, source: true }, { uid: true });
+              if (!msg) continue;
+              const dt = msg.envelope?.date ? new Date(msg.envelope.date) : new Date();
+              if (dt.getTime() < minEpoch) continue;
+              messages.push({
+                date: dt,
+                subject: String(msg.envelope?.subject || ''),
+                sourceText: msg.source ? msg.source.toString('utf8') : '',
+              });
+            } catch {}
+          }
+          messages.sort((a, b) => b.date.getTime() - a.date.getTime());
+          for (const m of messages) {
+            const hay = `${m.subject} ${m.sourceText.slice(0, 3000)}`.toLowerCase();
+            if (!/workday|verify|activate|one-time|passcode|verification code/i.test(hay)) continue;
+            if (tenantSlug && !hay.includes(tenantSlug) && !/workday/.test(hay)) continue;
+            const decoded = decodeQuotedPrintableMime(m.sourceText);
+            const { activationUrl, otpCode } = extractWorkdayVerificationFromMime(decoded);
+            const key = activationUrl || otpCode;
+            if (!key || consumed.has(key)) continue;
+            recordConsumedOtpCode(key);
+            return { found: true, activationUrl, otpCode, subject: m.subject };
+          }
+        } finally {
+          lock.release();
+        }
+      } catch {
+        return null;
+      } finally {
+        await client.logout().catch(() => { try { client.close(); } catch {} });
+      }
+      return null;
+    });
+    if (result?.found) return result;
+    if (Date.now() + 3500 < deadline) await new Promise((r) => setTimeout(r, 3500));
+    else break;
+  }
+  return { found: false, reason: 'WORKDAY_VERIFICATION_TIMEOUT' };
+}
+
+/**
  * Populate Greenhouse split security-input-0..7 or single security code box via CDP
  * across top document and same-origin iframes, returning fresh Submit button coords if present.
  */

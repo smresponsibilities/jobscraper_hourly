@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { activateTab, connectCdp, DEFAULT_CDP_PORT, ensureAnchorAndCloseTab, listTargets, navigateTab, pickTarget } from './lib/cdp.mjs';
 import { formatBlindReport, inspectTab } from './cu-inspect.mjs';
 import { buildQaDocumentation } from '../scripts/document-qa.mjs';
-import { matchConsentOption, matchOption, matchUnlistedSchoolOption, resolveBatch } from './lib/value-finder.mjs';
-import { getImapConfig, injectGreenhouseSecurityOtp, pollGreenhouseOtp } from './lib/gh-otp.mjs';
+import { matchConsentOption, matchOption, matchUnlistedSchoolOption, loadCandidate, resolveBatch } from './lib/value-finder.mjs';
+import { getImapConfig, injectGreenhouseSecurityOtp, pollGreenhouseOtp, pollWorkdayVerificationEmail } from './lib/gh-otp.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { captureAndRecordConfirmation } from './record-manual-confirm.mjs';
 
@@ -701,29 +701,158 @@ function loadWorkdayCredential(jobUrl) {
   }
 }
 
-async function tryWorkdayAuthSignIn(cdp, jobUrl) {
+function saveWorkdayCredential(jobUrl, email, password) {
+  try {
+    const host = new URL(String(jobUrl || '')).hostname.toLowerCase();
+    if (!host || !email || !password) return false;
+    const credPath = path.join(__dirname, '..', 'state', 'autoapply', 'portal-review', 'workday-accounts.json');
+    fs.mkdirSync(path.dirname(credPath), { recursive: true });
+    let store = {};
+    if (fs.existsSync(credPath)) {
+      try { store = JSON.parse(fs.readFileSync(credPath, 'utf8')) || {}; } catch { store = {}; }
+    }
+    store[host] = { email: String(email), password: String(password), updatedAt: new Date().toISOString() };
+    fs.writeFileSync(credPath, JSON.stringify(store, null, 2), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
+  let host = '';
+  try { host = new URL(String(jobUrl || '')).hostname.toLowerCase(); } catch {}
   const cred = loadWorkdayCredential(jobUrl);
-  if (!cred) return { ok: false, reason: 'no_stored_workday_account' };
+  const cand = loadCandidate();
+  const candEmail = String(cand?.personal?.email || process.env.AUTOAPPLY_EMAIL || '').trim();
+  const authStartedAt = Date.now() - 10_000;
+
   await cdp.evalJs(`(() => {
-    const link = document.querySelector('[data-automation-id="signInLink"]');
-    if (link) link.click();
-  })()`, { timeout: 2500 }).catch(() => {});
-  await new Promise((r) => setTimeout(r, 700));
-  const filledCreds = await cdp.evalJs(`(() => {
-    const emailEl = document.querySelector('[data-automation-id="email"] input, input[data-automation-id="email"], input[type="email"]:not([data-automation-id="beecatcher"])');
-    const passEl = document.querySelector('[data-automation-id="password"] input, input[data-automation-id="password"], input[type="password"]:not([data-automation-id="beecatcher"])');
-    if (!emailEl || !passEl) return false;
+    const ck = document.querySelector('[data-automation-id="legalNoticeAcceptButton"]');
+    if (ck) ck.click();
+  })()`, { timeout: 2000 }).catch(() => {});
+
+  // 1. Prefer passwordless "Continue with Candidate Profile" if tenant exposes it
+  const hasCandidateProfileBtn = await cdp.evalJs(`(() => {
+    const btn = [...document.querySelectorAll('button, [role="button"]')].find((b) => /continue with (?:workday )?candidate profile/i.test((b.innerText || '').trim()));
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`, { timeout: 3000 }).catch(() => false);
+  if (hasCandidateProfileBtn && candEmail) {
+    await new Promise((r) => setTimeout(r, 1500));
+    await cdp.evalJs(`(() => {
+      const emailEl = document.querySelector('input[type="email"]:not([data-automation-id="beecatcher"]), input[autocomplete="username"]:not([data-automation-id="beecatcher"])');
+      if (emailEl) {
+        const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        emailEl.focus();
+        if (s) s.call(emailEl, ${JSON.stringify(candEmail)}); else emailEl.value = ${JSON.stringify(candEmail)};
+        emailEl.dispatchEvent(new Event('input', { bubbles: true }));
+        emailEl.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const nextBtn = [...document.querySelectorAll('button, input[type="submit"]')].find((b) => /^(?:continue|next|send code|sign in)$/i.test((b.innerText || b.value || '').trim()));
+      if (nextBtn) nextBtn.click();
+    })()`, { timeout: 3000 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 2000));
+    const otpMail = await pollWorkdayVerificationEmail({ hostHint: host, sinceMs: authStartedAt, maxWaitMs: 28_000 }).catch(() => ({ found: false }));
+    if (otpMail?.found && otpMail.otpCode) {
+      await cdp.evalJs(`(() => {
+        const inp = document.querySelector('input[autocomplete="one-time-code"]:not([data-automation-id="beecatcher"]), input[data-automation-id*="verificationCode" i], input[name*="otp" i], input[id*="otp" i]');
+        if (!inp) return false;
+        const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        inp.focus();
+        if (s) s.call(inp, ${JSON.stringify(otpMail.otpCode)}); else inp.value = ${JSON.stringify(otpMail.otpCode)};
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        const btn = [...document.querySelectorAll('button, input[type="submit"]')].find((b) => /verify|submit|continue|sign in|next/i.test((b.innerText || b.value || '').trim()));
+        if (btn) btn.click();
+        return true;
+      })()`, { timeout: 3000 }).catch(() => false);
+      await new Promise((r) => setTimeout(r, 3200));
+      return { ok: true, mode: 'candidate_profile_otp' };
+    }
+  }
+
+  // 2. Stored tenant credentials -> Sign In
+  if (cred) {
+    await cdp.evalJs(`(() => {
+      const link = document.querySelector('[data-automation-id="signInLink"], [data-automation-id="utilityButtonSignIn"]');
+      if (link) link.click();
+    })()`, { timeout: 2500 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 900));
+    const filledCreds = await cdp.evalJs(`(() => {
+      const emailEl = document.querySelector('[data-automation-id="email"] input, input[data-automation-id="email"], input[type="email"]:not([data-automation-id="beecatcher"]), input[autocomplete="username"]:not([data-automation-id="beecatcher"])');
+      const passEl = document.querySelector('[data-automation-id="password"] input, input[data-automation-id="password"], input[type="password"]:not([data-automation-id="beecatcher"])');
+      if (!emailEl || !passEl) return false;
+      const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      const setVal = (el, v) => { el.focus(); if (s) s.call(el, v); else el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+      setVal(emailEl, ${JSON.stringify(cred.email)});
+      setVal(passEl, ${JSON.stringify(cred.password)});
+      const btn = document.querySelector('[data-automation-id="signInSubmitButton"], [data-automation-id="click_filter"], button[type="submit"]');
+      if (btn) btn.click();
+      return Boolean(btn);
+    })()`, { timeout: 4000 }).catch(() => false);
+    if (filledCreds) {
+      await new Promise((r) => setTimeout(r, 3800));
+      return { ok: true, mode: 'stored_signin' };
+    }
+  }
+
+  // 3. No stored credential -> Create Account + save credential + poll IMAP activation/OTP
+  if (!candEmail) return { ok: false, reason: 'no_stored_workday_account' };
+  const genPassword = process.env.WORKDAY_DEFAULT_PASSWORD || 'Sm#Wd2026!Job';
+  const signupSent = await cdp.evalJs(`(() => {
+    const createLink = document.querySelector('[data-automation-id="createAccountLink"]');
+    if (createLink && !document.querySelector('[data-automation-id="createAccountSubmitButton"]')) createLink.click();
+    const emailEl = document.querySelector('[data-automation-id="email"] input, input[data-automation-id="email"], input[type="email"]:not([data-automation-id="beecatcher"]), input[autocomplete="username"]:not([data-automation-id="beecatcher"])');
+    const pwEls = [...document.querySelectorAll('input[type="password"]:not([data-automation-id="beecatcher"])')];
+    if (!emailEl || pwEls.length < 1) return false;
     const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    const setVal = (el, v) => { el.focus(); if (s) s.call(el, v); else el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
-    setVal(emailEl, ${JSON.stringify(cred.email)});
-    setVal(passEl, ${JSON.stringify(cred.password)});
-    const btn = document.querySelector('[data-automation-id="signInSubmitButton"], button[type="submit"]');
-    if (btn) btn.click();
-    return Boolean(btn);
-  })()`, { timeout: 4000 }).catch(() => false);
-  if (!filledCreds) return { ok: false, reason: 'workday_signin_inputs_missing' };
-  await new Promise((r) => setTimeout(r, 3800));
-  return { ok: true };
+    const setVal = (el, v) => { el.focus(); if (s) s.call(el, v); else el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new FocusEvent('blur', { bubbles: true })); };
+    setVal(emailEl, ${JSON.stringify(candEmail)});
+    for (const pe of pwEls) setVal(pe, ${JSON.stringify(genPassword)});
+    for (const cb of document.querySelectorAll('input[type="checkbox"]')) {
+      const txt = (cb.closest('label, [data-automation-id*="checkbox" i], div')?.innerText || '').toLowerCase();
+      if (!cb.checked && (/agree|privacy|consent|create account|terms/.test(txt) || cb.required || cb.getAttribute('aria-required') === 'true')) cb.click();
+    }
+    const sub = document.querySelector('[data-automation-id="createAccountSubmitButton"], [data-automation-id="click_filter"], button[type="submit"]');
+    if (!sub) return false;
+    sub.click();
+    return true;
+  })()`, { timeout: 5000 }).catch(() => false);
+  if (!signupSent) return { ok: false, reason: cred ? 'workday_signin_inputs_missing' : 'no_stored_workday_account' };
+  saveWorkdayCredential(jobUrl, candEmail, genPassword);
+  await new Promise((r) => setTimeout(r, 3200));
+
+  const bodyNeedsVerify = await cdp.evalJs(`(() => /check (?:your )?email|verify (?:your )?account|activation link|verification code/i.test(document.body?.innerText || ''))()`, { timeout: 2500 }).catch(() => false);
+  if (bodyNeedsVerify && getImapConfig().configured) {
+    const mail = await pollWorkdayVerificationEmail({ hostHint: host, sinceMs: authStartedAt, maxWaitMs: 28_000 }).catch(() => ({ found: false }));
+    if (mail?.found && mail.activationUrl) {
+      await cdp.evalJs(`(() => { location.href = ${JSON.stringify(mail.activationUrl)}; })()`, { timeout: 3000 }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 4000));
+      if (jobUrl) {
+        await cdp.evalJs(`(() => { location.href = ${JSON.stringify(jobUrl)}; })()`, { timeout: 3000 }).catch(() => {});
+        await new Promise((r) => setTimeout(r, 3500));
+      }
+      return { ok: true, mode: 'signup_imap_activated' };
+    }
+    if (mail?.found && mail.otpCode) {
+      await cdp.evalJs(`(() => {
+        const inp = document.querySelector('input[autocomplete="one-time-code"]:not([data-automation-id="beecatcher"]), input[data-automation-id*="verificationCode" i]');
+        if (!inp) return;
+        const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        inp.focus();
+        if (s) s.call(inp, ${JSON.stringify(mail.otpCode)}); else inp.value = ${JSON.stringify(mail.otpCode)};
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        const btn = [...document.querySelectorAll('button, input[type="submit"]')].find((b) => /verify|submit|continue|next/i.test((b.innerText || b.value || '').trim()));
+        if (btn) btn.click();
+      })()`, { timeout: 3000 }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 3200));
+      return { ok: true, mode: 'signup_imap_otp' };
+    }
+  }
+  return { ok: true, mode: 'signup_submitted' };
 }
 
 async function closeOpenMenus(cdp, sendEscape = false) {
@@ -1319,7 +1448,11 @@ export async function fillTab(opts = {}) {
     if (preCdp) {
       try {
         if (/myworkday(?:jobs|site)\.com/i.test(beforeReport.url || opts.url || '') && !(beforeReport.buttons || []).some((b) => /^apply$/i.test(b.text.trim()))) {
-          await new Promise((r) => setTimeout(r, 2500));
+          for (let h = 0; h < 6; h++) {
+            await new Promise((r) => setTimeout(r, 850));
+            const hydrated = await preCdp.evalJs(`Boolean(document.querySelector('[data-automation-id="applyManually"], [data-automation-id="adventureButton"], [data-automation-id="createAccountSubmitButton"], [data-automation-id="signInSubmitButton"], [data-automation-id^="formField-"]'))`, { timeout: 2000 }).catch(() => false);
+            if (hydrated) break;
+          }
         }
         const entered = await preCdp.evalJs(`(() => {
           const u = location.href;
@@ -1372,11 +1505,11 @@ export async function fillTab(opts = {}) {
       }
     }
   }
-  if (beforeReport.ats === 'workday' && beforeReport.pageState === 'LOGIN_OR_AUTH_WALL' && !opts.dryRun) {
+  if (beforeReport.ats === 'workday' && (beforeReport.pageState === 'LOGIN_OR_AUTH_WALL' || (beforeReport.pageState === 'UNKNOWN' && (beforeReport.buttons || []).some((b) => b.automationId === 'utilityButtonSignIn'))) && !opts.dryRun) {
     const authCdp = await connectCdp(target.webSocketDebuggerUrl).catch(() => null);
     if (authCdp) {
       try {
-        const authRes = await tryWorkdayAuthSignIn(authCdp, beforeReport.url || opts.url);
+        const authRes = await tryWorkdayAuthSignIn(authCdp, beforeReport.url || opts.url, port);
         if (authRes.ok) {
           beforeReport = await inspectTab({ ...opts, port, targetId: target.id });
         }

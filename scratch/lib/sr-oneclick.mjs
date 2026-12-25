@@ -5,6 +5,26 @@ import { getResumePath, loadCandidate, matchOption, resolveField } from './value
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Pure helper to prefer [data-test="resume-upload"] and exclude [data-test="apply-with-resume-container"] autofill parser slots.
+ */
+export function filterSrResumeDropzones(items = []) {
+  const arr = Array.isArray(items) ? items : [];
+  const nonAvatar = arr.filter((d) => {
+    const meta = [d?.dt || '', d?.id || '', d?.name || '', d?.aria || '', d?.className || ''].join(' ').toLowerCase();
+    const acc = String(d?.accept || '').toLowerCase();
+    if (/\b(avatar|photo|headshot|profile[-_\s]?(?:pic|picture|image))\b/i.test(meta) || d?.inAvatar) return false;
+    if (acc.includes('image') && !acc.includes('pdf') && !acc.includes('.doc') && !d?.inDrop) return false;
+    return true;
+  });
+  const explicitResume = nonAvatar.filter((d) => {
+    const dt = String(d?.dt || '').toLowerCase();
+    const txt = String(d?.parentText || '').toLowerCase();
+    return dt.includes('resume-upload') || (!dt.includes('apply-with-resume') && !/easy apply|autofill from resume/i.test(txt));
+  });
+  return explicitResume.length ? explicitResume : nonAvatar;
+}
+
 const OUTCOME_OK_JS = `(() => {
   const url = location.href;
   const txt = String(document.body?.innerText || '').slice(0, 3500);
@@ -284,16 +304,39 @@ async function findStepActionButton(cdp, regexSrc) {
       }
       return '';
     };
+    const unwrapClickBox = (el) => {
+      if (!el) return null;
+      const inner = el.shadowRoot?.querySelector('button') || el.querySelector?.('spl-button')?.shadowRoot?.querySelector('button');
+      return inner || el;
+    };
     let target = null;
     const walk = (r) => {
       if (target) return;
+      for (const dt of ['footer-submit', 'footer-next', 'submit-application']) {
+        const dtHost = r.querySelector('[data-test="' + dt + '"]');
+        if (dtHost && !isDisabledEl(dtHost)) {
+          const dtClickEl = unwrapClickBox(dtHost);
+          if (dtClickEl && !isDisabledEl(dtClickEl)) {
+            const dtLbl = getButtonText(dtHost) || getButtonText(dtClickEl);
+            const db = dtClickEl.getBoundingClientRect();
+            const hb = dtHost.getBoundingClientRect();
+            if (re.test(dtLbl) && Math.max(db.height, hb.height) >= 8 && Math.max(db.width, hb.width) >= 20) {
+              target = db.height >= 18 ? dtClickEl : dtHost;
+              return;
+            }
+          }
+        }
+      }
       for (const el of r.querySelectorAll('spl-button, oc-button, [data-test*="submit" i], [data-test*="next" i], button, input[type="submit"], [role="button"]')) {
         if (isDisabledEl(el)) continue;
         if (closestShadow(el, 'spl-phone-field, [class*="phone"], [class*="iti"]')) continue;
-        const b = el.getBoundingClientRect();
-        const label = getButtonText(el);
-        if (re.test(label) && b.height > 20 && b.width > 30) {
-          target = el;
+        const clickEl = unwrapClickBox(el);
+        if (!clickEl || isDisabledEl(clickEl)) continue;
+        const b = clickEl.getBoundingClientRect();
+        const hb = el.getBoundingClientRect();
+        const label = getButtonText(el) || getButtonText(clickEl);
+        if (re.test(label) && Math.max(b.height, hb.height) >= 18 && Math.max(b.width, hb.width) >= 25) {
+          target = b.height >= 18 ? clickEl : el;
           return;
         }
       }
@@ -382,9 +425,12 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
           if (!el || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) continue;
           if (el.value === val) { count++; continue; }
           const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          el.focus();
+          try { el._valueTracker && el._valueTracker.setValue('__prev__'); } catch {}
           Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, val);
           el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
           el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          el.dispatchEvent(new FocusEvent('blur', { bubbles: true, composed: true }));
           if (el.value === val) count++;
         }
       }
@@ -392,25 +438,39 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
     })()`;
 
     await cdp.evalJs(fillShadowFields, { timeout: 6000 }).catch(() => 0);
+    // Select India (+91) in spl-phone-field country dropdown if present before entering 10-digit tel
+    await cdp.evalJs(`(() => {
+      const pf = document.querySelector('spl-phone-field');
+      if (!pf) return false;
+      const roots = [pf, pf.shadowRoot].filter(Boolean);
+      for (const r of roots) {
+        const opt = [...r.querySelectorAll('spl-select-option, spl-dropdown-item, [role="option"]')].find((o) => /\\+91\\b|\\bindia\\b/i.test(o.textContent || o.getAttribute('label') || '') && !/british/i.test(o.textContent || ''));
+        if (opt) { opt.click(); return true; }
+      }
+      return false;
+    })()`, { timeout: 3000 }).catch(() => false);
+    await sleep(250);
     await cdp.evalJs(`(() => {
       const walk = (r) => {
         for (const el of r.querySelectorAll('input[type="tel"]')) {
+          el.focus();
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, ${JSON.stringify(phoneDigits)});
           el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
           el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          el.dispatchEvent(new FocusEvent('blur', { bubbles: true, composed: true }));
         }
         for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
       };
       walk(document);
     })()`, { timeout: 5000 }).catch(() => {});
 
-    // 3. Resume drop onto dropzone ONLY (excluding avatar image inputs), with CDP DOM.setFileInputFiles fallback
+    // 3. Resume drop onto [data-test="resume-upload"] ONLY (skipping apply-with-resume autofill parser), with CDP DOM.setFileInputFiles fallback
     if (b64resume && resumePath && fs.existsSync(resumePath)) {
       const resumeFileName = String(resumePath || 'Shivam_Mahajan_Resume.pdf').split(/[\\/]/).pop() || 'Shivam_Mahajan_Resume.pdf';
       const attachedCount = await cdp.evalJs(`(() => {
         const bytes = Uint8Array.from(atob(${JSON.stringify(b64resume)}), (ch) => ch.charCodeAt(0));
         const pdfFile = new File([bytes], ${JSON.stringify(resumeFileName)}, { type: 'application/pdf' });
-        const targets = [];
+        const rawCands = [];
         const closestShadow = (el, sel) => {
           let cur = el;
           while (cur) {
@@ -424,16 +484,19 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
           for (const el of r.querySelectorAll('input[type="file"]')) {
             const accept = String(el.accept || '').toLowerCase();
             const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || ''].join(' ').toLowerCase();
+            const dtHost = closestShadow(el, '[data-test="resume-upload"], [data-test="apply-with-resume-container"]');
+            const dt = dtHost?.getAttribute?.('data-test') || '';
             const inDrop = Boolean(closestShadow(el, 'spl-dropzone, [data-test*="resume" i], [class*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
             const inAvatar = Boolean(closestShadow(el, '[class*="avatar" i], [data-test*="avatar" i], [class*="photo" i], [class*="headshot" i]'));
-            const looksAvatar = /\\b(avatar|photo|headshot|profile[-_\\s]?(?:pic|picture|image))\\b/i.test(meta) || inAvatar;
-            if (looksAvatar && !inDrop) continue;
+            if ((/\\b(avatar|photo|headshot|profile[-_\\s]?(?:pic|picture|image))\\b/i.test(meta) || inAvatar) && !inDrop) continue;
             if (accept.includes('image') && !accept.includes('pdf') && !accept.includes('.doc') && !inDrop) continue;
-            targets.push(el);
+            rawCands.push({ el, dt });
           }
           for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
         };
         walk(document);
+        const explicitResume = rawCands.filter((c) => c.dt === 'resume-upload' || c.dt !== 'apply-with-resume-container');
+        const targets = (explicitResume.length ? explicitResume : rawCands).map((c) => c.el);
         let attached = 0;
         for (const dz of targets) {
           try {
@@ -460,21 +523,25 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
           const srFileObj = await cdp.send('Runtime.evaluate', {
             expression: `(() => {
               const closestShadow = (el, sel) => { let cur = el; while (cur) { const hit = cur.closest?.(sel); if (hit) return hit; cur = cur.getRootNode?.()?.host || null; } return null; };
-              let pick = null;
+              let firstNonAvatar = null;
+              let explicitResume = null;
               const walk = (r) => {
-                if (pick) return;
+                if (explicitResume) return;
                 for (const el of r.querySelectorAll('input[type="file"]')) {
                   const accept = String(el.accept || '').toLowerCase();
                   const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || ''].join(' ').toLowerCase();
+                  const dtHost = closestShadow(el, '[data-test="resume-upload"], [data-test="apply-with-resume-container"]');
+                  const dt = dtHost?.getAttribute?.('data-test') || '';
                   const inDrop = Boolean(closestShadow(el, 'spl-dropzone, [data-test*="resume" i], [class*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
                   const inAvatar = Boolean(closestShadow(el, '[class*="avatar" i], [data-test*="avatar" i], [class*="photo" i], [class*="headshot" i]'));
                   if ((/\\b(avatar|photo|headshot)\\b/i.test(meta) || inAvatar || (accept.includes('image') && !accept.includes('pdf'))) && !inDrop) continue;
-                  pick = el; return;
+                  if (!firstNonAvatar) firstNonAvatar = el;
+                  if (dt === 'resume-upload' || dt !== 'apply-with-resume-container') { explicitResume = el; return; }
                 }
                 for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
               };
               walk(document);
-              return pick;
+              return explicitResume || firstNonAvatar;
             })()`,
             returnByValue: false,
             userGesture: true,
@@ -521,11 +588,12 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
         let best = null;
         const walk = (r) => {
           if (best) return;
-          for (const el of r.querySelectorAll('div, li, span')) {
+          for (const el of r.querySelectorAll('spl-dropdown-item, spl-select-option, div, li, span')) {
+            const tagL = el.tagName.toLowerCase();
             const cls = String(el.className || '').toLowerCase();
-            const t = (el.innerText || '').trim();
+            const t = (el.innerText || el.textContent || '').trim();
             const b = el.getBoundingClientRect();
-            if ((cls.includes('option') || cls.includes('autocomplete')) && /bengaluru|bangalore/i.test(t) && b.height > 8 && b.height < 180) {
+            if ((tagL.startsWith('spl-') || cls.includes('option') || cls.includes('autocomplete') || el.getAttribute('role') === 'option') && /bengaluru|bangalore/i.test(t) && b.height > 8 && b.height < 180) {
               best = { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
               return;
             }
@@ -566,7 +634,15 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
       }
 
       if (!subPt) {
-        return { ok: false, confirmed: false, reason: stateCheck.hasDropzone ? 'SR_INTAKE_BLOCKED' : 'NO_SUBMIT_BUTTON_FOUND', pageState: 'ACTIVE_FORM' };
+        const invalidDiag = await cdp.evalJs(`(() => {
+          const invalids = [...document.querySelectorAll('.ng-invalid[data-test], oc-input.ng-invalid, spl-phone-field.ng-invalid, spl-dropzone.ng-invalid')]
+            .map((e) => e.getAttribute('data-test') || e.getAttribute('label') || e.tagName.toLowerCase())
+            .filter(Boolean);
+          const sum = [...document.querySelectorAll('oc-validation-summary, [role="alert"]')].map((e) => (e.innerText || '').trim()).filter(Boolean).join(' | ');
+          return { invalids: [...new Set(invalids)].slice(0, 8), sum: sum.slice(0, 160) };
+        })()`, { timeout: 3000 }).catch(() => ({ invalids: [], sum: '' }));
+        const suffix = invalidDiag.invalids?.length ? `:${invalidDiag.invalids.join(',')}` : (invalidDiag.sum ? `:${invalidDiag.sum.slice(0, 50)}` : '');
+        return { ok: false, confirmed: false, reason: (stateCheck.hasDropzone ? 'SR_INTAKE_BLOCKED' : 'NO_SUBMIT_BUTTON_FOUND') + suffix, pageState: 'ACTIVE_FORM' };
       }
       if (!submit) {
         return { ok: true, confirmed: false, reason: 'FILLED_READY_FOR_SUBMIT', pageState: 'ACTIVE_FORM' };

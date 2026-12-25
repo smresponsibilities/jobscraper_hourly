@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { syncHourlyFreshJobsFromOriginMain } from './sync-hourly-from-origin.js';
+import { runBestJobsHarvest } from './harvest-best-jobs.js';
 import { isSupportedDirectAtsJobUrl } from '../src/autoapply/priority-scheduler.js';
 import { unwrapDirectAtsApplicationUrl } from '../src/autoapply/url-unwrapper.js';
 import { evaluateCandidateJobFit } from '../src/autoapply/candidate-fit-filter.js';
@@ -876,6 +877,28 @@ export async function runHourly100JobsHarvester(): Promise<{
     }
 
     if (totalInsertedNew >= minNew) break;
+  }
+
+  // Scheduled Tier-0 Quant/AI-Lab + JobSpy + active-CDP HiringCafe harvest integration
+  if (!process.env.HARVEST_EXPORT_PATH && process.env.HARVEST_SKIP_BEST_EXT !== '1') {
+    let cdpUp = false;
+    try {
+      const vRes = await fetch('http://127.0.0.1:9333/json/version', { signal: AbortSignal.timeout(1200) });
+      cdpUp = vRes.ok;
+    } catch {}
+    try {
+      const bestRes = await runBestJobsHarvest({
+        applyDb: true,
+        withJobspy: process.env.HARVEST_SKIP_JOBSPY !== '1',
+        withHiringCafeCdp: cdpUp && process.env.HARVEST_SKIP_HIRINGCAFE !== '1',
+      });
+      totalRawHarvested += Number(bestRes?.rawPostings || 0);
+      totalFitMatched += Number(bestRes?.matchedCount || 0);
+      totalInsertedNew += Number(bestRes?.dbSync?.dbInserted || 0);
+      totalBoostedExisting += Number(bestRes?.dbSync?.dbBoosted || 0);
+    } catch (err: any) {
+      console.warn('[HARVESTER] Best-jobs / JobSpy / HiringCafe extension warning:', err?.message || err);
+    }
   }
 
   // Ticket GEN-282: Re-enforce queue database invariants immediately after batch commit

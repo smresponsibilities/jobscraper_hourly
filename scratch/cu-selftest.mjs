@@ -11,8 +11,8 @@ import { ITI_CONTAINER_SELECTOR, appendFillAuditRecord, buildPlainResumeText, is
 import { ensureEnvLoaded, isQaCacheEntrySafe, resolveWithLlmAndCache } from './lib/llm-cache-bridge.mjs';
 import { runRetrospectiveQaAudit } from '../scripts/audit-qa-retrospective.mjs';
 import { recordManualConfirmation } from './record-manual-confirm.mjs';
-import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
-import { decodeQuotedPrintableMime, extractSecurityOtpFromMime, getImapConfig } from './lib/gh-otp.mjs';
+import { filterSrResumeDropzones, runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
+import { decodeQuotedPrintableMime, extractSecurityOtpFromMime, extractWorkdayVerificationFromMime, getImapConfig } from './lib/gh-otp.mjs';
 import { composeGroundedParagraph, fetchAtsPostingMetadata, loadCandidate, matchConsentOption, matchOption, matchUnlistedSchoolOption, parseAtsUrl, resolveBatch, resolveField, retrieveQaMatches, selectVerifiedRoleResume } from './lib/value-finder.mjs';
 
 let passed = 0;
@@ -1186,6 +1186,19 @@ check('Quant/Tier-1 unlock + priority + Senior/US(Remote)/DC/Ops reject + Quant 
     const retroAfter = runRetrospectiveQaAudit({ qaCacheDbPath: retroDb, fillsPath: retroFills, fixCache: false });
     assert.equal(retroAfter.unsafeCacheRows, 0);
     assert.equal(retroAfter.totalCacheRows, 1);
+
+    // SR dropzone exclusion + Workday IMAP activation/OTP MIME extraction
+    const srDrop = filterSrResumeDropzones([
+      { dt: 'apply-with-resume-container', id: 'autofill-dz', accept: '.pdf' },
+      { dt: 'resume-upload', id: 'spl-dropzone-file-input-2', accept: '.pdf' },
+      { dt: '', id: 'avatar', accept: 'image/png', inAvatar: true },
+    ]);
+    assert.deepEqual(srDrop.map((d) => d.id), ['spl-dropzone-file-input-2']);
+
+    const wdMime = 'Click to verify: https://abb.wd3.myworkdayjobs.com/External/activate?token=abc123def and code <strong>849201</strong>';
+    const wdExt = extractWorkdayVerificationFromMime(wdMime);
+    assert.equal(wdExt.activationUrl, 'https://abb.wd3.myworkdayjobs.com/External/activate?token=abc123def');
+    assert.equal(wdExt.otpCode, '849201');
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }

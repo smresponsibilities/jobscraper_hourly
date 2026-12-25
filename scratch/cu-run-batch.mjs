@@ -205,9 +205,20 @@ export function shouldRunEndOfBatchQueueCleanup({ cleanup = false, limit = 5, qu
   return Boolean(cleanup && (Number(limit) > 1 || Boolean(queueCleanup)));
 }
 
+function loadWorkdayAccountHosts() {
+  try {
+    const p = path.join(REPO_ROOT, 'state', 'autoapply', 'portal-review', 'workday-accounts.json');
+    if (!fs.existsSync(p)) return new Set();
+    return new Set(Object.keys(JSON.parse(fs.readFileSync(p, 'utf8')) || {}).map((h) => h.toLowerCase()));
+  } catch {
+    return new Set();
+  }
+}
+
 export function selectNextCandidates(limit = 20, opts = {}) {
   const includeSr = opts.includeSr !== false;
   const includeWorkday = Boolean(opts.includeWorkday || opts.ats === 'workday');
+  const wdHosts = includeWorkday ? loadWorkdayAccountHosts() : new Set();
   const parked = loadParkedIds();
   const attemptMap = opts.ignoreCooldown ? {} : loadAttemptMap();
   const db = new DatabaseSync(opts.dbPath || DB_PATH, { readOnly: true });
@@ -302,6 +313,12 @@ export function selectNextCandidates(limit = 20, opts = {}) {
         continue;
       }
       if (TIER1_QUANT_MAANG_RE.test(`${p.company || ''} ${r.normalized_url || ''}`)) score += 220;
+      if (parsed.ats === 'workday' && wdHosts.size) {
+        try {
+          const wdHost = new URL(r.normalized_url).hostname.toLowerCase();
+          if (wdHosts.has(wdHost)) score += 180;
+        } catch {}
+      }
       score += Math.round(fit.priorityBonus / 10);
       if (p.isHourlyFresh || p.is_hourly_fresh || recentlyVerifiedLive) score += 120;
       if (ageDays > 240) score -= 120;
@@ -465,6 +482,19 @@ export async function runBatch(opts = {}) {
       includeMismatched: Boolean(opts.includeMismatched),
       ats: opts.ats,
     });
+  }
+  if (!opts.listOnly && !opts.ats && !opts.includeWorkday && !opts.noAutoWorkday && candidates.length < limit) {
+    const wdFallback = selectNextCandidates(Math.max(limit * 8, 40), {
+      includeSr,
+      includeWorkday: true,
+      includeForeign: Boolean(opts.includeForeign),
+      includeRemote: true,
+      includeMismatched: Boolean(opts.includeMismatched),
+      ats: opts.ats,
+    });
+    if (wdFallback.length > candidates.length) {
+      candidates = wdFallback;
+    }
   }
 
   if (opts.listOnly) {
@@ -777,6 +807,7 @@ if (process.argv[1] === __filename) {
     semantic: args.includes('--semantic') || (!listOnly && !args.includes('--no-semantic')),
     jsClicks: args.includes('--cdp-clicks') ? false : true,
     includeWorkday: args.includes('--include-workday'),
+    noAutoWorkday: args.includes('--no-auto-workday'),
     includeSr: args.includes('--no-sr') ? false : true,
     ats: argVal('--ats', '') || undefined,
     includeForeign: args.includes('--include-foreign'),

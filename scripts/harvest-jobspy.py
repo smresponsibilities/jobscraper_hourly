@@ -7,6 +7,7 @@ filtering, direct-ATS unwrapping, and queue ingestion.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import re
 import sys
@@ -43,7 +44,7 @@ DIRECT_ATS_LINK_RE = re.compile(
     r"jobs\.smartrecruiters\.com/[^\s\"'<>]+|[a-z0-9-]+\.breezy\.hr/[^\s\"'<>]+|"
     r"[a-z0-9-]+\.wd\d+\.myworkday(?:jobs|site)\.com/[^\s\"'<>]+|"
     r"[a-z0-9-]+\.teamtailor\.com/jobs/[^\s\"'<>]+|[a-z0-9-]+\.recruitee\.com/o/[^\s\"'<>]+|"
-    r"apply\.workable\.com/[^\s\"'<>]+)",
+    r"apply\.workable\.com/[^\s\"'<>]+|[^\s\"'<>]+\?[^\s\"'<>]*\bgh_jid=\d+[^\s\"'<>]*)",
     re.I,
 )
 
@@ -105,6 +106,10 @@ def main() -> int:
                     continue
                 seen_urls.add(dedup_key)
                 desc = _clean_str(rec.get("description"))
+                if (not direct_url or not DIRECT_ATS_LINK_RE.search(direct_url)) and desc:
+                    m_desc = DIRECT_ATS_LINK_RE.search(desc)
+                    if m_desc:
+                        direct_url = m_desc.group(0).rstrip(").,'\"")
                 rows.append({
                     "site": _clean_str(rec.get("site")),
                     "title": _clean_str(rec.get("title")),
@@ -130,18 +135,25 @@ def main() -> int:
 
     if not args.no_unwrap:
         unwrapped_count = 0
-        probed_unwrap = 0
-        for row in rows:
-            if probed_unwrap >= 25:
-                break
-            cand = row.get("directUrl") or row.get("jobUrl") or ""
-            if not cand or DIRECT_ATS_LINK_RE.search(cand):
-                continue
-            probed_unwrap += 1
-            ats_url = _unwrap_career_page_to_ats(cand)
-            if ats_url:
-                row["directUrl"] = ats_url
-                unwrapped_count += 1
+        cands = [
+            row for row in rows
+            if (row.get("directUrl") or row.get("jobUrl"))
+            and not DIRECT_ATS_LINK_RE.search(row.get("directUrl") or row.get("jobUrl") or "")
+        ][:60]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futs = {
+                pool.submit(_unwrap_career_page_to_ats, row.get("directUrl") or row.get("jobUrl") or ""): row
+                for row in cands
+            }
+            for fut in as_completed(futs):
+                row = futs[fut]
+                try:
+                    ats_url = fut.result()
+                except Exception:
+                    ats_url = ""
+                if ats_url:
+                    row["directUrl"] = ats_url
+                    unwrapped_count += 1
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
