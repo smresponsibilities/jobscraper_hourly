@@ -249,12 +249,13 @@ test('GEN-456.3: runOutreachBatch suppresses outreach and handles 550 fallback',
       subject: 'Applied for Software Engineer',
       body: 'Hello',
     },
-    // Lead 2: Has 550 bounced recipient -> must fall back to talent@fallback.com
+    // Lead 2: Has 550 bounced recipient -> must fall back to scraped fallback email
     {
       company: 'Fallback Inc',
       roleTitle: 'Backend Engineer',
       targetEmail: 'dead.lead@fallback.com',
       fallbackEmail: 'talent@fallback.com',
+      discoveryStep: 'website_verbatim',
       mxVerified: true,
       subject: 'Applied for Backend Engineer',
       body: 'Hello',
@@ -510,6 +511,76 @@ test('GEN-462.2: getExtensionBrainData returns shared semantic memory, candidate
   if (brainData.candidateSummary) {
     assert.equal(brainData.candidateSummary.personal?.firstName, 'Shivam');
     assert.equal(brainData.candidateSummary.personal?.lastName, 'Mahajan');
+  }
+});
+
+test('GEN-495: send-outreach-batch blocks off-domain/freemail mode2 contacts, mediainquiries, and prioritizes Quant/Tier-1', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(process.cwd(), 'state/autoapply/portal-review/tmp-gen495-'));
+  const leadsPath = path.join(tmpDir, 'leads.json');
+  const ledgerPath = path.join(tmpDir, 'ledger.json');
+  try {
+    const nowIso = new Date().toISOString();
+    fs.writeFileSync(leadsPath, JSON.stringify([
+      {
+        company: 'Point72',
+        roleTitle: 'Reference Data Engineer',
+        targetEmail: 't.paine154@gmail.com',
+        source: 'mode2_npm_maintainer',
+        mxVerified: true,
+        generatedAt: nowIso,
+        subject: 'Point72 Ref Data',
+        body: 'Hello',
+      },
+      {
+        company: 'Jump Trading',
+        roleTitle: 'HPC Operations Engineer',
+        targetEmail: 'mediainquiries@jumptrading.com',
+        source: 'website_contact',
+        mxVerified: true,
+        generatedAt: nowIso,
+        subject: 'Jump',
+        body: 'Hello',
+      },
+      {
+        company: 'WorldQuant',
+        roleTitle: 'Quantitative Researcher',
+        targetEmail: 'lorne@cons.org.nz',
+        source: 'mode2_npm_maintainer',
+        mxVerified: true,
+        generatedAt: nowIso,
+        subject: 'WorldQuant',
+        body: 'Hello',
+      },
+      {
+        company: 'Aptura',
+        roleTitle: 'Backend Engineer',
+        targetEmail: 'martijn@aptura.io',
+        source: 'test',
+        mxVerified: true,
+        generatedAt: '2026-11-01T00:00:00.000Z',
+        subject: 'Aptura',
+        body: 'Hello',
+      },
+      {
+        company: 'Snowflake',
+        roleTitle: 'Data Engineer',
+        targetEmail: 'careers-india@snowflake.com',
+        source: 'website_contact',
+        mxVerified: true,
+        generatedAt: nowIso,
+        subject: 'Snowflake',
+        body: 'Hello',
+      },
+    ]), 'utf8');
+    fs.writeFileSync(ledgerPath, JSON.stringify({ records: [] }), 'utf8');
+    const res = await runOutreachBatch({ dryRun: true, limit: 5, leadsPath, ledgerPath, lifecycleEvents: [] });
+    const passedCompanies = res.items.filter((i) => i.status === 'dry_run_passed').map((i) => i.company);
+    assert.ok(!passedCompanies.includes('Point72'), 'freemail mode2_npm_maintainer must be blocked');
+    assert.ok(!passedCompanies.includes('Jump Trading'), 'mediainquiries poison prefix must be blocked');
+    assert.ok(!passedCompanies.includes('WorldQuant'), 'off-domain cons.org.nz mode2 maintainer must be blocked');
+    assert.equal(passedCompanies[0], 'Snowflake', 'Tier-1 verified contact must sort before older generic leads');
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 });
 

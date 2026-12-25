@@ -191,6 +191,8 @@ export function enforceQueueDatabaseInvariants(targetDbPath?: string): {
           db.exec(`
             CREATE INDEX IF NOT EXISTS idx_apps_status_id ON applications(status, id);
             CREATE INDEX IF NOT EXISTS idx_apps_normalized_url ON applications(normalized_url);
+            CREATE INDEX IF NOT EXISTS idx_apps_status_url ON applications(status, normalized_url, id);
+            CREATE INDEX IF NOT EXISTS idx_apps_owner_active ON applications(owner, status, id, expires) WHERE owner IS NOT NULL;
           `);
         }
         db.exec('PRAGMA wal_checkpoint(PASSIVE);');

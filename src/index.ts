@@ -176,7 +176,20 @@ async function main(): Promise<void> {
     }
   }
 
-  const pinned = new Set((process.env.HUNT_PINNED_BOARD_KEYS ?? '').split(',').map(s => s.trim()).filter(Boolean));
+  const DEFAULT_PINNED_QUANT_AND_TIER1 = [
+    'greenhouse:point72:', 'greenhouse:squarepointcapital:', 'greenhouse:imc:',
+    'greenhouse:aqr:', 'greenhouse:india:', 'greenhouse:quberesearchandtechnologies:',
+    'greenhouse:worldquant:', 'greenhouse:jumptrading:', 'greenhouse:akunacapital:',
+    'greenhouse:towerresearchcapital:', 'greenhouse:drweng:', 'greenhouse:wehrtyou:',
+    'greenhouse:hrttalentcommunity:', 'greenhouse:janestreet:', 'greenhouse:fiveringsllc:',
+    'greenhouse:xtxmarketstechnologies:', 'ashby:openai:', 'greenhouse:anthropic:',
+    'greenhouse:databricks:', 'ashby:snowflake:', 'greenhouse:cloudflare:',
+    'greenhouse:scaleai:', 'greenhouse:figma:', 'ashby:notion:',
+  ];
+  const rawPinned = (process.env.HUNT_PINNED_BOARD_KEYS ?? '').trim();
+  const pinned = new Set(
+    (rawPinned ? rawPinned.split(',').map(s => s.trim()).filter(Boolean) : DEFAULT_PINNED_QUANT_AND_TIER1)
+  );
   const selection = selectBoards(companies, boardState, undefined, Date.now(), pinned);
   console.log(
     `polling ${selection.polling.length} of ${companies.length} boards ` +

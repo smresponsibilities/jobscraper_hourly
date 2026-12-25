@@ -214,11 +214,28 @@ if (cmd === 'shot') {
   const abs = path.resolve(a3 || '');
   if (!fs.existsSync(abs)) { console.log('FILE_MISSING ' + abs); process.exit(1); }
   await cdp.send('DOM.enable', {}, 4000);
-  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }, 10000);
-  const sel = a4 ? `input[type="file"][id=${JSON.stringify(a4)}]` : 'input[type="file"]';
-  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: sel }, 6000);
-  if (!nodeId) { console.log('NO_FILE_INPUT ' + sel); process.exit(1); }
-  await cdp.send('DOM.setFileInputFiles', { nodeId, files: [abs] }, 8000);
+  const evalRes = await cdp.send('Runtime.evaluate', {
+    expression: `(() => {
+      const targetId = ${JSON.stringify(a4 || '')};
+      const roots = [document];
+      const walk = (r) => { for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) { roots.push(el.shadowRoot); walk(el.shadowRoot); } if (el.tagName === 'IFRAME') { try { if (el.contentDocument) { roots.push(el.contentDocument); walk(el.contentDocument); } } catch {} } } };
+      walk(document);
+      const all = roots.flatMap((r) => [...r.querySelectorAll('input[type="file"]')]);
+      if (targetId) {
+        const direct = all.find((x) => x.id === targetId || x.name === targetId);
+        if (direct) return direct;
+      }
+      const isCover = (x) => /cover[-_ ]?letter/i.test([x.id, x.name, x.getAttribute('aria-label') || ''].join(' ')) || Boolean(x.closest('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]'));
+      const isAvatar = (x) => /\\b(?:avatar|photo|headshot|profile[-_ ]?pic)\\b/i.test([x.id, x.name, x.accept || ''].join(' ')) || ((x.accept || '').includes('image/') && !(x.accept || '').includes('pdf'));
+      const pool = all.filter((x) => !isAvatar(x) && !isCover(x));
+      return pool.find((x) => /resume|cv/i.test([x.id, x.name, x.getAttribute('aria-label') || ''].join(' ')) || Boolean(x.closest('spl-dropzone, [data-test*="resume" i], [class*="resume" i], [id*="resume" i]'))) || pool[0] || all[0] || null;
+    })()`,
+    returnByValue: false,
+    userGesture: true,
+  }, 6000);
+  const objectId = evalRes?.result?.objectId;
+  if (!objectId) { console.log('NO_FILE_INPUT'); process.exit(1); }
+  await cdp.send('DOM.setFileInputFiles', { objectId, files: [abs] }, 8000);
   await sleep(600);
   console.log('UPLOADED ' + path.basename(abs));
 } else if (cmd === 'submit') {

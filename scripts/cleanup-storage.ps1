@@ -32,18 +32,22 @@ function Get-DriveSnapshot {
     return $out
 }
 
-function Get-ApproxDirSizeMB([string]$Path, [int]$MaxEntries = 8000) {
+function Get-ApproxDirSizeMB([string]$Path, [int]$MaxEntries = 2000) {
     if (-not (Test-Path -LiteralPath $Path)) { return @{ MB = 0; Truncated = $false } }
     $bytes = [int64]0
     $count = 0
     $truncated = $false
-    $stack = New-Object 'System.Collections.Generic.Stack[string]'
-    $stack.Push($Path)
+    $stack = New-Object 'System.Collections.Generic.Stack[System.IO.DirectoryInfo]'
+    try {
+        $stack.Push([System.IO.DirectoryInfo]::new($Path))
+    } catch {
+        return @{ MB = 0; Truncated = $false }
+    }
     while ($stack.Count -gt 0) {
         $cur = $stack.Pop()
         $entries = $null
         try {
-            $entries = [System.IO.Directory]::EnumerateFileSystemEntries($cur)
+            $entries = $cur.EnumerateFileSystemInfos()
         } catch {
             continue
         }
@@ -54,13 +58,11 @@ function Get-ApproxDirSizeMB([string]$Path, [int]$MaxEntries = 8000) {
                 break
             }
             try {
-                $attr = [System.IO.File]::GetAttributes($entry)
-                if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
-                if (($attr -band [System.IO.FileAttributes]::Directory) -ne 0) {
+                if (($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                if ($entry -is [System.IO.DirectoryInfo]) {
                     $stack.Push($entry)
                 } else {
-                    $fi = New-Object System.IO.FileInfo($entry)
-                    $bytes += $fi.Length
+                    $bytes += $entry.Length
                 }
             } catch {}
         }
@@ -256,11 +258,28 @@ if (Test-Path -LiteralPath $RepoRoot) {
                 Clear-BrowserCacheSubdirs -Label "autoapply $($prof.Name)" -ProfileDir $prof.FullName
             }
         }
+        $portalDir = Join-Path $autoapplyDir 'portal-review'
+        if (Test-Path -LiteralPath $portalDir) {
+            foreach ($sub in @('applications', 'browsers', 'gen-dryrun', 'browser')) {
+                $sp = Join-Path $portalDir $sub
+                if (Test-Path -LiteralPath $sp) {
+                    Clear-SafeChildren -Label "portal-review\$sub (>7d)" -DirPath $sp -OlderThanHours 168
+                }
+            }
+            foreach ($d in @(Get-ChildItem -LiteralPath $portalDir -Directory -ErrorAction SilentlyContinue)) {
+                if ($d.Name -match '^(?:test-|browser-profile-lane-)') {
+                    Remove-SafeTarget -Label "portal-review\$($d.Name) (>7d)" -Path $d.FullName -OlderThanHours 168
+                }
+            }
+            foreach ($snap in @(Get-ChildItem -LiteralPath $portalDir -Filter 'queue-snapshot*.sqlite' -File -ErrorAction SilentlyContinue)) {
+                Remove-SafeTarget -Label "portal-review\$($snap.Name) (>2d)" -Path $snap.FullName -OlderThanHours 48
+            }
+        }
     }
 
     $outDir = Join-Path $RepoRoot 'out'
     if (Test-Path -LiteralPath $outDir) {
-        $staleOutPattern = '^(?:.*-test-build|.*-safety-build|.*-build|checkbox-group-.*|combobox-.*|autoapply-screenshots|captcha-agent-shots|captcha-test-10|cfsolve-work-test|canary|canary-sessions|failures|lo-resume-profile)$'
+        $staleOutPattern = '^(?:.*-test-build|.*-safety-build|.*-build|checkbox-group-.*|combobox-.*|autoapply-screenshots|captcha-agent-shots|captcha-test-10|cfsolve-work-test|canary|canary-sessions|failures|lo-resume-profile|test-.*|prove-.*|preflight-test|required-audit-test|offline-runner-fixture)$'
         $preserveOut = @('manual-cu', 'captcha-solver-venv', 'captcha-solver-source', 'master-upgrade-bak', 'dist', 'headless-data', 'autoapply-research')
         $outCutoff = (Get-Date).AddDays(-$OutAgeDays)
         foreach ($d in @(Get-ChildItem -LiteralPath $outDir -Directory -ErrorAction SilentlyContinue)) {
@@ -268,6 +287,9 @@ if (Test-Path -LiteralPath $RepoRoot) {
             if ($d.Name -match $staleOutPattern -and $d.LastWriteTime -le $outCutoff) {
                 Remove-SafeTarget -Label "out\$($d.Name) (>${OutAgeDays}d)" -Path $d.FullName
             }
+        }
+        foreach ($snap in @(Get-ChildItem -LiteralPath $outDir -Filter 'queue-snap*.sqlite*' -File -ErrorAction SilentlyContinue)) {
+            Remove-SafeTarget -Label "out\$($snap.Name) (>1d)" -Path $snap.FullName -OlderThanHours 24
         }
         # Stale per-row submit logs older than OutAgeDays
         $staleLogs = @(Get-ChildItem -LiteralPath $outDir -Filter 'submit100-row-*.log' -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -le $outCutoff })

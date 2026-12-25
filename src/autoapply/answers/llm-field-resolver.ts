@@ -81,6 +81,10 @@ function sanitizeProfileForPrompt(profile: MinimalProfileShape | CandidateExtend
       city: personal.city,
       state: personal.state,
       country: personal.country,
+      website: personal.website,
+      portfolioUrl: personal.portfolioUrl,
+      linkedinUrl: personal.linkedinUrl,
+      githubUrl: personal.githubUrl,
     },
     professional: {
       currentCompany: professional.currentCompany,

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { buildQaDocumentation } from './document-qa.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,6 +33,12 @@ const sinceHours = Number(argVal('--hours', '12')) || 12;
 const sinceIso = argVal('--since', '') || new Date(Date.now() - sinceHours * 3600_000).toISOString();
 const matchTerm = argVal('--match', '').trim().toLowerCase();
 const cdpPort = Number(argVal('--port', '9333')) || 9333;
+const showFills = args.includes('--fills');
+const showQa = args.includes('--qa');
+const showQaDoc = args.includes('--qa-doc');
+const FILLS_AUDIT_PATH = path.join(REPO_ROOT, 'out/manual-cu/fills.jsonl');
+const QA_WRITES_PATH = path.join(REPO_ROOT, 'out/manual-cu/qa-cache-writes.jsonl');
+const QA_CACHE_DB = path.join(REPO_ROOT, 'state/autoapply/qa-cache.sqlite');
 
 function inferAts(url, payload) {
   const u = String(url || '').toLowerCase();
@@ -48,8 +55,8 @@ function inferAts(url, payload) {
   return String(payload?.ats || 'other');
 }
 
-function readQueueSummary() {
-  const db = new DatabaseSync(QUEUE_DB, { readOnly: true });
+export function readQueueSummary({ dbPath = QUEUE_DB, matchTerm: term = matchTerm } = {}) {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
   db.exec('PRAGMA busy_timeout = 5000;');
   try {
     const statusCounts = {};
@@ -57,33 +64,86 @@ function readQueueSummary() {
       statusCounts[r.status] = Number(r.n);
     }
     const queuedByAts = {};
-    const leases = [];
-    const matched = [];
-    const now = Date.now();
-    for (const r of db.prepare('SELECT id, normalized_url, status, payload, owner, expires, last_error FROM applications').all()) {
-      let p = null;
-      if (r.status === 'queued' || (r.owner && String(r.owner).trim()) || matchTerm) {
-        try { p = JSON.parse(r.payload || '{}'); } catch { p = {}; }
-      }
-      if (r.status === 'queued') {
-        const ats = inferAts(r.normalized_url, p);
+    const otherIds = [];
+    for (const r of db.prepare("SELECT id, normalized_url FROM applications WHERE status = 'queued'").all()) {
+      const ats = inferAts(r.normalized_url, null);
+      if (ats === 'other') otherIds.push(r.id);
+      else queuedByAts[ats] = (queuedByAts[ats] || 0) + 1;
+    }
+    if (otherIds.length) {
+      const otherStmt = db.prepare("SELECT normalized_url, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.ats') END AS payloadAts FROM applications WHERE id = ?");
+      for (const id of otherIds) {
+        const row = otherStmt.get(id);
+        const ats = inferAts(row?.normalized_url, { ats: row?.payloadAts });
         queuedByAts[ats] = (queuedByAts[ats] || 0) + 1;
       }
-      if (r.owner && String(r.owner).trim()) {
-        const expMs = typeof r.expires === 'number' ? r.expires : Date.parse(String(r.expires || '')) || 0;
-        leases.push({ id: r.id, status: r.status, owner: r.owner, live: expMs > now });
+    }
+    const leases = [];
+    const now = Date.now();
+    for (const r of db.prepare("SELECT id, status, owner, expires FROM applications WHERE owner IS NOT NULL AND trim(owner) != ''").all()) {
+      const expMs = typeof r.expires === 'number' ? r.expires : Date.parse(String(r.expires || '')) || 0;
+      leases.push({ id: r.id, status: r.status, owner: r.owner, live: expMs > now });
+    }
+    const matched = [];
+    const needle = String(term || '').trim().toLowerCase();
+    if (needle) {
+      const seenIds = new Set();
+      const hitIds = [];
+      for (const r of db.prepare("SELECT id, normalized_url, status FROM applications WHERE status >= ''").all()) {
+        if (String(r.id || '').toLowerCase().includes(needle) || String(r.normalized_url || '').toLowerCase().includes(needle)) {
+          seenIds.add(r.id);
+          hitIds.push(r.id);
+          if (hitIds.length >= 20) break;
+        }
       }
-      if (matchTerm && matched.length < 20) {
-        const hay = `${r.id} ${r.normalized_url} ${p?.company || ''} ${p?.title || ''}`.toLowerCase();
-        if (hay.includes(matchTerm)) {
+      const detailStmt = db.prepare(`
+        SELECT id, normalized_url, status, last_error,
+          CASE WHEN json_valid(payload) THEN json_extract(payload, '$.company') END AS company,
+          CASE WHEN json_valid(payload) THEN json_extract(payload, '$.title') END AS title,
+          CASE WHEN json_valid(payload) THEN json_extract(payload, '$.reasonCode') END AS reasonCode,
+          CASE WHEN json_valid(payload) THEN json_extract(payload, '$.ats') END AS payloadAts
+        FROM applications WHERE id = ?
+      `);
+      for (const id of hitIds) {
+        const r = detailStmt.get(id);
+        if (!r) continue;
+        matched.push({
+          id: r.id,
+          status: r.status,
+          ats: inferAts(r.normalized_url, { ats: r.payloadAts }),
+          company: r.company || '',
+          title: r.title || '',
+          url: r.normalized_url,
+          last_error: r.last_error || r.reasonCode || '',
+        });
+      }
+      if (matched.length < 20) {
+        const deepRows = db.prepare(`
+          SELECT id, normalized_url, status, last_error,
+            CASE WHEN json_valid(payload) THEN json_extract(payload, '$.company') END AS company,
+            CASE WHEN json_valid(payload) THEN json_extract(payload, '$.title') END AS title,
+            CASE WHEN json_valid(payload) THEN json_extract(payload, '$.reasonCode') END AS reasonCode,
+            CASE WHEN json_valid(payload) THEN json_extract(payload, '$.ats') END AS payloadAts
+          FROM applications
+          WHERE status IN ('queued', 'applying', 'paused_for_review', 'applied')
+            AND json_valid(payload)
+            AND (
+              instr(lower(coalesce(json_extract(payload, '$.company'), '')), ?) > 0
+              OR instr(lower(coalesce(json_extract(payload, '$.title'), '')), ?) > 0
+            )
+          LIMIT ?
+        `).all(needle, needle, 20 - matched.length);
+        for (const r of deepRows) {
+          if (seenIds.has(r.id)) continue;
+          seenIds.add(r.id);
           matched.push({
             id: r.id,
             status: r.status,
-            ats: inferAts(r.normalized_url, p),
-            company: p?.company || '',
-            title: p?.title || '',
+            ats: inferAts(r.normalized_url, { ats: r.payloadAts }),
+            company: r.company || '',
+            title: r.title || '',
             url: r.normalized_url,
-            last_error: r.last_error || p?.reasonCode || '',
+            last_error: r.last_error || r.reasonCode || '',
           });
         }
       }
@@ -159,7 +219,19 @@ function readWatcherSummary() {
   } catch {}
   const stats = { headlessStarts: 0, headlessDone: 0, timeouts900: 0, rate429: 0, monitorErrors: 0, netWaits: 0, ramWaits: 0, uiSends: 0, sendFails: 0, lastLines: [] };
   if (fs.existsSync(logPath)) {
-    const raw = fs.readFileSync(logPath, 'utf8');
+    let raw = '';
+    const st = fs.statSync(logPath);
+    const maxBytes = 131072;
+    if (st.size > maxBytes) {
+      const fd = fs.openSync(logPath, 'r');
+      try {
+        const buf = Buffer.allocUnsafe(maxBytes);
+        const bytesRead = fs.readSync(fd, buf, 0, maxBytes, st.size - maxBytes);
+        raw = buf.toString('utf8', 0, bytesRead);
+      } finally { fs.closeSync(fd); }
+    } else {
+      raw = fs.readFileSync(logPath, 'utf8');
+    }
     const lines = raw.split(/\r?\n/).filter(Boolean);
     const tail = lines.slice(-250);
     for (const l of tail) {
@@ -178,6 +250,59 @@ function readWatcherSummary() {
   return { slots, logStatsLast250: stats };
 }
 
+export function readFillsAuditSummary({ fillsPath = FILLS_AUDIT_PATH, limit = 10 } = {}) {
+  if (!fs.existsSync(fillsPath)) return { total: 0, recent: [] };
+  const rows = [];
+  for (const line of fs.readFileSync(fillsPath, 'utf8').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try { rows.push(JSON.parse(line)); } catch {}
+  }
+  return {
+    total: rows.length,
+    recent: rows.slice(-Math.max(1, limit)),
+  };
+}
+
+export function readQaAuditSummary({ dbPath = QA_CACHE_DB, writesPath = QA_WRITES_PATH, limit = 20 } = {}) {
+  const recentWrites = [];
+  if (fs.existsSync(writesPath)) {
+    for (const line of fs.readFileSync(writesPath, 'utf8').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try { recentWrites.push(JSON.parse(line)); } catch {}
+    }
+  }
+  let topCached = [];
+  let totalEntries = 0;
+  if (fs.existsSync(dbPath)) {
+    let db;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      db.exec('PRAGMA busy_timeout = 3000;');
+      totalEntries = Number(db.prepare('SELECT COUNT(*) AS n FROM qa_cache').get()?.n || 0);
+      topCached = db.prepare('SELECT question, options_json, decision_json, provider, hits, last_hit_at FROM qa_cache ORDER BY hits DESC LIMIT ?').all(Math.max(1, limit)).map((r) => {
+        let val = '';
+        try {
+          const opts = JSON.parse(r.options_json || '[]');
+          const dec = JSON.parse(r.decision_json || '{}');
+          if (dec.action === 'select_indices') {
+            val = (dec.optionIndices || []).map((i) => opts[i]).filter(Boolean).join(', ');
+          } else {
+            val = dec.textValue || dec.action || '';
+          }
+        } catch {}
+        return { question: r.question, value: val, provider: r.provider, hits: r.hits, lastHitAt: r.last_hit_at };
+      });
+    } catch {} finally {
+      try { db?.close(); } catch {}
+    }
+  }
+  return {
+    totalEntries,
+    recentWrites: recentWrites.slice(-Math.max(1, limit)),
+    topCached,
+  };
+}
+
 async function readChromeTabs() {
   try {
     const res = await fetch(`http://127.0.0.1:${cdpPort}/json`, { signal: AbortSignal.timeout(2000) });
@@ -193,6 +318,7 @@ async function readChromeTabs() {
   }
 }
 
+if (process.argv[1] === __filename) {
 const q = readQueueSummary();
 const ledger = readLedgerSummary();
 const sessions = readClineSessions();
@@ -246,7 +372,11 @@ const out = {
   chrome,
   clineSessions: sessions,
   watcher: { ...watcher, pythonwUp, keepaliveUp, keepaliveLogAgeMin },
+  ...(showFills ? { fillsAudit: readFillsAuditSummary() } : {}),
+  ...(showQa ? { qaAudit: readQaAuditSummary() } : {}),
+  ...(showQaDoc ? { qaDocumentation: buildQaDocumentation() } : {}),
   ...(matchTerm ? { matchedRows: q.matched } : {}),
 };
 
 console.log(JSON.stringify(out, null, 2));
+}

@@ -71,7 +71,7 @@ public static class Win32SleepKeepalive {
             $os = Get-CimInstance Win32_OperatingSystem
             $freeGb = [Math]::Round($os.FreePhysicalMemory / 1048576, 2)
         }
-        if ($freeGb -lt 0.75) { return "ram-gated(${freeGb}GB)" }
+        if ($freeGb -lt 0.68) { return "ram-gated(${freeGb}GB)" }
 
         $zombies = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object {
             $_.CommandLine -match 'D:\\computerusemcp\\manual-cu-profile'
@@ -123,12 +123,18 @@ public static class Win32SleepKeepalive {
             if ($cycle % $CleanupEveryCycles -eq 0) {
                 $nodeExe = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
                 if (-not $nodeExe) { $nodeExe = 'D:\nodejs\node.exe' }
-                $cleanProc = Start-Process -FilePath $nodeExe -ArgumentList @('scratch/cu-cleanup.mjs','--tabs','--scratch','--queue','--probe-live','12','--ram','--max-tabs','8') -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
-                if ($cleanProc.WaitForExit(120000)) {
+                $cleanArgs = @('scratch/cu-cleanup.mjs','--tabs','--scratch','--queue','--ram','--max-tabs','8')
+                $deepProbeCycle = ($cycle % ($CleanupEveryCycles * 5) -eq 0)
+                if ($deepProbeCycle) {
+                    $cleanArgs = @('scratch/cu-cleanup.mjs','--tabs','--scratch','--queue','--probe-live','6','--ram','--max-tabs','8')
+                }
+                $cleanProc = Start-Process -FilePath $nodeExe -ArgumentList $cleanArgs -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
+                $waitMs = if ($deepProbeCycle) { 180000 } else { 60000 }
+                if ($cleanProc.WaitForExit($waitMs)) {
                     $cleanupState = "ran(exit=$($cleanProc.ExitCode))"
                 } else {
                     try { $cleanProc.Kill() } catch {}
-                    $cleanupState = 'timeout_120s_killed'
+                    $cleanupState = 'timeout_killed'
                 }
                 $cutoff = (Get-Date).AddHours(-6)
                 Get-ChildItem (Join-Path $repoRoot 'out') -Filter 'submit100-row-*.log' | Where-Object {

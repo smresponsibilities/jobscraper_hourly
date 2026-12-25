@@ -1,0 +1,118 @@
+"""
+Harvest high-signal India & Remote SWE / Backend / AI / Quant jobs via JobSpy
+(Naukri, Indeed, Google, LinkedIn) into a JSON artifact for TypeScript fit
+filtering, direct-ATS unwrapping, and queue ingestion.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+JOBSPY_ROOT = Path(r"D:\Jobscraper-refs\JobSpy")
+if str(JOBSPY_ROOT) not in sys.path:
+    sys.path.insert(0, str(JOBSPY_ROOT))
+
+from jobspy import scrape_jobs  # noqa: E402
+
+
+DEFAULT_QUERIES = [
+    {"search_term": "Software Engineer", "location": "Bengaluru, Karnataka, India", "country_indeed": "India"},
+    {"search_term": "Backend Engineer", "location": "Bengaluru, Karnataka, India", "country_indeed": "India"},
+    {"search_term": "AI Engineer", "location": "India", "country_indeed": "India"},
+    {"search_term": "Quantitative Developer", "location": "India", "country_indeed": "India"},
+    {"search_term": "Machine Learning Engineer", "location": "Bengaluru, Karnataka, India", "country_indeed": "India"},
+]
+
+
+def _clean_str(val: Any) -> str:
+    if val is None:
+        return ""
+    s = str(val).strip()
+    return "" if s.lower() in ("nan", "none", "nat") else s
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Harvest best SWE/AI/Quant roles via JobSpy")
+    parser.add_argument("--out", default="out/harvest/jobspy-latest.json", help="Output JSON path")
+    parser.add_argument("--sites", default="naukri,indeed,google,linkedin", help="Comma-separated JobSpy sites")
+    parser.add_argument("--results-per-query", type=int, default=15, help="Results per query per site")
+    parser.add_argument("--hours-old", type=int, default=72, help="Max posting age in hours")
+    args = parser.parse_args()
+
+    sites = [s.strip() for s in args.sites.split(",") if s.strip()]
+    seen_urls: set[str] = set()
+    rows: list[dict[str, Any]] = []
+    query_stats: list[dict[str, Any]] = []
+
+    for q in DEFAULT_QUERIES:
+        q_count = 0
+        q_errors: dict[str, Any] = {}
+        try:
+            df = scrape_jobs(
+                site_name=sites,
+                search_term=q["search_term"],
+                google_search_term=f'{q["search_term"]} jobs in {q["location"]}',
+                location=q["location"],
+                results_wanted=args.results_per_query,
+                hours_old=args.hours_old,
+                country_indeed=q["country_indeed"],
+                fetch_description=True,
+                verbose=0,
+            )
+            q_errors = dict(df.attrs.get("errors") or {}) if hasattr(df, "attrs") else {}
+            for rec in df.to_dict(orient="records"):
+                job_url = _clean_str(rec.get("job_url"))
+                direct_url = _clean_str(rec.get("job_url_direct"))
+                dedup_key = direct_url or job_url
+                if not dedup_key or dedup_key in seen_urls:
+                    continue
+                seen_urls.add(dedup_key)
+                desc = _clean_str(rec.get("description"))
+                rows.append({
+                    "site": _clean_str(rec.get("site")),
+                    "title": _clean_str(rec.get("title")),
+                    "company": _clean_str(rec.get("company")),
+                    "location": _clean_str(rec.get("location")),
+                    "jobUrl": job_url,
+                    "directUrl": direct_url,
+                    "datePosted": _clean_str(rec.get("date_posted")),
+                    "isRemote": bool(rec.get("is_remote")) if rec.get("is_remote") is not None else False,
+                    "descriptionSnippet": desc[:800],
+                    "query": q["search_term"],
+                })
+                q_count += 1
+        except Exception as exc:
+            q_errors["exception"] = str(exc)
+
+        query_stats.append({
+            "query": q["search_term"],
+            "location": q["location"],
+            "uniqueAdded": q_count,
+            "errors": {k: str(v)[:180] for k, v in q_errors.items()},
+        })
+
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "sites": sites,
+        "totalUniqueRows": len(rows),
+        "directAtsCandidateCount": sum(1 for r in rows if r["directUrl"]),
+        "queryStats": query_stats,
+        "rows": rows,
+    }
+    out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print(json.dumps({
+        "out": str(out_path),
+        "totalUniqueRows": payload["totalUniqueRows"],
+        "directAtsCandidateCount": payload["directAtsCandidateCount"],
+        "queryStats": query_stats,
+    }, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

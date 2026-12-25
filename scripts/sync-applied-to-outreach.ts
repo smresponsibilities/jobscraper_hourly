@@ -30,6 +30,9 @@ export const POISON_EMAIL_PREFIXES = new Set([
   'help',
   'press',
   'media',
+  'mediainquiries',
+  'media-inquiries',
+  'pr',
   'investor',
   'ir',
   'unsubscribe',
@@ -44,8 +47,8 @@ export function isSafeOutreachEmailSyntax(email: string): boolean {
   const domain = match[2];
   const normalizedPrefix = localPart.split('+')[0] || '';
   if (POISON_EMAIL_PREFIXES.has(normalizedPrefix)) return false;
-  if (/^(?:security|privacy|legal|abuse|noreply|no-reply|donotreply)/i.test(localPart)) return false;
-  if (/(?:example\.com|test\.com|localhost|sentry\.io|greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com)$/i.test(domain)) {
+  if (/^(?:security|privacy|legal|abuse|noreply|no-reply|donotreply|mediainquiries|media-inquiries)/i.test(localPart)) return false;
+  if (/(?:example\.com|test\.com|localhost|sentry\.io|greenhouse\.io|ashbyhq\.com|lever\.co|breezy\.hr|smartrecruiters\.com|recruitee\.com|teamtailor\.com|workable\.com|myworkdayjobs\.com|news\.ycombinator\.com|ycombinator\.com|github\.com|linkedin\.com)$/i.test(domain)) {
     return false;
   }
   return true;

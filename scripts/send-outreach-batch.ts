@@ -276,6 +276,22 @@ export async function runOutreachBatch(options: {
   const ledgerPath = options.ledgerPath || DEFAULT_SENT_LEDGER_PATH;
   const ledger = loadSentLedger(ledgerPath);
   const lifecycleEvents = options.lifecycleEvents || loadInboxLifecycleEvents();
+  const dailyCap = Number(process.env.OUTREACH_AUTO_CAP || 12) || 12;
+  const sentLast24h = ledger.records.filter((r) => {
+    const t = new Date(r.sentAt).getTime();
+    return Number.isFinite(t) && Date.now() - t < 24 * 60 * 60 * 1000;
+  }).length;
+  if (!dryRun && sentLast24h >= dailyCap) {
+    return {
+      dryRun,
+      totalLeads: 0,
+      eligibleCount: 0,
+      processedCount: 0,
+      sentCount: 0,
+      skippedCount: 0,
+      items: [],
+    };
+  }
 
   const resultItems: OutreachBatchResult['items'] = [];
   const seenDomainsInBatch = new Set<string>();
@@ -465,7 +481,16 @@ export async function runOutreachBatch(options: {
     };
   }
 
-  const leads: OutreachLeadItem[] = JSON.parse(fs.readFileSync(leadsPath, 'utf8'));
+  const rawLeads: OutreachLeadItem[] = JSON.parse(fs.readFileSync(leadsPath, 'utf8'));
+  const quantTier1LeadRe = /\b(?:point72|squarepoint|imc|aqr|qube|worldquant|jump\s*trading|hudson\s+river|akuna|tower\s+research|jane\s+street|drw|five\s+rings|xtx|citadel|two\s+sigma|openai|anthropic|databricks|snowflake|confluent|cloudflare|google|meta|microsoft|amazon|nvidia)\b/i;
+  const nonFitLeadRe = /\b(?:audio\s+transcription|voice\s+act|appointment\s+setter|freelance\s+ai\s+trainer|data\s+annotat|nurse|therapist|accountant|legal\s+counsel|endeavor\s+it|welo\s+global)\b/i;
+  const freemailDomainRe = /^(?:gmail\.com|yahoo\.com|outlook\.com|hotmail\.com|icloud\.com|proton\.me|protonmail\.com)$/i;
+  const leads = [...rawLeads].sort((a, b) => {
+    const qa = quantTier1LeadRe.test(String(a.company || '')) ? 1 : 0;
+    const qb = quantTier1LeadRe.test(String(b.company || '')) ? 1 : 0;
+    if (qa !== qb) return qb - qa;
+    return Date.parse(String(b.generatedAt || 0)) - Date.parse(String(a.generatedAt || 0));
+  });
 
   // Filter and process leads
   for (const lead of leads) {
@@ -477,6 +502,22 @@ export async function runOutreachBatch(options: {
     const company = (lead.company || '').trim();
     const roleTitle = (lead.roleTitle || '').trim();
     let domain = ((lead as any).domain || (email.includes('@') ? email.split('@')[1] : '') || '').trim().toLowerCase();
+
+    if (nonFitLeadRe.test(`${company} ${roleTitle}`)) {
+      skippedCount++;
+      continue;
+    }
+
+    // Block off-domain/freemail OSS maintainer emails leaked by third-party git/npm scrapers
+    if (/^(?:mode2_|github_commit_osint)/i.test(String(lead.source || ''))) {
+      const edom = email.includes('@') ? (email.split('@')[1] || '').toLowerCase() : '';
+      const compNorm = company.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const domNorm = edom.replace(/[^a-z0-9]/g, '');
+      if (freemailDomainRe.test(edom) || (compNorm.length >= 3 && domNorm && !domNorm.includes(compNorm.slice(0, Math.min(compNorm.length, 6))))) {
+        skippedCount++;
+        continue;
+      }
+    }
 
     // Ticket GEN-488: Quarantined unverified role guesses are skipped immediately
     if (lead.sendEligible === false || (lead as any).tier === 'TIER_C_UNVERIFIED_GUESS') {

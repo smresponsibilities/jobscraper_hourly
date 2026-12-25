@@ -315,8 +315,9 @@ export function getArchetypeProjects(archetype: ResumeArchetype | RoleArchetype,
     { ...PROJECT_SMS_DEX, title: 'Terminal Wordle & Clickless', stack: 'C99, WebAssembly, Rust' }];
 
   if (all) return [
-    { title: 'Productivity Caller', stack: 'Kotlin, Jetpack Compose, Android SDK, NLP Parser', bullets: ['Developed an Android reminder application with scheduled calls and a pattern-based natural language parser.'], url: 'https://shivammahajan.com/projects/productivity-caller/' },
-    { title: "SM'S DEX", stack: 'Astro, TypeScript, Python, GitHub Actions CI/CD', bullets: ['Built a static platform with automated GitHub Actions deployment and Python pull-request validation.'], url: 'https://shivammahajan.com/projects/sm-dex/' },
+    { title: 'DIYPets - Desktop Mascot Engine', stack: 'Rust, Win32, MCP, SVG', bullets: ['Published 12 cross-platform releases (v0.4.4) via WinGet and crates.io with 850+ GitHub downloads, 8 concurrent mascots at 7.8 MB idle RAM, and 8 MCP tools.'], url: 'https://shivammahajan.com/diypets/' },
+    { title: 'Productivity Caller', stack: 'Kotlin, Jetpack Compose, Hilt, Room', bullets: ['Architected native Android Telecom call reminders across 101 Compose functions, tracking 192 sessions across 49 testers and 425+ tests.'], url: 'https://shivammahajan.com/projects/productivity-caller/' },
+    { title: "SM'S DEX", stack: 'Astro, TypeScript, JSON Schema, CI/CD', bullets: ['Built 9 device-themed Pokédex interfaces atop a shared SVG engine and automated publication of 1,250+ coding journal logs.'], url: 'https://shivammahajan.com/projects/sm-dex/' },
     { ...PROJECT_CHAINCODE, url: 'https://shivammahajan.com/projects/chaincode/' },
     { ...PROJECT_QUIZDECK, url: 'https://github.com/smresponsibilities/QuizDeck' },
     { ...PROJECT_SHOPIFY, url: 'https://github.com/smresponsibilities/Xeno2' },
@@ -326,7 +327,7 @@ export function getArchetypeProjects(archetype: ResumeArchetype | RoleArchetype,
     { title: 'Flight Sun Tracker', stack: 'TypeScript, Canvas, Aviation Math', bullets: ['Built an interactive tool for flight paths and sun exposure relative to passenger seating.'], url: 'https://shivammahajan.com/projects/flight-sun-tracker/' },
     { title: 'Postie', stack: 'JavaScript, Fetch API, LocalStorage', bullets: ['Built a browser-based HTTP API client with request editing and local history.'], url: 'https://shivammahajan.com/projects/postie/' },
     { title: 'Python Game Arcade', stack: 'Python, Terminal ASCII', bullets: ['Built a command-line arcade with five mini-games.'], url: 'https://github.com/smresponsibilities/Gamehub' },
-    { title: 'Clickless', stack: 'Rust, Low-Level OS Hooks', bullets: ['Built a keyboard-driven pointer navigation tool with an on-screen target grid.'], url: 'https://github.com/smresponsibilities/clickless' },
+    { title: 'Clickless', stack: 'Rust, Win32, Accessibility', bullets: ['Shipped a Rust desktop keyboard pointer utility featuring a 2-letter coordinate grid, recording 302+ GitHub release downloads.'], url: 'https://shivammahajan.com/clickless/' },
     { title: 'Terminal Wordle', stack: 'C99, WebAssembly, Terminal ANSI', bullets: ['Built a terminal Wordle game with a C99 WebAssembly engine.'], url: 'https://shivammahajan.com/projects/wordle/' },
     { title: '2002 Days of Code Challenge', stack: 'Python, Kotlin, Java, Algorithms', bullets: ['Maintained a multi-year coding and algorithm practice project.'], url: 'https://github.com/smresponsibilities/1001daysofcode' },
   ];
@@ -370,7 +371,7 @@ export function generateComplementaryCoverLetterText(params: { companyName: stri
   const [first, second] = selected as [ResumeProject, ResumeProject];
   const text = [
     `Dear ${company} hiring team,`,
-    `I am applying for the ${role} position at ${company}. My background combines software development with data engineering. As a Technology Apprentice at Morgan Stanley, I worked with Java Spring Boot, Apache Kafka, PySpark, Spark, Hive and Azure Snowflake on customer identity and access management, processing more than 5,000,000 events. That experience introduced me to the practical demands of handling data and building software within a large organization.`,
+    `I am applying for the ${role} position at ${company}. My background combines software development with data engineering while completing my B.E. in Computer Science at Chitkara University with a 9.35 CGPA. As a Technology Apprentice at Morgan Stanley, I worked with Java Spring Boot, Apache Kafka, PySpark, Spark, Hive and Azure Snowflake on customer identity and access management, processing 5,000,000+ events.`,
     `My independent work offers additional examples relevant to this application. ${first.title}: ${first.bullets[0]} ${second.title}: ${second.bullets[0]} These projects cover different parts of the development process, from understanding a problem and choosing an approach to implementing and reviewing a working result. You can explore the projects, their source code and further technical context at https://shivammahajan.com/projects/. I would be glad to discuss the design decisions and tradeoffs behind either example.`,
     `For this role, I would bring the experience gained from both the apprenticeship and these independent projects. I value clear requirements, careful implementation and the opportunity to learn from feedback. I would welcome a conversation about the work your team needs and how my background could contribute. Thank you for considering my application. I am available to start immediately and can provide further details or examples upon request.`,
     `Sincerely,\nShivam Mahajan`,

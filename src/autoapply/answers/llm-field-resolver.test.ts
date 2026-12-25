@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { QaSemanticCache } from './qa-cache.js';
+import { QaSemanticCache, isQaCacheEntrySafe } from './qa-cache.js';
 import {
   resolveUnresolvedFieldsBatch,
   validateDecision,
@@ -165,6 +165,16 @@ void test('TKT-1003: resolveUnresolvedFieldsBatch fails over across providers, c
     assert.deepEqual(second.decisions.get('f_oci')?.optionIndices, [1]);
     assert.equal(cache.stats().entries, 1);
     assert.equal(cache.stats().totalHits, 2);
+
+    // Poisoned/generic/SMS-opt-in/missing-website entries must never persist or replay
+    assert.equal(isQaCacheEntrySafe('Personal Details — Field', ['Yearly', 'Monthly'], { fieldKey: 'g', action: 'select_indices', optionIndices: [0], groundedSource: 'x', confidence: 0.99 }), false);
+    assert.equal(isQaCacheEntrySafe('Would you like to opt in to text messaging?*', ['Yes', 'No'], { fieldKey: 's', action: 'select_indices', optionIndices: [0], groundedSource: 'x', confidence: 0.99 }), false);
+    assert.equal(isQaCacheEntrySafe('Website', [], { fieldKey: 'w', action: 'fill_text', textValue: 'None', groundedSource: 'x', confidence: 0.99 }), false);
+    assert.equal(isQaCacheEntrySafe('Strong expertise in python programming language*', ['Yes', 'No'], { fieldKey: 'p', action: 'select_indices', optionIndices: [1], groundedSource: 'x', confidence: 0.99 }), false);
+    assert.equal(isQaCacheEntrySafe('Why do you want to work at Glass?*', [], { fieldKey: 'e', action: 'fill_text', textValue: 'I want to join Glass Health because I built big data PySpark pipelines and Liquibase grant automation during my apprenticeship.', groundedSource: 'x', confidence: 0.99 }), false);
+    const badKey = QaSemanticCache.buildKey({ question: 'Website', controlType: 'text', options: [], profileHash: 'abc' });
+    cache.set(badKey, 'Website', [], { fieldKey: 'w', action: 'fill_text', textValue: 'None', groundedSource: 'x', confidence: 0.99 }, 'gemini');
+    assert.equal(cache.get(badKey), null);
   } finally {
     cache.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

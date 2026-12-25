@@ -1,0 +1,601 @@
+// scratch/lib/sr-oneclick.mjs — SmartRecruiters OneClick shadow-DOM + multi-step wizard driver (WAVE-122 v5).
+import fs from 'node:fs';
+import { connectCdp } from './cdp.mjs';
+import { getResumePath, loadCandidate, matchOption, resolveField } from './value-finder.mjs';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const OUTCOME_OK_JS = `(() => {
+  const url = location.href;
+  const txt = String(document.body?.innerText || '').slice(0, 3500);
+  const ok = /\\/(?:thanks|success|confirmation|submitted)/i.test(url) || /thank you for applying|application (?:has been )?(?:submitted|received)|we(?:'ve| have) received your application/i.test(txt);
+  const expired = /session\\/expired/i.test(url) || /form has been expired|due to inactivity|no longer accepting/i.test(txt);
+  return { url, ok, expired };
+})()`;
+
+async function clickAt(cdp, x, y) {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+}
+
+/**
+ * Collect unanswered custom/screening controls across light + shadow DOM.
+ */
+async function collectSrCustomFields(cdp) {
+  const raw = await cdp.evalJs(`(() => {
+    const out = [];
+    const seenRadio = new Set();
+    let idx = 0;
+    const labelFor = (el, root) => {
+      const id = el.id || '';
+      if (id) {
+        const l = root.querySelector('label[for="' + CSS.escape(id) + '"]');
+        if (l && (l.textContent || '').trim()) return l.textContent.trim();
+      }
+      const aria = el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
+      let cur = el;
+      for (let hop = 0; hop < 7 && cur; hop++) {
+        const parent = cur.parentElement || cur.getRootNode?.()?.host;
+        if (!parent) break;
+        const lbl = parent.querySelector('label, legend, [class*="question-label"], [class*="label"], h3, h4');
+        const t = lbl ? String(lbl.innerText || lbl.textContent || '').trim() : '';
+        if (t && t.length >= 2 && t.length <= 240) return t;
+        cur = parent;
+      }
+      return aria.trim();
+    };
+    const walk = (root) => {
+      for (const el of root.querySelectorAll('input, textarea, select')) {
+        if (el.type === 'hidden' || el.type === 'file' || el.disabled) continue;
+        if (el.closest?.('[id*="onetrust"], [class*="cookie"]')) continue;
+        const b = el.getBoundingClientRect();
+        if (b.width <= 0 && b.height <= 0 && el.tagName !== 'SELECT') continue;
+        const lbl = labelFor(el, root);
+        if (/^(first name|last name|email|confirm your email|city|phone|linkedin)/i.test(lbl)) continue;
+        const t = el.tagName === 'SELECT' ? 'select-one' : (el.type || 'text').toLowerCase();
+        if (t === 'radio') {
+          const rname = el.name || el.getAttribute('aria-label') || ('r_' + idx);
+          if (seenRadio.has(rname)) continue;
+          seenRadio.add(rname);
+          const group = [...root.querySelectorAll('input[type="radio"]')].filter((r) => (r.name || '') === (el.name || ''));
+          if (group.some((r) => r.checked)) continue;
+          const opts = group.map((r) => ({
+            text: (labelFor(r, root) || r.value || '').trim(),
+            value: r.value || '',
+          }));
+          out.push({ tag: idx++, kind: 'radio', name: rname, label: labelFor(el.closest('fieldset') || el, root), options: opts });
+          continue;
+        }
+        if (t === 'checkbox') {
+          if (el.checked) continue;
+          if (!lbl || /declare|privacy|consent|agree|acknowledge|terms/i.test(lbl)) continue;
+          out.push({ tag: idx++, kind: 'checkbox', label: lbl, id: el.id || '', name: el.name || '' });
+          continue;
+        }
+        if (t === 'select-one') {
+          const opts = [...el.options].map((o) => ({ value: o.value, text: (o.textContent || '').trim() })).filter((o) => o.text && !/^select|^choose|^--/i.test(o.text));
+          if (el.value && !/^$|^select/i.test(el.value)) continue;
+          out.push({ tag: idx++, kind: 'select', label: lbl, id: el.id || '', name: el.name || '', options: opts });
+          continue;
+        }
+        if (String(el.value || '').trim()) continue;
+        out.push({ tag: idx++, kind: t === 'textarea' || el.tagName === 'TEXTAREA' ? 'textarea' : t, label: lbl, id: el.id || '', name: el.name || '' });
+      }
+      for (const e of root.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+    };
+    walk(document);
+    return JSON.stringify(out);
+  })()`, { timeout: 6000 }).catch(() => '[]');
+  try {
+    return JSON.parse(raw || '[]');
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Fill screening questions and non-declaration checkboxes on the active SmartRecruiters wizard step.
+ */
+async function fillSrQuestionsStep(cdp, candidate, tabUrl = '') {
+  const fields = await collectSrCustomFields(cdp);
+  let applied = 0;
+
+  for (const f of fields) {
+    if (!f.label) continue;
+    const res = resolveField(
+      { label: f.label, type: f.kind, options: f.options || [], name: f.name, id: f.id },
+      { url: tabUrl },
+      candidate
+    );
+    if (!res || res.value === undefined || res.value === null || res.value === '') continue;
+
+    if (f.kind === 'checkbox') {
+      const wantCheck = res.value === true || /^yes|true|i agree|i confirm|acknowledge/i.test(String(res.value));
+      if (!wantCheck) continue;
+      const ok = await cdp.evalJs(`(() => {
+        const targetLbl = ${JSON.stringify(f.label)};
+        let done = false;
+        const walk = (r) => {
+          if (done) return;
+          for (const cb of r.querySelectorAll('input[type="checkbox"]')) {
+            const p = cb.closest('label') || cb.parentElement;
+            const t = String(p?.innerText || cb.getAttribute('aria-label') || '').trim();
+            if (t && (t === targetLbl || t.includes(targetLbl.slice(0, 40)))) {
+              if (!cb.checked) cb.click();
+              done = true;
+              return;
+            }
+          }
+          for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+        };
+        walk(document);
+        return done;
+      })()`, { timeout: 4000 }).catch(() => false);
+      if (ok) applied++;
+      continue;
+    }
+
+    if (f.kind === 'radio' && Array.isArray(f.options) && f.options.length > 0) {
+      const matched = matchOption(res.value, f.options, { label: f.label, type: 'radio', name: f.name });
+      if (!matched) continue;
+      const targetText = String(matched.option?.label || matched.option?.value || '').trim().toLowerCase();
+      const ok = await cdp.evalJs(`(() => {
+        const rname = ${JSON.stringify(f.name)};
+        const wanted = ${JSON.stringify(targetText)};
+        let done = false;
+        const walk = (r) => {
+          if (done) return;
+          for (const rb of r.querySelectorAll('input[type="radio"]')) {
+            if (rname && rb.name && rb.name !== rname) continue;
+            const p = rb.closest('label') || rb.parentElement;
+            const t = String(p?.innerText || rb.value || '').trim().toLowerCase();
+            if (t === wanted || t.includes(wanted)) {
+              rb.click();
+              done = true;
+              return;
+            }
+          }
+          for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+        };
+        walk(document);
+        return done;
+      })()`, { timeout: 4000 }).catch(() => false);
+      if (ok) applied++;
+      continue;
+    }
+
+    if (f.kind === 'select' && Array.isArray(f.options) && f.options.length > 0) {
+      const matched = matchOption(res.value, f.options, { label: f.label, type: 'select', name: f.name, id: f.id });
+      if (!matched) continue;
+      const targetLabel = String(matched.option?.label || '').trim();
+      const targetVal = String(matched.option?.value || targetLabel).trim();
+      const ok = await cdp.evalJs(`(() => {
+        const fid = ${JSON.stringify(f.id)};
+        const fname = ${JSON.stringify(f.name)};
+        const val = ${JSON.stringify(targetVal)};
+        const lbl = ${JSON.stringify(targetLabel)}.toLowerCase();
+        let done = false;
+        const walk = (r) => {
+          if (done) return;
+          for (const sel of r.querySelectorAll('select')) {
+            if ((fid && sel.id === fid) || (fname && sel.name === fname)) {
+              const opt = [...sel.options].find((o) => o.value === val || (o.text || '').trim().toLowerCase() === lbl);
+              sel.value = opt ? opt.value : val;
+              sel.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+              sel.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+              done = true;
+              return;
+            }
+          }
+          for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+        };
+        walk(document);
+        return done;
+      })()`, { timeout: 4000 }).catch(() => false);
+      if (ok) applied++;
+      continue;
+    }
+
+    const strVal = String(res.value).trim();
+    if (!strVal) continue;
+    const ok = await cdp.evalJs(`(() => {
+      const fid = ${JSON.stringify(f.id)};
+      const fname = ${JSON.stringify(f.name)};
+      const val = ${JSON.stringify(strVal)};
+      let done = false;
+      const walk = (r) => {
+        if (done) return;
+        for (const el of r.querySelectorAll('input, textarea')) {
+          if (el.type === 'hidden' || el.type === 'file') continue;
+          const match = (fid && el.id === fid) || (fname && el.name === fname);
+          if (!match) continue;
+          const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          el.focus();
+          try { el._valueTracker && el._valueTracker.setValue('__prev__'); } catch {}
+          Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, val);
+          el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event('blur', { bubbles: true, composed: true }));
+          done = true;
+          return;
+        }
+        for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+      };
+      walk(document);
+      return done;
+    })()`, { timeout: 4000 }).catch(() => false);
+    if (ok) applied++;
+  }
+
+  return applied;
+}
+
+async function checkDeclareBoxes(cdp) {
+  for (let pass = 0; pass < 3; pass++) {
+    const declareBox = await cdp.evalJs(`(() => {
+      let el = null;
+      const walk = (r) => {
+        if (el) return;
+        for (const cb of r.querySelectorAll('input[type="checkbox"]')) {
+          if (cb.checked) continue;
+          let cur = cb;
+          for (let i = 0; i < 8 && cur; i++) {
+            const host = cur.getRootNode?.()?.host || cur.parentElement;
+            if (host && /declare|privacy|consent|i agree|acknowledge/i.test(host.innerText || '')) { el = cb; return; }
+            cur = host;
+          }
+        }
+        for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+      };
+      walk(document);
+      if (!el || el.checked) return null;
+      el.scrollIntoView({ block: 'center' });
+      const b = el.getBoundingClientRect();
+      return { x: Math.round(b.x + Math.min(b.width / 2, 12)), y: Math.round(b.y + b.height / 2) };
+    })()`, { timeout: 4000 }).catch(() => null);
+    if (!declareBox) break;
+    await clickAt(cdp, declareBox.x, declareBox.y);
+    await sleep(450);
+  }
+}
+
+async function findStepActionButton(cdp, regexSrc) {
+  return await cdp.evalJs(`(() => {
+    const re = new RegExp(${JSON.stringify(regexSrc)}, 'i');
+    const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+    const closestShadow = (el, sel) => {
+      let cur = el;
+      while (cur) {
+        const hit = cur.closest?.(sel);
+        if (hit) return hit;
+        cur = cur.getRootNode?.()?.host || null;
+      }
+      return null;
+    };
+    const isDisabledEl = (el) => Boolean(el.disabled || el.hasAttribute?.('disabled') || el.getAttribute?.('aria-disabled') === 'true');
+    const getButtonText = (el) => {
+      const slotText = el.querySelectorAll ? [...el.querySelectorAll('slot')].flatMap((s) => s.assignedNodes?.() || []).map((n) => n.textContent || '').join(' ') : '';
+      const raw = norm(el.innerText || el.value || el.getAttribute?.('aria-label') || el.textContent || slotText);
+      if (raw) return raw;
+      if (el.shadowRoot) {
+        const inner = norm(el.shadowRoot.textContent || '');
+        if (inner) return inner;
+      }
+      return '';
+    };
+    let target = null;
+    const walk = (r) => {
+      if (target) return;
+      for (const el of r.querySelectorAll('spl-button, oc-button, [data-test*="submit" i], [data-test*="next" i], button, input[type="submit"], [role="button"]')) {
+        if (isDisabledEl(el)) continue;
+        if (closestShadow(el, 'spl-phone-field, [class*="phone"], [class*="iti"]')) continue;
+        const b = el.getBoundingClientRect();
+        const label = getButtonText(el);
+        if (re.test(label) && b.height > 20 && b.width > 30) {
+          target = el;
+          return;
+        }
+      }
+      for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+    };
+    walk(document);
+    if (!target) return null;
+    target.scrollIntoView({ block: 'center' });
+    const b = target.getBoundingClientRect();
+    return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), label: getButtonText(target) };
+  })()`, { timeout: 5000 }).catch(() => null);
+}
+
+/**
+ * Execute the SmartRecruiters OneClick + multi-step wizard flow on an open posting tab.
+ */
+export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
+  const cdp = await connectCdp(tab.webSocketDebuggerUrl, 12000);
+  const candidate = loadCandidate();
+  const p = candidate.personal || {};
+  const resumePath = getResumePath(candidate, { url: tab.url || '', title: tab.title || '' });
+  const b64resume = resumePath && fs.existsSync(resumePath) ? fs.readFileSync(resumePath).toString('base64') : '';
+
+  try {
+    // 1. Cookie banner & "I'm interested" CTA
+    await cdp.evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find((x) => /confirm my choices|accept all/i.test(x.innerText || ''));
+      if (b) b.click();
+    })()`, { timeout: 4000 }).catch(() => {});
+    await sleep(700);
+
+    const clickedInterested = await cdp.evalJs(`(() => {
+      const b = [...document.querySelectorAll('a, button')].find((x) => /i['’]?m interested|interested|apply now/i.test(x.innerText || ''));
+      if (!b) return false;
+      b.scrollIntoView({ block: 'center' });
+      b.click();
+      return true;
+    })()`, { timeout: 5000 }).catch(() => false);
+    if (clickedInterested) await sleep(2800);
+
+    const stateCheck = await cdp.evalJs(`(() => {
+      const txt = String(document.body?.innerText || '').slice(0, 3000);
+      const hasDropzone = (() => {
+        let found = false;
+        const walk = (r) => {
+          if (found) return;
+          if (r.querySelector('input[type="file"], spl-dropzone')) { found = true; return; }
+          for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+        };
+        walk(document);
+        return found;
+      })();
+      return { url: location.href, hasDropzone, txt: txt.slice(0, 1200) };
+    })()`, { timeout: 5000 }).catch(() => ({ url: tab.url || '', hasDropzone: false, txt: '' }));
+
+    if (/session\/expired/i.test(stateCheck.url) || /form has been expired|due to inactivity|no longer accepting/i.test(stateCheck.txt)) {
+      return { ok: false, reason: 'CLOSED_OR_EXPIRED', pageState: 'CLOSED_OR_EXPIRED' };
+    }
+    if (/hackerrank\.com\/test/i.test(stateCheck.url)) {
+      return { ok: false, reason: 'LOGIN_OR_AUTH_WALL', pageState: 'LOGIN_OR_AUTH_WALL' };
+    }
+
+    // 2. Shadow-DOM identity fields
+    const phoneDigits = String(p.phone || '').replace(/^\+?91[\s-]?/, '').replace(/\D/g, '').slice(-10);
+    const pairs = [
+      ['^first name', p.firstName || 'Shivam'],
+      ['^last name', p.lastName || 'Mahajan'],
+      ['^email\\*?$', p.email || ''],
+      ['^confirm your email', p.email || ''],
+      ['^linkedin', p.linkedinUrl || ''],
+    ].filter(([, v]) => Boolean(v));
+
+    const fillShadowFields = `(() => {
+      const pairs = ${JSON.stringify(pairs)};
+      const roots = [];
+      const collect = (r) => { roots.push(r); for (const el of r.querySelectorAll('*')) if (el.shadowRoot) collect(el.shadowRoot); };
+      collect(document);
+      let count = 0;
+      for (const root of roots) {
+        const labels = [...root.querySelectorAll('label')];
+        for (const [src, val] of pairs) {
+          const lbl = labels.find((l) => new RegExp(src, 'i').test((l.textContent || '').trim()));
+          if (!lbl) continue;
+          let el = lbl.htmlFor ? (root.getElementById ? root.getElementById(lbl.htmlFor) : root.querySelector('#' + CSS.escape(lbl.htmlFor))) : null;
+          if (!el && lbl.nextElementSibling && /INPUT|TEXTAREA/.test(lbl.nextElementSibling.tagName)) el = lbl.nextElementSibling;
+          if (!el || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) continue;
+          if (el.value === val) { count++; continue; }
+          const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, val);
+          el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          if (el.value === val) count++;
+        }
+      }
+      return count;
+    })()`;
+
+    await cdp.evalJs(fillShadowFields, { timeout: 6000 }).catch(() => 0);
+    await cdp.evalJs(`(() => {
+      const walk = (r) => {
+        for (const el of r.querySelectorAll('input[type="tel"]')) {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, ${JSON.stringify(phoneDigits)});
+          el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        }
+        for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+      };
+      walk(document);
+    })()`, { timeout: 5000 }).catch(() => {});
+
+    // 3. Resume drop onto dropzone ONLY (excluding avatar image inputs), with CDP DOM.setFileInputFiles fallback
+    if (b64resume && resumePath && fs.existsSync(resumePath)) {
+      const resumeFileName = String(resumePath || 'Shivam_Mahajan_Resume.pdf').split(/[\\/]/).pop() || 'Shivam_Mahajan_Resume.pdf';
+      const attachedCount = await cdp.evalJs(`(() => {
+        const bytes = Uint8Array.from(atob(${JSON.stringify(b64resume)}), (ch) => ch.charCodeAt(0));
+        const pdfFile = new File([bytes], ${JSON.stringify(resumeFileName)}, { type: 'application/pdf' });
+        const targets = [];
+        const closestShadow = (el, sel) => {
+          let cur = el;
+          while (cur) {
+            const hit = cur.closest?.(sel);
+            if (hit) return hit;
+            cur = cur.getRootNode?.()?.host || null;
+          }
+          return null;
+        };
+        const walk = (r) => {
+          for (const el of r.querySelectorAll('input[type="file"]')) {
+            const accept = String(el.accept || '').toLowerCase();
+            const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || ''].join(' ').toLowerCase();
+            const inDrop = Boolean(closestShadow(el, 'spl-dropzone, [data-test*="resume" i], [class*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
+            const inAvatar = Boolean(closestShadow(el, '[class*="avatar" i], [data-test*="avatar" i], [class*="photo" i], [class*="headshot" i]'));
+            const looksAvatar = /\\b(avatar|photo|headshot|profile[-_\\s]?(?:pic|picture|image))\\b/i.test(meta) || inAvatar;
+            if (looksAvatar && !inDrop) continue;
+            if (accept.includes('image') && !accept.includes('pdf') && !accept.includes('.doc') && !inDrop) continue;
+            targets.push(el);
+          }
+          for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+        };
+        walk(document);
+        let attached = 0;
+        for (const dz of targets) {
+          try {
+            const dt = new DataTransfer();
+            dt.items.add(pdfFile);
+            dz.files = dt.files;
+            dz.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            dz.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+            const dropBox = dz.closest('[class*="drop"]') || dz.parentElement;
+            if (dropBox) {
+              const dte = new DataTransfer();
+              dte.items.add(pdfFile);
+              dropBox.dispatchEvent(new DragEvent('drop', { bubbles: true, composed: true, dataTransfer: dte }));
+            }
+            if (dz.files && dz.files.length > 0) attached++;
+          } catch {}
+        }
+        return attached;
+      })()`, { timeout: 15000 }).catch(() => 0);
+      if (!attachedCount) {
+        try {
+          await cdp.send('DOM.enable', {}, 4000);
+          await cdp.send('DOM.getDocument', { depth: -1, pierce: true }, 6000);
+          const srFileObj = await cdp.send('Runtime.evaluate', {
+            expression: `(() => {
+              const closestShadow = (el, sel) => { let cur = el; while (cur) { const hit = cur.closest?.(sel); if (hit) return hit; cur = cur.getRootNode?.()?.host || null; } return null; };
+              let pick = null;
+              const walk = (r) => {
+                if (pick) return;
+                for (const el of r.querySelectorAll('input[type="file"]')) {
+                  const accept = String(el.accept || '').toLowerCase();
+                  const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || ''].join(' ').toLowerCase();
+                  const inDrop = Boolean(closestShadow(el, 'spl-dropzone, [data-test*="resume" i], [class*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
+                  const inAvatar = Boolean(closestShadow(el, '[class*="avatar" i], [data-test*="avatar" i], [class*="photo" i], [class*="headshot" i]'));
+                  if ((/\\b(avatar|photo|headshot)\\b/i.test(meta) || inAvatar || (accept.includes('image') && !accept.includes('pdf'))) && !inDrop) continue;
+                  pick = el; return;
+                }
+                for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+              };
+              walk(document);
+              return pick;
+            })()`,
+            returnByValue: false,
+            userGesture: true,
+          }, 5000);
+          if (srFileObj?.result?.objectId) {
+            await cdp.send('DOM.setFileInputFiles', { files: [resumePath], objectId: srFileObj.result.objectId }, 6000);
+          }
+        } catch {}
+      }
+      await sleep(1600);
+    }
+
+    await cdp.evalJs(fillShadowFields, { timeout: 6000 }).catch(() => 0);
+
+    // 4. City autocomplete (if present and empty)
+    const cityRect = await cdp.evalJs(`(() => {
+      let el = null;
+      const walk = (r) => {
+        if (el) return;
+        for (const lbl of r.querySelectorAll('label')) {
+          if (/^city/i.test((lbl.textContent || '').trim()) && lbl.htmlFor) {
+            el = (r.getElementById ? r.getElementById(lbl.htmlFor) : r.querySelector('#' + CSS.escape(lbl.htmlFor)));
+            if (el) return;
+          }
+        }
+        for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+      };
+      walk(document);
+      if (!el || el.value) return null;
+      el.scrollIntoView({ block: 'center' });
+      const rect = el.getBoundingClientRect();
+      return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+    })()`, { timeout: 5000 }).catch(() => null);
+    if (cityRect) {
+      await clickAt(cdp, cityRect.x, cityRect.y);
+      await sleep(300);
+      for (const ch of (p.city || 'Bengaluru')) {
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch });
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+        await sleep(55);
+      }
+      await sleep(1800);
+      const cityOpt = await cdp.evalJs(`(() => {
+        let best = null;
+        const walk = (r) => {
+          if (best) return;
+          for (const el of r.querySelectorAll('div, li, span')) {
+            const cls = String(el.className || '').toLowerCase();
+            const t = (el.innerText || '').trim();
+            const b = el.getBoundingClientRect();
+            if ((cls.includes('option') || cls.includes('autocomplete')) && /bengaluru|bangalore/i.test(t) && b.height > 8 && b.height < 180) {
+              best = { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+              return;
+            }
+          }
+          for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+        };
+        walk(document);
+        return best;
+      })()`, { timeout: 4000 }).catch(() => null);
+      if (cityOpt) {
+        await clickAt(cdp, cityOpt.x, cityOpt.y);
+        await sleep(800);
+        await cdp.evalJs(fillShadowFields, { timeout: 5000 }).catch(() => 0);
+      }
+    }
+
+    // 5. Wizard loop (fills screening questions -> Next steps -> declare checkboxes -> Submit -> /thanks verification)
+    for (let step = 0; step < 5; step++) {
+      await cdp.evalJs(fillShadowFields, { timeout: 5000 }).catch(() => 0);
+      await fillSrQuestionsStep(cdp, candidate, tab.url);
+
+      for (let i = 0; i < 6; i++) {
+        await cdp.evalJs('window.scrollBy(0, 900); true', { timeout: 3000 }).catch(() => {});
+        await sleep(250);
+      }
+      await checkDeclareBoxes(cdp);
+
+      const subPt = await findStepActionButton(cdp, '^submit');
+      const nextPt = await findStepActionButton(cdp, '^(?:next|continue)$');
+
+      if (nextPt && !subPt) {
+        await clickAt(cdp, nextPt.x, nextPt.y);
+        await sleep(2200);
+        const mid = await cdp.evalJs(OUTCOME_OK_JS, { timeout: 4000 }).catch(() => ({ url: '', ok: false, expired: false }));
+        if (mid.expired) return { ok: false, reason: 'CLOSED_OR_EXPIRED', pageState: 'CLOSED_OR_EXPIRED', url: mid.url };
+        if (mid.ok) return { ok: true, confirmed: true, pageState: 'APPLIED_CONFIRMATION', url: mid.url };
+        continue;
+      }
+
+      if (!subPt) {
+        return { ok: false, confirmed: false, reason: stateCheck.hasDropzone ? 'SR_INTAKE_BLOCKED' : 'NO_SUBMIT_BUTTON_FOUND', pageState: 'ACTIVE_FORM' };
+      }
+      if (!submit) {
+        return { ok: true, confirmed: false, reason: 'FILLED_READY_FOR_SUBMIT', pageState: 'ACTIVE_FORM' };
+      }
+
+      await clickAt(cdp, subPt.x, subPt.y);
+      let outcome = { url: '', ok: false, expired: false };
+      for (let w = 0; w < 9; w++) {
+        await sleep(750);
+        outcome = await cdp.evalJs(OUTCOME_OK_JS, { timeout: 4000 }).catch(() => ({ url: '', ok: false, expired: false }));
+        if (outcome.ok || outcome.expired) break;
+      }
+      if (outcome.ok) {
+        return { ok: true, confirmed: true, pageState: 'APPLIED_CONFIRMATION', url: outcome.url };
+      }
+      if (outcome.expired) {
+        return { ok: false, confirmed: false, reason: 'CLOSED_OR_EXPIRED', pageState: 'CLOSED_OR_EXPIRED', url: outcome.url };
+      }
+
+      // One validation recovery pass if a late screening field or declare box was revealed on submit
+      const extraFilled = await fillSrQuestionsStep(cdp, candidate, tab.url);
+      await checkDeclareBoxes(cdp);
+      if (extraFilled > 0) continue;
+
+      return { ok: false, confirmed: false, reason: 'SR_NEEDS_INSPECT', pageState: 'ACTIVE_FORM', url: outcome.url };
+    }
+
+    return { ok: false, confirmed: false, reason: 'SR_WIZARD_MAX_STEPS', pageState: 'ACTIVE_FORM' };
+  } finally {
+    try { cdp.close(); } catch {}
+  }
+}

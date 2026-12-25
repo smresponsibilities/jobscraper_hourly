@@ -154,8 +154,8 @@ export async function resolveEmployerDomain(company: string, jobUrl?: string): P
     try {
       const u = new URL(jobUrl);
       const host = u.hostname.toLowerCase();
-      // Ignore ATS domains
-      if (!/(?:greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|smartrecruiters\.com)$/i.test(host)) {
+      // Ignore ATS and aggregator domains
+      if (!/(?:greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|smartrecruiters\.com|breezy\.hr|recruitee\.com|teamtailor\.com|workable\.com|ycombinator\.com|github\.com|linkedin\.com|indeed\.com|glassdoor\.com)$/i.test(host)) {
         return host.replace(/^www\./, '');
       }
     } catch {}
@@ -244,11 +244,19 @@ export async function backfillAppliedOutreachLeads(
       };
     }
 
+    const domainRoot = domain.toLowerCase().replace(/^www\./, '').split('.')[0] || '';
+    const isOffDomainFreemail = (email: string) => {
+      const d = (email.split('@')[1] || '').toLowerCase();
+      if (!d) return true;
+      if (/^(?:gmail\.com|yahoo\.com|outlook\.com|hotmail\.com|icloud\.com|proton\.me|protonmail\.com)$/i.test(d)) return true;
+      return Boolean(domainRoot.length >= 3 && !d.includes(domainRoot) && !domain.toLowerCase().includes(d.split('.')[0] || ''));
+    };
+
     // 2. Check GitHub commit contacts if needed
     if (!targetEmail) {
       const gitContacts = await discoverGithubOrgCommitContacts(company, domain, undefined, roleTitle).catch(() => []);
       const validGitContact = gitContacts.find(
-        (c) => isSafeOutreachEmailSyntax(c.email) && !isPoisonPrefixEmail(c.email)
+        (c) => isSafeOutreachEmailSyntax(c.email) && !isPoisonPrefixEmail(c.email) && !isOffDomainFreemail(c.email)
       );
       if (validGitContact) {
         targetEmail = validGitContact.email;
@@ -265,7 +273,7 @@ export async function backfillAppliedOutreachLeads(
     if (!targetEmail) {
       const mode2Contacts = await runMode2WonderPillInvertedLeadFinder({ company, domain }).catch(() => []);
       const validMode2 = mode2Contacts.find(
-        (c) => isSafeOutreachEmailSyntax(c.email) && !isPoisonPrefixEmail(c.email)
+        (c) => isSafeOutreachEmailSyntax(c.email) && !isPoisonPrefixEmail(c.email) && !isOffDomainFreemail(c.email)
       );
       if (validMode2) {
         targetEmail = validMode2.email;
