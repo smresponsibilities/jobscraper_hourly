@@ -47254,7 +47254,7 @@
     "token": "eibd",
     "host": "fa.em2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-23T08:01:53.730Z"
+    "lastIndiaAt": "2026-12-26T06:01:40.949Z"
   },
   {
     "name": "adaption",
@@ -52126,7 +52126,7 @@
     "token": "celonis",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T13:02:38.750Z"
+    "lastIndiaAt": "2026-12-26T06:01:40.949Z"
   },
   {
     "name": "Cencora",
@@ -57145,7 +57145,7 @@
     "token": "fa-etvl-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-25T09:01:52.832Z"
+    "lastIndiaAt": "2026-12-26T06:01:40.949Z"
   },
   {
     "name": "Fa Eugx Saasfaprod1",
@@ -58433,14 +58433,6 @@
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
-    "name": "Fulcrum GT—Startup Lab [2026]",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "fulcrumgt",
-    "lastIndiaAt": "2026-08-17T07:27:48.406Z"
-  },
-  {
     "name": "Fundwell",
     "ats": "ashby",
     "industry": "tech",
@@ -58982,7 +58974,7 @@
     "token": "gitlab",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T11:01:45.313Z"
+    "lastIndiaAt": "2026-12-26T06:01:40.949Z"
   },
   {
     "name": "givedirectly",
@@ -72047,7 +72039,7 @@
     "token": "rubrik",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T13:02:38.750Z"
+    "lastIndiaAt": "2026-12-26T06:01:40.949Z"
   },
   {
     "name": "Ruder Finn",
@@ -73963,7 +73955,7 @@
     "token": "sonicwall",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T18:01:41.733Z"
+    "lastIndiaAt": "2026-12-26T06:01:40.949Z"
   },
   {
     "name": "sonobello",
@@ -86149,7 +86141,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers-inc.nttdata.com",
-    "lastIndiaAt": "2026-12-25T09:01:52.832Z"
+    "lastIndiaAt": "2026-12-26T06:01:40.949Z"
   },
   {
     "name": "careers msg global solutions",
@@ -89111,7 +89103,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "opportunities.vodafone.com",
-    "lastIndiaAt": "2026-12-25T22:01:42.111Z"
+    "lastIndiaAt": "2026-12-26T06:01:40.949Z"
   },
   {
     "name": "Vodafoneidea",
