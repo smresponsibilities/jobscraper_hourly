@@ -48894,7 +48894,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "appviewx",
-    "lastIndiaAt": "2026-12-09T13:01:54.818Z"
+    "lastIndiaAt": "2026-12-26T21:02:38.411Z"
   },
   {
     "name": "APT Research",
@@ -74793,7 +74793,7 @@
     "token": "sulzer",
     "host": "wd502",
     "site": "SulzerJobs",
-    "lastIndiaAt": "2026-12-12T14:02:01.456Z"
+    "lastIndiaAt": "2026-12-26T21:02:38.411Z"
   },
   {
     "name": "Summation",
@@ -77718,7 +77718,7 @@
     "token": "veeamsoftware",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-20T04:01:36.290Z"
+    "lastIndiaAt": "2026-12-26T21:02:38.411Z"
   },
   {
     "name": "Veeva Systems",
@@ -100012,13 +100012,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "safe"
-  },
-  {
-    "name": "Altana",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "altanaai"
   },
   {
     "name": "Saga",
