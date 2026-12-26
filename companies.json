@@ -11325,7 +11325,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "hookmusic",
-    "lastIndiaAt": "2026-12-26T00:01:44.862Z"
+    "lastIndiaAt": "2026-12-26T02:01:34.866Z"
   },
   {
     "name": "Hoonigan",
@@ -23141,13 +23141,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "remedy scientific"
-  },
-  {
-    "name": "remedyedgespain",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "remedyedgespain"
   },
   {
     "name": "remedyhomehealthcare",
@@ -52127,14 +52120,6 @@
     "lastIndiaAt": "2026-08-17T00:00:00.000Z"
   },
   {
-    "name": "Celara",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "celaralabs",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
     "name": "celigo",
     "ats": "greenhouse",
     "token": "celigo",
@@ -57287,7 +57272,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-26T00:01:44.862Z"
+    "lastIndiaAt": "2026-12-26T02:01:34.866Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -65056,7 +65041,7 @@
     "token": "materialbank",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T18:01:41.733Z"
+    "lastIndiaAt": "2026-12-26T02:01:34.866Z"
   },
   {
     "name": "Materion",
@@ -68325,7 +68310,7 @@
     "token": "eeho",
     "host": "fa.us2",
     "siteNumber": "jobsearch",
-    "lastIndiaAt": "2026-12-26T00:01:44.862Z"
+    "lastIndiaAt": "2026-12-26T02:01:34.866Z"
   },
   {
     "name": "oralsurgerypartners",
@@ -108483,7 +108468,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.statestreet.com",
-    "lastIndiaAt": "2026-12-24T16:01:45.359Z"
+    "lastIndiaAt": "2026-12-26T02:01:34.866Z"
   },
   {
     "name": "StoneX",
