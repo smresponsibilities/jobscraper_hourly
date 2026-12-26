@@ -56894,7 +56894,7 @@
     "token": "expel",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-26T02:44:24.840Z"
   },
   {
     "name": "Experian",
@@ -57713,14 +57713,6 @@
     "host": "fa.ocs",
     "siteNumber": "cx_2001",
     "lastIndiaAt": "2026-12-14T10:27:23.741Z"
-  },
-  {
-    "name": "firstprinciples",
-    "ats": "greenhouse",
-    "token": "firstprinciples",
-    "industry": "tech",
-    "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
     "name": "Fis",
@@ -73466,7 +73458,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "skimmer",
-    "lastIndiaAt": "2026-11-11T13:01:55.423Z"
+    "lastIndiaAt": "2026-12-26T02:44:24.840Z"
   },
   {
     "name": "Skin Clique",
