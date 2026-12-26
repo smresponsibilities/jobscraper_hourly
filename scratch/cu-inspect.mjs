@@ -187,7 +187,9 @@ export function classifyPageState(snap) {
   if (/thank you for applying|application submitted|application has been received|we have received your application|you have already applied|already applied/i.test(txt) && !hasForm) return 'APPLIED_CONFIRMATION';
   if ((snap.closedDetected && !hasForm) || /oneclick-ui\/session\/expired/i.test(url) || (/^https?:\/\/[^/]+\.breezy\.hr\/?(?:\?.*)?$/i.test(url) && !hasForm) || (/job posting you are looking for is no longer open|sorry,?\s*this job has expired|this job is no longer available|no longer accepting applications|no longer available|position has been filled|job not found|page not found|\b404\b|form has been expired|session has expired|due to inactivity|this job has expired/i.test(txt) && !hasForm)) return 'CLOSED_OR_EXPIRED';
   const isWorkdayAuth = /myworkday(?:jobs|site)\.com/i.test(url) && /\bcreate account\b/i.test(txt) && /\bsign in\b/i.test(txt) && ((snap.fields || []).length <= 5 || /\bverify new password\b/i.test(txt));
-  if (/(?:hackerrank\.com\/test|codesignal\.com|codility\.com\/test|testgorilla\.com)/i.test(url) || isWorkdayAuth || (/sign in to apply|log in to continue|create an account to apply|oneclick-ui|sign in with indeed|hackerrank test login/i.test(txt) && !hasForm)) return 'LOGIN_OR_AUTH_WALL';
+  // Workday apply URLs that render only the careers chrome (Sign In / Search, no form fields) are sign-in-gated, not form failures.
+  const isWorkdaySignInWall = /myworkday(?:jobs|site)\.com/i.test(url) && /\bsign in\b/i.test(btnText) && ((snap.fields || []).length <= 1) && !hasActionBtn;
+  if (/(?:hackerrank\.com\/test|codesignal\.com|codility\.com\/test|testgorilla\.com)/i.test(url) || isWorkdayAuth || isWorkdaySignInWall || (/sign in to apply|log in to continue|create an account to apply|oneclick-ui|sign in with indeed|hackerrank test login/i.test(txt) && !hasForm)) return 'LOGIN_OR_AUTH_WALL';
   if (snap.securityCodePrompt) return 'SECURITY_CODE_GATE';
   if (snap.captchaDetected) return 'CAPTCHA_PRESENT';
   return hasForm ? 'ACTIVE_FORM' : 'UNKNOWN';
@@ -319,7 +321,21 @@ export async function inspectTab(opts = {}) {
     const empMatch = String(effectiveUrl).match(/greenhouse\.io\/([a-z0-9-]+)/i) || String(embedUrl).match(/[?&]for=([a-z0-9_-]+)/i);
     const employerKey = ats === 'greenhouse' ? (empMatch && empMatch[1] !== 'embed' ? empMatch[1] : (String(embedUrl).match(/[?&]for=([a-z0-9_-]+)/i)?.[1] || '')) : '';
     const hasOopifEmbed = Boolean(embedUrl || (snap.iframes || []).some((f) => /greenhouse\.io|lever\.co|ashbyhq\.com/i.test(f.src || '')));
-    const report = { ...snap, ats, embedUrl, hasOopifEmbed, employerKey, pageState: classifyPageState({ ...snap, url: effectiveUrl }) };
+    const pageTargets = targets.filter((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+    const activePage = pageTargets[0] || null;
+    const report = {
+      ...snap,
+      targetId: target.id,
+      targetUrl: target.url,
+      isForegroundTab: activePage ? activePage.id === target.id : true,
+      foregroundTabId: activePage?.id || '',
+      foregroundTabUrl: activePage?.url || '',
+      ats,
+      embedUrl,
+      hasOopifEmbed,
+      employerKey,
+      pageState: classifyPageState({ ...snap, url: effectiveUrl }),
+    };
     if (opts.shot) {
       try {
         await activateTab(target.id, port).catch(() => {});
@@ -345,8 +361,10 @@ export async function inspectTab(opts = {}) {
 
 export function formatBlindReport(report) {
   const lines = [];
-  lines.push('STATE: ' + (report.pageState || 'UNKNOWN') + ' | ATS: ' + (report.ats || 'other') + ' | TITLE: ' + (report.title || ''));
+  const tabTag = report.targetId ? ' | TAB: ' + report.targetId + (report.isForegroundTab === false ? ' (BACKGROUND; active=' + report.foregroundTabId + ')' : ' (ACTIVE)') : '';
+  lines.push('STATE: ' + (report.pageState || 'UNKNOWN') + ' | ATS: ' + (report.ats || 'other') + tabTag + ' | TITLE: ' + (report.title || ''));
   lines.push('URL: ' + report.url);
+  if (report.embedUrl && report.embedUrl !== report.url) lines.push('EMBED_URL: ' + report.embedUrl);
   if (report.captchaDetected) lines.push('WARNING: CAPTCHA iframe/widget detected');
   if (report.securityCodePrompt) lines.push('WARNING: Email/security code gate detected');
   if (report.errors?.length) lines.push('ERRORS: ' + report.errors.join(' | '));
