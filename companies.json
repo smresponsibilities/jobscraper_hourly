@@ -26035,13 +26035,6 @@
     "token": "beyondmenu"
   },
   {
-    "name": "Beyond ONE",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "beyondone"
-  },
-  {
     "name": "Beyond Sports",
     "ats": "ashby",
     "industry": "tech",
@@ -60117,7 +60110,7 @@
     "token": "hcbt",
     "host": "fa.em2",
     "siteNumber": "CX",
-    "lastIndiaAt": "2026-12-24T06:01:50.052Z"
+    "lastIndiaAt": "2026-12-26T05:01:52.327Z"
   },
   {
     "name": "Hccz",
@@ -64881,7 +64874,7 @@
     "token": "ejwl",
     "host": "fa.us2",
     "siteNumber": "CX",
-    "lastIndiaAt": "2026-12-23T17:01:47.937Z"
+    "lastIndiaAt": "2026-12-26T05:01:52.327Z"
   },
   {
     "name": "mars",
@@ -75438,7 +75431,7 @@
     "token": "eofh",
     "host": "fa.em2",
     "siteNumber": "CX_3001",
-    "lastIndiaAt": "2026-12-02T00:02:03.562Z"
+    "lastIndiaAt": "2026-12-26T05:01:52.327Z"
   },
   {
     "name": "Tava Health",
