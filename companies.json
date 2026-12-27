@@ -15846,13 +15846,6 @@
     "token": "lasenza"
   },
   {
-    "name": "La Senza",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "lasenza"
-  },
-  {
     "name": "LA28 (Web)",
     "ats": "greenhouse",
     "industry": "tech",
@@ -48034,7 +48027,7 @@
     "token": "careers.allianz.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-27T00:02:15.353Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "Allica Bank",
@@ -53772,14 +53765,6 @@
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
-    "name": "coursera",
-    "ats": "greenhouse",
-    "token": "coursera",
-    "industry": "tech",
-    "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
     "name": "Coverbase",
     "ats": "ashby",
     "industry": "tech",
@@ -55928,7 +55913,7 @@
     "token": "hdjq",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-26T08:02:33.436Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "Emi Labs",
@@ -57265,7 +57250,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-26T02:01:34.866Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -57687,7 +57672,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "firemon",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "Fireworkhq",
@@ -60456,7 +60441,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "highstreetit",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "HiHello",
@@ -64976,7 +64961,7 @@
     "token": "careers.mastercard.com",
     "industry": "fintech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-25T00:01:48.507Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "Mastercard",
@@ -65196,7 +65181,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "medallionakafirstlayerai",
-    "lastIndiaAt": "2026-12-15T17:01:55.757Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "medelitellc",
@@ -68021,7 +68006,7 @@
     "token": "onetrust",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T19:01:46.060Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "OneVest",
@@ -78520,7 +78505,7 @@
     "token": "waydot",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T13:01:40.773Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "Wayground (formerly Quizizz)",
@@ -80685,7 +80670,7 @@
     "token": "flextrade",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-23T08:01:53.730Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "token": "flsmidthcement",
@@ -83563,7 +83548,7 @@
     "token": "lambdatest",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-17T15:01:47.813Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "LEADEC INDIA",
@@ -86181,7 +86166,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.colgate.com",
-    "lastIndiaAt": "2026-12-25T08:02:17.577Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "Coloplast A/S",
@@ -89095,7 +89080,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "opportunities.vodafone.com",
-    "lastIndiaAt": "2026-12-26T06:01:40.949Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "Vodafoneidea",
@@ -93766,13 +93751,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "kognity"
-  },
-  {
-    "name": "Kogniz",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "kogniz"
   },
   {
     "name": "KOHO",
@@ -100628,13 +100606,6 @@
     "token": "cabify"
   },
   {
-    "name": "Cabo Norte Professionals",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "cabonorte"
-  },
-  {
     "name": "Cabrillo Hospice",
     "ats": "greenhouse",
     "industry": "tech",
@@ -107400,7 +107371,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.hpe.com",
-    "lastIndiaAt": "2026-12-27T00:02:15.353Z"
+    "lastIndiaAt": "2026-12-27T02:01:41.884Z"
   },
   {
     "name": "Human Made, makers of Altis DXP",
