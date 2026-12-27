@@ -58721,7 +58721,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "genedx",
-    "lastIndiaAt": "2026-12-02T23:49:23.319Z"
+    "lastIndiaAt": "2026-12-27T23:27:39.133Z"
   },
   {
     "name": "Generac",
@@ -59717,7 +59717,7 @@
     "token": "guidepoint",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T17:01:44.157Z"
+    "lastIndiaAt": "2026-12-27T23:27:39.133Z"
   },
   {
     "name": "guidepointsecurity",
@@ -67322,7 +67322,7 @@
     "token": "egay",
     "host": "fa.us6",
     "siteNumber": "CX_4001",
-    "lastIndiaAt": "2026-12-26T15:01:41.124Z"
+    "lastIndiaAt": "2026-12-27T23:27:39.133Z"
   },
   {
     "name": "nova401",
@@ -79573,7 +79573,7 @@
     "token": "zetaglobal",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T16:11:54.771Z"
+    "lastIndiaAt": "2026-12-27T23:27:39.133Z"
   },
   {
     "name": "ZF",
@@ -80005,7 +80005,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "Armanino_India",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-27T23:27:39.133Z"
   },
   {
     "token": "ascendperformancematerials",
