@@ -3182,13 +3182,6 @@
     "token": "Rydge"
   },
   {
-    "name": "Rylo",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "rylo"
-  },
-  {
     "name": "RYTHM",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -40310,13 +40303,6 @@
     "token": "skip"
   },
   {
-    "name": "Skip",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "skipscooters"
-  },
-  {
     "name": "ONE Campaign",
     "ats": "greenhouse",
     "industry": "tech",
@@ -64611,7 +64597,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "mainspringenergy",
-    "lastIndiaAt": "2026-12-15T02:01:48.361Z"
+    "lastIndiaAt": "2026-12-27T03:02:13.176Z"
   },
   {
     "name": "Mainstay Labs Inc.",
@@ -80586,7 +80572,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "External",
-    "lastIndiaAt": "2026-12-13T22:33:22.863Z"
+    "lastIndiaAt": "2026-12-27T03:02:13.176Z"
   },
   {
     "token": "erpa",
