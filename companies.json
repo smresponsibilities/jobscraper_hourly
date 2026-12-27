@@ -62548,7 +62548,7 @@
     "siteNumber": "CX_1001",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-23T18:02:28.039Z"
+    "lastIndiaAt": "2026-12-27T05:01:38.672Z"
   },
   {
     "name": "Jubilant Corporate",
@@ -70998,7 +70998,7 @@
     "token": "sabre",
     "host": "wd1",
     "site": "confidential",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-27T05:01:38.672Z"
   },
   {
     "name": "rebuilt",
@@ -100308,13 +100308,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "bullischarterschool"
-  },
-  {
-    "name": "Bumble Inc.",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "bumbleinc"
   },
   {
     "name": "bunch",
