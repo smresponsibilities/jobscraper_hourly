@@ -184,3 +184,48 @@ test('GEN-431: scrubNonTechJobs purges non-tech queued rows from SQLite database
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('HiringCafe hit converter uses real hit.id IDs and never constructs fake-hash Workable/Teamtailor URLs', async () => {
+  const { hiringCafeHitToAtsUrl, canonicalAtsDedupKey } = await import('../../scripts/harvest-best-jobs.js');
+  assert.equal(
+    hiringCafeHitToAtsUrl({
+      source: 'grnhse',
+      board_token: '6sense',
+      requisition_id: 'a66e1wjt458jsn4q',
+      id: 'grnhse___6sense___8258411',
+      apply_url: '/applyclick/0/a66e1wjt458jsn4q',
+    }),
+    'https://boards.greenhouse.io/6sense/jobs/8258411'
+  );
+  assert.equal(
+    hiringCafeHitToAtsUrl({
+      source: 'ashby',
+      board_token: 'pramaana-labs',
+      requisition_id: 'kgcvztvmubsgddxe',
+      id: 'ashby___pramaana-labs___6b6893c8-3d96-401f-a90f-e30261bec259',
+    }),
+    'https://jobs.ashbyhq.com/pramaana-labs/6b6893c8-3d96-401f-a90f-e30261bec259/application'
+  );
+  assert.equal(
+    hiringCafeHitToAtsUrl({
+      source: 'teamtailor',
+      board_token: 'chalhoubgroup',
+      requisition_id: 'y33h81abbskenioh',
+      id: 'teamtailor___careers.chalhoubgroup.com___8621347',
+    }),
+    'https://chalhoubgroup.teamtailor.com/jobs/8621347'
+  );
+  assert.equal(
+    hiringCafeHitToAtsUrl({
+      source: 'workable',
+      board_token: 'fortanix',
+      requisition_id: '6uqhwm9eyi2558js',
+      id: 'workable___fortanix___389a1a41-9932-483f-ba3c-0df629a69311',
+    }),
+    ''
+  );
+  assert.equal(
+    canonicalAtsDedupKey('https://job-boards.greenhouse.io/saigroup/jobs/5460894008?gh_jid=5460894008'),
+    canonicalAtsDedupKey('https://boards.greenhouse.io/saigroup/jobs/5460894008')
+  );
+});

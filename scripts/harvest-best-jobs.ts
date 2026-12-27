@@ -18,7 +18,7 @@ import { unwrapDirectAtsApplicationUrl } from '../src/autoapply/url-unwrapper.js
 import { TIER_0_HIGH_YIELD_BOARDS } from './harvest-100-hourly-jobs.js';
 
 interface BoardSpec {
-  ats: 'greenhouse' | 'ashby' | 'lever' | 'smartrecruiters' | 'workable';
+  ats: 'greenhouse' | 'ashby' | 'lever' | 'smartrecruiters' | 'workable' | 'breezy' | 'teamtailor' | 'recruitee';
   slug: string;
   name: string;
   category: 'quant' | 'ai_lab' | 'tier1';
@@ -185,6 +185,121 @@ async function fetchBoardPostings(board: BoardSpec): Promise<{ postings: RawPost
       })),
     };
   }
+  if (board.ats === 'workable') {
+    const { status, data } = await fetchJson(`https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(board.slug)}`);
+    const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+    return {
+      status,
+      postings: jobs
+        .filter((j: any) => j?.shortcode)
+        .map((j: any) => {
+          const locList = Array.isArray(j.locations)
+            ? j.locations.map((l: any) => [l?.city, l?.region, l?.country].filter(Boolean).join(', ')).filter(Boolean)
+            : [];
+          const baseLoc = [j.city, j.state, j.country, ...locList].filter(Boolean).join(', ');
+          const loc = j.telecommuting && !/\bremote\b/i.test(baseLoc) ? [baseLoc, 'Remote'].filter(Boolean).join(', ') : baseLoc;
+          return {
+            source: `workable:${board.slug}`,
+            category: board.category,
+            title: String(j.title || '').trim(),
+            company: board.name,
+            location: loc,
+            url: `https://apply.workable.com/${encodeURIComponent(board.slug)}/j/${encodeURIComponent(String(j.shortcode))}/apply`,
+            postedAt: String(j.published_on || j.created_at || '').trim(),
+            isRemote: Boolean(j.telecommuting),
+          };
+        }),
+    };
+  }
+  if (board.ats === 'breezy') {
+    const { status, data } = await fetchJson(`https://${encodeURIComponent(board.slug)}.breezy.hr/json`);
+    const jobs = Array.isArray(data) ? data : [];
+    return {
+      status,
+      postings: jobs
+        .filter((j: any) => j?.url)
+        .map((j: any) => ({
+          source: `breezy:${board.slug}`,
+          category: board.category,
+          title: String(j.name || '').trim(),
+          company: board.name,
+          location: [j.location?.name, j.location?.city, j.location?.country?.name, j.location?.is_remote ? 'Remote' : ''].filter(Boolean).join(', '),
+          url: String(j.url || '').trim(),
+          postedAt: String(j.published_date || '').trim(),
+          isRemote: Boolean(j.location?.is_remote),
+        })),
+    };
+  }
+  if (board.ats === 'teamtailor') {
+    const { status, data } = await fetchJson(`https://${encodeURIComponent(board.slug)}.teamtailor.com/jobs.json`);
+    const jobs = Array.isArray(data?.jobs) ? data.jobs : Array.isArray(data) ? data : [];
+    return {
+      status,
+      postings: jobs
+        .filter((j: any) => j?.id || j?.url || j?.links?.careersite_job_url)
+        .map((j: any) => {
+          const locList = Array.isArray(j.locations)
+            ? j.locations.map((l: any) => [l?.city, l?.country, l?.name].filter(Boolean).join(', ')).filter(Boolean)
+            : [];
+          const remoteStr = /fully|remote/i.test(String(j.remote_status || '')) ? 'Remote' : '';
+          const loc = Array.from(new Set([j.location, ...locList, remoteStr].map((x) => String(x || '').trim()).filter(Boolean))).join(', ');
+          const rawUrl = String(j.links?.careersite_job_url || j.url || '');
+          const url = /teamtailor\.com\/jobs\//i.test(rawUrl)
+            ? rawUrl
+            : j.id
+            ? `https://${encodeURIComponent(board.slug)}.teamtailor.com/jobs/${encodeURIComponent(String(j.id))}`
+            : rawUrl;
+          return {
+            source: `teamtailor:${board.slug}`,
+            category: board.category,
+            title: String(j.title || '').trim(),
+            company: board.name,
+            location: loc,
+            url,
+            postedAt: String(j.updated_at || j.created_at || '').trim(),
+            isRemote: Boolean(remoteStr),
+          };
+        }),
+    };
+  }
+  if (board.ats === 'recruitee') {
+    const { status, data } = await fetchJson(`https://${encodeURIComponent(board.slug)}.recruitee.com/api/offers/`);
+    const jobs = Array.isArray(data?.offers) ? data.offers : [];
+    return {
+      status,
+      postings: jobs
+        .filter((j: any) => j?.careers_url || j?.slug)
+        .map((j: any) => ({
+          source: `recruitee:${board.slug}`,
+          category: board.category,
+          title: String(j.title || '').trim(),
+          company: board.name,
+          location: Array.from(new Set([j.location, j.city, j.country, j.remote ? 'Remote' : ''].map((x) => String(x || '').trim()).filter(Boolean))).join(', '),
+          url: String(j.careers_url || `https://${encodeURIComponent(board.slug)}.recruitee.com/o/${encodeURIComponent(String(j.slug))}`),
+          postedAt: String(j.published_at || j.created_at || '').trim(),
+          isRemote: Boolean(j.remote),
+        })),
+    };
+  }
+  if (board.ats === 'smartrecruiters') {
+    const { status, data } = await fetchJson(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(board.slug)}/postings?limit=100`);
+    const jobs = Array.isArray(data?.content) ? data.content : [];
+    return {
+      status,
+      postings: jobs
+        .filter((j: any) => j?.id)
+        .map((j: any) => ({
+          source: `smartrecruiters:${board.slug}`,
+          category: board.category,
+          title: String(j.name || '').trim(),
+          company: board.name,
+          location: [j.location?.city, j.location?.region, j.location?.country, j.location?.remote ? 'Remote' : ''].filter(Boolean).join(', '),
+          url: `https://jobs.smartrecruiters.com/${encodeURIComponent(board.slug)}/${encodeURIComponent(String(j.id))}`,
+          postedAt: String(j.releasedDate || '').trim(),
+          isRemote: Boolean(j.location?.remote),
+        })),
+    };
+  }
   return { postings: [], status: 0 };
 }
 
@@ -213,64 +328,112 @@ async function probeHiringCafeReadOnly(): Promise<{ status: number; cfBlocked: b
   }
 }
 
+const HC_SOURCE_TO_ATS: Record<string, BoardSpec['ats']> = {
+  grnhse: 'greenhouse',
+  greenhouse: 'greenhouse',
+  ashby: 'ashby',
+  lever: 'lever',
+  smartrecruiters: 'smartrecruiters',
+  breezy: 'breezy',
+  teamtailor: 'teamtailor',
+  recruitee: 'recruitee',
+  workable: 'workable',
+};
+
+function extractHiringCafeRealId(rawId: string): { parts: string[]; tail: string } {
+  const parts = String(rawId || '').split(/_{2,3}/).map((s) => s.trim()).filter(Boolean);
+  return { parts, tail: parts.length >= 3 ? (parts[parts.length - 1] ?? '') : '' };
+}
+
+export function canonicalAtsDedupKey(rawUrl: string): string {
+  const s = String(rawUrl || '').trim();
+  try {
+    const u = new URL(s);
+    const host = u.hostname.toLowerCase();
+    if (host === 'job-boards.greenhouse.io') u.hostname = 'boards.greenhouse.io';
+    else if (host === 'job-boards.eu.greenhouse.io') u.hostname = 'boards.eu.greenhouse.io';
+    if (u.hostname.endsWith('greenhouse.io') && /\/jobs\/\d+/i.test(u.pathname)) {
+      u.searchParams.delete('gh_jid');
+    }
+    u.pathname = u.pathname.replace(/\/+$/, '');
+    return u.toString().toLowerCase();
+  } catch {
+    return s.replace(/\/+$/, '').toLowerCase();
+  }
+}
+
 export function hiringCafeHitToAtsUrl(hit: any): string {
   const applyUrl = unwrapDirectAtsApplicationUrl(String(hit?.apply_url || '').trim());
   if (/^https?:\/\//i.test(applyUrl) && isSupportedDirectAtsJobUrl(applyUrl)) return applyUrl;
   const source = String(hit?.source || '').trim().toLowerCase();
+  const ats = HC_SOURCE_TO_ATS[source];
   const boardToken = String(hit?.board_token || '').trim();
   const reqId = String(hit?.requisition_id || '').trim();
-  const rawId = String(hit?.id || '').trim();
-  if (!boardToken) return '';
-  if (source === 'greenhouse' && reqId) {
-    return `https://job-boards.greenhouse.io/${encodeURIComponent(boardToken)}/jobs/${encodeURIComponent(reqId)}`;
+  const rawId = String(hit?.id || hit?.objectID || '').trim();
+  const { parts, tail } = extractHiringCafeRealId(rawId);
+  if (!boardToken || !ats) return '';
+
+  // Note: HiringCafe obfuscates `requisition_id` into a 16-char click hash (`/applyclick/0/<hash>`).
+  // The real ATS job ID lives in `hit.id` / `hit.objectID` (`<source>___<token>___<realId>`).
+  if (ats === 'greenhouse') {
+    const jobNum = /^\d+$/.test(tail) ? tail : /^\d+$/.test(reqId) ? reqId : '';
+    if (jobNum) return `https://boards.greenhouse.io/${encodeURIComponent(boardToken)}/jobs/${jobNum}`;
   }
-  if (source === 'lever') {
-    const uid = reqId || rawId.split('___').pop() || '';
-    if (/^[0-9a-f-]{36}$/i.test(uid)) return `https://jobs.lever.co/${encodeURIComponent(boardToken)}/${uid}`;
+  if (ats === 'ashby') {
+    const uid = /^[0-9a-f-]{36}$/i.test(tail) ? tail : /^[0-9a-f-]{36}$/i.test(reqId) ? reqId : '';
+    if (uid) return `https://jobs.ashbyhq.com/${encodeURIComponent(boardToken)}/${uid}/application`;
   }
-  if (source === 'ashby') {
-    const uid = reqId || rawId.split('___').pop() || '';
-    if (/^[0-9a-f-]{36}$/i.test(uid)) return `https://jobs.ashbyhq.com/${encodeURIComponent(boardToken)}/${uid}`;
+  if (ats === 'lever') {
+    const uid = /^[0-9a-f-]{36}$/i.test(tail) ? tail : /^[0-9a-f-]{36}$/i.test(reqId) ? reqId : '';
+    if (uid) return `https://jobs.lever.co/${encodeURIComponent(boardToken)}/${uid}/apply`;
   }
-  if (source === 'smartrecruiters' && /^\d+$/.test(reqId)) {
-    return `https://jobs.smartrecruiters.com/${encodeURIComponent(boardToken)}/${reqId}`;
+  if (ats === 'breezy') {
+    const bid = parts.length >= 3 && /^[a-z0-9-]+$/i.test(tail) && tail !== reqId ? tail : '';
+    if (bid) return `https://${encodeURIComponent(boardToken)}.breezy.hr/p/${encodeURIComponent(bid)}/apply`;
   }
-  if (source === 'breezy' && reqId) {
-    return `https://${encodeURIComponent(boardToken)}.breezy.hr/p/${encodeURIComponent(reqId)}`;
+  if (ats === 'teamtailor') {
+    const tid = /^\d+$/.test(tail) ? tail : /^\d+$/.test(reqId) ? reqId : '';
+    if (tid) return `https://${encodeURIComponent(boardToken)}.teamtailor.com/jobs/${tid}`;
   }
-  if (source === 'workable' && reqId) {
-    return `https://apply.workable.com/${encodeURIComponent(boardToken)}/j/${encodeURIComponent(reqId)}`;
-  }
-  if (source === 'teamtailor' && reqId) {
-    return `https://${encodeURIComponent(boardToken)}.teamtailor.com/jobs/${encodeURIComponent(reqId)}`;
-  }
-  if (source === 'recruitee' && reqId) {
-    return `https://${encodeURIComponent(boardToken)}.recruitee.com/o/${encodeURIComponent(reqId)}`;
-  }
+  // Recruitee, Workable shortcodes, and SmartRecruiters numeric IDs are fetched cleanly from their
+  // JSON board endpoints via discoveredBoards instead of guessing URLs from HiringCafe hashes.
   return '';
 }
 
-export function buildHiringCafeNextDataUrl(buildId: string, query: string, page = 1): string {
-  const searchState = JSON.stringify({
-    searchQuery: query,
-    selectedPlaceDetail: {
-      formatted_address: 'India',
-      short_address: 'India',
-      address_components: [{ long_name: 'India', short_name: 'IN', types: ['country'] }],
-    },
-  });
-  return `/_next/data/${encodeURIComponent(buildId)}/classic.json?page=${Math.max(1, Number(page || 1))}&searchState=${encodeURIComponent(searchState)}`;
+export function buildHiringCafeNextDataUrl(buildId: string, query: string, page = 1, remoteGlobal = false): string {
+  const searchState = remoteGlobal
+    ? {
+        searchQuery: query,
+        workplaceTypes: ['Remote'],
+        defaultToUserLocation: false,
+      }
+    : {
+        searchQuery: query,
+        selectedPlaceDetail: {
+          formatted_address: 'India',
+          short_address: 'India',
+          address_components: [{ long_name: 'India', short_name: 'IN', types: ['country'] }],
+        },
+      };
+  return `/_next/data/${encodeURIComponent(buildId)}/classic.json?page=${Math.max(1, Number(page || 1))}&searchState=${encodeURIComponent(JSON.stringify(searchState))}`;
 }
 
-async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<{ used: boolean; rawHits: number; directAts: number; postings: RawPosting[]; note: string }> {
+async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<{
+  used: boolean;
+  rawHits: number;
+  directAts: number;
+  discoveredBoards: BoardSpec[];
+  postings: RawPosting[];
+  note: string;
+}> {
   try {
     const vRes = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1500) });
-    if (!vRes.ok) return { used: false, rawHits: 0, directAts: 0, postings: [], note: 'Chrome CDP unavailable' };
+    if (!vRes.ok) return { used: false, rawHits: 0, directAts: 0, discoveredBoards: [], postings: [], note: 'Chrome CDP unavailable' };
   } catch {
-    return { used: false, rawHits: 0, directAts: 0, postings: [], note: 'Chrome CDP unavailable' };
+    return { used: false, rawHits: 0, directAts: 0, discoveredBoards: [], postings: [], note: 'Chrome CDP unavailable' };
   }
 
-  const queries = [
+  const indiaQueries = [
     'Software Engineer',
     'Backend Engineer',
     'Full Stack',
@@ -282,7 +445,16 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
     'Python',
     'Quantitative',
   ];
+  const remoteQueries = [
+    'Software Engineer',
+    'Backend Engineer',
+    'AI Engineer',
+    'Full Stack',
+    'Python Developer',
+  ];
   const postings: RawPosting[] = [];
+  const discoveredBoards: BoardSpec[] = [];
+  const seenBoardKeys = new Set<string>();
   const seenIds = new Set<string>();
   let rawHits = 0;
 
@@ -299,19 +471,25 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
       if (buildId) break;
     }
     if (!buildId) {
-      return { used: true, rawHits: 0, directAts: 0, postings: [], note: 'No __NEXT_DATA__.buildId on hiringcafe.com/classic' };
+      return { used: true, rawHits: 0, directAts: 0, discoveredBoards: [], postings: [], note: 'No __NEXT_DATA__.buildId on hiringcafe.com/classic' };
     }
 
     const reqPaths: string[] = [];
-    for (const q of queries) {
+    for (const q of indiaQueries) {
       for (let page = 1; page <= pagesPerQuery; page++) {
-        reqPaths.push(buildHiringCafeNextDataUrl(buildId, q, page));
+        reqPaths.push(buildHiringCafeNextDataUrl(buildId, q, page, false));
+      }
+    }
+    for (const q of remoteQueries) {
+      for (let page = 1; page <= 2; page++) {
+        reqPaths.push(buildHiringCafeNextDataUrl(buildId, q, page, true));
       }
     }
 
     const hits: any[] = [];
     const ssrInitial: any[] = await cdp.evalJs(`(() => (window.__NEXT_DATA__?.props?.pageProps?.ssrHits || []).map((h) => ({
       id: h.id || h.objectID || '',
+      objectID: h.objectID || '',
       source: h.source,
       board_token: h.board_token,
       requisition_id: h.requisition_id,
@@ -324,8 +502,8 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
     })))()`, { timeout: 5000 }).catch(() => []);
     hits.push(...ssrInitial);
 
-    for (let i = 0; i < reqPaths.length; i += 4) {
-      const batch = reqPaths.slice(i, i + 4);
+    for (let i = 0; i < reqPaths.length; i += 5) {
+      const batch = reqPaths.slice(i, i + 5);
       const batchHits: any[] = await cdp.evalJs(`(async () => {
         const urls = ${JSON.stringify(batch)};
         const out = [];
@@ -337,6 +515,7 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
             for (const h of (j?.pageProps?.ssrHits || [])) {
               out.push({
                 id: h.id || h.objectID || '',
+                objectID: h.objectID || '',
                 source: h.source,
                 board_token: h.board_token,
                 requisition_id: h.requisition_id,
@@ -360,6 +539,22 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
       const hid = String(h.id || `${h.source}:${h.board_token}:${h.requisition_id}:${h.title}`).trim();
       if (h.is_expired || (hid && seenIds.has(hid))) continue;
       if (hid) seenIds.add(hid);
+
+      const ats = HC_SOURCE_TO_ATS[String(h.source || '').trim().toLowerCase()];
+      const tok = String(h.board_token || '').trim();
+      if (ats && tok && !/[/?#]/.test(tok)) {
+        const bKey = `${ats}:${tok.toLowerCase()}`;
+        if (!seenBoardKeys.has(bKey)) {
+          seenBoardKeys.add(bKey);
+          discoveredBoards.push({
+            ats,
+            slug: tok,
+            name: String(h.company || tok).trim() || tok,
+            category: 'tier1',
+          });
+        }
+      }
+
       const atsUrl = hiringCafeHitToAtsUrl(h);
       if (!atsUrl) continue;
       postings.push({
@@ -382,8 +577,9 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
     used: true,
     rawHits,
     directAts: postings.length,
+    discoveredBoards,
     postings,
-    note: `Paginated _next/data/classic.json (${queries.length}x${pagesPerQuery}) via single Chrome CDP tab`,
+    note: `Paginated _next/data/classic.json (${indiaQueries.length}x${pagesPerQuery} IN + ${remoteQueries.length}x2 Remote) via single Chrome CDP tab`,
   };
 }
 
@@ -471,7 +667,7 @@ export async function runBestJobsHarvest({
     if (post.category === 'jobspy') jobspyDirectAts++;
 
     const norm = unwrapped.trim();
-    const dedupKey = norm.replace(/\/$/, '').toLowerCase();
+    const dedupKey = canonicalAtsDedupKey(norm);
     if (seenUrls.has(dedupKey)) continue;
 
     const locText = post.location || (post.isRemote ? 'Remote' : '');
@@ -511,14 +707,26 @@ export async function runBestJobsHarvest({
   }
 
   const hiringCafeProbe = await probeHiringCafeReadOnly();
-  const hiringCafeCdp = withHiringCafeCdp ? await harvestHiringCafeViaCdp() : { used: false, rawHits: 0, directAts: 0, postings: [], note: 'skipped (--with-hiringcafe-cdp not set)' };
-  for (const hcPost of hiringCafeCdp.postings) {
+  const hiringCafeCdp = withHiringCafeCdp ? await harvestHiringCafeViaCdp() : { used: false, rawHits: 0, directAts: 0, discoveredBoards: [] as BoardSpec[], postings: [] as RawPosting[], note: 'skipped (--with-hiringcafe-cdp not set)' };
+
+  const existingBoardSet = new Set(boards.map((b) => `${b.ats}:${b.slug.toLowerCase()}`));
+  const newHcBoards = (hiringCafeCdp.discoveredBoards || []).filter((b) => !existingBoardSet.has(`${b.ats}:${b.slug.toLowerCase()}`)).slice(0, 120);
+  const hcBoardPostings: RawPosting[] = [];
+  for (let i = 0; i < newHcBoards.length; i += 14) {
+    const slice = newHcBoards.slice(i, i + 14);
+    const settled = await Promise.all(slice.map(async (b) => fetchBoardPostings(b).catch(() => ({ status: 0, postings: [] as RawPosting[] }))));
+    for (const item of settled) {
+      hcBoardPostings.push(...item.postings);
+    }
+  }
+
+  for (const hcPost of [...hiringCafeCdp.postings, ...hcBoardPostings]) {
     const norm = unwrapDirectAtsApplicationUrl(hcPost.url).trim();
     if (!isSupportedDirectAtsJobUrl(norm)) continue;
-    const dedupKey = norm.replace(/\/$/, '').toLowerCase();
+    const dedupKey = canonicalAtsDedupKey(norm);
     if (seenUrls.has(dedupKey)) continue;
     const fit = evaluateCandidateJobFit({ title: hcPost.title, company: hcPost.company, location: hcPost.location, url: norm });
-    if (!fit.allowed || (!fit.isIndia && !hcPost.isRemote)) continue;
+    if (!fit.allowed || (!fit.isIndia && !hcPost.isRemote && !/\b(?:remote|anywhere|global|worldwide|india)\b/i.test(hcPost.location || ''))) continue;
     seenUrls.add(dedupKey);
     matched.push({ ...hcPost, url: norm, ats: inferAts(norm), priorityBonus: fit.priorityBonus + 1000, isBengaluru: fit.isBengaluru, isIndia: fit.isIndia });
   }
@@ -541,6 +749,7 @@ export async function runBestJobsHarvest({
         const rec = { id: row.id, status: row.status, last_error: String(row.last_error || ''), payload: p };
         existingByUrl.set(u, rec);
         existingByUrl.set(u.replace(/\/$/, ''), rec);
+        existingByUrl.set(canonicalAtsDedupKey(u), rec);
       }
 
       const candidateId = (() => {
@@ -562,7 +771,7 @@ export async function runBestJobsHarvest({
       const nowIso = new Date().toISOString();
 
       for (const job of matched) {
-        const existing = existingByUrl.get(job.url) || existingByUrl.get(job.url.replace(/\/$/, ''));
+        const existing = existingByUrl.get(job.url) || existingByUrl.get(job.url.replace(/\/$/, '')) || existingByUrl.get(canonicalAtsDedupKey(job.url));
         if (!existing) {
           const id = `best_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
           const canonicalKey = `${job.ats}:${job.company.toLowerCase().replace(/[^a-z0-9]+/g, '-')}:${id}`;
@@ -638,7 +847,7 @@ export async function runBestJobsHarvest({
       jobspy: matched.filter((m) => m.category === 'jobspy').length,
     },
     hiringCafeProbe,
-    hiringCafeCdp: { used: hiringCafeCdp.used, rawHits: hiringCafeCdp.rawHits, directAts: hiringCafeCdp.directAts, note: hiringCafeCdp.note },
+    hiringCafeCdp: { used: hiringCafeCdp.used, rawHits: hiringCafeCdp.rawHits, directAts: hiringCafeCdp.directAts, discoveredBoards: newHcBoards.length, boardPostings: hcBoardPostings.length, note: hiringCafeCdp.note },
     rejectedReasons,
     dbSync: { applyDb, dbInserted, dbBoosted, dbSkippedTerminal },
     top25: matched.slice(0, 25).map((m) => ({
