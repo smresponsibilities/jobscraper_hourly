@@ -360,6 +360,17 @@ export function parseAtsUrl(rawUrl) {
     const jIdx = parts.indexOf('jobs');
     return { ats: 'icims', slug, jobId: jIdx >= 0 ? (parts[jIdx + 1] || '') : '', employerKey: `icims:${slug}`, url };
   }
+  if (/(^|\.)amazon\.jobs$/.test(host)) {
+    const jIdx = parts.indexOf('jobs');
+    const jobId = jIdx >= 0 ? (parts[jIdx + 1] || '') : '';
+    return { ats: 'amazon', slug: 'amazon', jobId, employerKey: 'amazon', url };
+  }
+  // Recruitee-hosted custom career domains (e.g. careers.flextrade.com/o/<slug>):
+  // the leading single-letter /o/ path segment is Recruitee's job URL signature.
+  if (parts[0] === 'o' && parts.length >= 2 && !/www\.|jobs\.|careers\.(google|microsoft)\b/.test(host)) {
+    const slug = host.replace(/^www\.|^careers\./, '').split('.')[0].toLowerCase();
+    return { ats: 'recruitee', slug, jobId: parts[1] || '', employerKey: `recruitee:${slug}`, url };
+  }
   return { ats: 'other', slug: host, jobId: '', employerKey: host, url };
 }
 

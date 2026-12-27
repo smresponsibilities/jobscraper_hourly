@@ -214,7 +214,7 @@ async function probeHiringCafeReadOnly(): Promise<{ status: number; cfBlocked: b
 }
 
 export function hiringCafeHitToAtsUrl(hit: any): string {
-  const applyUrl = String(hit?.apply_url || '').trim();
+  const applyUrl = unwrapDirectAtsApplicationUrl(String(hit?.apply_url || '').trim());
   if (/^https?:\/\//i.test(applyUrl) && isSupportedDirectAtsJobUrl(applyUrl)) return applyUrl;
   const source = String(hit?.source || '').trim().toLowerCase();
   const boardToken = String(hit?.board_token || '').trim();
@@ -262,7 +262,7 @@ export function buildHiringCafeNextDataUrl(buildId: string, query: string, page 
   return `/_next/data/${encodeURIComponent(buildId)}/classic.json?page=${Math.max(1, Number(page || 1))}&searchState=${encodeURIComponent(searchState)}`;
 }
 
-async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 2): Promise<{ used: boolean; rawHits: number; directAts: number; postings: RawPosting[]; note: string }> {
+async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<{ used: boolean; rawHits: number; directAts: number; postings: RawPosting[]; note: string }> {
   try {
     const vRes = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1500) });
     if (!vRes.ok) return { used: false, rawHits: 0, directAts: 0, postings: [], note: 'Chrome CDP unavailable' };
@@ -270,7 +270,18 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 2): Promise<
     return { used: false, rawHits: 0, directAts: 0, postings: [], note: 'Chrome CDP unavailable' };
   }
 
-  const queries = ['Software Engineer', 'Backend Engineer', 'AI Engineer', 'Data Engineer', 'Quantitative'];
+  const queries = [
+    'Software Engineer',
+    'Backend Engineer',
+    'Full Stack',
+    'AI Engineer',
+    'Data Engineer',
+    'Machine Learning',
+    'Platform Engineer',
+    'DevOps',
+    'Python',
+    'Quantitative',
+  ];
   const postings: RawPosting[] = [];
   const seenIds = new Set<string>();
   let rawHits = 0;

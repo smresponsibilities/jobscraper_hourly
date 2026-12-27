@@ -248,6 +248,326 @@ async function fillSrQuestionsStep(cdp, candidate, tabUrl = '') {
     if (ok) applied++;
   }
 
+  // WAVE-124: oc-*/spl-* host fields (labels in attributes) on the same step
+  try { applied += await fillSplHostFieldsStep(cdp, candidate, tabUrl); } catch {}
+
+  return applied;
+}
+
+/**
+ * WAVE-124: spl-* host field support. oneclick-ui renders screening controls as oc-x / spl-x
+ * web components whose labels live in HOST ATTRIBUTES (label / aria-label / splarialabel)
+ * and whose inner <input> lives in the host's shadowRoot — the plain <label>-path matcher
+ * never sees them (labels render as "*" via textContent). Collect the unresolved ones.
+ */
+export async function collectSplHostFields(cdp) {
+  const raw = await cdp.evalJs(`(() => {
+    const out = [];
+    const seen = new Set();
+    const normLabel = (el) => {
+      for (const a of ['label', 'aria-label', 'splarialabel']) {
+        const v = el.getAttribute ? el.getAttribute(a) : '';
+        if (v && String(v).trim()) return String(v).trim();
+      }
+      // pass-760: oneclick-ui screening step-2 renders the question text inside the host's
+      // shadowRoot (spl-typography-label / label), not in host attributes — attributes may
+      // be empty or just '*'. Deep-search the shadowRoot, then nearby ancestors.
+      const shadowLabelText = (host) => {
+        if (!host || !host.shadowRoot) return '';
+        const els = host.shadowRoot.querySelectorAll('label, spl-typography-label, spl-label, .label, [class*="label" i]');
+        for (const e of els) {
+          const t = String(e.textContent || '').replace(/[\\s*]+$/, '').trim();
+          if (t && t.length >= 2 && !/^[\\s*]+$/.test(t)) return t;
+        }
+        return '';
+      };
+      let v = shadowLabelText(el);
+      if (v) return v;
+      let cur = el.parentElement;
+      for (let hop = 0; hop < 4 && cur; hop++) {
+        v = shadowLabelText(cur);
+        if (v) return v;
+        const q = cur.querySelector ? cur.querySelector('[class*="question" i], [class*="form-label" i], legend') : null;
+        if (q) {
+          const t = String(q.textContent || '').replace(/[\\s*]+$/, '').trim();
+          if (t && t.length >= 2) return t;
+        }
+        cur = cur.parentElement;
+      }
+      // pass-760: oneclick-ui screening step-2 question text renders in the light DOM next to
+      // the host (e.g. "Current Company 0/200") while the shadow label is just '*'. Walk the
+      // ancestors and use the nearest short innerText — capping length avoids grabbing a whole
+      // multi-question form container.
+      cur = el.parentElement;
+      for (let hop = 0; hop < 4 && cur; hop++) {
+        let t = String(cur.innerText || '').replace(/\\s+/g, ' ').trim();
+        t = t.replace(/\\s*\\d+\\s*\\/\\s*\\d+\\s*$/, '').replace(/[\\s*]+$/, '').trim();
+        if (t && t.length >= 2 && t.length <= 160 && !/^(fields marked|required)/i.test(t)) return t;
+        cur = cur.parentElement;
+      }
+      // pass-761: oneclick-ui screening step-2 renders each question label in the LIGHT DOM
+      // directly ABOVE its host, but the containing ancestor holds ALL questions (innerText
+      // far exceeds the 160-char cap), so the ancestor walk fails and every label reads '*'.
+      // Geometric fix: find the nearest short text block sitting just above the host with
+      // horizontal overlap — multi-question containers span the form (gap<0) and are excluded.
+      v = (() => {
+        const hb = el.getBoundingClientRect();
+        const cands = [];
+        const scan = (root) => {
+          for (const e of root.querySelectorAll('label, span, div, p, legend, spl-typography-label')) {
+            if (e.shadowRoot) continue;
+            const own = [...(e.childNodes || [])].filter((n) => n.nodeType === 3).map((n) => n.textContent || '').join(' ');
+            let t = String(own || e.textContent || '').replace(/\\s+/g, ' ').trim();
+            t = t.replace(/\\s*\\d+\\s*[/]\\s*\\d+\\s*$/, '').replace(/[\\s*]+$/, '').trim();
+            if (!t || t.length < 2 || t.length > 120 || /^(fields marked|required)/i.test(t)) continue;
+            const b = e.getBoundingClientRect();
+            if (b.width <= 0 || b.height <= 0 || b.height > 60) continue;
+            const overlapX = Math.min(hb.right, b.right) - Math.max(hb.left, b.left);
+            if (overlapX < Math.min(b.width, hb.width) * 0.3) continue;
+            const gap = hb.top - b.bottom;
+            if (gap < -2 || gap > 80) continue;
+            cands.push({ t, gap });
+          }
+          for (const e of root.querySelectorAll('*')) if (e.shadowRoot) scan(e.shadowRoot);
+        };
+        scan(document);
+        cands.sort((a, b) => a.gap - b.gap);
+        return cands.length ? cands[0].t : '';
+      })();
+      if (v) return v;
+      return '';
+    };
+    const isSelectHost = (el, tag) => {
+      if (tag === 'spl-select') return true;
+      const has = (n) => Boolean(el.getAttribute && el.getAttribute(n));
+      return has('ariahaspopup') || has('aria-haspopup') || (has('ariarole') && el.getAttribute('ariarole') === 'combobox') || el.getAttribute('role') === 'combobox';
+    };
+    const walk = (root, depth) => {
+      if (depth > 10) return;
+      for (const el of root.querySelectorAll('spl-input, spl-select, [role="combobox"]')) {
+        const tag = el.tagName.toLowerCase();
+        const b = el.getBoundingClientRect();
+        if (b.width <= 0 && b.height <= 0) continue;
+        const label = normLabel(el).replace(/[\\s*]+$/, '').trim();
+        if (!label || label.length < 2) continue;
+        // WAVE-124: identity labels are filled here too — the legacy <label>-path cannot see
+        // spl-* hosts at all (labels live in attributes), so excluding them left PhonePe
+        // wizard step-1 identity fields permanently empty (SR_WIZARD_MAX_STEPS root cause).
+        // pass-760: phone number must ALSO be filled here — PhonePe's tel field is a
+        // spl-input host (splarialabel="Phone number") whose label-path instance is UNRES;
+        // leaving it empty blocks the wizard's Next button ("Please provide a valid phone number").
+        // Country code stays skipped (aria_listbox default works).
+        if (/^(country code)$/i.test(label)) continue;
+        if (/this field is required/i.test(label)) continue;
+        const key = tag + '|' + label + '|' + (el.id || '');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const val = String(el.getAttribute('value') || '');
+        out.push({ tag, label, id: el.id || '', kind: isSelectHost(el, tag) ? 'select' : 'text', value: val });
+      }
+      for (const e of root.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot, depth + 1);
+      // pass-761: oneclick-ui wizard can render inside a same-origin iframe — the shadow-only
+      // walk never descended into iframes, which is why collected=0 on PhonePe wizard steps.
+      for (const fr of root.querySelectorAll('iframe')) {
+        try { if (fr.contentDocument) walk(fr.contentDocument, depth + 1); } catch {}
+      }
+    };
+    walk(document, 0);
+    window.__splDbg = (() => {
+      let hosts = 0, vis = 0, iframes = 0, splInputs = 0, comboboxes = 0;
+      const count = (r, d) => {
+        if (d > 10) return;
+        for (const el of r.querySelectorAll('spl-input, spl-select')) { hosts++; splInputs++; const b = el.getBoundingClientRect(); if (b.width > 0 || b.height > 0) vis++; }
+        for (const el of r.querySelectorAll('[role="combobox"]')) { hosts++; comboboxes++; const b = el.getBoundingClientRect(); if (b.width > 0 || b.height > 0) vis++; }
+        iframes += r.querySelectorAll('iframe').length;
+        for (const e of r.querySelectorAll('*')) if (e.shadowRoot) count(e.shadowRoot, d + 1);
+      };
+      count(document, 0);
+      let fr = null, frSrc = '', frDoc = false;
+      try {
+        fr = document.querySelector('iframe');
+        if (fr) { frSrc = fr.src || ''; frDoc = !!fr.contentDocument; }
+      } catch {}
+      return JSON.stringify({ hosts, vis, splInputs, comboboxes, iframes, frSrc, frDoc, url: location.href });
+    })();
+    return JSON.stringify(out);
+  })()`, { timeout: 6000 }).catch((e) => { console.error('COLLECT_ERR:', e && e.message); return '[]'; });
+  try { return JSON.parse(raw || '[]'); } catch { return []; }
+}
+
+/** pass-761 diagnostic: host/iframe counts from the last collectSplHostFields page pass. */
+export async function splDebugCounts(cdp) {
+  try {
+    const d = await cdp.evalJs('window.__splDbg || "{}"', { timeout: 3000 });
+    return JSON.parse(d || '{}');
+  } catch { return {}; }
+}
+
+/** Fill a spl-input text host by setting its shadowRoot inner input via the native value setter. */
+async function fillSplTextInput(cdp, f, val) {
+  const ok = await cdp.evalJs(`(() => {
+    const fid = ${JSON.stringify(f.id)};
+    const label = ${JSON.stringify(f.label)};
+    let done = false;
+    // pass-760 root-cause fix: the inner <input> is NOT a direct child of the host's
+    // shadowRoot — it sits inside nested web components (spl-internal-form-field →
+    // spl-typography-label → … → input). A shallow shadowRoot.querySelector() never
+    // finds it, which is why PhonePe wizard fills reported filled=0 forever.
+    // Deep-search every nested shadowRoot for the first empty editable input/textarea.
+    const collectInputs = (root, acc) => {
+      if (!root || acc.length >= 64) return acc;
+      for (const el of root.querySelectorAll('input:not([type="file"]), textarea')) acc.push(el);
+      for (const el of root.querySelectorAll('*')) if (el.shadowRoot) collectInputs(el.shadowRoot, acc);
+      return acc;
+    };
+    const walk = (r) => {
+      if (done) return;
+      for (const host of r.querySelectorAll('spl-input, [role="combobox"]')) {
+        const l = (host.getAttribute('label') || host.getAttribute('aria-label') || host.getAttribute('splarialabel') || '').replace(/[\\s*]+$/, '').trim();
+        if (!((fid && host.id === fid) || (label && l === label))) continue;
+        const inputs = host.shadowRoot ? collectInputs(host.shadowRoot, []) : [];
+        const inner = inputs.find((i) => !String(i.value || '').trim()) || inputs[0];
+        if (!inner || String(inner.value || '').trim()) { done = true; return; }
+        const proto = inner.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        inner.focus();
+        try { inner._valueTracker && inner._valueTracker.setValue('__prev__'); } catch {}
+        Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(inner, ${JSON.stringify(val)});
+        inner.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        inner.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        inner.dispatchEvent(new FocusEvent('blur', { bubbles: true, composed: true }));
+        done = true;
+        return;
+      }
+      for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+      for (const fr of r.querySelectorAll('iframe')) { try { if (fr.contentDocument) walk(fr.contentDocument); } catch {} }
+    };
+    walk(document);
+    return done;
+  })()`, { timeout: 5000 }).catch(() => false);
+  return ok === true;
+}
+
+/**
+ * Fill a spl-select / combobox host: click to open the dropdown, enumerate rendered
+ * [role="option"]-style items, click the best match (with a type-to-filter fallback).
+ */
+async function fillSplSelect(cdp, f, candidate, tabUrl) {
+  const res = resolveField({ label: f.label, type: 'select', options: [], name: '', id: f.id }, { url: tabUrl }, candidate);
+  let want = res && res.value !== undefined && res.value !== null ? String(res.value).trim() : '';
+  if (!want && f.label) return false;
+
+  const listOptionsJs = `(() => {
+    const out = [];
+    const seen = new Set();
+    const walk = (r) => {
+      for (const el of r.querySelectorAll('[role="option"], spl-select-option, spl-dropdown-item, li')) {
+        const t = String(el.innerText || el.textContent || '').trim();
+        const b = el.getBoundingClientRect();
+        if (!t || t.length > 160 || b.width <= 0 || b.height <= 4) continue;
+        const key = t + '@' + Math.round(b.y);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ text: t, x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) });
+      }
+      for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+    };
+    walk(document);
+    return JSON.stringify(out.slice(0, 80));
+  })()`;
+  const parseOpts = (s) => { try { return JSON.parse(s || '[]'); } catch { return []; } };
+
+  const hostRect = await cdp.evalJs(`(() => {
+    const fid = ${JSON.stringify(f.id)};
+    const label = ${JSON.stringify(f.label)};
+    let host = null;
+    const walk = (r) => {
+      if (host) return;
+      for (const el of r.querySelectorAll('spl-select, spl-input, [role="combobox"]')) {
+        const l = (el.getAttribute('label') || el.getAttribute('aria-label') || el.getAttribute('splarialabel') || '').replace(/[\\s*]+$/, '').trim();
+        if ((fid && el.id === fid) || (label && l === label)) { host = el; return; }
+      }
+      for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+    };
+    walk(document);
+    if (!host) return null;
+    host.scrollIntoView({ block: 'center' });
+    const b = host.getBoundingClientRect();
+    return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+  })()`, { timeout: 5000 }).catch(() => null);
+  if (!hostRect) return false;
+  await clickAt(cdp, hostRect.x, hostRect.y);
+  await sleep(800);
+  let opts = parseOpts(await cdp.evalJs(listOptionsJs, { timeout: 5000 }).catch(() => '[]'));
+
+  if (!opts.length) {
+    // Type-to-filter fallback for comboboxes with virtualized option lists
+    for (const ch of want.slice(0, 24)) {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch }).catch(() => {});
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch }).catch(() => {});
+      await sleep(40);
+    }
+    await sleep(900);
+    opts = parseOpts(await cdp.evalJs(listOptionsJs, { timeout: 5000 }).catch(() => '[]'));
+  }
+  if (!opts.length) {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' }).catch(() => {});
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape' }).catch(() => {});
+    return false;
+  }
+
+  const matched = matchOption(
+    want,
+    opts.map((o) => ({ text: o.text, value: o.text })),
+    { label: f.label, type: 'select', name: '', id: f.id }
+  );
+  let picked = null;
+  if (matched?.option) {
+    const wantTxt = String(matched.option.text || matched.option.value || '').trim().toLowerCase();
+    picked = opts.find((o) => o.text.trim().toLowerCase() === wantTxt) || null;
+  }
+  if (!picked) {
+    const wl = want.toLowerCase();
+    picked = opts.find((o) => o.text.trim().toLowerCase() === wl)
+      || (wl.length >= 4 ? opts.find((o) => o.text.trim().toLowerCase().includes(wl)) : null);
+  }
+  if (!picked) {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' }).catch(() => {});
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape' }).catch(() => {});
+    return false;
+  }
+  await clickAt(cdp, picked.x, picked.y);
+  await sleep(500);
+  return true;
+}
+
+/** Fill unresolved oc-x / spl-x host fields (labels in attributes) on the active wizard step. */
+export async function fillSplHostFieldsStep(cdp, candidate, tabUrl = '') {
+  let fields = await collectSplHostFields(cdp);
+  // pass-761: wizard SPA may render fields after the first collect — retry the collect
+  // a couple of times before giving up so "collected=0" isn't a timing artifact.
+  for (let retry = 0; retry < 3 && fields.length === 0; retry++) {
+    await sleep(1500);
+    fields = await collectSplHostFields(cdp);
+  }
+  const dbg = await splDebugCounts(cdp);
+  console.log(`[SPL-DBG] ${JSON.stringify(dbg)}`);
+  console.log(`[SPL-STEP] collected=${fields.length} ` + fields.map((f) => `${f.kind}:${f.tag}:${f.label.slice(0, 60)}`).join(' | '));
+  let applied = 0;
+  for (const f of fields) {
+    if (f.kind === 'text') {
+      const res = resolveField({ label: f.label, type: 'text', name: '', id: f.id }, { url: tabUrl }, candidate);
+      const val = res && res.value !== undefined && res.value !== null ? String(res.value).trim() : '';
+      if (!val) { console.log(`[SPL-STEP] NOVAL ${f.label.slice(0, 60)}`); continue; }
+      const ok = await fillSplTextInput(cdp, f, val);
+      console.log(`[SPL-STEP] text fill=${ok ? 'OK' : 'FAIL'} ${f.label.slice(0, 60)} <= ${val.slice(0, 40)}`);
+      if (ok) applied++;
+    } else if (f.kind === 'select') {
+      const ok = await fillSplSelect(cdp, f, candidate, tabUrl);
+      console.log(`[SPL-STEP] select fill=${ok ? 'OK' : 'FAIL'} ${f.label.slice(0, 60)}`);
+      if (ok) applied++;
+    }
+  }
+  console.log(`[SPL-STEP] applied=${applied}/${fields.length}`);
   return applied;
 }
 
@@ -351,6 +671,104 @@ async function findStepActionButton(cdp, regexSrc) {
 }
 
 /**
+ * WAVE-124: attach the resume to the SR dropzone (in-page DataTransfer first, CDP
+ * DOM.setFileInputFiles fallback). Safe to call repeatedly — retried inside the wizard
+ * loop because oneclick-ui step-2 dropzones render late (SR_COMBOX_RESUME_BLOCKED fix).
+ */
+async function attachSrResume(cdp, { b64resume, resumePath } = {}) {
+  if (!b64resume || !resumePath || !fs.existsSync(resumePath)) return false;
+  const resumeFileName = String(resumePath || 'Shivam_Mahajan_Resume.pdf').split(/[\\/]/).pop() || 'Shivam_Mahajan_Resume.pdf';
+  const attachedCount = await cdp.evalJs(`(() => {
+    const bytes = Uint8Array.from(atob(${JSON.stringify(b64resume)}), (ch) => ch.charCodeAt(0));
+    const pdfFile = new File([bytes], ${JSON.stringify(resumeFileName)}, { type: 'application/pdf' });
+    const rawCands = [];
+    const closestShadow = (el, sel) => {
+      let cur = el;
+      while (cur) {
+        const hit = cur.closest?.(sel);
+        if (hit) return hit;
+        cur = cur.getRootNode?.()?.host || null;
+      }
+      return null;
+    };
+    const walk = (r) => {
+      for (const el of r.querySelectorAll('input[type="file"]')) {
+        if (el.files && el.files.length > 0) { rawCands.push({ el, dt: 'already-attached' }); return; }
+        const accept = String(el.accept || '').toLowerCase();
+        const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || ''].join(' ').toLowerCase();
+        const dtHost = closestShadow(el, '[data-test="resume-upload"], [data-test="apply-with-resume-container"]');
+        const dt = dtHost?.getAttribute?.('data-test') || '';
+        const inDrop = Boolean(closestShadow(el, 'spl-dropzone, [data-test*="resume" i], [class*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
+        const inAvatar = Boolean(closestShadow(el, '[class*="avatar" i], [data-test*="avatar" i], [class*="photo" i], [class*="headshot" i]'));
+        if ((/\\b(avatar|photo|headshot|profile[-_\\s]?(?:pic|picture|image))\\b/i.test(meta) || inAvatar) && !inDrop) continue;
+        if (accept.includes('image') && !accept.includes('pdf') && !accept.includes('.doc') && !inDrop) continue;
+        rawCands.push({ el, dt });
+      }
+      for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+    };
+    walk(document);
+    if (rawCands.some((c) => c.dt === 'already-attached')) return 1;
+    const explicitResume = rawCands.filter((c) => c.dt === 'resume-upload' || c.dt !== 'apply-with-resume-container');
+    const targets = (explicitResume.length ? explicitResume : rawCands).map((c) => c.el);
+    let attached = 0;
+    for (const dz of targets) {
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(pdfFile);
+        dz.files = dt.files;
+        dz.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        dz.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        const dropBox = dz.closest('[class*="drop"]') || dz.parentElement;
+        if (dropBox) {
+          const dte = new DataTransfer();
+          dte.items.add(pdfFile);
+          dropBox.dispatchEvent(new DragEvent('drop', { bubbles: true, composed: true, dataTransfer: dte }));
+        }
+        if (dz.files && dz.files.length > 0) attached++;
+      } catch {}
+    }
+    return attached;
+  })()`, { timeout: 15000 }).catch(() => 0);
+  if (attachedCount) return true;
+  try {
+    await cdp.send('DOM.enable', {}, 4000);
+    await cdp.send('DOM.getDocument', { depth: -1, pierce: true }, 6000);
+    const srFileObj = await cdp.send('Runtime.evaluate', {
+      expression: `(() => {
+        const closestShadow = (el, sel) => { let cur = el; while (cur) { const hit = cur.closest?.(sel); if (hit) return hit; cur = cur.getRootNode?.()?.host || null; } return null; };
+        let firstNonAvatar = null;
+        let explicitResume = null;
+        const walk = (r) => {
+          if (explicitResume) return;
+          for (const el of r.querySelectorAll('input[type="file"]')) {
+            if (el.files && el.files.length > 0) { explicitResume = el; return; }
+            const accept = String(el.accept || '').toLowerCase();
+            const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || ''].join(' ').toLowerCase();
+            const dtHost = closestShadow(el, '[data-test="resume-upload"], [data-test="apply-with-resume-container"]');
+            const dt = dtHost?.getAttribute?.('data-test') || '';
+            const inDrop = Boolean(closestShadow(el, 'spl-dropzone, [data-test*="resume" i], [class*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
+            const inAvatar = Boolean(closestShadow(el, '[class*="avatar" i], [data-test*="avatar" i], [class*="photo" i], [class*="headshot" i]'));
+            if ((/\\b(avatar|photo|headshot)\\b/i.test(meta) || inAvatar || (accept.includes('image') && !accept.includes('pdf'))) && !inDrop) continue;
+            if (!firstNonAvatar) firstNonAvatar = el;
+            if (dt === 'resume-upload' || dt !== 'apply-with-resume-container') { explicitResume = el; return; }
+          }
+          for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+        };
+        walk(document);
+        return explicitResume || firstNonAvatar;
+      })()`,
+      returnByValue: false,
+      userGesture: true,
+    }, 5000);
+    if (srFileObj?.result?.objectId) {
+      await cdp.send('DOM.setFileInputFiles', { files: [resumePath], objectId: srFileObj.result.objectId }, 6000);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+/**
  * Execute the SmartRecruiters OneClick + multi-step wizard flow on an open posting tab.
  */
 export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
@@ -375,7 +793,19 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
       b.click();
       return true;
     })()`, { timeout: 5000 }).catch(() => false);
-    if (clickedInterested) await sleep(2800);
+    if (clickedInterested) {
+      // WAVE-123: oneclick-ui wizard loads via SPA navigation — poll for it instead of a fixed sleep,
+      // which was too short and left the driver filling the old posting page (NO_SUBMIT_BUTTON_FOUND, filled=0).
+      for (let w = 0; w < 14; w++) {
+        await sleep(750);
+        const chk = await cdp.evalJs('location.href', { timeout: 3000 }).catch(() => '');
+        if (/oneclick-ui/i.test(chk)) {
+          // give the wizard's shadow-DOM fields a beat to render
+          await sleep(1200);
+          break;
+        }
+      }
+    }
 
     const stateCheck = await cdp.evalJs(`(() => {
       const txt = String(document.body?.innerText || '').slice(0, 3000);
@@ -464,95 +894,9 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
       walk(document);
     })()`, { timeout: 5000 }).catch(() => {});
 
-    // 3. Resume drop onto [data-test="resume-upload"] ONLY (skipping apply-with-resume autofill parser), with CDP DOM.setFileInputFiles fallback
-    if (b64resume && resumePath && fs.existsSync(resumePath)) {
-      const resumeFileName = String(resumePath || 'Shivam_Mahajan_Resume.pdf').split(/[\\/]/).pop() || 'Shivam_Mahajan_Resume.pdf';
-      const attachedCount = await cdp.evalJs(`(() => {
-        const bytes = Uint8Array.from(atob(${JSON.stringify(b64resume)}), (ch) => ch.charCodeAt(0));
-        const pdfFile = new File([bytes], ${JSON.stringify(resumeFileName)}, { type: 'application/pdf' });
-        const rawCands = [];
-        const closestShadow = (el, sel) => {
-          let cur = el;
-          while (cur) {
-            const hit = cur.closest?.(sel);
-            if (hit) return hit;
-            cur = cur.getRootNode?.()?.host || null;
-          }
-          return null;
-        };
-        const walk = (r) => {
-          for (const el of r.querySelectorAll('input[type="file"]')) {
-            const accept = String(el.accept || '').toLowerCase();
-            const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || ''].join(' ').toLowerCase();
-            const dtHost = closestShadow(el, '[data-test="resume-upload"], [data-test="apply-with-resume-container"]');
-            const dt = dtHost?.getAttribute?.('data-test') || '';
-            const inDrop = Boolean(closestShadow(el, 'spl-dropzone, [data-test*="resume" i], [class*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
-            const inAvatar = Boolean(closestShadow(el, '[class*="avatar" i], [data-test*="avatar" i], [class*="photo" i], [class*="headshot" i]'));
-            if ((/\\b(avatar|photo|headshot|profile[-_\\s]?(?:pic|picture|image))\\b/i.test(meta) || inAvatar) && !inDrop) continue;
-            if (accept.includes('image') && !accept.includes('pdf') && !accept.includes('.doc') && !inDrop) continue;
-            rawCands.push({ el, dt });
-          }
-          for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
-        };
-        walk(document);
-        const explicitResume = rawCands.filter((c) => c.dt === 'resume-upload' || c.dt !== 'apply-with-resume-container');
-        const targets = (explicitResume.length ? explicitResume : rawCands).map((c) => c.el);
-        let attached = 0;
-        for (const dz of targets) {
-          try {
-            const dt = new DataTransfer();
-            dt.items.add(pdfFile);
-            dz.files = dt.files;
-            dz.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-            dz.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-            const dropBox = dz.closest('[class*="drop"]') || dz.parentElement;
-            if (dropBox) {
-              const dte = new DataTransfer();
-              dte.items.add(pdfFile);
-              dropBox.dispatchEvent(new DragEvent('drop', { bubbles: true, composed: true, dataTransfer: dte }));
-            }
-            if (dz.files && dz.files.length > 0) attached++;
-          } catch {}
-        }
-        return attached;
-      })()`, { timeout: 15000 }).catch(() => 0);
-      if (!attachedCount) {
-        try {
-          await cdp.send('DOM.enable', {}, 4000);
-          await cdp.send('DOM.getDocument', { depth: -1, pierce: true }, 6000);
-          const srFileObj = await cdp.send('Runtime.evaluate', {
-            expression: `(() => {
-              const closestShadow = (el, sel) => { let cur = el; while (cur) { const hit = cur.closest?.(sel); if (hit) return hit; cur = cur.getRootNode?.()?.host || null; } return null; };
-              let firstNonAvatar = null;
-              let explicitResume = null;
-              const walk = (r) => {
-                if (explicitResume) return;
-                for (const el of r.querySelectorAll('input[type="file"]')) {
-                  const accept = String(el.accept || '').toLowerCase();
-                  const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || ''].join(' ').toLowerCase();
-                  const dtHost = closestShadow(el, '[data-test="resume-upload"], [data-test="apply-with-resume-container"]');
-                  const dt = dtHost?.getAttribute?.('data-test') || '';
-                  const inDrop = Boolean(closestShadow(el, 'spl-dropzone, [data-test*="resume" i], [class*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
-                  const inAvatar = Boolean(closestShadow(el, '[class*="avatar" i], [data-test*="avatar" i], [class*="photo" i], [class*="headshot" i]'));
-                  if ((/\\b(avatar|photo|headshot)\\b/i.test(meta) || inAvatar || (accept.includes('image') && !accept.includes('pdf'))) && !inDrop) continue;
-                  if (!firstNonAvatar) firstNonAvatar = el;
-                  if (dt === 'resume-upload' || dt !== 'apply-with-resume-container') { explicitResume = el; return; }
-                }
-                for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
-              };
-              walk(document);
-              return explicitResume || firstNonAvatar;
-            })()`,
-            returnByValue: false,
-            userGesture: true,
-          }, 5000);
-          if (srFileObj?.result?.objectId) {
-            await cdp.send('DOM.setFileInputFiles', { files: [resumePath], objectId: srFileObj.result.objectId }, 6000);
-          }
-        } catch {}
-      }
-      await sleep(1600);
-    }
+    // 3. Resume drop (extracted helper so the wizard loop can retry it on later steps — WAVE-124)
+    await attachSrResume(cdp, { b64resume, resumePath });
+    await sleep(1600);
 
     await cdp.evalJs(fillShadowFields, { timeout: 6000 }).catch(() => 0);
 
@@ -611,7 +955,7 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
     }
 
     // 5. Wizard loop (fills screening questions -> Next steps -> declare checkboxes -> Submit -> /thanks verification)
-    for (let step = 0; step < 5; step++) {
+    for (let step = 0; step < 10; step++) {
       await cdp.evalJs(fillShadowFields, { timeout: 5000 }).catch(() => 0);
       await fillSrQuestionsStep(cdp, candidate, tab.url);
 
@@ -620,6 +964,9 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
         await sleep(250);
       }
       await checkDeclareBoxes(cdp);
+
+      // WAVE-124: retry resume attach each step (step-2 dropzones render late)
+      try { await attachSrResume(cdp, { b64resume, resumePath }); } catch {}
 
       const subPt = await findStepActionButton(cdp, '^submit');
       const nextPt = await findStepActionButton(cdp, '^(?:next|continue)$');

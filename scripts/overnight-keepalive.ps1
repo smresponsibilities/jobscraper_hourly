@@ -92,6 +92,10 @@ public static class Win32SleepKeepalive {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $vdScript -EnsureSecondDesktop -StayOnFirst -MoveAutomationBrowsers | Out-Null
     }
 
+    if (Test-Path -LiteralPath $stopFile) {
+        Remove-Item -LiteralPath $stopFile -Force -ErrorAction SilentlyContinue
+        Write-Keepalive 'Cleared stale stop file from prior session on fresh startup.'
+    }
     Write-Keepalive "Overnight keepalive started (PID=$PID, WithWrapper=$WithWrapper, Declutter=$DeclutterDesktop)."
     $cycle = 0
 
