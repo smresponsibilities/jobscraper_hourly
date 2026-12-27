@@ -1824,12 +1824,12 @@ export async function fillTab(opts = {}) {
           return !(acc.includes('image/') && !acc.includes('pdf') && !inDrop) && !(/avatar|photo|headshot/.test(fmeta) && !inDrop);
         });
         const el = files.find((f) => /resume|cv/i.test([f.id, f.name, f.getAttribute('aria-label') || ''].join(' '))) || files[0] || null;
-        const hasRemoveChip = roots.some((r) => [...r.querySelectorAll('p, span, div, li, button, a, [role="button"], .file-preview, [data-testid*="file" i], [class*="uploaded" i], [class*="filename" i], [class*="file" i], [class*="upload" i]')].some((b) => {
+        const hasRemoveChip = roots.some((r) => [...r.querySelectorAll('.file-preview, [data-testid*="file" i], [class*="uploaded" i], [class*="filename" i], .file-upload__filename, [class*="file-upload"] button, [class*="file-upload"] a, button[aria-label*="remove" i], button[aria-label*="delete" i]')].some((b) => {
           if (b.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]')) return false;
-          const t = b.innerText || b.textContent || b.getAttribute?.('aria-label') || '';
+          const t = (b.innerText || b.textContent || b.getAttribute?.('aria-label') || '').trim();
           const tl = t.toLowerCase();
           if (wantBase && tl.includes(wantBase)) return true;
-          return /remove(?:\s*(?:file|attachment))?|delete\s*file|replace\s*file|clear\s*file|\.pdf\b|\.docx?\b/i.test(t);
+          return /^(?:remove(?:\s*(?:file|attachment))?|delete(?:\s*file)?|replace(?:\s*file)?|clear(?:\s*file)?)$/i.test(t);
         }));
         return JSON.stringify({ present: !!el, id: el?.id || '', name: el?.name || '', fileName: el ? (el.files?.[0]?.name || el.value || '') : '', hasRemoveChip });
       })()`, { timeout: 8000 }).catch(() => '{"present":false}');

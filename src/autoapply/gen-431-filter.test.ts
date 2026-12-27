@@ -131,6 +131,10 @@ test('GEN-431: evaluateCandidateJobFit enforces zero-leak gating with whitelist 
   assert.equal(evaluateCandidateJobFit({ title: 'Trade Desk Support Engineer (Night Shift)', company: 'dvtrading', location: 'India' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Security Operations Analyst', company: 'Version 1', location: 'Bengaluru, India' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'SOC Analyst', company: 'Version 1', location: 'India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Platform Deployment Engineer (Europe)', company: 'Neural Concept', location: '' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Motion Graphic & Gen AI Artist', company: 'JoVE', location: 'India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Full-Stack Marketer', company: 'Nexla', location: 'India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Backend Software Engineer (US Shift)', company: 'SaaS', location: 'India' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Junior Quant Researcher - ML Alpha Research', company: 'Squarepoint Capital', location: 'Bangalore, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'C++ Software Engineer', company: 'IMC', location: 'Mumbai, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'Quantitative Researcher', company: 'WorldQuant', location: 'Mumbai' }).allowed, true);

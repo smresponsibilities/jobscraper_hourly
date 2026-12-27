@@ -1183,7 +1183,8 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     const opts = (field.options || []).map((o) => String((o && o.label) ?? (o && o.value) ?? o).trim()).filter(Boolean);
     const yesNo = opts.length > 0 && opts.length <= 6 && opts.every((o) => /^(yes|no)\b/i.test(o));
     const isCombo = field.widget === 'combobox' || ['select', 'combobox'].includes(fType);
-    if (fType === 'checkbox') return hit("Bachelor's degree", 'education.bachelorsDegree', 0.94);
+    const isMultiCb = Boolean(field.isMultiCheckbox || (field.name && field.name.endsWith('[]')));
+    if (fType === 'checkbox') return hit(isMultiCb ? "Bachelor's degree" : true, 'education.bachelorsDegree', 0.94);
     if (yesNo) return hit(true, 'education.bachelorsYes', 0.94);
     if (opts.length) return hit("Bachelor's degree", 'education.bachelorsDegree', 0.94);
     if (fType === 'radio') return hit(String(field.choiceLabel || 'Yes'), 'education.bachelorsRadio', 0.94);
@@ -1330,7 +1331,10 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\breferr?ed\b.*\bwho\b|\bwho referr?ed\b|\breferrer'?s?\s*name\b/.test(fullHint)) {
     return hit('N/A', 'referral.notReferredName', 0.94);
   }
-  if (/\bdeferred compensation\b|\bemployment agreements?\b|\bpost.?employment\b|\brestrictive covenants?\b/.test(fullHint)) {
+  if (/\b(?:currently\s+)?employed\s+by\s+(?:a\s+)?(?:client|partner|competitor|customer)\b|\bpartner\s+or\s+customer\s+of\b|\bcurrent\s+user\s+of\b.{0,45}\bsuite\b|\bhave\s+used\s+in\s+the\s+past\b.{0,45}\b(?:suite|products)\b/i.test(fullHint)) {
+    return hit(false, 'declarations.notPartnerClientCompetitorOrUser', 0.94);
+  }
+  if (/\bdeferred compensation\b|\bemployment agreements?\b|\bpost.?employment\b|\brestrictive covenants?\b|\bother\s+restrictions\s+that\s+would\s+prevent\b/i.test(fullHint)) {
     return hit(false, 'workAuthorization.noRestrictions', 0.94);
   }
   if (/\b(current company|current employer|present employer|where do you currently work)\b/.test(fullHint) && !/\b(start date|end date|reason|discharged|resign|title|agreement|restriction)\b/.test(fullHint)) {
