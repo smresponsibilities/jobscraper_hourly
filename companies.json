@@ -47281,7 +47281,7 @@
     "token": "addepar1",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-28T00:02:38.661Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Addition",
@@ -48275,7 +48275,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-26T08:02:33.436Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Ambi Robotics",
@@ -48733,14 +48733,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "apiphany",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
-    "name": "Apollo Agriculture",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "apolloagriculture",
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
   },
   {
@@ -51513,7 +51505,7 @@
     "site": "OpenEye_Careers",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Cadence Health",
@@ -57236,7 +57228,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-27T14:01:44.934Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -57568,7 +57560,7 @@
     "token": "figure",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-27T22:01:46.758Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Filecoin Foundation",
@@ -58789,7 +58781,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "generatorhealth",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Genesis Global",
@@ -60073,7 +60065,7 @@
     "token": "hcbt",
     "host": "fa.em2",
     "siteNumber": "CX",
-    "lastIndiaAt": "2026-12-27T19:24:13.814Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Hccz",
@@ -61092,7 +61084,7 @@
     "token": "icfcjb",
     "host": "fa.ocs",
     "siteNumber": "Aerospace",
-    "lastIndiaAt": "2026-12-27T00:02:15.353Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "iCIMS",
@@ -62548,7 +62540,7 @@
     "siteNumber": "CX_1001",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-27T14:01:44.934Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Jubilant Corporate",
@@ -69472,7 +69464,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "pingwind",
-    "lastIndiaAt": "2026-12-27T20:01:42.057Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Pinnacle",
@@ -70940,7 +70932,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "reacher",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Reactivate",
@@ -79725,7 +79717,7 @@
     "token": "zscaler",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-27T11:01:45.257Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "zuora",
@@ -84199,7 +84191,7 @@
     "source": "discovered",
     "token": "astrazeneca.eightfold.ai",
     "site": "astrazeneca.com",
-    "lastIndiaAt": "2026-12-27T21:01:56.670Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "Bristol Myers Squibb",
@@ -85904,7 +85896,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "atwellgroup",
-    "lastIndiaAt": "2026-12-27T06:49:31.742Z"
+    "lastIndiaAt": "2026-12-28T04:02:09.566Z"
   },
   {
     "name": "B. Braun Group Global Job Market",
