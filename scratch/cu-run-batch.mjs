@@ -224,8 +224,26 @@ export function selectNextCandidates(limit = 20, opts = {}) {
   const attemptMap = opts.ignoreCooldown ? {} : loadAttemptMap();
   const db = new DatabaseSync(opts.dbPath || DB_PATH, { readOnly: true });
   db.exec('PRAGMA busy_timeout = 10000;');
-  const diag = { totalQueued: 0, parked: 0, erroredSkipped: 0, cooldownSkipped: 0, skippedPhase: 0, polluter: 0, wrongAts: 0, workdayDeferred: 0, stale: 0, foreignLocked: 0, negScore: 0, eligibleByAts: {} };
+  const diag = { totalQueued: 0, parked: 0, erroredSkipped: 0, alreadyAppliedSkipped: 0, cooldownSkipped: 0, skippedPhase: 0, polluter: 0, wrongAts: 0, workdayDeferred: 0, stale: 0, foreignLocked: 0, negScore: 0, eligibleByAts: {} };
   try {
+    const appliedKeys = new Set();
+    const appliedGhIds = new Set();
+    const appliedCoTitles = new Set();
+    try {
+      const appRows = db.prepare(`SELECT canonical_key, normalized_url, payload FROM applications WHERE status IN ('applied', 'submitted')`).all();
+      for (const a of appRows) {
+        if (a.canonical_key) appliedKeys.add(String(a.canonical_key).toLowerCase());
+        const u = String(a.normalized_url || '');
+        const ghM = u.match(/(?:[?&](?:token|gh_jid)=|\/jobs\/)(\d{5,})/i);
+        if (ghM && /greenhouse\.io/i.test(u)) appliedGhIds.add(ghM[1]);
+        try {
+          const ap = JSON.parse(a.payload || '{}');
+          const co = String(ap.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+          const ti = String(ap.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+          if (co && ti) appliedCoTitles.add(`${co}|${ti}`);
+        } catch {}
+      }
+    } catch {}
     let wdCount = 0;
     let rows;
     if (!includeWorkday) {
@@ -254,6 +272,13 @@ export function selectNextCandidates(limit = 20, opts = {}) {
       try { p = JSON.parse(r.payload || '{}'); } catch {}
       const sa = p.submissionAttempted === true && !String(p.submissionPhase || '').startsWith('q02_pre_submit');
       if (sa || p.receipt) { diag.skippedPhase++; continue; }
+      const urlGhM = String(r.normalized_url || '').match(/(?:[?&](?:token|gh_jid)=|\/jobs\/)(\d{5,})/i);
+      const coTitleKey = `${String(p.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '')}|${String(p.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '')}`;
+      if ((urlGhM && /greenhouse\.io/i.test(r.normalized_url) && appliedGhIds.has(urlGhM[1])) ||
+          (coTitleKey.length > 3 && appliedCoTitles.has(coTitleKey))) {
+        diag.alreadyAppliedSkipped++;
+        continue;
+      }
       if (String(p.reasonCode || p.reason || '').toUpperCase().startsWith('SKIPPED')) { diag.skippedPhase++; continue; }
 
       // Pre-skip documented recurring pool polluters (docs/NO-LLM-LEARNINGS.md
@@ -752,7 +777,9 @@ export async function runBatch(opts = {}) {
       await cleanupQueue({ probeLiveCount: 0 }).catch(() => {});
     }
   }
-  try { buildQaDocumentation(); } catch {}
+  if (!opts.listOnly && (opts.documentQa || Number(limit) > 1)) {
+    try { buildQaDocumentation(); } catch {}
+  }
 
   let goalSummary = '';
   try {

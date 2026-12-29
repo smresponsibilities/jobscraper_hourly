@@ -148,6 +148,11 @@ export function runRetrospectiveQaAudit({
       const val = String(it.ok ? (it.value ?? '') : (it.planned ?? '')).trim();
       const q = String(it.label || '').replace(/\s+/g, ' ').trim();
       if (it.ok === false) {
+        const rStr = String(it.reason || '');
+        const commaMatch = rStr.match(/^value_not_retained:([\d,.\s]+)$/);
+        if (commaMatch && /^[\d,.\s]+$/.test(val) && commaMatch[1].replace(/[,\s]/g, '') === val.replace(/[,\s]/g, '')) {
+          continue;
+        }
         fillIssues.push({ at: run.at, title: title.slice(0, 50), kind: 'FILL_FAILED', label: q.slice(0, 65), value: val.slice(0, 50), reason: it.reason || '' });
       } else if (/^select\.{0,3}$|^choose\.{0,3}$/i.test(val)) {
         fillIssues.push({ at: run.at, title: title.slice(0, 50), kind: 'PLACEHOLDER_VALUE', label: q.slice(0, 65), value: val, reason: 'Selected placeholder option' });

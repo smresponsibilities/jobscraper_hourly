@@ -216,38 +216,45 @@ async function setFileInput(cdp, field, absFilePath) {
     if (!objectId) continue;
     try {
       await cdp.send('DOM.setFileInputFiles', { files: [absFilePath], objectId }, 6000);
-      await new Promise((r) => setTimeout(r, 350));
-      const attachedState = await cdp.evalJs(`(() => {
-        const roots = [document];
-        const walk = (r) => { for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) { roots.push(el.shadowRoot); walk(el.shadowRoot); } if (el.tagName === 'IFRAME') { try { if (el.contentDocument) { roots.push(el.contentDocument); walk(el.contentDocument); } } catch {} } } };
-        walk(document);
-        const isCoverTarget = ${JSON.stringify(/cover/i.test(field.label || ''))};
-        const all = roots.flatMap((r) => [...r.querySelectorAll('input[type="file"]')]).filter((el) => {
-          const acc = (el.accept || '').toLowerCase();
-          const wrapTxt = (el.closest?.('.file-upload, .field, fieldset, .application-field, [data-field], [class*="field" i], li, section')?.querySelector?.('label, legend, .label, h3, h4')?.innerText || '').toLowerCase();
-          const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || '', wrapTxt].join(' ').toLowerCase();
-          const inResumeDrop = Boolean(el.closest('spl-dropzone, [data-test*="resume" i], [class*="resume" i], [id*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
-          const inCover = /\\bcover[-_ ]?letter\\b/i.test(meta) || Boolean(el.closest('[data-field*="cover" i], [class*="cover" i], [id*="cover" i]'));
-          if (!isCoverTarget && inCover && !inResumeDrop) return false;
-          if (isCoverTarget && !inCover) return false;
-          return !(acc.includes('image/') && !acc.includes('pdf') && !acc.includes('.doc') && !inResumeDrop);
-        });
-        const el = (${JSON.stringify(field.id || '')} && all.find((x) => x.id === ${JSON.stringify(field.id || '')})) || all[0];
-        if (el) {
-          el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-          el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-        }
-        const hasPill = roots.some((r) => [...r.querySelectorAll('button, [role="button"], .file-preview, [class*="upload" i], [data-testid*="file" i]')].some((n) => {
-          if (!isCoverTarget && (n.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]') || /cover[-_ ]?letter/i.test(n.closest?.('.file-upload, .field, fieldset, section')?.querySelector?.('label, legend, .label')?.innerText || ''))) return false;
-          const t = (n.innerText || n.textContent || n.getAttribute?.('aria-label') || '').trim();
-          return /remove\\s*file|delete\\s*file|replace\\s*file|\\.pdf\\b|\\.docx?\\b/i.test(t);
-        }));
-        return Boolean((el?.files?.length || 0) > 0 || hasPill);
-      })()`, { timeout: 3000 }).catch(() => false);
-      if (!attachedState) {
-        await injectDataTransferFile(cdp, absFilePath, field.id || '', /cover/i.test(field.label || ''));
+      const isCoverTarget = /cover/i.test(field.label || '');
+      let attachedState = false;
+      for (let waitPoll = 0; waitPoll < 8; waitPoll++) {
+        await new Promise((r) => setTimeout(r, waitPoll === 0 ? 450 : 350));
+        const st = await cdp.evalJs(`(() => {
+          const roots = [document];
+          const walk = (r) => { for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) { roots.push(el.shadowRoot); walk(el.shadowRoot); } if (el.tagName === 'IFRAME') { try { if (el.contentDocument) { roots.push(el.contentDocument); walk(el.contentDocument); } } catch {} } } };
+          walk(document);
+          const isCover = ${JSON.stringify(isCoverTarget)};
+          const all = roots.flatMap((r) => [...r.querySelectorAll('input[type="file"]')]).filter((el) => {
+            const acc = (el.accept || '').toLowerCase();
+            const wrapTxt = (el.closest?.('.file-upload, .field, fieldset, .application-field, [data-field], [class*="field" i], li, section')?.querySelector?.('label, legend, .label, h3, h4')?.innerText || '').toLowerCase();
+            const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || '', wrapTxt].join(' ').toLowerCase();
+            const inResumeDrop = Boolean(el.closest('spl-dropzone, [data-test*="resume" i], [class*="resume" i], [id*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
+            const inCover = /\\bcover[-_ ]?letter\\b/i.test(meta) || Boolean(el.closest('[data-field*="cover" i], [class*="cover" i], [id*="cover" i]'));
+            if (!isCover && inCover && !inResumeDrop) return false;
+            if (isCover && !inCover) return false;
+            return !(acc.includes('image/') && !acc.includes('pdf') && !acc.includes('.doc') && !inResumeDrop);
+          });
+          const el = (${JSON.stringify(field.id || '')} && all.find((x) => x.id === ${JSON.stringify(field.id || '')})) || all[0];
+          if (${waitPoll === 0 ? 'true' : 'false'} && el) {
+            el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          }
+          const hasPill = roots.some((r) => [...r.querySelectorAll('button, [role="button"], .file-preview, [class*="upload" i], [data-testid*="file" i], [class*="filename" i]')].some((n) => {
+            if (!isCover && (n.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]') || /cover[-_ ]?letter/i.test(n.closest?.('.file-upload, .field, fieldset, section')?.querySelector?.('label, legend, .label')?.innerText || ''))) return false;
+            const t = (n.innerText || n.textContent || n.getAttribute?.('aria-label') || '').trim();
+            return /remove\\s*file|delete\\s*file|replace\\s*file|\\.pdf\\b|\\.docx?\\b/i.test(t);
+          }));
+          const isGhForm = /greenhouse\\.io/i.test(location.hostname) && Boolean(document.querySelector('[class*="file-upload"], [data-provides="resume"], button[aria-label*="Remove" i]'));
+          return { hasFiles: Boolean((el?.files?.length || 0) > 0), hasPill, isGhForm };
+        })()`, { timeout: 3000 }).catch(() => ({ hasFiles: false, hasPill: false, isGhForm: false }));
+        if (st?.hasPill) { attachedState = true; break; }
+        if (waitPoll >= 2 && st?.hasFiles && !st?.isGhForm) { attachedState = true; break; }
       }
-      await new Promise((r) => setTimeout(r, 700));
+      if (!attachedState) {
+        await injectDataTransferFile(cdp, absFilePath, field.id || '', isCoverTarget);
+        await new Promise((r) => setTimeout(r, 900));
+      }
       return { ok: true, method: 'setFileInputFiles' };
     } catch {
       await new Promise((r) => setTimeout(r, 400));
@@ -428,11 +435,14 @@ async function setStandardControl(cdp, field, val) {
     if (!skipBlur) el.dispatchEvent(new Event('blur', { bubbles: true }));
     const telMeta = wantLabel + ' ' + wantName + ' ' + wantId;
     const isTelField = inputType === 'tel' || (/\\b(phone|mobile|telephone)\\b/i.test(telMeta) && !/country|code|type|ext/i.test(telMeta));
+    const isNumericOrCurrency = inputType === 'number' || /\\b(salary|ctc|compensation|pay|remuneration|notice|days|years?|cgpa|gpa|zip|postal|code)\\b/i.test(telMeta);
     const dWant = strVal.replace(/\\D/g, '');
     const dGot = String(el.value || '').replace(/\\D/g, '');
+    const okNumeric = isNumericOrCurrency && /^[\\d,.\\s]+$/.test(strVal) && /^[\\d,.\\s]+$/.test(String(el.value || ''))
+      && strVal.replace(/[,\\s]/g, '') === String(el.value || '').replace(/[,\\s]/g, '');
     const okVal = isTelField
       ? Boolean(dGot && dWant && (dGot === dWant || dGot.endsWith(dWant)))
-      : (el.value === strVal || norm(el.value) === norm(strVal));
+      : (el.value === strVal || norm(el.value) === norm(strVal) || okNumeric);
     return okVal
       ? { ok: true, actual: el.value }
       : { ok: false, reason: 'value_not_retained:' + String(el.value || '').slice(0, 30), actual: el.value };
@@ -1079,13 +1089,15 @@ async function setCombobox(cdp, field, desiredValue) {
     }
     const ind = clickBox.querySelector('.select__dropdown-indicator, [class*="indicatorContainer"]');
     const ir = ind ? ind.getBoundingClientRect() : null;
+    const innerInput = el.tagName === 'INPUT' ? el : (el.closest('.select__control') || el).querySelector('input');
     return {
       cx: Math.round(r.left + r.width / 2),
       cy: Math.round(r.top + r.height / 2),
       icx: ir ? Math.round(ir.left + ir.width / 2) : null,
       icy: ir ? Math.round(ir.top + ir.height / 2) : null,
       inViewport: r.top >= 0 && r.bottom <= window.innerHeight,
-      isInput: el.tagName === 'INPUT',
+      isInput: Boolean(innerInput),
+      inputId: innerInput?.id || '',
     };
   })()`, { timeout: 4000 });
   if (!coords) {
@@ -1131,13 +1143,14 @@ async function setCombobox(cdp, field, desiredValue) {
     menuOpts = await readMenuOpts(cdp, field.id);
   }
 
-  // Focus target input directly before keyboard open or text insertion (never leak text into prior input)
+  const focusTargetId = coords.inputId || field.id || '';
   const targetFocused = await cdp.evalJs(`(() => {
-    const id = ${JSON.stringify(field.id || '')};
+    const id = ${JSON.stringify(focusTargetId)};
     const el = id ? document.getElementById(id) : null;
-    if (!el) return false;
-    el.focus({ preventScroll: true });
-    return document.activeElement === el;
+    const inp = el?.tagName === 'INPUT' ? el : el?.querySelector?.('input');
+    if (!inp) return false;
+    inp.focus({ preventScroll: true });
+    return document.activeElement === inp;
   })()`, { timeout: 3000 });
 
   if (!menuOpts?.length && targetFocused) {
@@ -1208,9 +1221,10 @@ async function setCombobox(cdp, field, desiredValue) {
       await dispatchMouseClick(cdp, coords.cx, coords.cy);
       await new Promise((r) => setTimeout(r, 150));
       await cdp.evalJs(`(() => {
-        const id = ${JSON.stringify(field.id || '')};
+        const id = ${JSON.stringify(focusTargetId)};
         const el = id ? document.getElementById(id) : null;
-        if (el) el.focus({ preventScroll: true });
+        const inp = el?.tagName === 'INPUT' ? el : el?.querySelector?.('input');
+        if (inp) inp.focus({ preventScroll: true });
       })()`, { timeout: 2000 }).catch(() => {});
     }
     const needles = [];
@@ -1233,7 +1247,8 @@ async function setCombobox(cdp, field, desiredValue) {
     for (const needle of needles) {
       // Clear previous typeahead needle so consecutive queries never concatenate (e.g. "Chitkara UniversityChitkara").
       await cdp.evalJs(`(() => {
-        const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : document.activeElement;
+        const raw = ${JSON.stringify(focusTargetId)} ? document.getElementById(${JSON.stringify(focusTargetId)}) : document.activeElement;
+        const el = raw?.tagName === 'INPUT' ? raw : (raw?.querySelector?.('input') || document.activeElement);
         if (!el || !('value' in el)) return;
         el.focus({ preventScroll: true });
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -2328,7 +2343,7 @@ export async function fillTab(opts = {}) {
       ],
       reqUnresolved: reqUnresolved.filter((f) => !isOtpSecurityField(f)).map((f) => ({ index: f.index, label: f.label || f.name, type: f.widget || f.type, options: Array.isArray(f.options) ? f.options.slice(0, 12) : [] })),
     }, opts.auditPath);
-    if (!opts.auditPath && opts.documentQa !== false) {
+    if (!opts.auditPath && opts.documentQa === true) {
       try { buildQaDocumentation(); } catch {}
     }
 

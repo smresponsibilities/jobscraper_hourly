@@ -459,15 +459,29 @@ async function fillSplSelect(cdp, f, candidate, tabUrl) {
   const listOptionsJs = `(() => {
     const out = [];
     const seen = new Set();
+    const nestedText = (el) => {
+      let t = String(el.innerText || '').trim();
+      if (t) return t;
+      const sub = [];
+      const w2 = (r2) => {
+        for (const e of r2.querySelectorAll('*')) {
+          const s = (e.textContent || '').trim();
+          if (s && s.length < 120) sub.push(s);
+          if (e.shadowRoot) w2(e.shadowRoot);
+        }
+      };
+      if (el.shadowRoot) w2(el.shadowRoot);
+      return sub.join(' | ').trim();
+    };
     const walk = (r) => {
       for (const el of r.querySelectorAll('[role="option"], spl-select-option, spl-dropdown-item, li')) {
-        const t = String(el.innerText || el.textContent || '').trim();
+        const t = nestedText(el);
         const b = el.getBoundingClientRect();
-        if (!t || t.length > 160 || b.width <= 0 || b.height <= 4) continue;
-        const key = t + '@' + Math.round(b.y);
+        if (!t || t.length > 200 || b.width <= 0 || b.height <= 4) continue;
+        const key = (el.getAttribute('value') || '') + '@' + t + '@' + Math.round(b.y);
         if (seen.has(key)) continue;
         seen.add(key);
-        out.push({ text: t, x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) });
+        out.push({ text: t, value: el.getAttribute('value') || '', x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) });
       }
       for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
     };
@@ -491,12 +505,28 @@ async function fillSplSelect(cdp, f, candidate, tabUrl) {
     walk(document);
     if (!host) return null;
     host.scrollIntoView({ block: 'center' });
-    const b = host.getBoundingClientRect();
-    return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+    // Prefer the inner combobox input inside the host's shadowRoot (Syngenta-style
+    // city autocomplete: spl-input[label=City] -> shadow input[role=combobox]).
+    const inner = host.shadowRoot ? host.shadowRoot.querySelector('input[role="combobox"], input, button[role="combobox"]') : null;
+    const b = (inner || host).getBoundingClientRect();
+    return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), isInput: !!inner && inner.tagName === 'INPUT' };
   })()`, { timeout: 5000 }).catch(() => null);
   if (!hostRect) return false;
   await clickAt(cdp, hostRect.x, hostRect.y);
-  await sleep(800);
+  if (hostRect.isInput) {
+    // Text-entry combobox: clear existing value, then insert the wanted text via
+    // CDP insertText (per-char key events never reach lit/shadow combobox inputs).
+    await sleep(500);
+    for (const kc of [{ key: 'a', code: 'KeyA', vk: 65, mods: 2 }, { key: 'Backspace', code: 'Backspace', vk: 8, mods: 0 }]) {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: kc.key, code: kc.code, windowsVirtualKeyCode: kc.vk, modifiers: kc.mods }).catch(() => {});
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: kc.key, windowsVirtualKeyCode: kc.vk, modifiers: kc.mods }).catch(() => {});
+      await sleep(60);
+    }
+    await cdp.send('Input.insertText', { text: want }).catch(() => {});
+    await sleep(1500);
+  } else {
+    await sleep(800);
+  }
   let opts = parseOpts(await cdp.evalJs(listOptionsJs, { timeout: 5000 }).catch(() => '[]'));
 
   if (!opts.length) {

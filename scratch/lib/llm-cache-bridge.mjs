@@ -161,6 +161,12 @@ export function isQaCacheEntrySafe(question, options, decision) {
   if (/notice\s*period/.test(ql) && /\bserving\b/.test(vl)) {
     return false;
   }
+  if (/^(?:location(?:\s*\(?city\)?)?|current\s*location)$/i.test(ql) && (/^i am based in\b/i.test(vl) || vl.length > 48)) {
+    return false;
+  }
+  if (/\b(?:rate\s+your|on\s+a\s+scale\s+of|1\s*(?:-|to)\s*(?:5|10)|competenc(?:y|ies))\b/i.test(ql) && (vl.length > 40 || !/\d/.test(vl))) {
+    return false;
+  }
   if (
     decision.action === 'fill_text' &&
     vl.length > 100 &&

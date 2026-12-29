@@ -665,9 +665,8 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
       }
       const sa = p.submissionAttempted === true && !String(p.submissionPhase || '').startsWith('q02_pre_submit');
       if (!sa && !p.receipt) {
-        const title = String(p.title || '');
-        const loc = String(p.location || '');
-        const fit = evaluateCandidateJobFit({ company: p.company, title, location: loc, url: r.normalized_url, description: p.description || '', allowPlainRemote: true });
+        const isWd = /myworkdayjobs\.com/i.test(r.normalized_url || '');
+        const fit = evaluateCandidateJobFit({ company: p.company, title: String(p.title || ''), location: String(p.location || ''), url: r.normalized_url, description: isWd ? '' : (p.description || ''), allowPlainRemote: true });
         if (!fit.allowed) {
           if (fit.reasons?.[0] === 'isolated_tenant' || fit.reasons?.[0] === 'clinical_non_tech_polluter') {
             markClosedStmt.run('POLLUTER_NON_TECH_RETIRED', r.id);
@@ -689,15 +688,13 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
     }
 
     // Retire permanent non-fit/geo/closed rejects out of paused_for_review into skipped/skipped_closed (preserves Q02)
-    const pausedRows = db.prepare(`SELECT id, last_error, payload FROM applications WHERE status = 'paused_for_review'`).all();
+    const pausedRows = db.prepare(`SELECT id, last_error, json_extract(payload, '$.submissionAttempted') AS sa, json_extract(payload, '$.submissionPhase') AS sp, COALESCE(NULLIF(last_error,''), json_extract(payload, '$.reasonCode'), json_extract(payload, '$.reason'), '') AS eff_reason FROM applications WHERE status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '') AND json_extract(payload, '$.submittedAt') IS NULL`).all();
     const retirePausedSkipStmt = db.prepare(`UPDATE applications SET status = 'skipped', owner = NULL, expires = NULL WHERE id = ? AND status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
     const retirePausedClosedStmt = db.prepare(`UPDATE applications SET status = 'skipped_closed', owner = NULL, expires = NULL WHERE id = ? AND status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
     for (const pr of pausedRows) {
-      let p = {};
-      try { p = JSON.parse(pr.payload || '{}'); } catch {}
-      const sa = p.submissionAttempted === true && !String(p.submissionPhase || '').startsWith('q02_pre_submit');
-      if (sa || p.receipt || p.submittedAt) continue;
-      const err = String(pr.last_error || p.reasonCode || p.reason || '').trim();
+      const sa = (pr.sa === 1 || pr.sa === 'true' || pr.sa === true) && !String(pr.sp || '').startsWith('q02_pre_submit');
+      if (sa) continue;
+      const err = String(pr.eff_reason || '').trim();
       if (/^SR_FORM_UNAVAILABLE$/i.test(err)) {
         movedPausedClosed += Number(retirePausedClosedStmt.run(pr.id).changes || 0);
       } else if (/^(?:GEO_KNOCKOUT|geo_outside_workcountries|ineligible_jd_location|ROLE_MISMATCH|NON_TECH\b|ineligible_role|NO_TRUTHFUL_OPTION(?:\/GEO)?|GEO\/ROLE|GEO\/LANGUAGE|Ineligible role title\/level:|NON_TECH \+ GEO)/i.test(err)) {

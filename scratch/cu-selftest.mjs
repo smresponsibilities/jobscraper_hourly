@@ -1199,6 +1199,24 @@ check('Quant/Tier-1 unlock + priority + Senior/US(Remote)/DC/Ops reject + Quant 
     const wdExt = extractWorkdayVerificationFromMime(wdMime);
     assert.equal(wdExt.activationUrl, 'https://abb.wd3.myworkdayjobs.com/External/activate?token=abc123def');
     assert.equal(wdExt.otpCode, '849201');
+
+    // Verify Location combobox, 1-10 scale, combined compensation, cache safety, and cross-ID applied dedup
+    assert.equal(resolveField({ label: 'Location', widget: 'combobox', type: 'text' }, genericCtx).value, 'Bengaluru, Karnataka, India');
+    assert.equal(resolveField({ label: 'Location (City)*', widget: 'combobox', type: 'text' }, genericCtx).value, 'Bengaluru, Karnataka, India');
+    assert.equal(resolveField({ label: 'Rate your Flutter Competency on a scale of 1 - 10 (with 10 being the strongest).', type: 'text' }, genericCtx).value, '2');
+    assert.equal(resolveField({ label: 'On a scale of 1 to 10, rate your Python proficiency', type: 'text' }, genericCtx).value, '8');
+    assert.equal(resolveField({ label: 'What is your current and expected compensation', type: 'text' }, genericCtx).value, 'Current: 1044000 INR | Expected: 1200000 INR');
+    assert.equal(isQaCacheEntrySafe('Location', [], { action: 'fill_text', textValue: 'I am based in Bengaluru, Karnataka, India.' }), false);
+    assert.equal(isQaCacheEntrySafe('Rate your Flutter Competency on a scale of 1 - 10', [], { action: 'fill_text', textValue: 'An 8, and they would explain the missing 2...' }), false);
+
+    const dupAppDb = path.join(tmpDir, 'dup-app.sqlite');
+    const adb = new DatabaseSync(dupAppDb);
+    adb.exec('CREATE TABLE applications (candidate_id TEXT, id TEXT PRIMARY KEY, canonical_key TEXT, normalized_url TEXT, status TEXT, owner TEXT, expires INTEGER, last_error TEXT, payload TEXT)');
+    adb.prepare('INSERT INTO applications VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?)').run('c1', 'jf_1', 'greenhouse:jfrog:jf_1', 'https://boards.greenhouse.io/jfrog/jobs/8512731', 'applied', JSON.stringify({ company: 'JFrog', title: 'Software Engineer (Java/Go)', location: 'India' }));
+    adb.prepare('INSERT INTO applications VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?)').run('c1', 'jf_2', 'greenhouse:jfrog:jf_2', 'https://boards.greenhouse.io/embed/job_app?token=8512731', 'queued', JSON.stringify({ company: 'JFrog', title: 'Software Engineer (Java/Go)', location: 'India', postedAt: new Date().toISOString() }));
+    adb.close();
+    const dupPicked = selectNextCandidates(10, { dbPath: dupAppDb, includeRemote: true, includeSr: true });
+    assert.equal(dupPicked.length, 0);
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }

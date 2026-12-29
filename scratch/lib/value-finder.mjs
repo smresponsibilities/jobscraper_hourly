@@ -837,6 +837,9 @@ function formatSalaryValue(text, fieldType, facts, prof) {
 
   if (isHourly) return isNumeric ? String(facts.expectedHourlyUSD || 25) : `${facts.expectedHourlyUSD || 25} USD/hr`;
   if (isUsd) return isNumeric ? String(facts.expectedAnnualUSD || 50000) : `${facts.expectedAnnualUSD || 50000} USD`;
+  if (/\bcurrent\b.*\bexpected\b|\bcurrent\s*(?:&|and|\/)\s*expected\b/i.test(t) && !isNumeric) {
+    return `Current: ${facts.lastAnnualPayINR || prof.currentSalary || 1044000} INR | Expected: ${facts.expectedFixedCTCINR || prof.expectedSalary || 1200000} INR`;
+  }
   if (isVariable && isCurrent) return String(facts.lastVariablePayINR ?? 0);
 
   if (isCurrent) {
@@ -954,7 +957,7 @@ function coerceResult(rawVal, field, rule, source, confidence, candidate) {
   return { value: outStr, confidence, source, rule, optionMatch: null, abstained: false };
 }
 
-function passesHybridSafety(label, val, fType) {
+function passesHybridSafety(label, val, fType, field = {}) {
   const q = cleanQuestionText(label);
   const valStr = String(val ?? '').trim();
   if (/vivek mahajan/i.test(valStr) && !/\bfather\b/.test(q)) return false;
@@ -966,6 +969,8 @@ function passesHybridSafety(label, val, fType) {
   if (isBoolVal && openTextPrompt && !/^(?:are|do|does|did|have|has|will|were|would)\b/.test(q)) return false;
   if (isCompanyVal && /\b(start date|end date|reason|salary|title|who|signature)\b/.test(q)) return false;
   if (fType === 'date' && (isBoolVal || isCompanyVal)) return false;
+  if ((fType === 'combobox' || /\b(?:location|city)\b/.test(q)) && /^i am based in\b/i.test(valStr)) return false;
+  if (/\b(?:scale\s+of|1\s*(?:-|to)\s*(?:5|10)|rate\s+your|competency)\b/.test(q) && (valStr.length > 40 || !/\d/.test(valStr))) return false;
   return true;
 }
 
@@ -1091,7 +1096,8 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
       return hit(p.state || 'Karnataka', 'personal.state', 0.95);
     }
   }
-  if (/\b(current.?location|c[_-]?location|clocation|city of residence|city, state|where are you.*located|based out of|^location$)\b/.test(fullHint) && !/sponsor|visa|authorized|remain\s+in/i.test(fullHint)) {
+  const isLocationLabelOnly = /^(?:location(?:\s+city)?|current\s*location|city\s*\/\s*location|your\s*location|preferred\s*location)$/i.test(labelClean);
+  if ((isLocationLabelOnly || /\b(current.?location|c[_-]?location|clocation|city of residence|city, state|where are you.*located|based out of|^location$)\b/.test(fullHint)) && !/sponsor|visa|authorized|remain\s+in/i.test(fullHint)) {
     return hit(facts.currentLocationOnForms || `${p.city}, ${p.state}, ${p.country}`, 'personal.location', 0.96);
   }
   // "Where are you based? (City, country, time zone)" free-text location.
@@ -1432,6 +1438,16 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     return hit(Boolean(facts.allIndianOfficeCities ?? prof.willingToRelocate ?? true), 'confirmedFacts.allIndianOfficeCities', 0.94);
   }
   if (!isNarrativeEssayPrompt && /\b(shift|night shift|rotational|weekend|travel)\b/.test(fullHint)) return hit(true, 'confirmedFacts.shiftFlexibility', 0.93);
+
+  // Rating / proficiency / competency 1-10 or 1-5 numeric scale questions (never match prose supervisor essays!)
+  if (/\b(?:rate\s+your|on\s+a\s+scale\s+of|scale\s+of\s+1\s*(?:-|to|–)\s*(?:5|10)|1\s*-\s*10|1\s+to\s+10)\b/i.test(fullHint) && !/\bsupervisor\b/i.test(fullHint)) {
+    const isFive = /\b1\s*(?:-|to|–)\s*5\b/i.test(fullHint);
+    const strongTech = /\b(python|java|sql|pyspark|spark|kafka|snowflake|liquibase|jenkins|javascript|typescript|react|node\.?js|git|etl|c\+\+)\b/i.test(fullHint);
+    const noExpList = (candidate.applicationPreferences?.noExperienceWith || []).map((s) => cleanQuestionText(s)).filter(Boolean);
+    const unverifiedTech = /\b(flutter|dart|rust|golang|swift|kotlin|ruby|php|salesforce|selenium|sap)\b/i.test(fullHint) || noExpList.some((x) => x.length >= 3 && fullHint.includes(x));
+    const scoreVal = strongTech ? (isFive ? '4' : '8') : (unverifiedTech ? (isFive ? '1' : '2') : (isFive ? '3' : '6'));
+    return hit(scoreVal, 'skills.numericScale', 0.94);
+  }
 
   // Skill years or boolean skill-experience question (exclude date/year/education/birth fields)
   if ((/\byears?\b|\bexperience (with|in|using)\b|\bproficiency\b|\bhands.?on\b/.test(fullHint)) && fType !== 'textarea' && !/\b(start|end|graduation|birth|dob|month|calendar|date)\b/.test(fullHint)) {
