@@ -50904,7 +50904,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "bolster",
-    "lastIndiaAt": "2026-12-11T20:23:18.771Z"
+    "lastIndiaAt": "2026-12-29T17:01:43.882Z"
   },
   {
     "name": "Bolt Farm Treehouse",
@@ -55892,7 +55892,7 @@
     "token": "hdjq",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-29T16:01:52.126Z"
+    "lastIndiaAt": "2026-12-29T17:01:43.882Z"
   },
   {
     "name": "Emi Labs",
@@ -58108,7 +58108,7 @@
     "token": "ejta",
     "host": "fa.us6",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-29T16:01:52.126Z"
+    "lastIndiaAt": "2026-12-29T17:01:43.882Z"
   },
   {
     "name": "Fortrea",
@@ -62942,7 +62942,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "kin",
-    "lastIndiaAt": "2026-12-21T21:02:01.218Z"
+    "lastIndiaAt": "2026-12-29T17:01:43.882Z"
   },
   {
     "name": "KIND",
@@ -80021,14 +80021,6 @@
     "lastIndiaAt": "2026-12-17T11:02:10.297Z"
   },
   {
-    "name": "Ather Energy",
-    "ats": "darwinbox",
-    "token": "atherenergy",
-    "industry": "tech",
-    "source": "curated",
-    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
-  },
-  {
     "token": "atsg",
     "host": "wd108",
     "name": "Atsg",
@@ -90985,15 +90977,6 @@
     "lastIndiaAt": "2026-11-28T22:01:46.829Z"
   },
   {
-    "name": "PhysicsWallah",
-    "ats": "darwinbox",
-    "token": "pwhr",
-    "site": "a62d7a6e288992",
-    "industry": "tech",
-    "source": "curated",
-    "lastIndiaAt": "2026-11-24T19:54:54.233Z"
-  },
-  {
     "name": "Porter",
     "ats": "darwinbox",
     "token": "porter",
@@ -91194,14 +91177,6 @@
     "lastIndiaAt": "2026-11-24T16:01:55.167Z"
   },
   {
-    "name": "Emeritus",
-    "ats": "darwinbox",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "emeritus",
-    "lastIndiaAt": "2026-12-15T01:01:37.603Z"
-  },
-  {
     "name": "Excelra",
     "ats": "darwinbox",
     "industry": "tech",
@@ -91247,7 +91222,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "htmediagroup",
-    "lastIndiaAt": "2026-12-18T18:01:36.791Z"
+    "lastIndiaAt": "2026-12-29T17:01:43.882Z"
   },
   {
     "name": "Invesco Mutual Fund",
@@ -91320,14 +91295,6 @@
     "source": "discovered",
     "token": "moneyview",
     "lastIndiaAt": "2026-12-29T14:29:40.599Z"
-  },
-  {
-    "name": "Mordor Intelligence",
-    "ats": "darwinbox",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "mordorintelligence",
-    "lastIndiaAt": "2026-12-03T22:02:32.523Z"
   },
   {
     "name": "More Retail",
@@ -91447,7 +91414,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "spml",
-    "lastIndiaAt": "2026-12-09T08:01:53.260Z"
+    "lastIndiaAt": "2026-12-29T17:01:43.882Z"
   },
   {
     "name": "Strides Pharma Science",
@@ -91456,14 +91423,6 @@
     "source": "discovered",
     "token": "strides",
     "lastIndiaAt": "2026-12-28T08:01:53.498Z"
-  },
-  {
-    "name": "Suzlon",
-    "ats": "darwinbox",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "suzlon",
-    "lastIndiaAt": "2026-12-09T08:01:53.260Z"
   },
   {
     "name": "TBO.com",
@@ -108538,7 +108497,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.usbank.com",
-    "lastIndiaAt": "2026-12-29T12:01:54.450Z"
+    "lastIndiaAt": "2026-12-29T17:01:43.882Z"
   },
   {
     "name": "Umicore",
@@ -109205,14 +109164,6 @@
     "source": "discovered",
     "token": "eerpoland",
     "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
-    "name": "Niva Bupa Health Insurance (Disha)",
-    "ats": "darwinbox",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "disha",
-    "lastIndiaAt": "2026-11-24T16:01:55.167Z"
   },
   {
     "name": "Foundation Partners",
