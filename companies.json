@@ -50846,7 +50846,7 @@
     "token": "eofe",
     "host": "fa.us2",
     "siteNumber": "BNY",
-    "lastIndiaAt": "2026-12-27T13:01:45.966Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "bobbie",
@@ -51858,7 +51858,7 @@
     "token": "iaceiz",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-28T05:02:03.593Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Carefeed",
@@ -54049,7 +54049,7 @@
     "token": "fa-espx-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-25T08:02:17.577Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Curai",
@@ -55384,7 +55384,7 @@
     "site": "eaton.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-29T11:01:41.919Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "ebanx",
@@ -55918,7 +55918,7 @@
     "token": "emit",
     "host": "fa.ca3",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-30T00:01:59.683Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "eMoney Advisor",
@@ -56505,7 +56505,7 @@
     "site": "ericsson.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-29T13:01:38.699Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Erm",
@@ -56969,7 +56969,7 @@
     "token": "fa-ekwr-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1001",
-    "lastIndiaAt": "2026-12-30T06:01:39.216Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Fa Elxu Test Saasfaprod1",
@@ -57019,7 +57019,7 @@
     "token": "fa-ermg-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-17T14:02:00.016Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Fa Erno Saasfaprod1",
@@ -57149,7 +57149,7 @@
     "token": "fa-euzi-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-18T09:01:50.216Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Fa Evax Saasfaprod1",
@@ -58042,7 +58042,7 @@
     "token": "efds",
     "host": "fa.em5",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-28T06:01:51.117Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "formaaiinc",
@@ -58670,7 +58670,7 @@
     "site": "GEHACareers",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "gehc",
@@ -59192,7 +59192,7 @@
     "token": "hdpc",
     "host": "fa.us2",
     "siteNumber": "CampusHiring",
-    "lastIndiaAt": "2026-12-30T06:01:39.216Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Goldsky",
@@ -60791,7 +60791,7 @@
     "host": "career2.successfactors.eu",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-30T06:01:39.216Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Huawei Technologies",
@@ -67051,7 +67051,7 @@
     "token": "nice",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-28T17:01:56.727Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Nidec",
@@ -69729,7 +69729,7 @@
     "token": "point72",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T19:01:46.060Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Pointr",
@@ -82123,7 +82123,7 @@
     "token": "tgs",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-30T02:01:39.052Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "The Missing Link",
@@ -82193,7 +82193,7 @@
     "token": "transperfect",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-30T02:01:39.052Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "token": "travelex",
@@ -107843,7 +107843,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.nordex-online.com",
-    "lastIndiaAt": "2026-12-20T11:02:14.081Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "ofi Careers",
@@ -107947,7 +107947,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.paccar.com",
-    "lastIndiaAt": "2026-12-29T11:01:41.919Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "Partners Group",
@@ -108377,7 +108377,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.thalesgroup.com",
-    "lastIndiaAt": "2026-12-28T20:01:56.810Z"
+    "lastIndiaAt": "2026-12-30T07:01:53.755Z"
   },
   {
     "name": "The Children's Investment Fund Foundation",
