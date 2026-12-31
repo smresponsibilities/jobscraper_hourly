@@ -20650,13 +20650,6 @@
     "token": "captechconsulting"
   },
   {
-    "name": "ZetaChain",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "zetachain"
-  },
-  {
     "name": "HCVT",
     "ats": "lever",
     "industry": "tech",
@@ -62514,7 +62507,7 @@
     "siteNumber": "CX_1001",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-31T10:01:53.375Z"
+    "lastIndiaAt": "2026-12-31T14:01:44.376Z"
   },
   {
     "name": "Jubilant Corporate",
@@ -67454,7 +67447,7 @@
     "token": "numerix",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-30T23:02:38.075Z"
+    "lastIndiaAt": "2026-12-31T14:01:44.376Z"
   },
   {
     "name": "Nursa",
@@ -68216,7 +68209,7 @@
     "token": "eeho",
     "host": "fa.us2",
     "siteNumber": "jobsearch",
-    "lastIndiaAt": "2026-12-31T08:01:41.201Z"
+    "lastIndiaAt": "2026-12-31T14:01:44.376Z"
   },
   {
     "name": "oralsurgerypartners",
