@@ -47417,7 +47417,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "afry",
-    "lastIndiaAt": "2026-12-31T22:04:20.679Z"
+    "lastIndiaAt": "2026-12-31T23:02:32.932Z"
   },
   {
     "name": "AG1",
@@ -58897,7 +58897,7 @@
     "token": "gitlab",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-26T06:01:40.949Z"
+    "lastIndiaAt": "2026-12-31T23:02:32.932Z"
   },
   {
     "name": "givedirectly",
@@ -59504,14 +59504,6 @@
     "industry": "tech",
     "source": "curated",
     "lastIndiaAt": "2026-12-24T14:01:58.480Z"
-  },
-  {
-    "name": "Group PMX",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "grouppmx",
-    "lastIndiaAt": "2026-09-29T19:13:31.976Z"
   },
   {
     "name": "Groupon",
@@ -73142,7 +73134,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "silverbackstrategies",
-    "lastIndiaAt": "2026-12-18T16:01:52.637Z"
+    "lastIndiaAt": "2026-12-31T23:02:32.932Z"
   },
   {
     "name": "silversky",
