@@ -26072,13 +26072,6 @@
     "token": "omidyarnetwork"
   },
   {
-    "name": "kaizengaming",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "kaizengaming"
-  },
-  {
     "name": "Kale",
     "ats": "ashby",
     "industry": "tech",
@@ -55887,7 +55880,7 @@
     "token": "hdjq",
     "host": "fa.us2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-31T04:01:35.696Z"
+    "lastIndiaAt": "2026-12-31T09:01:53.082Z"
   },
   {
     "name": "Emi Labs",
@@ -61949,7 +61942,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "invoicecloud",
-    "lastIndiaAt": "2026-12-24T10:02:28.781Z"
+    "lastIndiaAt": "2026-12-31T09:01:53.082Z"
   },
   {
     "name": "IOM",
@@ -62528,7 +62521,7 @@
     "siteNumber": "CX_1001",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-31T07:39:24.952Z"
+    "lastIndiaAt": "2026-12-31T09:01:53.082Z"
   },
   {
     "name": "Jubilant Corporate",
@@ -67056,7 +67049,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "nielseniq",
-    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
+    "lastIndiaAt": "2026-12-31T09:01:53.082Z"
   },
   {
     "name": "Nightfall AI",
@@ -71838,7 +71831,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "roku",
-    "lastIndiaAt": "2026-12-31T06:01:47.991Z"
+    "lastIndiaAt": "2026-12-31T09:01:53.082Z"
   },
   {
     "name": "Roland & Associates",
@@ -78557,7 +78550,7 @@
     "token": "weekday-1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-30T15:01:45.014Z"
+    "lastIndiaAt": "2026-12-31T09:01:53.082Z"
   },
   {
     "name": "Weg",
@@ -81064,7 +81057,7 @@
     "token": "lenskartcareers",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-07T10:01:49.550Z"
+    "lastIndiaAt": "2026-12-31T09:01:53.082Z"
   },
   {
     "token": "lilly",
@@ -87150,7 +87143,7 @@
     "token": "irth-solutions",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-15T10:02:21.884Z"
+    "lastIndiaAt": "2026-12-31T09:01:53.082Z"
   },
   {
     "name": "Itrs",
