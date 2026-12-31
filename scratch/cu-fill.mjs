@@ -142,7 +142,7 @@ export function buildPlainResumeText(candidate) {
   return [
     `${p.firstName || 'Shivam'} ${p.lastName || 'Mahajan'} | Bengaluru, India | ${p.email || ''} | ${p.phone || ''}`,
     `Links: linkedin.com/in/mahajanshivam | github.com/smresponsibilities | shivammahajan.com`,
-    `Summary: Software and Data Engineer with a 1-year Morgan Stanley apprenticeship, 9.35/10 B.E. CSE CGPA, 2,600+ algorithm problems solved, and an open-source MediaWiki pull request.`,
+    `Summary: Software and Data Engineer with a 1-year Morgan Stanley apprenticeship, 9.35/10 B.E. CSE CGPA, 2,700+ algorithm problems solved, and a merged MediaWiki pull request.`,
     `Education: ${edu.school || 'Chitkara University'} — ${edu.degree || 'Bachelor of Engineering'} in ${edu.fieldOfStudy || 'Computer Science and Engineering'} (${edu.startYear || '2022'}-${edu.graduationYear || '2026'}, CGPA ${edu.gpa || '9.35'}/10, Dean's List)`,
     `Experience: ${exp.company || 'Morgan Stanley'} — ${exp.title || 'Technology Apprentice'} (${exp.startDate || '2025-08'} to ${exp.endDate || '2026-08'}):`,
     `- Streamed 5M+ customer identity events across Kafka, PySpark, Hive, and Azure Snowflake through 4 workflows spanning 20+ Spark jobs at 0% discrepancy.`,
@@ -150,7 +150,7 @@ export function buildPlainResumeText(candidate) {
     `- Boosted Python ETL throughput 3.9x across 4 data types by resolving 140-worker contention in 1M-user load tests.`,
     `- Secured Java Spring Boot CIAM REST APIs for 500K+ users across 4 environments with OAuth 2.0, mTLS, RBAC, Splunk, and Grafana.`,
     `Projects: Chaincode (React, TypeScript, Node.js, Solidity; HackIndia 3rd/200+); Productivity Caller (Kotlin, Compose, Hilt, Room; 425+ tests); SM's DEX (Astro, TypeScript, SVG).`,
-    `Achievements: Wikimedia Road to Wiki Cohort 1 (MediaWiki PR); 2,600+ solved problems (LeetCode 1,900+, Codeforces 700+); co-founded 1,001 Days of Code (1,246+ day streak).`,
+    `Achievements: Wikimedia Road to Wiki Cohort 1 (MediaWiki PR); 2,700+ solved problems (LeetCode 2,080+, Codeforces 650+); co-founded 1,001 Days of Code (1,315+ day streak).`,
     `Skills: ${(candidate.skills || []).join(', ')}`,
   ].join('\n');
 }
@@ -217,45 +217,54 @@ async function setFileInput(cdp, field, absFilePath) {
     try {
       await cdp.send('DOM.setFileInputFiles', { files: [absFilePath], objectId }, 6000);
       const isCoverTarget = /cover/i.test(field.label || '');
+      const wantBase = path.basename(absFilePath).toLowerCase();
+      const checkAttached = async (dispatchEvents = false) => cdp.evalJs(`(() => {
+        const roots = [document];
+        const walk = (r) => { for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) { roots.push(el.shadowRoot); walk(el.shadowRoot); } if (el.tagName === 'IFRAME') { try { if (el.contentDocument) { roots.push(el.contentDocument); walk(el.contentDocument); } } catch {} } } };
+        walk(document);
+        const isCover = ${JSON.stringify(isCoverTarget)};
+        const wantBaseLower = ${JSON.stringify(wantBase)};
+        const all = roots.flatMap((r) => [...r.querySelectorAll('input[type="file"]')]).filter((el) => {
+          const acc = (el.accept || '').toLowerCase();
+          const wrapTxt = (el.closest?.('.file-upload, .field, fieldset, .application-field, [data-field], [class*="field" i], li, section')?.querySelector?.('label, legend, .label, h3, h4')?.innerText || '').toLowerCase();
+          const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || '', wrapTxt].join(' ').toLowerCase();
+          const inResumeDrop = Boolean(el.closest('spl-dropzone, [data-test*="resume" i], [class*="resume" i], [id*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
+          const inCover = /\\bcover[-_ ]?letter\\b/i.test(meta) || Boolean(el.closest('[data-field*="cover" i], [class*="cover" i], [id*="cover" i]'));
+          if (!isCover && inCover && !inResumeDrop) return false;
+          if (isCover && !inCover) return false;
+          return !(acc.includes('image/') && !acc.includes('pdf') && !acc.includes('.doc') && !inResumeDrop);
+        });
+        const el = (${JSON.stringify(field.id || '')} && all.find((x) => x.id === ${JSON.stringify(field.id || '')})) || all[0];
+        if (${dispatchEvents ? 'true' : 'false'} && el) {
+          el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        }
+        const hasPill = roots.some((r) => [...r.querySelectorAll('.file-preview, [data-testid*="file" i], [class*="uploaded" i], [class*="filename" i], .file-upload__filename, [class*="file-upload"] button, [class*="file-upload"] a, button[aria-label*="remove" i], button[aria-label*="delete" i], button[aria-label*="replace" i]')].some((n) => {
+          if (!isCover && (n.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]') || /cover[-_ ]?letter/i.test(n.closest?.('.file-upload, .field, fieldset, section')?.querySelector?.('label, legend, .label')?.innerText || ''))) return false;
+          const t = (n.innerText || n.textContent || n.getAttribute?.('aria-label') || '').trim();
+          const tl = t.toLowerCase();
+          if (wantBaseLower && tl.includes(wantBaseLower)) return true;
+          if (/^(?:remove(?:\\s*(?:file|attachment))?|delete(?:\\s*file)?|replace(?:\\s*file)?|clear(?:\\s*file)?)$/i.test(t)) return true;
+          return /^[^,\\n]{1,120}\\.(?:pdf|docx?)$/i.test(t) && !/accept|upload|attach|format|allowed|type|required/i.test(tl);
+        }));
+        const isGhForm = /greenhouse\\.io/i.test(location.hostname) && Boolean(document.querySelector('[class*="file-upload"], [data-provides="resume"], button[aria-label*="Remove" i]'));
+        return { hasFiles: Boolean((el?.files?.length || 0) > 0), hasPill, isGhForm };
+      })()`, { timeout: 3000 }).catch(() => ({ hasFiles: false, hasPill: false, isGhForm: false }));
+
       let attachedState = false;
-      for (let waitPoll = 0; waitPoll < 8; waitPoll++) {
-        await new Promise((r) => setTimeout(r, waitPoll === 0 ? 450 : 350));
-        const st = await cdp.evalJs(`(() => {
-          const roots = [document];
-          const walk = (r) => { for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) { roots.push(el.shadowRoot); walk(el.shadowRoot); } if (el.tagName === 'IFRAME') { try { if (el.contentDocument) { roots.push(el.contentDocument); walk(el.contentDocument); } } catch {} } } };
-          walk(document);
-          const isCover = ${JSON.stringify(isCoverTarget)};
-          const all = roots.flatMap((r) => [...r.querySelectorAll('input[type="file"]')]).filter((el) => {
-            const acc = (el.accept || '').toLowerCase();
-            const wrapTxt = (el.closest?.('.file-upload, .field, fieldset, .application-field, [data-field], [class*="field" i], li, section')?.querySelector?.('label, legend, .label, h3, h4')?.innerText || '').toLowerCase();
-            const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || '', wrapTxt].join(' ').toLowerCase();
-            const inResumeDrop = Boolean(el.closest('spl-dropzone, [data-test*="resume" i], [class*="resume" i], [id*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
-            const inCover = /\\bcover[-_ ]?letter\\b/i.test(meta) || Boolean(el.closest('[data-field*="cover" i], [class*="cover" i], [id*="cover" i]'));
-            if (!isCover && inCover && !inResumeDrop) return false;
-            if (isCover && !inCover) return false;
-            return !(acc.includes('image/') && !acc.includes('pdf') && !acc.includes('.doc') && !inResumeDrop);
-          });
-          const el = (${JSON.stringify(field.id || '')} && all.find((x) => x.id === ${JSON.stringify(field.id || '')})) || all[0];
-          if (${waitPoll === 0 ? 'true' : 'false'} && el) {
-            el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-          }
-          const hasPill = roots.some((r) => [...r.querySelectorAll('button, [role="button"], .file-preview, [class*="upload" i], [data-testid*="file" i], [class*="filename" i]')].some((n) => {
-            if (!isCover && (n.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]') || /cover[-_ ]?letter/i.test(n.closest?.('.file-upload, .field, fieldset, section')?.querySelector?.('label, legend, .label')?.innerText || ''))) return false;
-            const t = (n.innerText || n.textContent || n.getAttribute?.('aria-label') || '').trim();
-            return /remove\\s*file|delete\\s*file|replace\\s*file|\\.pdf\\b|\\.docx?\\b/i.test(t);
-          }));
-          const isGhForm = /greenhouse\\.io/i.test(location.hostname) && Boolean(document.querySelector('[class*="file-upload"], [data-provides="resume"], button[aria-label*="Remove" i]'));
-          return { hasFiles: Boolean((el?.files?.length || 0) > 0), hasPill, isGhForm };
-        })()`, { timeout: 3000 }).catch(() => ({ hasFiles: false, hasPill: false, isGhForm: false }));
+      for (let waitPoll = 0; waitPoll < 10; waitPoll++) {
+        await new Promise((r) => setTimeout(r, waitPoll === 0 ? 450 : 400));
+        const st = await checkAttached(waitPoll === 0);
         if (st?.hasPill) { attachedState = true; break; }
         if (waitPoll >= 2 && st?.hasFiles && !st?.isGhForm) { attachedState = true; break; }
       }
-      if (!attachedState) {
-        await injectDataTransferFile(cdp, absFilePath, field.id || '', isCoverTarget);
-        await new Promise((r) => setTimeout(r, 900));
+      if (attachedState) return { ok: true, method: 'setFileInputFiles' };
+      const dtFallback = await injectDataTransferFile(cdp, absFilePath, field.id || '', isCoverTarget);
+      await new Promise((r) => setTimeout(r, 1100));
+      const postDt = await checkAttached(false);
+      if (postDt?.hasPill || (postDt?.hasFiles && !postDt?.isGhForm)) {
+        return { ok: true, method: dtFallback?.ok ? 'DataTransfer' : 'setFileInputFiles' };
       }
-      return { ok: true, method: 'setFileInputFiles' };
     } catch {
       await new Promise((r) => setTimeout(r, 400));
     }
@@ -897,7 +906,7 @@ async function readMenuOpts(cdp, fieldId = '') {
       if (wrap) opts = cleanVis([...wrap.querySelectorAll('.select__menu-list [role="option"], .select__option, [role="listbox"] [role="option"], [id^="react-select-"][id*="-option-"]')]);
     }
     if (!opts.length) {
-      opts = cleanVis([...document.querySelectorAll('.select__menu-list [role="option"], .select__option, [role="listbox"]:not(.iti__country-list) [role="option"], [id^="react-select-"][id*="-option-"], [id$="-listbox"] li, [id$="-listbox"] [role="option"]')]);
+      opts = cleanVis([...document.querySelectorAll('.select__menu-list [role="option"], .select__option, [class*="select__menu" i] [role="option"], [class*="-menu"] [class*="-option"], [role="listbox"]:not(.iti__country-list) [role="option"], [data-radix-popper-content-wrapper] [role="option"], [id^="downshift-"][role="option"], [id^="react-select-"][id*="-option-"], [id$="-listbox"] li, [id$="-listbox"] [role="option"]')]);
     }
     return opts.map((o, idx) => {
       const r = o.getBoundingClientRect();
@@ -1844,7 +1853,7 @@ export async function fillTab(opts = {}) {
           const t = (b.innerText || b.textContent || b.getAttribute?.('aria-label') || '').trim();
           const tl = t.toLowerCase();
           if (wantBase && tl.includes(wantBase)) return true;
-          return /^(?:remove(?:\s*(?:file|attachment))?|delete(?:\s*file)?|replace(?:\s*file)?|clear(?:\s*file)?)$/i.test(t);
+          return /^(?:remove(?:\\s*(?:file|attachment))?|delete(?:\\s*file)?|replace(?:\\s*file)?|clear(?:\\s*file)?)$/i.test(t);
         }));
         return JSON.stringify({ present: !!el, id: el?.id || '', name: el?.name || '', fileName: el ? (el.files?.[0]?.name || el.value || '') : '', hasRemoveChip });
       })()`, { timeout: 8000 }).catch(() => '{"present":false}');
@@ -2045,18 +2054,19 @@ export async function fillTab(opts = {}) {
       let realPostSettledAt = 0;
       const isNonTelemetryPostUrl = (u) => Boolean(u && !/sentry|analytics|datadog|segment|hcaptcha|recaptcha|SetFormValueToFile|Upload|assets?\.|static\.|fonts?|\.png|\.svg|\.css|\.js/i.test(u));
       const waitSubmitOutcome = async () => {
-        const deadline = Date.now() + 14000;
+        const deadline = Date.now() + 16000;
         let snap = null;
         while (Date.now() < deadline) {
           const tick = realPostSettledAt > 0 ? 220 : 280;
           await new Promise((r) => setTimeout(r, tick));
           const settledSincePost = realPostSettledAt > 0 && (Date.now() - realPostSettledAt >= 320);
-          if (!settledSincePost && (deadline - Date.now()) > 11000 && Date.now() % 900 >= 300) continue;
+          if (!settledSincePost && (deadline - Date.now()) > 13000 && Date.now() % 900 >= 300) continue;
           snap = await inspectTab({ port, targetId: target.id, noMeta: true }).catch(() => null);
           if (snap?.pageState === 'APPLIED_CONFIRMATION') break;
           if (snap?.securityCodePrompt) break;
           if (snap?.errors?.length) break;
-          if (settledSincePost && snap?.pageState !== 'ACTIVE_FORM') break;
+          // Do not abort during mid-navigation blank/UNKNOWN states while confirmation page loads.
+          if (settledSincePost && snap && snap.pageState !== 'ACTIVE_FORM' && snap.pageState !== 'UNKNOWN') break;
         }
         return snap;
       };
@@ -2071,7 +2081,13 @@ export async function fillTab(opts = {}) {
         await new Promise((r) => setTimeout(r, 1100));
         // Guard against OTP rerender wiping attached resume chip or submit coords (NO-LLM-LEARNINGS #221).
         const hasResumeNow = await cdp.evalJs(`(() => {
-          const rm = [...document.querySelectorAll('button, [role="button"], .file-preview, [class*="filename" i]')].some((b) => !b.closest?.('[id*="cover" i]') && /remove\\s*file|delete\\s*file|\\.pdf\\b|\\.docx?\\b/i.test(b.innerText || b.getAttribute?.('aria-label') || ''));
+          const rm = [...document.querySelectorAll('.file-preview, [class*="uploaded" i], [class*="filename" i], button[aria-label*="remove" i], button[aria-label*="delete" i], button[aria-label*="replace" i], [class*="file-upload"] button')].some((b) => {
+            if (b.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]')) return false;
+            const t = (b.innerText || b.textContent || b.getAttribute?.('aria-label') || '').trim();
+            const tl = t.toLowerCase();
+            if (/^(?:remove(?:\\s*(?:file|attachment))?|delete(?:\\s*file)?|replace(?:\\s*file)?|clear(?:\\s*file)?)$/i.test(t)) return true;
+            return /^[^,\\n]{1,120}\\.(?:pdf|docx?)$/i.test(t) && !/accept|upload|attach|format|allowed|type|required/i.test(tl);
+          });
           const inp = document.querySelector('input[type="file"]#resume, input[type="file"][name*="resume" i]');
           return Boolean(rm || (inp && inp.files && inp.files.length > 0));
         })()`, { timeout: 2500 }).catch(() => true);
@@ -2179,7 +2195,7 @@ export async function fillTab(opts = {}) {
                 const removedChips = await cdp.evalJs(`(() => {
                   const rm = [...document.querySelectorAll('button, [role="button"]')].filter((b) => {
                     if (b.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]')) return false;
-                    return /remove file|delete file|clear file/i.test(b.innerText || b.getAttribute?.('aria-label') || '');
+                    return /^(?:remove(?:\\s*(?:file|attachment))?|delete(?:\\s*file)?|clear(?:\\s*file)?)$/i.test((b.innerText || b.getAttribute?.('aria-label') || '').trim());
                   });
                   for (const b of rm) b.click();
                   return rm.length;
@@ -2187,12 +2203,13 @@ export async function fillTab(opts = {}) {
                 if (removedChips > 0) await new Promise((r) => setTimeout(r, 600));
                 let reattached = false;
                 if (rp && fs.existsSync(rp)) {
-                  const cdpFileRes = await setFileInput(cdp, { id: 'resume', name: 'resume', label: 'resume' }, rp).catch(() => ({ ok: false }));
+                  const retryResumeField = plan.find((item) => item.field?.type === 'file')?.field || { id: 'resume', name: 'resume', label: 'resume' };
+                  const cdpFileRes = await setFileInput(cdp, retryResumeField, rp).catch(() => ({ ok: false }));
                   if (cdpFileRes?.ok) {
                     reattached = true;
                     await new Promise((r) => setTimeout(r, 1400));
                   } else {
-                    await injectDataTransferFile(cdp, rp, 'resume').catch(() => {});
+                    await injectDataTransferFile(cdp, rp, retryResumeField.id || 'resume').catch(() => {});
                   }
                 }
                 const pastedManually = !reattached && await cdp.evalJs(`(() => {
@@ -2224,6 +2241,7 @@ export async function fillTab(opts = {}) {
                 }
                 const retryPt = await measureSubmitButtonPoint(subBtn.text, true) || clickPt;
                 if (retryPt && Number.isFinite(retryPt.cx)) {
+                  realPostSettledAt = 0;
                   await dispatchMouseClick(cdp, retryPt.cx, retryPt.cy);
                   postConfirm = await waitSubmitOutcome();
                 }
@@ -2250,6 +2268,7 @@ export async function fillTab(opts = {}) {
                 await new Promise((r) => setTimeout(r, 300));
                 const retryPt = await measureSubmitButtonPoint(subBtn.text, true) || clickPt;
                 if (retryPt && Number.isFinite(retryPt.cx)) {
+                  realPostSettledAt = 0;
                   await dispatchMouseClick(cdp, retryPt.cx, retryPt.cy);
                   postConfirm = await waitSubmitOutcome();
                 }
@@ -2260,6 +2279,7 @@ export async function fillTab(opts = {}) {
                 await new Promise((r) => setTimeout(r, 700));
                 const retryPt = await measureSubmitButtonPoint(subBtn.text, true) || clickPt;
                 if (retryPt && Number.isFinite(retryPt.cx)) {
+                  realPostSettledAt = 0;
                   await dispatchMouseClick(cdp, retryPt.cx, retryPt.cy);
                   postConfirm = await waitSubmitOutcome();
                 }
@@ -2279,7 +2299,7 @@ export async function fillTab(opts = {}) {
           cdp.off('Network.responseReceived', onResp);
 
           const okPost = networkPosts.find((p) => p.status >= 200 && p.status < 400 && !/sentry|analytics|datadog|segment|hcaptcha|recaptcha|SetFormValueToFile|Upload|assets?\.|static\.|fonts?|\.png|\.svg|\.css|\.js/i.test(p.url));
-          const hasExplicitEndpointPost = Boolean(okPost && okPost.status < 300 && /(?:job_app|applications(?:\/|$)|\bapply\b|candidates\/|submit)/i.test(okPost.url));
+          const hasExplicitEndpointPost = Boolean(okPost && okPost.status < 400 && /(?:job_app|applications(?:\/|$)|\bapply\b|candidates\/|submit)/i.test(okPost.url));
           const bodyConfirmText = String((postConfirm?.url || '') + ' ' + (postConfirm?.bodySnippet || '')).toLowerCase();
           const hasConfirmSignal = /thank\s+you|application\s+submitted|application\s+(?:has\s+been\s+)?received|we\s+have\s+received|already\s+applied|\/thanks\b|\/confirmation\b/i.test(bodyConfirmText);
           const confirmed = postConfirm?.pageState === 'APPLIED_CONFIRMATION' || (hasExplicitEndpointPost && hasConfirmSignal && !(postConfirm?.errors?.length) && postConfirm?.pageState !== 'ACTIVE_FORM' && postConfirm?.pageState !== 'CAPTCHA_PRESENT' && postConfirm?.pageState !== 'SECURITY_CODE_GATE');
@@ -2304,15 +2324,22 @@ export async function fillTab(opts = {}) {
           if (confirmed && opts.rowId) {
             try {
               const confirmSourceUrl = /^https?:\/\//i.test(postConfirm?.url || '') ? postConfirm.url : (target.url || '');
+              const resumeItemForRec = filled.find((x) => x.rule === 'resume_pdf' || x.rule === 'resume_docx')
+                || plan.find((x) => x.rule === 'resume_pdf' || x.rule === 'resume_docx');
+              const resumePdf = resumeItemForRec?.value ? path.basename(String(resumeItemForRec.value)) : '';
               const rec = await captureAndRecordConfirmation({
                 rowId: opts.rowId,
                 jobUrl: confirmSourceUrl,
+                company: beforeReport.employerKey || '',
+                title: beforeReport.title || '',
+                resumePdf,
                 port,
                 targetId: target.id,
                 wsUrl: target.webSocketDebuggerUrl,
               });
               submitResult.recorded = Boolean(rec?.ok);
               if (rec?.screenshot) submitResult.screenshot = rec.screenshot;
+              if (resumePdf) submitResult.resumePdf = resumePdf;
               if (!rec?.ok) submitResult.recordError = rec?.message || 'record failed';
             } catch (recErr) {
               submitResult.recordError = recErr.message;
@@ -2326,6 +2353,10 @@ export async function fillTab(opts = {}) {
       }
     }
 
+    const auditResumeItem = filled.find((x) => x.rule === 'resume_pdf' || x.rule === 'resume_docx')
+      || plan.find((x) => x.rule === 'resume_pdf' || x.rule === 'resume_docx');
+    const auditResumePdf = auditResumeItem?.value ? path.basename(String(auditResumeItem.value)) : '';
+
     appendFillAuditRecord({
       at: new Date().toISOString(),
       rowId: opts.rowId || '',
@@ -2333,6 +2364,7 @@ export async function fillTab(opts = {}) {
       title: beforeReport.title || '',
       ats: afterReport.ats || beforeReport.ats || '',
       url: target.url,
+      resumePdf: auditResumePdf,
       filledCount: filled.length,
       failedCount: failed.length,
       submitted: Boolean(submitResult?.confirmed),

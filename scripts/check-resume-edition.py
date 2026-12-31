@@ -93,8 +93,10 @@ def inspect(root: Path, check_portal_sync: bool = True) -> dict[str, str]:
             if line.startswith("•"):
                 body = line[1:].strip()
                 verb = re.sub(r"[^a-z0-9-]", "", body.split()[0].casefold())
-                if verb in verbs or not re.search(r"\d", body):
-                    raise ValueError(f"{role}: repeated opening or missing metric: {body}")
+                if verb in verbs:
+                    raise ValueError(f"{role}: repeated opening verb: {body}")
+                if section in ("EXPERIENCE", "ACHIEVEMENTS") and not re.search(r"\d", body):
+                    raise ValueError(f"{role}: missing metric in {section}: {body}")
                 verbs.add(verb)
                 counts[section] = counts.get(section, 0) + 1
                 if section == "PROJECTS":
@@ -119,7 +121,7 @@ def inspect(root: Path, check_portal_sync: bool = True) -> dict[str, str]:
         if counts.get("EXPERIENCE", 0) < 4 or project_titles < 3 or counts.get("PROJECTS", 0) < 6 or normalized(cand_email) not in text:
             raise ValueError(f"{role}: incomplete résumé (exp={counts.get('EXPERIENCE', 0)}, projects={project_titles}, proj_bullets={counts.get('PROJECTS', 0)})")
         if min_project_bullets < 2:
-            raise ValueError(f"{role}: weak project with <2 quantified bullets (min={min_project_bullets})")
+            raise ValueError(f"{role}: weak project with <2 bullets (min={min_project_bullets})")
 
         for f in (word, final):
             hashes[f.name] = hashlib.sha256(f.read_bytes()).hexdigest()

@@ -51,6 +51,7 @@ for (const q of CLASSIC) {
   answered++;
 }
 
+Object.assign(qa, newEntries);
 cand.qaBank = qa;
 fs.writeFileSync(candPath + '.pre-qa-research.bak.json', fs.readFileSync(candPath));
 fs.writeFileSync(candPath, JSON.stringify(cand, null, 1));

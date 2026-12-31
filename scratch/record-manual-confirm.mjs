@@ -5,12 +5,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { captureTabScreenshot, DEFAULT_CDP_PORT } from './lib/cdp.mjs';
+import { parseAtsUrl } from './lib/value-finder.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), '..');
 const DB_PATH = path.join(REPO_ROOT, 'state/autoapply/portal-review/queue.sqlite');
 const LEDGER_PATH = path.join(REPO_ROOT, 'out/manual-cu/ledger.jsonl');
 const RECEIPTS_DIR_REL = 'out/manual-cu/receipts';
+
+/**
+ * Derive stable cross-URL ATS identity key so embed/hosted/redirect URLs dedup cleanly
+ * without cross-tenant collisions on per-tenant IDs (Teamtailor/Recruitee/SR/Workable/Workday/Breezy).
+ */
+export function canonicalJobIdentity(rawUrl = '', company = '', title = '') {
+  const parsed = parseAtsUrl(rawUrl);
+  if (parsed.ats !== 'other' && parsed.jobId) {
+    const idClean = String(parsed.jobId).toLowerCase().replace(/\/(?:confirmation|thanks|success|applied|apply).*$/, '').trim();
+    const slugClean = String(parsed.slug || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '');
+    if (idClean && !/^(?:apply|applied|application|new|thanks|confirmation|success|c)$/i.test(idClean)) {
+      const globalIds = parsed.ats === 'greenhouse' || parsed.ats === 'ashby' || parsed.ats === 'lever';
+      if (globalIds) return `${parsed.ats}:${idClean}`;
+      if (slugClean) return `${parsed.ats}:${slugClean}:${idClean}`;
+      return `${parsed.ats}:${idClean}`;
+    }
+  }
+  const co = String(company || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const ti = String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return co && ti ? `ct:${co}|${ti}` : '';
+}
 
 function normalizeShotKey(rawShot, repoRoot = REPO_ROOT) {
   const s = String(rawShot || '').trim();
@@ -92,6 +114,54 @@ export function recordManualConfirmation(suffixOrId, jobUrl = '', shot = '', com
 
     const rawUrl = String(jobUrl || '').trim();
     const safeUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : String(p.jobUrl || p.url || row.normalized_url || '').trim();
+    const resolvedCompany = company || p.company || '';
+    const resolvedTitle = title || p.title || '';
+    const resumePdf = String(opts.resumePdf || p.resumePdf || '').trim();
+
+    // Cross-row canonical duplicate guard (checks BOTH ledger.jsonl AND all DB applied/submitted rows,
+    // preventing JFrog-class double-recording on embed/hosted URLs or the 476 DB-only historical applied rows)
+    if (!opts.allowDuplicate) {
+      const targetKey = canonicalJobIdentity(safeUrl || row.normalized_url || '', resolvedCompany, resolvedTitle);
+      if (targetKey) {
+        try {
+          const dbApplied = db.prepare(`SELECT id, normalized_url, payload FROM applications WHERE status IN ('applied', 'submitted') AND id != ?`).all(row.id);
+          for (const ar of dbApplied) {
+            let ap = {};
+            try { ap = JSON.parse(ar.payload || '{}'); } catch {}
+            const aKey = canonicalJobIdentity(ap.jobUrl || ar.normalized_url || '', ap.company || '', ap.title || '');
+            if (aKey && aKey === targetKey) {
+              return {
+                ok: false,
+                duplicate: true,
+                duplicateOf: ar.id,
+                code: 6,
+                message: `DUPLICATE APPLIED BLOCKED (${targetKey}): already applied in DB as ${ar.id}`,
+              };
+            }
+          }
+        } catch {}
+        if (fs.existsSync(ledgerPath)) {
+          const lines = fs.readFileSync(ledgerPath, 'utf8').split(/\r?\n/);
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            let rec;
+            try { rec = JSON.parse(line); } catch { continue; }
+            if (!rec?.id || rec.id === row.id) continue;
+            const recKey = canonicalJobIdentity(rec.url || rec.confirmationUrl || '', rec.company || '', rec.title || '');
+            if (recKey && recKey === targetKey) {
+              return {
+                ok: false,
+                duplicate: true,
+                duplicateOf: rec.id,
+                code: 6,
+                message: `DUPLICATE APPLIED BLOCKED (${targetKey}): already recorded in ledger as ${rec.id}`,
+              };
+            }
+          }
+        }
+      }
+    }
+
     const baseConfirm = safeUrl.replace(/\/?$/, '');
     const receipt = {
       source: 'manual_computer_use_confirmation',
@@ -99,11 +169,13 @@ export function recordManualConfirmation(suffixOrId, jobUrl = '', shot = '', com
       confirmationUrl: baseConfirm ? `${baseConfirm}/confirmation` : 'confirmed://dom-verified',
       screenshot: recordedShot,
       method: 'cdp-manual-computer-use',
+      ...(resumePdf ? { resumePdf } : {}),
     };
     p.receipt = receipt;
     p.submissionAttempted = true;
     p.submissionPhase = 'q02_dispatch_sent';
     p.appliedAt = receipt.at;
+    if (resumePdf) p.resumePdf = resumePdf;
 
     for (let i = 0; i < 6; i++) {
       try {
@@ -135,11 +207,12 @@ export function recordManualConfirmation(suffixOrId, jobUrl = '', shot = '', com
             JSON.stringify({
               at: receipt.at,
               id: row.id,
-              company: company || p.company || '',
-              title: title || p.title || '',
+              company: resolvedCompany,
+              title: resolvedTitle,
               url: safeUrl || jobUrl,
               confirmationUrl: receipt.confirmationUrl,
               screenshot: receipt.screenshot,
+              ...(resumePdf ? { resumePdf } : {}),
               outcome: 'applied_confirmed',
               method: 'cdp-manual',
               lane: 0,
@@ -168,6 +241,7 @@ export async function captureAndRecordConfirmation({
   jobUrl = '',
   company = '',
   title = '',
+  resumePdf = '',
   port = DEFAULT_CDP_PORT,
   targetId = '',
   wsUrl = '',
@@ -185,7 +259,7 @@ export async function captureAndRecordConfirmation({
     captured ? shotRel : 'none',
     company,
     title,
-    { dbPath, ledgerPath, repoRoot, allowNoShot: !captured }
+    { dbPath, ledgerPath, repoRoot, allowNoShot: !captured, resumePdf }
   );
 }
 

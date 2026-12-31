@@ -57,6 +57,9 @@ export function extractAtsLinksFromHtml(html: string): Array<{
   boardSlug: string;
   boardUrl: string;
 }> {
+  // HN (and some other sources) entity-encode slashes as &#x2F; / &sol;;
+  // decode them first so URL regexes match.
+  const decoded = html.replace(/&amp;/gi, '&').replace(/&(?:#x2F|#2F|sol);/gi, '/');
   const found: Array<{ ats: DiscoveredAtsBoard['ats']; boardSlug: string; boardUrl: string }> = [];
   const seen = new Set<string>();
   const add = (ats: DiscoveredAtsBoard['ats'], boardSlug: string, boardUrl: string) => {
@@ -66,42 +69,42 @@ export function extractAtsLinksFromHtml(html: string): Array<{
     found.push({ ats, boardSlug, boardUrl });
   };
 
-  const ghEmbeds = html.replace(/&amp;/gi, '&').matchAll(/https?:\/\/(?:boards|job-boards(?:\.eu)?)\.greenhouse\.io\/embed\/job_board(?:\/js)?\?[^\s"'<>]*?\bfor=([a-zA-Z0-9_-]{2,50})(?=[&#\s"'<>]|$)/gi);
+  const ghEmbeds = decoded.matchAll(/https?:\/\/(?:boards|job-boards(?:\.eu)?)\.greenhouse\.io\/embed\/job_board(?:\/js)?\?[^\s"'<>]*?\bfor=([a-zA-Z0-9_-]{2,50})(?=[&#\s"'<>]|$)/gi);
   for (const m of ghEmbeds) {
     if (m[1]) add('greenhouse', m[1], `https://boards.greenhouse.io/${m[1]}`);
   }
-  const ghMatches = html.matchAll(
+  const ghMatches = decoded.matchAll(
     /https?:\/\/(?:boards|job-boards(?:\.eu)?)\.greenhouse\.io\/(?:embed\/job_board\?for=)?([a-zA-Z0-9_-]{2,50})/g
   );
   for (const m of ghMatches) {
     if (m[1]) add('greenhouse', m[1], `https://boards.greenhouse.io/${m[1]}`);
   }
 
-  const ashbyMatches = html.matchAll(/https?:\/\/jobs\.ashbyhq\.com\/([a-zA-Z0-9_.-]{2,50})/g);
+  const ashbyMatches = decoded.matchAll(/https?:\/\/jobs\.ashbyhq\.com\/([a-zA-Z0-9_.-]{2,50})/g);
   for (const m of ashbyMatches) {
     if (m[1]) add('ashby', m[1], `https://jobs.ashbyhq.com/${m[1]}`);
   }
 
-  const leverMatches = html.matchAll(/https?:\/\/jobs\.lever\.co\/([a-zA-Z0-9_-]{2,50})/g);
+  const leverMatches = decoded.matchAll(/https?:\/\/jobs\.lever\.co\/([a-zA-Z0-9_-]{2,50})/g);
   for (const m of leverMatches) {
     if (m[1]) add('lever', m[1], `https://jobs.lever.co/${m[1]}`);
   }
 
-  for (const m of html.matchAll(/https?:\/\/apply\.workable\.com\/([a-zA-Z0-9_-]{2,50})(?=[/?#\s"'<>]|$)/gi)) {
+  for (const m of decoded.matchAll(/https?:\/\/apply\.workable\.com\/([a-zA-Z0-9_-]{2,50})(?=[/?#\s"'<>]|$)/gi)) {
     if (m[1]) add('workable', m[1], `https://apply.workable.com/${m[1]}`);
   }
-  for (const m of html.matchAll(/https?:\/\/([a-zA-Z0-9-]{2,63})\.(recruitee\.com|breezy\.hr)(?=[:/?#\s"'<>]|$)/gi)) {
+  for (const m of decoded.matchAll(/https?:\/\/([a-zA-Z0-9-]{2,63})\.(recruitee\.com|breezy\.hr)(?=[:/?#\s"'<>]|$)/gi)) {
     if (!m[1] || !m[2]) continue;
     const ats = m[2].toLowerCase() === 'recruitee.com' ? 'recruitee' : 'breezy';
     add(ats, m[1], `https://${m[1].toLowerCase()}.${m[2].toLowerCase()}`);
   }
 
-  const srMatches = html.matchAll(/https?:\/\/jobs\.smartrecruiters\.com\/([a-zA-Z0-9_-]{2,50})/g);
+  const srMatches = decoded.matchAll(/https?:\/\/jobs\.smartrecruiters\.com\/([a-zA-Z0-9_-]{2,50})/g);
   for (const m of srMatches) {
     if (m[1]) add('smartrecruiters', m[1], `https://jobs.smartrecruiters.com/${m[1]}`);
   }
 
-  const wdMatches = html.matchAll(
+  const wdMatches = decoded.matchAll(
     /https?:\/\/([a-zA-Z0-9-]+)\.wd\d+\.myworkdayjobs\.com\/([a-zA-Z0-9_-]{2,50})/g
   );
   for (const m of wdMatches) {

@@ -9,9 +9,10 @@ import { fillTab } from './cu-fill.mjs';
 import { cleanupQueue, cleanupScratchFiles, cleanupTabs, recoverVerifiedLiveGhOtpRows } from './cu-cleanup.mjs';
 import { buildQaDocumentation } from '../scripts/document-qa.mjs';
 import { getImapConfig } from './lib/gh-otp.mjs';
-import { captureAndRecordConfirmation } from './record-manual-confirm.mjs';
+import { captureAndRecordConfirmation, canonicalJobIdentity } from './record-manual-confirm.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { fetchAtsPostingMetadata, loadCandidate, parseAtsUrl, REPO_ROOT } from './lib/value-finder.mjs';
+import { preflightJobApi } from './api-preflight.mjs';
 import {
   evaluateCandidateJobFit,
   FOREIGN_ONLY_LOCATION_REGEX,
@@ -143,7 +144,7 @@ export async function parkAndCloseRows(rowIds, reason = 'LLM_SKIP_MOVED_NEXT', p
   return { parked, reason, closedTabs };
 }
 
-export function unparkFixableRows({ includeSr = false, includeOtp = false, includeReady = false } = {}) {
+export function unparkFixableRows({ includeSr = false, includeOtp = false, includeReady = false, forceSr = false } = {}) {
   if (!fs.existsSync(PARKED_PATH)) return { kept: 0, recovered: 0 };
   const lines = fs.readFileSync(PARKED_PATH, 'utf8').split(/\r?\n/);
   // Rows parked more than once already failed recovery once - stop recycling
@@ -167,11 +168,20 @@ export function unparkFixableRows({ includeSr = false, includeOtp = false, inclu
       (includeReady && isReadyStall);
     const hasHardBlocker = /NON_TECH|FOREIGN|US.?ONLY|US role|US_AUTH|CAPTCHA|SANDBOX|RETEAM|SARVAM|VALPEO|AO Garcia|Knight|Aisles|Ensono|chrome-error|HYBRID_OFFICE|AVAILABILITY|TRAVEL_GATE|UNIVERSITY_DIR|OOPIF|TERMS_STATE|RESUME_STATE|CHIP_CHURN|TOGGLE_RENDER|FORM_RENDER/i.test(line) ||
       (!includeOtp && isOtpGate);
+    // --force-sr-recycle: SR rows recovered once under the OLD SR driver carry RECOVERED_AT,
+    // which blocks them forever (WAVE-107). The WAVE-122 v5 / pass-761 shadow-DOM driver is a
+    // genuine fix, so allow a ONE-TIME re-recycle of SR rows — gated by a separate
+    // SR_RECYCLED_AT marker so this flag cannot loop the same rows endlessly.
+    const isSrRow = /SR lane unimplemented|SR_INTAKE_BLOCKED|SR_SESSION_RESET/i.test(line);
+    const srRecycleBlocked = isSrRow && /SR_RECYCLED_AT=/.test(line);
     const notPreviouslyRecovered = !/RECOVERED_AT=/.test(line);
-    if (isFixableBug && !hasHardBlocker && rid && notPreviouslyRecovered && (includeSr || includeOtp || includeReady || parkCount.get(rid) === 1) && !seenRecovered.has(rid)) {
+    if (isFixableBug && !hasHardBlocker && rid && !srRecycleBlocked &&
+        (notPreviouslyRecovered || (forceSr && isSrRow)) &&
+        (includeSr || includeOtp || includeReady || parkCount.get(rid) === 1) && !seenRecovered.has(rid)) {
       recovered++;
       seenRecovered.add(rid);
-      keep.push(line.replace(/\s*$/, '') + ' | RECOVERED_AT=' + new Date().toISOString());
+      const marker = (!notPreviouslyRecovered && forceSr && isSrRow) ? ' | SR_RECYCLED_AT=' + new Date().toISOString() : ' | RECOVERED_AT=' + new Date().toISOString();
+      keep.push(line.replace(/\s*$/, '') + marker);
       continue;
       }
       keep.push(line);
@@ -228,20 +238,27 @@ export function selectNextCandidates(limit = 20, opts = {}) {
   try {
     const appliedKeys = new Set();
     const appliedGhIds = new Set();
+    const appliedAtsIds = new Set();
     const appliedCoTitles = new Set();
     try {
-      const appRows = db.prepare(`SELECT canonical_key, normalized_url, payload FROM applications WHERE status IN ('applied', 'submitted')`).all();
+      const appRows = db.prepare(`
+        SELECT canonical_key, normalized_url,
+               CASE WHEN json_valid(payload) THEN json_extract(payload, '$.jobUrl') ELSE '' END AS job_url,
+               CASE WHEN json_valid(payload) THEN json_extract(payload, '$.company') ELSE '' END AS company,
+               CASE WHEN json_valid(payload) THEN json_extract(payload, '$.title') ELSE '' END AS title
+        FROM applications
+        WHERE status IN ('applied', 'submitted')
+      `).all();
       for (const a of appRows) {
         if (a.canonical_key) appliedKeys.add(String(a.canonical_key).toLowerCase());
         const u = String(a.normalized_url || '');
         const ghM = u.match(/(?:[?&](?:token|gh_jid)=|\/jobs\/)(\d{5,})/i);
         if (ghM && /greenhouse\.io/i.test(u)) appliedGhIds.add(ghM[1]);
-        try {
-          const ap = JSON.parse(a.payload || '{}');
-          const co = String(ap.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-          const ti = String(ap.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-          if (co && ti) appliedCoTitles.add(`${co}|${ti}`);
-        } catch {}
+        const cid = canonicalJobIdentity(a.job_url || u, a.company || '', a.title || '');
+        if (cid) appliedAtsIds.add(cid);
+        const co = String(a.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        const ti = String(a.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        if (co && ti) appliedCoTitles.add(`${co}|${ti}`);
       }
     } catch {}
     let wdCount = 0;
@@ -273,8 +290,10 @@ export function selectNextCandidates(limit = 20, opts = {}) {
       const sa = p.submissionAttempted === true && !String(p.submissionPhase || '').startsWith('q02_pre_submit');
       if (sa || p.receipt) { diag.skippedPhase++; continue; }
       const urlGhM = String(r.normalized_url || '').match(/(?:[?&](?:token|gh_jid)=|\/jobs\/)(\d{5,})/i);
+      const rowCid = canonicalJobIdentity(p.jobUrl || r.normalized_url || '', p.company || '', p.title || '');
       const coTitleKey = `${String(p.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '')}|${String(p.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '')}`;
       if ((urlGhM && /greenhouse\.io/i.test(r.normalized_url) && appliedGhIds.has(urlGhM[1])) ||
+          (rowCid && appliedAtsIds.has(rowCid)) ||
           (coTitleKey.length > 3 && appliedCoTitles.has(coTitleKey))) {
         diag.alreadyAppliedSkipped++;
         continue;
@@ -557,6 +576,29 @@ export async function runBatch(opts = {}) {
 
     let tab = null;
     try {
+      if (opts.apiPreflight) {
+        const pf = await preflightJobApi(cand.url, {
+          company: cand.company,
+          title: cand.title,
+          location: cand.location,
+          timeoutMs: limit <= 1 ? 3000 : 5000,
+        }).catch(() => null);
+        if (pf?.route === 'PARK_CLOSED' || pf?.live === false) {
+          await markClosedRow(cand.id, 'BATCH_PREFLIGHT_404');
+          results.push({ id: cand.id, company: cand.company, title: cand.title, status: 'SKIPPED_CLOSED_API' });
+          deadMetaSkips++;
+          if (limit <= 1 && deadMetaSkips >= 4) break;
+          continue;
+        }
+        if (pf?.route === 'PARK_NON_FIT' || pf?.route === 'PARK_DATADOME_HUMAN_REQUIRED' || pf?.route === 'PARK_CLOUDFLARE_WAF') {
+          parkRow(cand.id, `GATE0_${pf.route}`);
+          clearAttemptCount(cand.id);
+          results.push({ id: cand.id, company: cand.company, title: cand.title, status: pf.route });
+          processed++;
+          continue;
+        }
+      }
+
       const meta = await fetchAtsPostingMetadata(cand.url, limit <= 1 ? 2500 : 4500);
       if (meta.live === false) {
         await markClosedRow(cand.id, 'BATCH_PREFLIGHT_404');
@@ -825,6 +867,7 @@ if (process.argv[1] === __filename) {
       includeSr: args.includes('--unpark-sr'),
       includeOtp: args.includes('--unpark-otp'),
       includeReady: args.includes('--unpark-ready'),
+      forceSr: args.includes('--force-sr-recycle'),
     })));
     if (!args.includes('--list') && !args.includes('--auto-submit')) process.exit(0);
   }
@@ -853,6 +896,7 @@ if (process.argv[1] === __filename) {
     noReplenish: args.includes('--no-replenish'),
     keepTabs: args.includes('--keep-tabs'),
     json: args.includes('--json'),
+    apiPreflight: args.includes('--api-preflight'),
     queueCleanup: args.includes('--queue-cleanup'),
     claimOwner: argVal('--claim-owner', '') || undefined,
     port: argVal('--port', DEFAULT_CDP_PORT),

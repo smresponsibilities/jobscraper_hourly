@@ -312,9 +312,14 @@ export function parseAtsUrl(rawUrl) {
   const parts = u.pathname.split('/').filter(Boolean);
 
   if (host.includes('greenhouse.io')) {
+    if (parts[0] === 'embed' && parts[1] === 'job_app') {
+      const slug = String(u.searchParams.get('for') || '').trim().toLowerCase();
+      const jobId = String(u.searchParams.get('token') || u.searchParams.get('gh_jid') || '').trim();
+      return { ats: 'greenhouse', slug, jobId, employerKey: slug ? `greenhouse:${slug}` : 'greenhouse', url };
+    }
     const slug = (parts[0] || '').toLowerCase();
     const jIdx = parts.indexOf('jobs');
-    const jobId = jIdx >= 0 ? parts[jIdx + 1] : u.searchParams.get('gh_jid') || '';
+    const jobId = jIdx >= 0 ? (parts[jIdx + 1] || '') : u.searchParams.get('gh_jid') || u.searchParams.get('token') || '';
     return { ats: 'greenhouse', slug, jobId, employerKey: `greenhouse:${slug}`, url };
   }
   if (host.includes('ashbyhq.com')) {
@@ -328,6 +333,12 @@ export function parseAtsUrl(rawUrl) {
     return { ats: 'lever', slug, jobId, employerKey: `lever:${slug}`, url };
   }
   if (host.includes('smartrecruiters.com')) {
+    if (parts[0] === 'oneclick-ui' && parts[1] === 'company' && parts[2]) {
+      const slug = parts[2].toLowerCase();
+      const pubIdx = parts.indexOf('publication');
+      const jobId = pubIdx >= 0 ? (parts[pubIdx + 1] || '') : '';
+      return { ats: 'smartrecruiters', slug, jobId, employerKey: `smartrecruiters:${slug}`, url };
+    }
     const slug = (parts[0] || '').toLowerCase();
     const jobId = parts[1] || '';
     return { ats: 'smartrecruiters', slug, jobId, employerKey: `smartrecruiters:${slug}`, url };
@@ -349,11 +360,17 @@ export function parseAtsUrl(rawUrl) {
   }
   if (host.includes('recruitee.com')) {
     const slug = host.split('.')[0].toLowerCase();
-    return { ats: 'recruitee', slug, jobId: parts[parts.length - 1] || '', employerKey: `recruitee:${slug}`, url };
+    const oIdx = parts.indexOf('o');
+    const rawId = oIdx >= 0 ? (parts[oIdx + 1] || '') : '';
+    const jobId = rawId && !/^(?:applied|new|c|thanks|confirmation|success)$/i.test(rawId) ? rawId : '';
+    return { ats: 'recruitee', slug, jobId, employerKey: `recruitee:${slug}`, url };
   }
   if (host.includes('workable.com')) {
     const slug = (parts[0] || '').toLowerCase();
-    return { ats: 'workable', slug, jobId: parts[parts.length - 1] || '', employerKey: `workable:${slug}`, url };
+    const jIdx = parts.indexOf('j');
+    const rawId = jIdx >= 0 ? (parts[jIdx + 1] || '') : '';
+    const jobId = rawId && !/^(?:apply|applied|thanks|confirmation)$/i.test(rawId) ? rawId : '';
+    return { ats: 'workable', slug, jobId, employerKey: `workable:${slug}`, url };
   }
   if (host.includes('icims.com')) {
     const slug = host.split('.')[0].toLowerCase();
@@ -616,9 +633,10 @@ export async function fetchAtsPostingMetadata(rawUrl, timeoutMs = 5000) {
 const OPTION_BUCKETS = {
   yes: ['yes', 'y', 'true', 'i agree', 'agree', 'i accept', 'accept', 'acknowledge', 'i acknowledge', 'confirm', 'i confirm', 'authorized', 'eligible'],
   no: ['no', 'n', 'false', 'decline', 'do not', 'i do not', 'not applicable'],
+  na: ['n/a', 'not applicable', 'none of the above', 'does not apply'],
   immediate: ['immediate', 'immediately', '0 days', '0 - 15 days', '0-15 days', '0 to 15', 'less than 15', 'available immediately', 'now', 'none', '0'],
   male: ['male', 'man', 'he/him', 'he / him'],
-  bachelors: ["bachelor's degree", "bachelor's", 'bachelor of engineering', 'bachelor of technology', 'bachelor of science', 'b.tech.', 'b.tech', 'b.e.', 'b.e', 'b.s.', 'b.s', 'b.a.', 'b.a', 'bachelor degree', "bachelor's or higher", 'four year degree', '4-year degree', 'college graduate', 'university degree', 'undergraduate'],
+  bachelors: ["bachelor's degree", "bachelor's", 'bachelors', 'bachelor', 'bachelor of engineering', 'bachelor of technology', 'bachelor of science', 'b.tech.', 'b.tech', 'b.e.', 'b.e', 'b.s.', 'b.s', 'b.a.', 'b.a', 'bachelor degree', "bachelor's or higher", 'four year degree', '4-year degree', 'college graduate', 'college degree', 'university degree', 'undergraduate'],
   prefer_not_to_say: ['prefer not to disclose', 'prefer not to say', 'decline to self identify', 'decline to state', 'choose not to disclose', 'i do not wish to answer', 'do not wish to disclose', 'decline'],
   not_veteran: ['i am not a protected veteran', 'not a protected veteran', 'no, i am not a veteran', 'not a veteran', 'no'],
   not_disabled: ['no, i do not have a disability', 'i do not have a disability', 'no', 'prefer not to say', 'do not wish to answer'],
@@ -1069,6 +1087,15 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\bpronouns?\b/.test(fullHint)) return hit(p.pronouns || 'He/Him', 'personal.pronouns', 0.95);
   if (/\blinkedin\b/.test(fullHint)) return hit(p.linkedinUrl, 'personal.linkedinUrl', 0.99);
   if (/\bgithub\b/.test(fullHint)) return hit(p.githubUrl, 'personal.githubUrl', 0.99);
+  if (/\b(?:twitter|x\s*\(fka\s*twitter\)|facebook)\b/i.test(fullHint) && !/\b(?:experience|ads|marketing|api)\b/i.test(fullHint)) {
+    return { value: null, confidence: 0.96, source: 'rule', rule: 'social.optional_skip', abstained: !field.required, reason: 'Optional social profile skipped per candidate.applicationPreferences' };
+  }
+  if (/\b(?:under\s+any\s+.*scholarship|government\s+scholarship|scholarship\s+program|service\s+bond|training\s+bond)\b/i.test(fullHint)) {
+    return hit(false, 'declarations.noScholarshipBond', 0.95);
+  }
+  if (/\bplease\s+only\s+apply\s+to\s+the\s+one\s+job\b/i.test(fullHint)) {
+    return { value: null, confidence: 0.95, source: 'rule', rule: 'instruction_only_skip', abstained: true, reason: 'Instruction banner, not a question' };
+  }
   if ((labelClean === 'website' || /\b(portfolio|personal website|other website|your website)\b/.test(fullHint)) && !/twitter|facebook|instagram|blog|password|login|username/.test(fullHint)) {
     return hit(p.portfolioUrl || p.website, 'personal.portfolioUrl', 0.97);
   }
@@ -1422,8 +1449,54 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   );
   if (isAiUsageDisclosureQ) return hit(facts.llmGeneratedAnswerDisclosure || 'No', 'confirmedFacts.llmDisclosure', 0.95);
   if (!isNarrativeEssayPrompt && /\b(crypto|cryptocurrency)\b/.test(fullHint)) return hit(true, 'confirmedFacts.crypto', 0.93);
-  if (!isNarrativeEssayPrompt && (/\b(privacy|gdpr|data processing|personal data|terms and conditions|background check|i certify|i declare|acknowledge|consent to retain|talent pool|talent community|read and understand|export control)\b/.test(fullHint) || /\bconsider\s+(?:you|me|your\s+application)\s+for\s+(?:other|future|similar)\s+(?:opportunities|roles|positions)\b/.test(fullHint))) {
+  if (!isNarrativeEssayPrompt && (/\b(privacy|gdpr|data processing|personal data|data protection|data transfer|terms and conditions|background check|i certify|i declare|acknowledge|consent to retain|talent pool|talent community|read and understand|export control)\b/.test(fullHint) || /\bconsider\s+(?:you|me|your\s+application)\s+for\s+(?:other|future|similar)\s+(?:opportunities|roles|positions)\b/.test(fullHint))) {
     return hit(true, 'declarations.consent', 0.95);
+  }
+  // Foreign-only immigration status selector (e.g. Singapore/Hong Kong applicants only -> N/A or Foreigner)
+  if (/\bimmigration\s+status\b/i.test(fullHint) && /\b(?:singapore|hong\s+kong|uk|eu|europe|canada|australia|united\s+states|us)\b/i.test(fullHint) && !/\bindia\b/i.test(fullHint)) {
+    if (field.options?.length) {
+      const pick = ['N/A', 'Not applicable', 'Foreigner', 'Other'].find((c) => matchOption(c, field.options, field));
+      if (pick) return hit(pick, 'auth.foreignImmigrationStatusNa', 0.95);
+    }
+    return hit('N/A', 'auth.foreignImmigrationStatusNa', 0.94);
+  }
+  // Related-field years experience (including internships) -> numeric 1 so range options (0-1, 1-2) match cleanly
+  if (/\byears?\s+(?:of\s+)?experience\b.*\brelated\s+field\b|\brelated\s+field\b.*\byears?\b/i.test(fullHint)) {
+    return hit(String(prof.totalYearsExperience ?? 1), 'professional.relatedFieldYears', 0.95);
+  }
+  // High agency / ownership and practical assessment willingness
+  if (/\b(?:high\s+agency|ownership)\b/i.test(fullHint) && /\b(?:thrive|comfortable|are you)\b/i.test(fullHint)) {
+    return hit(true, 'declarations.highAgencyYes', 0.94);
+  }
+  if (/\bwilling\s+to\s+(?:take|complete)\b.*\b(?:assessment|coding\s+(?:test|challenge)|technical\s+test|take[- ]home|exercise)\b/i.test(fullHint)) {
+    return hit(true, 'declarations.assessmentYes', 0.95);
+  }
+  // Office / preferred location multi-checkboxes: only select India / Bengaluru / Bangalore / Remote
+  if (fType === 'checkbox' && field.choiceLabel && /\b(?:preferred\s+.*office\s+location|locations?)\b/i.test(labelClean)) {
+    const cl = String(field.choiceLabel || '');
+    return hit(/\b(?:bengaluru|bangalore|india|remote)\b/i.test(cl), 'location.preferredOfficeCheckbox', 0.92);
+  }
+  // Cloud platform checkboxes / text grounded strictly in candidate.json skills (Azure Snowflake, GCP; NOT AWS)
+  if (/\bcloud\s+(?:infrastructure\s+)?platforms?\b/i.test(fullHint) && /\b(?:worked|experience|used|familiar)\b/i.test(fullHint)) {
+    if (fType === 'checkbox' && field.choiceLabel) {
+      const cl = String(field.choiceLabel || '');
+      return hit(/\b(?:azure|gcp|google\s+cloud)\b/i.test(cl), 'skills.cloudPlatformCheckbox', 0.94);
+    }
+    return hit('Azure (Azure Snowflake), GCP', 'skills.cloudPlatforms', 0.92);
+  }
+  // Research papers / publications / patents / Google Scholar / arXiv / ORCID (honest grounded answer: none published)
+  if (/\b(?:research\s+papers?|publications?|published\s+(?:papers?|work|articles?)|google\s+scholar|arxiv|orcid|ssrn|patents?|peer[- ]reviewed|conference\s+papers?|journal\s+articles?)\b/i.test(fullHint)) {
+    if (fType === 'textarea' || (/\b(?:list|link|share|describe|tell\s+us)\b/i.test(fullHint) && !field.options?.length && fType !== 'checkbox' && fType !== 'radio')) {
+      return hit('No published peer-reviewed research papers or patents yet. My public engineering work includes a merged MediaWiki core pull request (Wikimedia Road to Wiki Cohort 1) and shipped open-source projects at https://shivammahajan.com/projects/.', 'confirmedFacts.publicationsHonest', 0.93);
+    }
+    if (field.options?.length || fType === 'radio' || fType === 'checkbox') {
+      return hit(false, 'confirmedFacts.noPublications', 0.94);
+    }
+    return hit('None', 'confirmedFacts.noPublications', 0.94);
+  }
+  // Unlisted graphic-design / publishing tools checkboxes (not in candidate.json skills)
+  if (fType === 'checkbox' && /^(?:indesign|adobe\s+indesign|framemaker|powerpoint|illustrator|adobe\s+illustrator|photoshop|adobe\s+photoshop|figma|canva|coreldraw|quarkxpress)$/i.test(cleanQuestionText(field.choiceLabel || labelClean))) {
+    return hit(false, 'skills.designToolNotListed', 0.92);
   }
   if (/\b(gender|sex)\b/.test(fullHint) && !/orientation/.test(fullHint)) return hit(eeo.gender || 'Male', 'eeo.gender', 0.96);
   if (/\b(race|ethnicity|hispanic|latino)\b/.test(fullHint)) return hit(eeo.raceOrEthnicity || 'Prefer not to disclose', 'eeo.race', 0.94);
@@ -1617,18 +1690,24 @@ export function composeGroundedParagraph(field, context = {}, candidate = loadCa
       rule: 'para.learning_goals',
     },
     achievements: {
-      text: 'One milestone I am especially proud of is optimizing a 140-worker Python ETL pipeline at Morgan Stanley to achieve a 3.9x throughput speedup after diagnosing concurrency thrashing, alongside automating 135 schema grants through versioned Liquibase migrations. Beyond work, I have solved 2,600+ algorithmic problems and contributed patches to MediaWiki.',
+      text: 'One milestone I am especially proud of is optimizing a 140-worker Python ETL pipeline at Morgan Stanley to achieve a 3.9x throughput speedup after diagnosing concurrency thrashing, alongside automating 135 schema grants through versioned Liquibase migrations. Beyond work, I have solved 2,700+ algorithmic problems and merged a pull request into MediaWiki.',
       rule: 'para.achievements',
     },
     motivation_company: {
       text: `My goal is to grow as a software and data engineer who bridges strong computer science fundamentals with dependable production execution. Having completed a year-long Technology Apprenticeship at Morgan Stanley (2025-08 to 2026-08) across Python, Java, Spark, and Snowflake systems, ${company || 'this role'} stands out as an environment where I can contribute immediately (0-day notice) and keep raising engineering rigor.`,
       rule: 'para.motivation_company',
     },
+    cover_note: {
+      text: `I am applying for ${context.title || 'this engineering role'}${company ? ` at ${company}` : ''}. During my 1-year Technology Apprenticeship at Morgan Stanley (Aug 2025 – Aug 2026), I streamed 5M+ events across PySpark, Kafka, and Azure Snowflake at 0% discrepancy, automated 135 role-based schema grants via Liquibase and Jenkins CI/CD, improved Python ETL throughput 3.9x, and maintained Java Spring Boot REST APIs for 500K+ users. Backed by a 9.35/10 B.E. CSE CGPA (Chitkara University, 2026), 2,700+ solved DSA problems, and a merged MediaWiki PR, I am available immediately (0-day notice).`,
+      rule: 'para.cover_note',
+    },
     general_bio: {
-      text: `I am a 2026 B.E. Computer Science and Engineering graduate (Chitkara University, 9.35 CGPA) with a completed 1-year Technology Apprenticeship at Morgan Stanley (2025-08 to 2026-08), where I built Big Data CIAM workflows and Python ETL pipelines using Spark, Kafka, PySpark, Azure Snowflake, Jenkins CI/CD, and Java REST APIs${company ? `, and I am excited to bring this backend and data engineering rigor to ${company}` : ''}. I also bring strong fundamentals (2,600+ algorithm problems solved and open-source contributions to MediaWiki) and am available immediately (0-day notice) in Bengaluru or hybrid/remote roles across India.`,
+      text: `I am a 2026 B.E. Computer Science and Engineering graduate (Chitkara University, 9.35 CGPA) with a completed 1-year Technology Apprenticeship at Morgan Stanley (2025-08 to 2026-08), where I built Big Data CIAM workflows and Python ETL pipelines using Spark, Kafka, PySpark, Azure Snowflake, Jenkins CI/CD, and Java REST APIs${company ? `, and I am excited to bring this backend and data engineering rigor to ${company}` : ''}. I also bring strong fundamentals (2,700+ algorithm problems solved and a merged pull request to MediaWiki) and am available immediately (0-day notice) in Bengaluru or hybrid/remote roles across India.`,
       rule: 'para.general_bio',
     },
   };
+
+  if (/\bcover\s*letter\b/i.test(q)) return field.required ? FACETS.cover_note : null;
 
   if (toolsListPrompt) return pickUnused([FACETS.profiling_tools, FACETS.performance_profiling]);
   if (testingTypesPrompt) return pickUnused([FACETS.performance_testing_types, FACETS.evaluation_and_guardrails]);

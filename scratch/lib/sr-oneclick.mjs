@@ -264,10 +264,11 @@ export async function collectSplHostFields(cdp) {
   const raw = await cdp.evalJs(`(() => {
     const out = [];
     const seen = new Set();
+    const isBoilerplateOrVal = (s) => /^(?:fields marked|required|yes|no|inr|usd|eur|gbp|select\.{0,3}|choose\.{0,3}|please select.*|\*+|\d+\s*\/\s*\d+)$/i.test(String(s || '').trim());
     const normLabel = (el) => {
       for (const a of ['label', 'aria-label', 'splarialabel']) {
         const v = el.getAttribute ? el.getAttribute(a) : '';
-        if (v && String(v).trim()) return String(v).trim();
+        if (v && String(v).trim() && !isBoilerplateOrVal(v)) return String(v).trim();
       }
       // pass-760: oneclick-ui screening step-2 renders the question text inside the host's
       // shadowRoot (spl-typography-label / label), not in host attributes — attributes may
@@ -277,7 +278,7 @@ export async function collectSplHostFields(cdp) {
         const els = host.shadowRoot.querySelectorAll('label, spl-typography-label, spl-label, .label, [class*="label" i]');
         for (const e of els) {
           const t = String(e.textContent || '').replace(/[\\s*]+$/, '').trim();
-          if (t && t.length >= 2 && !/^[\\s*]+$/.test(t)) return t;
+          if (t && t.length >= 2 && !/^[\\s*]+$/.test(t) && !isBoilerplateOrVal(t)) return t;
         }
         return '';
       };
@@ -290,7 +291,7 @@ export async function collectSplHostFields(cdp) {
         const q = cur.querySelector ? cur.querySelector('[class*="question" i], [class*="form-label" i], legend') : null;
         if (q) {
           const t = String(q.textContent || '').replace(/[\\s*]+$/, '').trim();
-          if (t && t.length >= 2) return t;
+          if (t && t.length >= 2 && !isBoilerplateOrVal(t)) return t;
         }
         cur = cur.parentElement;
       }
@@ -302,7 +303,7 @@ export async function collectSplHostFields(cdp) {
       for (let hop = 0; hop < 4 && cur; hop++) {
         let t = String(cur.innerText || '').replace(/\\s+/g, ' ').trim();
         t = t.replace(/\\s*\\d+\\s*\\/\\s*\\d+\\s*$/, '').replace(/[\\s*]+$/, '').trim();
-        if (t && t.length >= 2 && t.length <= 160 && !/^(fields marked|required)/i.test(t)) return t;
+        if (t && t.length >= 2 && t.length <= 160 && !isBoilerplateOrVal(t)) return t;
         cur = cur.parentElement;
       }
       // pass-761: oneclick-ui screening step-2 renders each question label in the LIGHT DOM
@@ -319,7 +320,7 @@ export async function collectSplHostFields(cdp) {
             const own = [...(e.childNodes || [])].filter((n) => n.nodeType === 3).map((n) => n.textContent || '').join(' ');
             let t = String(own || e.textContent || '').replace(/\\s+/g, ' ').trim();
             t = t.replace(/\\s*\\d+\\s*[/]\\s*\\d+\\s*$/, '').replace(/[\\s*]+$/, '').trim();
-            if (!t || t.length < 2 || t.length > 120 || /^(fields marked|required)/i.test(t)) continue;
+            if (!t || t.length < 2 || t.length > 120 || isBoilerplateOrVal(t)) continue;
             const b = e.getBoundingClientRect();
             if (b.width <= 0 || b.height <= 0 || b.height > 60) continue;
             const overlapX = Math.min(hb.right, b.right) - Math.max(hb.left, b.left);
@@ -985,9 +986,11 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
     }
 
     // 5. Wizard loop (fills screening questions -> Next steps -> declare checkboxes -> Submit -> /thanks verification)
+    let prevStepSig = '';
+    let stalledStepCount = 0;
     for (let step = 0; step < 10; step++) {
       await cdp.evalJs(fillShadowFields, { timeout: 5000 }).catch(() => 0);
-      await fillSrQuestionsStep(cdp, candidate, tab.url);
+      const stepFilled = await fillSrQuestionsStep(cdp, candidate, tab.url);
 
       for (let i = 0; i < 6; i++) {
         await cdp.evalJs('window.scrollBy(0, 900); true', { timeout: 3000 }).catch(() => {});
@@ -998,10 +1001,20 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
       // WAVE-124: retry resume attach each step (step-2 dropzones render late)
       try { await attachSrResume(cdp, { b64resume, resumePath }); } catch {}
 
+      const curStepSig = await cdp.evalJs(`(() => location.pathname + '|' + String(document.body?.innerText || '').slice(0, 260).replace(/\\s+/g, ' '))()`, { timeout: 2500 }).catch(() => '');
       const subPt = await findStepActionButton(cdp, '^submit');
       const nextPt = await findStepActionButton(cdp, '^(?:next|continue)$');
 
       if (nextPt && !subPt) {
+        if (curStepSig && curStepSig === prevStepSig && stepFilled === 0) {
+          stalledStepCount++;
+          if (stalledStepCount >= 2) {
+            return { ok: false, confirmed: false, reason: 'SR_STEP_STALLED', pageState: 'ACTIVE_FORM', url: await cdp.evalJs('location.href', { timeout: 2000 }).catch(() => tab.url) };
+          }
+        } else {
+          stalledStepCount = 0;
+        }
+        prevStepSig = curStepSig;
         await clickAt(cdp, nextPt.x, nextPt.y);
         await sleep(2200);
         const mid = await cdp.evalJs(OUTCOME_OK_JS, { timeout: 4000 }).catch(() => ({ url: '', ok: false, expired: false }));
