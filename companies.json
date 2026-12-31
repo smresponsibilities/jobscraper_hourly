@@ -16852,13 +16852,6 @@
     "token": "rescale"
   },
   {
-    "name": "ResearchGate",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "researchgate"
-  },
-  {
     "name": "Resend",
     "ats": "ashby",
     "industry": "tech",
@@ -48514,7 +48507,7 @@
     "token": "andurilindustries",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T13:02:38.750Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Anima",
@@ -48894,7 +48887,7 @@
     "token": "aptos",
     "host": "wd108",
     "site": "Aptos",
-    "lastIndiaAt": "2026-12-14T06:02:01.097Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Aptos",
@@ -49374,7 +49367,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "assystem",
-    "lastIndiaAt": "2026-12-30T23:02:38.075Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "AST SpaceMobile",
@@ -49584,7 +49577,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "audiaelastomers",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "audubon",
@@ -54051,7 +54044,7 @@
     "token": "fa-espx-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-31T06:01:47.991Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Curai",
@@ -57181,7 +57174,7 @@
     "siteNumber": "CX_1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-31T00:17:42.162Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Fa Ewdg Saasfaprod1",
@@ -57211,7 +57204,7 @@
     "token": "fa-ewgu-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2001",
-    "lastIndiaAt": "2026-12-30T08:01:52.511Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Fa Ewji Saasfaprod1",
@@ -57231,7 +57224,7 @@
     "token": "fa-ewjt-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_2",
-    "lastIndiaAt": "2026-12-30T23:02:38.075Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Fa Ewmy Saasfaprod1",
@@ -60060,7 +60053,7 @@
     "token": "hcbt",
     "host": "fa.em2",
     "siteNumber": "CX",
-    "lastIndiaAt": "2026-12-30T05:01:51.986Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Hccz",
@@ -60793,7 +60786,7 @@
     "host": "career2.successfactors.eu",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-30T16:01:49.212Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Huawei Technologies",
@@ -62256,7 +62249,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jazzx-ai",
-    "lastIndiaAt": "2026-12-31T02:01:53.601Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "jbhunt",
@@ -64560,7 +64553,7 @@
     "token": "jobs.mahindracareers.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-29T10:01:37.668Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Main Street Health",
@@ -66128,7 +66121,7 @@
     "site": "morganstanley.com",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2026-12-30T09:01:51.116Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "morganmorganjobsapplynow",
@@ -67063,7 +67056,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "nielseniq",
-    "lastIndiaAt": "2026-12-30T23:02:38.075Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Nightfall AI",
@@ -67231,7 +67224,7 @@
     "token": "nordsonhcm",
     "host": "wd501",
     "site": "nordsoncareers",
-    "lastIndiaAt": "2026-12-22T20:01:46.991Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "North America (CengageEMEACareers)",
@@ -76421,7 +76414,7 @@
     "token": "tracelinkinc",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T21:01:32.904Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Trackforce",
@@ -76467,7 +76460,7 @@
     "token": "tranetechnologies",
     "host": "wd12",
     "site": "Trane_Technologies_Careers",
-    "lastIndiaAt": "2026-12-30T23:02:38.075Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "transcendinc",
@@ -78470,7 +78463,7 @@
     "token": "waydot",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-31T01:01:49.758Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Wayground (formerly Quizizz)",
@@ -79092,7 +79085,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "wpp",
-    "lastIndiaAt": "2026-12-24T13:02:38.750Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "WPP Media",
@@ -79602,7 +79595,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "zinnov",
-    "lastIndiaAt": "2026-12-10T06:02:03.174Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "Zinovo",
@@ -79634,7 +79627,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "ziprecruiter",
-    "lastIndiaAt": "2026-12-24T21:01:32.904Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "zocalohealth",
@@ -92174,13 +92167,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "gassouth"
-  },
-  {
-    "name": "Gate",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "gate"
   },
   {
     "name": "American Veterinary Group",
@@ -108403,7 +108389,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "jobs.thermofisher.com",
-    "lastIndiaAt": "2026-12-30T02:01:39.052Z"
+    "lastIndiaAt": "2026-12-31T07:01:40.574Z"
   },
   {
     "name": "ThirdChannel",
