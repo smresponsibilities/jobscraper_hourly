@@ -14488,7 +14488,7 @@
     "token": "alliancedata",
     "host": "wd5",
     "site": "breadfinancial_India",
-    "lastIndiaAt": "2026-12-15T19:01:46.688Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "Brightli",
@@ -47360,7 +47360,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "aecom2",
-    "lastIndiaAt": "2026-12-31T07:39:24.952Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "Aera Technology",
@@ -56010,7 +56010,7 @@
     "token": "endo",
     "host": "wd1",
     "site": "External",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "endorlabs",
@@ -56725,7 +56725,7 @@
     "token": "evolent",
     "host": "wd1",
     "site": "external",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "evolutioniq",
@@ -57287,7 +57287,7 @@
     "token": "factset",
     "host": "wd108",
     "site": "factsetcareers",
-    "lastIndiaAt": "2026-12-31T00:17:42.162Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "faeththerapeutics",
@@ -71095,7 +71095,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "redis",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "Redox",
@@ -71599,7 +71599,7 @@
     "token": "ringcentral",
     "host": "wd1",
     "site": "ringcentral_careers",
-    "lastIndiaAt": "2026-12-29T05:01:46.075Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "ringdna",
@@ -75391,7 +75391,7 @@
     "token": "tbc",
     "host": "wd12",
     "site": "lyriccareers",
-    "lastIndiaAt": "2026-12-01T05:29:22.343Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "TC Energy",
@@ -77582,7 +77582,7 @@
     "token": "vareximaging",
     "host": "wd103",
     "site": "External_Career_Site",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "Variant Bio",
@@ -78536,7 +78536,7 @@
     "token": "weekday-1",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-31T09:01:53.082Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "Weg",
@@ -82657,7 +82657,7 @@
     "ats": "workday",
     "source": "discovered",
     "site": "OneMagnify_Careers",
-    "lastIndiaAt": "2026-12-29T10:01:37.668Z"
+    "lastIndiaAt": "2026-12-31T15:01:40.789Z"
   },
   {
     "name": "Onemobility",
@@ -84912,14 +84912,6 @@
     "source": "discovered",
     "token": "netrix-global",
     "lastIndiaAt": "2026-12-21T13:01:46.149Z"
-  },
-  {
-    "name": "Nexo",
-    "ats": "breezy",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "nexo",
-    "lastIndiaAt": "2026-11-19T14:02:05.705Z"
   },
   {
     "name": "NucleusTeq",
