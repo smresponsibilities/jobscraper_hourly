@@ -109924,26 +109924,6 @@
     "board": "klaviyo"
   },
   {
-    "name": "iterable",
-    "ats": "ashby",
-    "board": "iterable"
-  },
-  {
-    "name": "sitecore",
-    "ats": "ashby",
-    "board": "sitecore"
-  },
-  {
-    "name": "lightspeedhq",
-    "ats": "ashby",
-    "board": "lightspeedhq"
-  },
-  {
-    "name": "analog",
-    "ats": "ashby",
-    "board": "analog"
-  },
-  {
     "name": "Deel",
     "ats": "ashby",
     "industry": "tech",
@@ -113660,5 +113640,12 @@
     "industry": "tech",
     "source": "discovered",
     "token": "ewor"
+  },
+  {
+    "name": "Bounteous",
+    "ats": "lever",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "bounteous"
   }
 ]
