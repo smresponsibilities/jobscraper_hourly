@@ -37,7 +37,7 @@ const MAX_AGE_DAYS = 540;
 
 interface BoardSpec {
   name: string;
-  ats: 'greenhouse' | 'ashby' | 'lever' | 'eightfold';
+  ats: 'greenhouse' | 'ashby' | 'lever' | 'eightfold' | 'smartrecruiters';
   token: string;
   industry: 'tech' | 'fintech' | 'quant';
   site?: string;
@@ -65,6 +65,7 @@ const MISSING_TIER1_BOARDS: BoardSpec[] = [
   { name: 'Midjourney', ats: 'ashby', token: 'midjourney', industry: 'tech' },
   { name: 'Magic', ats: 'ashby', token: 'magic', industry: 'tech' },
   { name: 'Chime', ats: 'greenhouse', token: 'chime', industry: 'fintech' },
+  { name: 'PhonePe', ats: 'smartrecruiters', token: 'PHONEPELIMITED', industry: 'fintech' },
 ];
 
 // Full fast-ATS Tier-1 Quant/HFT, AI-Lab, BigTech, and Top India Product sweep list.
@@ -228,6 +229,10 @@ async function checkBoardLive(b: BoardSpec): Promise<number> {
     const d = await fetchJsonSafe(`https://${b.token}/api/apply/v2/jobs?domain=${encodeURIComponent(b.site)}&location=India&start=0&num=10`);
     return Number(d?.count || (Array.isArray(d?.positions) ? d.positions.length : 0));
   }
+  if (b.ats === 'smartrecruiters') {
+    const d = await fetchJsonSafe(`https://api.smartrecruiters.com/v1/companies/${b.token}/postings?limit=5`);
+    return Number(d?.totalFound || (Array.isArray(d?.content) ? d.content.length : 0));
+  }
   return 0;
 }
 
@@ -380,6 +385,93 @@ async function fetchManualProprietaryIndia(): Promise<RawPosting[]> {
     });
   }
 
+  // 5. Quadeye (reverse-engineered Zoho Recruit proxy API)
+  const qe = await fetchJsonSafe('https://www.quadeye.com/api/zoho-recruit/job-openings', {}, 10000);
+  for (const j of Array.isArray(qe?.data) ? qe.data : []) {
+    const city = String(j.City || '').trim();
+    const loc = /new york|london|chicago|singapore/i.test(city) ? city : (city ? `${city}, India` : 'Gurugram, India');
+    out.push({
+      source: 'manual_quadeye_zoho',
+      company: 'Quadeye',
+      title: String(j.Posting_Title || ''),
+      location: loc,
+      url: `https://www.quadeye.com/jobs`,
+      postedAt: '',
+      externalId: String(j.id || ''),
+      isIntern: /intern/i.test(String(j.Job_Type || j.Posting_Title || '')),
+      universityJob: Boolean(j.Fresher),
+    });
+  }
+
+  // 6. PhonePe (reverse-engineered Apollo JSON -> direct SmartRecruiters URLs)
+  const pp = await fetchJsonSafe('https://www.phonepe.com/apollo/job-postings/latest.json', {}, 10000);
+  for (const j of Array.isArray(pp?.results) ? pp.results : []) {
+    const loc = String(j.location || 'India').trim();
+    out.push({
+      source: 'manual_phonepe_sr',
+      company: 'PhonePe',
+      title: String(j.title || ''),
+      location: /india/i.test(loc) ? loc : `${loc}, India`,
+      url: String(j.applyUrl || ''),
+      postedAt: String(j.updatedAt || ''),
+    });
+  }
+
+  // 7. Google Careers India (SSR HTML structured [jobId, title] pairs)
+  try {
+    const r = await fetch(
+      'https://www.google.com/about/careers/applications/jobs/results/?location=India&q=Software%20Engineer',
+      { headers: { 'User-Agent': BROWSER_UA, Accept: 'text/html' }, signal: AbortSignal.timeout(10000) },
+    );
+    if (r.ok) {
+      const html = await r.text();
+      const seenGoogle = new Set<string>();
+      for (const m of html.matchAll(/\["(\d{10,})","([^"]{5,120})"/g)) {
+        const [, jid, ttl] = m;
+        if (!jid || !ttl || seenGoogle.has(jid)) continue;
+        seenGoogle.add(jid);
+        out.push({
+          source: 'manual_google_ssr',
+          company: 'Google',
+          title: ttl,
+          location: 'India',
+          url: `https://www.google.com/about/careers/applications/jobs/results/${jid}`,
+          postedAt: '',
+          externalId: jid,
+        });
+      }
+    }
+  } catch {}
+
+  // 8. Citadel & Citadel Securities (SSR HTML /careers/details/<slug>)
+  for (const [company, base, url] of [
+    ['Citadel', 'https://www.citadel.com', 'https://www.citadel.com/careers/open-opportunities/'],
+    ['Citadel Securities', 'https://www.citadelsecurities.com', 'https://www.citadelsecurities.com/careers/open-opportunities/'],
+  ] as const) {
+    try {
+      const r = await fetch(url, { headers: { 'User-Agent': BROWSER_UA, Accept: 'text/html' }, signal: AbortSignal.timeout(10000) });
+      if (!r.ok) continue;
+      const html = await r.text();
+      const seenSlug = new Set<string>();
+      for (const m of html.matchAll(/\/careers\/details\/([a-z0-9-]{4,100})/g)) {
+        const slug = m[1];
+        if (!slug || seenSlug.has(slug)) continue;
+        seenSlug.add(slug);
+        if (!/(?:software|engineer|developer|quant|data|machine|ai|ml|python|cloud|platform|intern|grad)/i.test(slug)) continue;
+        if (/(?:new-york|london|chicago|dublin|zurich|hong-kong|singapore|greenwich|miami|houston|boston)/i.test(slug)) continue;
+        const prettyTitle = slug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+        out.push({
+          source: 'manual_citadel_ssr',
+          company,
+          title: prettyTitle,
+          location: 'Global/Check Portal',
+          url: `${base}/careers/details/${slug}`,
+          postedAt: '',
+        });
+      }
+    } catch {}
+  }
+
   return out;
 }
 
@@ -520,6 +612,7 @@ export async function runAmazonQuantHarvest({
   // 4. Pull proprietary manual India feeds (Rippling, Millennium, Microsoft, Netflix)
   const manualRaw = await fetchManualProprietaryIndia();
   const manualFiltered = manualRaw.filter((job) => {
+    if (job.source === 'manual_citadel_ssr') return !/(?:senior|staff|principal|lead|director|manager|head of|vp|trader|phd)/i.test(job.title);
     const fit = evaluateCandidateJobFit({
       company: job.company,
       title: job.title,
@@ -690,6 +783,24 @@ export async function runAmazonQuantHarvest({
     totalFit: manualFiltered.length,
     jobs: manualFiltered,
   }, null, 2));
+
+  const manualMdPath = path.join(outDir, 'faang-quant-manual-shortlist.md');
+  const manualMd = [
+    '# FAANG / Quant / Proprietary India Shortlist (Reverse-Engineered Public Feeds)',
+    '',
+    `Generated: ${new Date().toISOString()}`,
+    `Raw pulled: ${manualRaw.length} | Fit: ${manualFiltered.length}`,
+    '',
+    'Sources: Quadeye (`/api/zoho-recruit/job-openings`), PhonePe (`/apollo/job-postings/latest.json` -> SmartRecruiters `PHONEPELIMITED`), Google Careers India SSR, Citadel & Citadel Securities SSR, Rippling API, Millennium Eightfold, Microsoft PCSX, Netflix Eightfold.',
+    '',
+    '| # | Company | Title | Location | Source | URL |',
+    '|---|---------|-------|----------|--------|-----|',
+    ...manualFiltered.map((j, i) =>
+      `| ${i + 1} | ${j.company} | ${j.title.replace(/\|/g, '/')} | ${j.location.replace(/\|/g, '/')} | ${j.source} | ${j.url} |`,
+    ),
+    '',
+  ];
+  fs.writeFileSync(manualMdPath, manualMd.join('\n'), 'utf8');
 
   return {
     companiesBefore,

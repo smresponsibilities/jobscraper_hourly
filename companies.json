@@ -113647,5 +113647,12 @@
     "industry": "fintech",
     "source": "curated",
     "token": "chime"
+  },
+  {
+    "name": "PhonePe",
+    "ats": "smartrecruiters",
+    "industry": "fintech",
+    "source": "curated",
+    "token": "PHONEPELIMITED"
   }
 ]
