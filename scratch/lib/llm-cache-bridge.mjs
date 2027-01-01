@@ -202,7 +202,41 @@ export function isQaCacheEntrySafe(question, options, decision) {
   ) {
     return false;
   }
+  if (
+    /(?:privacy\s*(?:policy|notice|statement)|data\s*(?:protection|processing|privacy)|background\s*check|willing\s+to\s+take\s+(?:a\s+)?(?:technical\s+)?assessment|consent\s+to\s+receiv(?:e|ing)\s+follow[- ]?up|consent\s+to\s+the\s+privacy)/.test(ql) &&
+    !/\b(?:marketing|newsletter|promotional|third[- ]?party\s+ads)\b/.test(ql) &&
+    /^(?:no|false)$/.test(vl)
+  ) {
+    return false;
+  }
   return true;
+}
+
+/**
+ * Purge known poisoned negative-consent / stale entries from qa-cache.sqlite.
+ */
+export function purgePoisonedQaCache(dbPath = DEFAULT_CACHE_DB) {
+  if (!fs.existsSync(dbPath)) return 0;
+  let db = null;
+  try {
+    db = openQaCache(dbPath);
+    const rows = db.prepare('SELECT cache_key, question, options_json, decision_json FROM qa_cache').all();
+    const del = db.prepare('DELETE FROM qa_cache WHERE cache_key = ?');
+    let removed = 0;
+    for (const r of rows) {
+      try {
+        const opts = JSON.parse(r.options_json || '[]');
+        const dec = JSON.parse(r.decision_json || '{}');
+        if (!isQaCacheEntrySafe(r.question, opts, dec)) {
+          del.run(r.cache_key);
+          removed++;
+        }
+      } catch {}
+    }
+    return removed;
+  } finally {
+    if (db) try { db.close(); } catch {}
+  }
 }
 
 function appendQaCacheWriteAudit(record, writesPath = DEFAULT_QA_WRITES_PATH) {

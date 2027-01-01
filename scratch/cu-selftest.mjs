@@ -8,7 +8,8 @@ import { classifyPageState, deriveCustomEmbedUrl } from './cu-inspect.mjs';
 import { pickTarget } from './lib/cdp.mjs';
 import { resolveGreenhouseEmbedUrl, selectNextCandidates, unparkFixableRows, parkAndCloseRows, loadAttemptMap, bumpAttemptCount, clearAttemptCount } from './cu-run-batch.mjs';
 import { ITI_CONTAINER_SELECTOR, appendFillAuditRecord, buildPlainResumeText, isOtpSecurityField, isUploadTriggerLabel } from './cu-fill.mjs';
-import { ensureEnvLoaded, isQaCacheEntrySafe, resolveWithLlmAndCache } from './lib/llm-cache-bridge.mjs';
+import { ensureEnvLoaded, isQaCacheEntrySafe, purgePoisonedQaCache, resolveWithLlmAndCache } from './lib/llm-cache-bridge.mjs';
+import { classifyJobTitlesBatch, classifyQuestionIntentsBatch, isVagueGenericLabel, resolveGroundedMultiCheckbox } from './lib/semantic-router.mjs';
 import { runRetrospectiveQaAudit } from '../scripts/audit-qa-retrospective.mjs';
 import { recordManualConfirmation } from './record-manual-confirm.mjs';
 import { filterSrResumeDropzones, runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
@@ -1223,6 +1224,53 @@ check('Quant/Tier-1 unlock + priority + Senior/US(Remote)/DC/Ops reject + Quant 
     adb.close();
     const dupPicked = selectNextCandidates(10, { dbPath: dupAppDb, includeRemote: true, includeSr: true });
     assert.equal(dupPicked.length, 0);
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+await checkAsync('semantic-router offline/vec_cache intents, vague-label abstention, multi-checkbox, and negative-consent purge', async () => {
+  const cand = loadCandidate();
+  const genericCtx = { url: 'https://job-boards.greenhouse.io/example/jobs/1', employerKey: 'greenhouse:example', location: 'Bengaluru, India' };
+  assert.equal(isVagueGenericLabel('Additional information'), true);
+  assert.equal(resolveField({ label: 'Additional information', type: 'text' }, genericCtx, cand).abstained, true);
+  assert.equal(resolveField({ label: 'SpaceX & SpaceXAI/SI Employment History*', type: 'select', options: ['Yes', 'No'] }, genericCtx, cand).value, 'No');
+  assert.equal(resolveField({ label: 'What degree have you earned?*', type: 'select', options: ['High School', "Bachelor's Degree", "Master's Degree"] }, genericCtx, cand).value, "Bachelor's Degree");
+  assert.equal(resolveField({ label: 'If you provided a phone number, do you consent to receiving follow-up communications?', type: 'select', options: ['Yes', 'No'] }, genericCtx, cand).value, 'Yes');
+  assert.equal(resolveGroundedMultiCheckbox('Which subdomains are most relevant to your experience?', 'Backend & Distributed Systems', cand).matched, true);
+  assert.equal(resolveGroundedMultiCheckbox('Which programming languages do you feel most confident using?', 'Rust', cand).matched, false);
+  assert.match(String(resolveField({ label: 'How much notice do you need to provide to your current employer?', type: 'text' }, genericCtx, cand).value), /Immediate/i);
+  assert.equal(resolveField({ label: 'Which subdomains are most relevant to your experience? *', type: 'checkbox', choiceLabel: 'Distributed Systems', isMultiCheckbox: true }, genericCtx, cand).value, true);
+  assert.equal(resolveField({ label: 'Which subdomains are most relevant to your experience? *', type: 'checkbox', choiceLabel: 'Rust Systems', isMultiCheckbox: true }, genericCtx, cand).value, false);
+  assert.equal(isQaCacheEntrySafe('Background check consent', [], { action: 'fill_text', textValue: 'No' }), false);
+  assert.equal(isQaCacheEntrySafe('Do you consent to the privacy policy? *', [], { action: 'fill_text', textValue: 'false' }), false);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-sem-'));
+  try {
+    const tmpVecDb = path.join(tmpDir, 'sem-vec.sqlite');
+    const semOffline = await classifyQuestionIntentsBatch([
+      'How much notice do you need to provide to your current employer?',
+      'Tell us about a distributed tracing system you built at production scale',
+      'Additional information',
+    ], { dbPath: tmpVecDb, offlineOnly: true });
+    assert.equal(semOffline[0].intent, 'notice_period');
+    assert.equal(semOffline[1].intent, null);
+    assert.equal(semOffline[2].intent, null);
+
+    const titleOffline = await classifyJobTitlesBatch([
+      'YouTube Video Creator Editor Graphics Designer',
+      'Software Engineer Backend Distributed Systems Python Java',
+    ], { dbPath: tmpVecDb, offlineOnly: true });
+    assert.equal(titleOffline[0].allowed, false);
+    assert.equal(titleOffline[1].allowed, true);
+
+    const qaDb = path.join(tmpDir, 'qa-purge.sqlite');
+    const qdb = new DatabaseSync(qaDb);
+    qdb.exec(`CREATE TABLE IF NOT EXISTS qa_cache (cache_key TEXT PRIMARY KEY, question TEXT NOT NULL, options_json TEXT NOT NULL, decision_json TEXT NOT NULL, provider TEXT NOT NULL, hits INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, last_hit_at TEXT NOT NULL)`);
+    qdb.prepare('INSERT INTO qa_cache VALUES (?, ?, ?, ?, ?, 1, ?, ?)').run('bad1', 'Background check consent', '[]', JSON.stringify({ fieldKey: 'k', action: 'fill_text', textValue: 'No', confidence: 0.9 }), 'groq', '2027-01-01T00:00:00Z', '2027-01-01T00:00:00Z');
+    qdb.prepare('INSERT INTO qa_cache VALUES (?, ?, ?, ?, ?, 1, ?, ?)').run('ok1', 'Custom team question', '[]', JSON.stringify({ fieldKey: 'k2', action: 'fill_text', textValue: 'Yes', confidence: 0.9 }), 'gemini', '2027-01-01T00:00:00Z', '2027-01-01T00:00:00Z');
+    qdb.close();
+    assert.equal(purgePoisonedQaCache(qaDb), 1);
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }

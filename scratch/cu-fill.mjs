@@ -1632,8 +1632,9 @@ export async function fillTab(opts = {}) {
       if (!choiceText || !matchOption(pred.value, [choiceText], f)) continue;
     } else if (f.type === 'checkbox' && (f.isMultiCheckbox || (f.name && f.name.endsWith('[]')))) {
       const choiceText = String(f.choiceLabel || '').trim();
-      if (typeof pred.value === 'boolean') {
-        if (pred.rule !== 'operator_answer' && (!pred.value || !choiceText || !/^(?:yes|true|i agree|agree|consent|acknowledge|i understand)\b/i.test(choiceText))) continue;
+    if (typeof pred.value === 'boolean') {
+        const trustedMultiRule = pred.rule === 'operator_answer' || /^(?:semantic\.multiCheckbox|skills\.|location\.)/.test(pred.rule || '');
+        if (!pred.value || !choiceText || (!trustedMultiRule && !/^(?:yes|true|i agree|agree|consent|acknowledge|i understand)\b/i.test(choiceText))) continue;
       } else if (!choiceText || !matchOption(pred.value, [choiceText], f)) {
         continue;
       }
