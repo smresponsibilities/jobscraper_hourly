@@ -390,8 +390,9 @@ async function fetchManualProprietaryIndia(): Promise<RawPosting[]> {
   for (const j of Array.isArray(qe?.data) ? qe.data : []) {
     const city = String(j.City || '').trim();
     const loc = /new york|london|chicago|singapore/i.test(city) ? city : (city ? `${city}, India` : 'Gurugram, India');
+    const needsJee = Array.isArray(j.questions) && j.questions.some((q: any) => /jee\s*advanced|departmental\s*rank/i.test(String(q?.label || '')));
     out.push({
-      source: 'manual_quadeye_zoho',
+      source: needsJee ? 'manual_quadeye_zoho_jee_gate' : 'manual_quadeye_zoho_direct',
       company: 'Quadeye',
       title: String(j.Posting_Title || ''),
       location: loc,
