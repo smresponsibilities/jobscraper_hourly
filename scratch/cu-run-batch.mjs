@@ -162,7 +162,7 @@ export function unparkFixableRows({ includeSr = false, includeOtp = false, inclu
     const rid = (line.match(/^([a-z]+_[0-9a-z_]+)\s*\|/i) || [])[1] || '';
     const isOtpGate = /SECURITY_CODE|EMAIL_CODE|EMAIL_OTP|OTP_OR_IMAP|OTP_GATE_NO_IMAP/i.test(line);
     const isReadyStall = /FILLED_READY_FOR_SUBMIT/i.test(line);
-    const isFixableBug = /MISSING_REQUIRED_|NO_SUBMIT_BUTTON_FOUND|gh-drive submit-blocked/i.test(line) ||
+    const isFixableBug = /MISSING_REQUIRED_|NO_SUBMIT_BUTTON_FOUND|gh-drive submit-blocked|SUBMIT_ERROR:Cover Letter is required/i.test(line) ||
       (includeSr && /SR lane unimplemented|SR_INTAKE_BLOCKED|SR_SESSION_RESET/i.test(line)) ||
       (includeOtp && isOtpGate) ||
       (includeReady && isReadyStall);

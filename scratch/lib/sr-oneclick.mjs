@@ -264,7 +264,7 @@ export async function collectSplHostFields(cdp) {
   const raw = await cdp.evalJs(`(() => {
     const out = [];
     const seen = new Set();
-    const isBoilerplateOrVal = (s) => /^(?:fields marked|required|yes|no|inr|usd|eur|gbp|select\.{0,3}|choose\.{0,3}|please select.*|\*+|\d+\s*\/\s*\d+)$/i.test(String(s || '').trim());
+    const isBoilerplateOrVal = (s) => /^(?:fields marked|required|yes|no|inr|usd|eur|gbp|select\\.{0,3}|choose\\.{0,3}|please select.*|\\*+|\\d+\\s*\\/\\s*\\d+)$/i.test(String(s || '').trim());
     const normLabel = (el) => {
       for (const a of ['label', 'aria-label', 'splarialabel']) {
         const v = el.getAttribute ? el.getAttribute(a) : '';
@@ -559,7 +559,11 @@ async function fillSplSelect(cdp, f, candidate, tabUrl) {
   if (!picked) {
     const wl = want.toLowerCase();
     picked = opts.find((o) => o.text.trim().toLowerCase() === wl)
-      || (wl.length >= 4 ? opts.find((o) => o.text.trim().toLowerCase().includes(wl)) : null);
+      || (wl.length >= 4 ? opts.find((o) => o.text.trim().toLowerCase().includes(wl)) : null)
+      // pass-762: resolved values are often long prose ("Immediate (0 days notice
+      // period...)") while dropdown options are short ("Immediately") — also try
+      // the reverse containment (want contains the option text).
+      || opts.find((o) => { const t = o.text.trim().toLowerCase(); return t.length >= 3 && wl.includes(t); });
   }
   if (!picked) {
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' }).catch(() => {});
@@ -631,6 +635,32 @@ async function checkDeclareBoxes(cdp) {
   }
 }
 
+// t608: oneclick-ui step-1 required consent checkboxes render as oc-checkbox /
+// spl-checkbox hosts (ng-reflect-name="noPolicy", consent-box, etc.) whose inner
+// input is inside the shadow root — checkDeclareBoxes' text matching misses them,
+// so the form stays .ng-invalid and the footer Next/Submit button is never
+// rendered (SR_WIZARD_MAX_STEPS root cause found live on Lendingkart D639938B).
+// Click every unchecked consent host in-page, mirroring scratch/sr-nopolicy.mjs.
+async function clickConsentCheckboxes(cdp) {
+  return await cdp.evalJs(`(() => {
+    const out = [];
+    const walk = (r) => {
+      for (const el of r.querySelectorAll('oc-checkbox, spl-checkbox, input[type="checkbox"]')) {
+        const name = el.getAttribute('ng-reflect-name') || el.name || el.id || el.getAttribute('data-test') || el.tagName;
+        const checked = el.hasAttribute('checked') || el.checked || /checked/i.test(el.className || '') ||
+          (el.shadowRoot && /checked/.test(el.shadowRoot.firstElementChild?.className || ''));
+        if (!checked) {
+          const inner = el.shadowRoot ? el.shadowRoot.querySelector('input, button, [role="checkbox"], .checkbox') : null;
+          try { (inner || el).click(); out.push('clicked:' + name); } catch (e) { out.push('err:' + name); }
+        } else out.push('already:' + name);
+      }
+      for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+    };
+    walk(document);
+    return out.join(' | ');
+  })()`, { timeout: 4000 }).catch(() => '');
+}
+
 async function findStepActionButton(cdp, regexSrc) {
   return await cdp.evalJs(`(() => {
     const re = new RegExp(${JSON.stringify(regexSrc)}, 'i');
@@ -661,6 +691,8 @@ async function findStepActionButton(cdp, regexSrc) {
       return inner || el;
     };
     let target = null;
+    const cand = [];
+    const consider = (el, clickEl) => cand.push({ el, clickEl: clickEl || el });
     const walk = (r) => {
       if (target) return;
       for (const dt of ['footer-submit', 'footer-next', 'submit-application']) {
@@ -687,18 +719,95 @@ async function findStepActionButton(cdp, regexSrc) {
         const hb = el.getBoundingClientRect();
         const label = getButtonText(el) || getButtonText(clickEl);
         if (re.test(label) && Math.max(b.height, hb.height) >= 18 && Math.max(b.width, hb.width) >= 25) {
-          target = b.height >= 18 ? clickEl : el;
-          return;
+          // t607 fix: oneclick-ui renders stacked duplicate buttons; pick the first whose
+          // center is actually hittable (elementFromPoint), else the click is swallowed.
+          const cx = Math.round(Math.max(b.x, hb.x) + Math.min(b.width, hb.width) / 2);
+          const cy = Math.round(Math.max(b.y, hb.y) + Math.min(b.height, hb.height) / 2);
+          const hitEl = document.elementFromPoint(cx, cy);
+          const inside = (n) => n && (n === el || n === clickEl || el.contains(n) || clickEl.contains?.(n) || (n.shadowRoot && n.shadowRoot.contains && [...n.shadowRoot.querySelectorAll('*')].includes(hitEl)));
+          if (!hitEl || inside(hitEl)) { target = b.height >= 18 ? clickEl : el; return; }
+          cand.push({ el, clickEl });
         }
       }
       for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
     };
     walk(document);
+    if (!target) {
+      for (const c of cand) { target = c.clickEl.getBoundingClientRect().height >= 18 ? c.clickEl : c.el; break; }
+    }
     if (!target) return null;
-    target.scrollIntoView({ block: 'center' });
+    // t607 fix: smooth-scroll animations make the rect read below land mid-animation,
+    // so the dispatched click misses the button (SR wizard never advanced past step 1).
+    target.scrollIntoView({ block: 'center', behavior: 'instant' });
     const b = target.getBoundingClientRect();
     return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), label: getButtonText(target) };
   })()`, { timeout: 5000 }).catch(() => null);
+}
+
+// t607: coordinate clicks on the oneclick-ui footer wizard buttons do not register
+// (host rect != inner button rect; synthetic mouse events get swallowed), while an
+// in-page JS click on the host element advances the wizard (verified live on the
+// Eurofins oneclick-ui: coord click stayed on step 1, el.click() navigated to /screening).
+// jsClickStepActionButton re-runs the finder and clicks the matched element in-page.
+async function jsClickStepActionButton(cdp, regexSrc) {
+  return await cdp.evalJs(`(() => {
+    const re = new RegExp(${JSON.stringify(regexSrc)}, 'i');
+    const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+    const closestShadow = (el, sel) => {
+      let cur = el;
+      while (cur) {
+        const hit = cur.closest?.(sel);
+        if (hit) return hit;
+        cur = cur.getRootNode?.()?.host || null;
+      }
+      return null;
+    };
+    const isDisabledEl = (el) => Boolean(el.disabled || el.hasAttribute?.('disabled') || el.getAttribute?.('aria-disabled') === 'true');
+    const getButtonText = (el) => {
+      const slotText = el.querySelectorAll ? [...el.querySelectorAll('slot')].flatMap((s) => s.assignedNodes?.() || []).map((n) => n.textContent || '').join(' ') : '';
+      const raw = norm(el.innerText || el.value || el.getAttribute?.('aria-label') || el.textContent || slotText);
+      if (raw) return raw;
+      if (el.shadowRoot) {
+        const inner = norm(el.shadowRoot.textContent || '');
+        if (inner) return inner;
+      }
+      return '';
+    };
+    const unwrapClickBox = (el) => {
+      if (!el) return null;
+      const inner = el.shadowRoot?.querySelector('button') || el.querySelector?.('spl-button')?.shadowRoot?.querySelector('button');
+      return inner || el;
+    };
+    let target = null;
+    const cand = [];
+    const walk = (r) => {
+      if (target) return;
+      for (const dt of ['footer-submit', 'footer-next', 'submit-application']) {
+        const dtHost = r.querySelector('[data-test="' + dt + '"]');
+        if (dtHost && !isDisabledEl(dtHost)) {
+          const dtClickEl = unwrapClickBox(dtHost);
+          if (dtClickEl && !isDisabledEl(dtClickEl)) {
+            const dtLbl = getButtonText(dtHost) || getButtonText(dtClickEl);
+            if (re.test(dtLbl)) { target = dtClickEl; return; }
+          }
+        }
+      }
+      for (const el of r.querySelectorAll('spl-button, oc-button, [data-test*="submit" i], [data-test*="next" i], button, input[type="submit"], [role="button"]')) {
+        if (isDisabledEl(el)) continue;
+        if (closestShadow(el, 'spl-phone-field, [class*="phone"], [class*="iti"]')) continue;
+        const clickEl = unwrapClickBox(el);
+        if (!clickEl || isDisabledEl(clickEl)) continue;
+        const label = getButtonText(el) || getButtonText(clickEl);
+        if (re.test(label)) { target = clickEl; return; }
+      }
+      for (const e of r.querySelectorAll('*')) if (e.shadowRoot) walk(e.shadowRoot);
+    };
+    walk(document);
+    if (!target && cand.length) target = cand[0].clickEl;
+    if (!target) return 'none';
+    try { target.click(); } catch (e) { return 'click-err'; }
+    return 'clicked:' + norm(getButtonText(target)).slice(0, 30);
+  })()`, { timeout: 5000 }).catch(() => 'eval-err');
 }
 
 /**
@@ -997,6 +1106,7 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
         await sleep(250);
       }
       await checkDeclareBoxes(cdp);
+      await clickConsentCheckboxes(cdp);
 
       // WAVE-124: retry resume attach each step (step-2 dropzones render late)
       try { await attachSrResume(cdp, { b64resume, resumePath }); } catch {}
@@ -1006,6 +1116,7 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
       const nextPt = await findStepActionButton(cdp, '^(?:next|continue)$');
 
       if (nextPt && !subPt) {
+        console.log(`[SR-NAV] step=${step} next@${nextPt.x},${nextPt.y} label="${nextPt.label}" sig=${(curStepSig || '').slice(0, 80)}`);
         if (curStepSig && curStepSig === prevStepSig && stepFilled === 0) {
           stalledStepCount++;
           if (stalledStepCount >= 2) {
@@ -1015,7 +1126,9 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
           stalledStepCount = 0;
         }
         prevStepSig = curStepSig;
-        await clickAt(cdp, nextPt.x, nextPt.y);
+        // t607: JS click (coordinate clicks are swallowed by the oneclick-ui footer buttons)
+        const jsRes = await jsClickStepActionButton(cdp, '^(?:next|continue)$');
+        if (!/^clicked/.test(String(jsRes))) await clickAt(cdp, nextPt.x, nextPt.y);
         await sleep(2200);
         const mid = await cdp.evalJs(OUTCOME_OK_JS, { timeout: 4000 }).catch(() => ({ url: '', ok: false, expired: false }));
         if (mid.expired) return { ok: false, reason: 'CLOSED_OR_EXPIRED', pageState: 'CLOSED_OR_EXPIRED', url: mid.url };
@@ -1032,13 +1145,23 @@ export async function runSmartRecruitersOneClick({ tab, submit = true } = {}) {
           return { invalids: [...new Set(invalids)].slice(0, 8), sum: sum.slice(0, 160) };
         })()`, { timeout: 3000 }).catch(() => ({ invalids: [], sum: '' }));
         const suffix = invalidDiag.invalids?.length ? `:${invalidDiag.invalids.join(',')}` : (invalidDiag.sum ? `:${invalidDiag.sum.slice(0, 50)}` : '');
+      // t608: employer-side outage — "temporarily unavailable ... reiterate your
+      // request" banner removes the footer submit button entirely; no driver fix
+      // applies. Return a distinct reason so batch filtering can skip these rows
+      // instead of looping the wizard 10 steps.
+      const bodyText = await cdp.evalJs('String(document.body?.innerText || "")', { timeout: 2500 }).catch(() => '');
+      if (/temporarily unavailable|reiterate your request/i.test(bodyText)) {
+        return { ok: false, confirmed: false, reason: 'SR_FORM_UNAVAILABLE', pageState: 'ACTIVE_FORM' };
+      }
         return { ok: false, confirmed: false, reason: (stateCheck.hasDropzone ? 'SR_INTAKE_BLOCKED' : 'NO_SUBMIT_BUTTON_FOUND') + suffix, pageState: 'ACTIVE_FORM' };
       }
       if (!submit) {
         return { ok: true, confirmed: false, reason: 'FILLED_READY_FOR_SUBMIT', pageState: 'ACTIVE_FORM' };
       }
 
-      await clickAt(cdp, subPt.x, subPt.y);
+      // t607: JS click first for the submit button too (same swallowed-coordinate issue)
+      const jsSub = await jsClickStepActionButton(cdp, '^submit$');
+      if (!/^clicked/.test(String(jsSub))) await clickAt(cdp, subPt.x, subPt.y);
       let outcome = { url: '', ok: false, expired: false };
       for (let w = 0; w < 9; w++) {
         await sleep(750);
