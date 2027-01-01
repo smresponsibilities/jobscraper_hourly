@@ -1548,7 +1548,10 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
 
   if (!isNarrativeEssayPrompt && /\b(willing to relocate|relocation|commute|on.?site|work from office|hybrid|in.?person)\b/.test(fullHint)) {
     if (ctxLoc.target === 'foreign') return hit(false, 'location.foreignRelocate', 0.91);
-    if (/\bhybrid|on.?site|remote|work mode|arrangement\b/.test(fullHint) && field.options?.length) return hit('Hybrid', 'professional.workPreference', 0.93);
+    const hasYesNoOnly = (field.options || []).length > 0 && (field.options || []).length <= 3 && (field.options || []).some((o) => /^\s*yes\b/i.test(String(o))) && (field.options || []).some((o) => /^\s*no\b/i.test(String(o)));
+    if (!hasYesNoOnly && /\bhybrid|on.?site|remote|work mode|arrangement\b/.test(fullHint) && field.options?.length && (field.options || []).some((o) => /hybrid|remote|on.?site/i.test(String(o)))) {
+      return hit('Hybrid', 'professional.workPreference', 0.93);
+    }
     return hit(Boolean(facts.allIndianOfficeCities ?? prof.willingToRelocate ?? true), 'confirmedFacts.allIndianOfficeCities', 0.94);
   }
   if (!isNarrativeEssayPrompt && /\b(shift|night shift|rotational|weekend|travel)\b/.test(fullHint)) return hit(true, 'confirmedFacts.shiftFlexibility', 0.93);
@@ -1977,6 +1980,12 @@ export function validatePreSubmitQuality({ filled = [], resumePath = '', require
     }
     if (/\bgithub\b/i.test(lbl) && /^https?:\/\//i.test(val) && !/github\.com/i.test(val)) {
       issues.push('BAD_GITHUB_URL');
+    }
+    if (/\bbrowser\s+console\b|\bapplication\s+code\s+found\b|\bsecret\s+code\b.*\bfilter\s+out\s+(?:bots|robots)\b/i.test(lbl) && val.length > 40) {
+      issues.push(`BOT_TRAP_BIO:${lbl.slice(0, 35)}`);
+    }
+    if (/\b(?:anything\s+(?:else|more)|additional\s+info(?:rmation)?|tell\s+us\s+about\s+you)\b/i.test(lbl) && /^(?:yes|no|true|false)$/i.test(valLow)) {
+      issues.push(`YESNO_IN_ESSAY:${val}`);
     }
     if (val.length > 15 && slopRe.test(val)) {
       issues.push(`LLM_SLOP:${lbl.slice(0, 35)}`);
