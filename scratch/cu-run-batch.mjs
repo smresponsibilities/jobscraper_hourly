@@ -306,7 +306,7 @@ export function selectNextCandidates(limit = 20, opts = {}) {
       // outrank real candidates every wave and can never be converted honestly.
       const polluterHaystack = `${String(p.company || '')} ${r.normalized_url}`;
       const rawTitle = String(p.title || '');
-      if (/aisles?\s*(&|and)?\s*abroad|aisle_and_abroad|careers\s*in\s*travel|destination\s*knot|assist\s*world|knightdivisiontactical|knight\s*division|ao\s*garcia|go\s*rh|cclfg|connor,? clark|vetto|capco|partner\s*sandbox|rsc\s*testing|bug\s*bash/i.test(polluterHaystack) ||
+      if (/aisles?\s*(&|and)?\s*abroad|aisle_and_abroad|careers\s*in\s*travel|destination\s*knot|assist\s*world|knightdivisiontactical|knight\s*division|ao\s*garcia|go\s*rh|cclfg|connor,? clark|vetto|capco|partner\s*sandbox|integrationsandbox|api\s*sandbox|rsc\s*testing|bug\s*bash/i.test(polluterHaystack) ||
           (/\b(?:alpaca health|allara)\b/i.test(polluterHaystack) && !TECH_ROLE_SIGNAL_REGEX.test(rawTitle)) ||
           /dev\s*talent\s*network|devfuturetalent|invisible\s+agency|greenhouse\.io\/agency\b|prolific\s+academic|prolificacademicltd/i.test(polluterHaystack) ||
           /\b(?:talent\s+network|always\s+recruiting|freelance\s+ai\s+trainer|ai\s+trainers?\s+(?:network|project)|ai\s+training|language\s+specialist|voice\s+act(?:or|ing))\b/i.test(`${rawTitle} ${polluterHaystack}`)) {
