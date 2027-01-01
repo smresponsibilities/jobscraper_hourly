@@ -11,6 +11,7 @@ import { buildQaDocumentation } from '../scripts/document-qa.mjs';
 import { getImapConfig } from './lib/gh-otp.mjs';
 import { captureAndRecordConfirmation, canonicalJobIdentity } from './record-manual-confirm.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
+import { classifyJobTitlesBatch } from './lib/semantic-router.mjs';
 import { fetchAtsPostingMetadata, loadCandidate, parseAtsUrl, REPO_ROOT } from './lib/value-finder.mjs';
 import { preflightJobApi } from './api-preflight.mjs';
 import {
@@ -340,7 +341,8 @@ export function selectNextCandidates(limit = 20, opts = {}) {
       const boostedMs = Date.parse(String(p.boostedAt || '')) || 0;
       const ageDays = postedMs ? Math.max(0, (Date.now() - postedMs) / 86400_000) : 180;
       const recentlyVerifiedLive = boostedMs && (Date.now() - boostedMs) < 30 * 86400_000;
-      if (ageDays > 540 && !recentlyVerifiedLive) { diag.stale++; continue; }
+      // Never let boostedAt rescue zombie postings older than 540 days (e.g. 2017 SmartRecruiters API listings).
+      if (ageDays > 540) { diag.stale++; continue; }
 
       let score = 0;
       score += (5 - (ATS_PRIORITY[parsed.ats] ?? 5)) * 100;
@@ -412,6 +414,31 @@ export function selectNextCandidates(limit = 20, opts = {}) {
     return out;
   } finally {
     db.close();
+  }
+}
+
+export async function filterCandidatesSemantically(candidates, { offlineOnly = false, dbPath } = {}) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return candidates;
+  const diag = candidates.diag || null;
+  try {
+    const verdicts = await classifyJobTitlesBatch(
+      candidates.map((c) => c.title || ''),
+      { offlineOnly: offlineOnly || process.env.AUTOAPPLY_SEMANTIC_OFFLINE === '1', ...(dbPath ? { dbPath } : {}) }
+    );
+    const kept = [];
+    let dropped = 0;
+    for (let i = 0; i < candidates.length; i++) {
+      if (verdicts[i] && verdicts[i].allowed === false) {
+        dropped++;
+        continue;
+      }
+      kept.push(candidates[i]);
+    }
+    if (diag) diag.semanticTitleDropped = (diag.semanticTitleDropped || 0) + dropped;
+    kept.diag = diag;
+    return kept;
+  } catch {
+    return candidates;
   }
 }
 
@@ -548,6 +575,10 @@ export async function runBatch(opts = {}) {
     if (wdFallback.length > candidates.length) {
       candidates = wdFallback;
     }
+  }
+
+  if (!opts.noSemanticTitles) {
+    candidates = await filterCandidatesSemantically(candidates, { offlineOnly: Boolean(opts.listOnly) });
   }
 
   if (opts.listOnly) {

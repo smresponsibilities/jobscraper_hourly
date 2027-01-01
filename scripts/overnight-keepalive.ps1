@@ -11,7 +11,13 @@ param(
     [switch]$WithWrapper,
     [switch]$DeclutterDesktop = $true,
     [int]$IntervalSeconds = 45,
-    [int]$CleanupEveryCycles = 5
+    [int]$CleanupEveryCycles = 5,
+    [int]$DbMaintEveryCycles = 20,
+    [int]$ChromeRecycleHours = 4,
+    [int]$ChromePrivateCapMiB = 1800,
+    [int]$WeeklyStorageDays = 7,
+    [int]$RunawayCommitCapMiB = 1536,
+    [int]$RunawayAgeMinutes = 30
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -87,6 +93,96 @@ public static class Win32SleepKeepalive {
         return 'restarted'
     }
 
+    function Test-HasActiveApplyLease {
+        $nodeExe = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+        if (-not $nodeExe) { $nodeExe = 'D:\nodejs\node.exe' }
+        try {
+            $out = & $nodeExe -e "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync('state/autoapply/portal-review/queue.sqlite', { readOnly: true }); const n = Number(db.prepare(\"SELECT COUNT(*) AS n FROM applications WHERE (owner IS NOT NULL AND expires IS NOT NULL AND CAST(expires AS INTEGER) > ?) OR status='applying'\").get(Date.now())?.n || 0); db.close(); console.log(n);" 2>$null
+            $parsed = 0
+            if ([int]::TryParse(($out | Select-Object -Last 1), [ref]$parsed)) { return ($parsed -gt 0) }
+        } catch {}
+        return $false
+    }
+
+    function Recycle-Chrome9333IfNeeded {
+        $now = Get-Date
+        $chromeProcs = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object {
+            $_.CommandLine -match 'manual-cu-profile'
+        })
+        if ($chromeProcs.Count -eq 0) { return 'none' }
+        $privMiB = [Math]::Round((($chromeProcs | Measure-Object -Property PrivatePageCount -Sum).Sum / 1MB), 1)
+        $oldest = ($chromeProcs | Sort-Object CreationDate | Select-Object -First 1).CreationDate
+        $ageHours = if ($oldest) { [Math]::Round(($now - $oldest).TotalHours, 2) } else { 0 }
+        if ($privMiB -lt $ChromePrivateCapMiB -and $ageHours -lt $ChromeRecycleHours) { return 'ok' }
+        if (Test-HasActiveApplyLease) { return "defer-lease(${privMiB}MiB,${ageHours}h)" }
+
+        $nodeExe = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+        if (-not $nodeExe) { $nodeExe = 'D:\nodejs\node.exe' }
+        # Close stale non-active tabs cleanly before recycling Chrome 9333.
+        & $nodeExe scratch/cu-cleanup.mjs --tabs --all-jobs 2>&1 | Out-Null
+        Start-Sleep -Milliseconds 600
+        foreach ($z in $chromeProcs) {
+            try { Stop-Process -Id $z.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+        }
+        Start-Sleep -Seconds 1
+        Start-Process -FilePath $nodeExe -ArgumentList @('scratch/cu-launch2.mjs') -WorkingDirectory $repoRoot -WindowStyle Hidden | Out-Null
+        return "recycled(${privMiB}MiB,${ageHours}h)"
+    }
+
+    function Invoke-RunawayGuardian {
+        $now = Get-Date
+        $notes = @()
+        # Warn only on interactive WindowsTerminal; never kill the user's host terminal session.
+        foreach ($wt in @(Get-Process -Name 'WindowsTerminal' -ErrorAction SilentlyContinue)) {
+            $wtMiB = [Math]::Round($wt.PrivateMemorySize64 / 1MB, 1)
+            if ($wtMiB -ge $RunawayCommitCapMiB) {
+                $notes += "wt_warn(pid=$($wt.Id),${wtMiB}MiB)"
+            }
+        }
+        # Recycle only clearly orphaned/runaway headless Jobscraper node/python workers.
+        $workerRe = '(cu-cleanup\.mjs|cu-run-batch\.mjs|harvest-best-jobs\.ts|harvest-100-hourly-jobs\.ts|harvest-jobspy\.py)'
+        foreach ($p in @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(node|python)\.exe$' -and $_.CommandLine -match $workerRe })) {
+            if ($p.ProcessId -eq $PID) { continue }
+            $privMiB = [Math]::Round(($p.PrivatePageCount / 1MB), 1)
+            $ageMin = if ($p.CreationDate) { [Math]::Round(($now - $p.CreationDate).TotalMinutes, 1) } else { 0 }
+            if ($privMiB -ge $RunawayCommitCapMiB -or $ageMin -ge $RunawayAgeMinutes) {
+                if (Test-HasActiveApplyLease) {
+                    $notes += "worker_defer(pid=$($p.ProcessId),${privMiB}MiB,${ageMin}m)"
+                    continue
+                }
+                try {
+                    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+                    $notes += "worker_reaped(pid=$($p.ProcessId),${privMiB}MiB,${ageMin}m)"
+                } catch {}
+            }
+        }
+        if ($notes.Count -eq 0) { return 'ok' }
+        return ($notes -join ';')
+    }
+
+    function Invoke-WeeklyStorageCleanupIfDue {
+        $stampPath = Join-Path $repoRoot 'state\autoapply\last-storage-cleanup.txt'
+        $storageScript = Join-Path $PSScriptRoot 'cleanup-storage.ps1'
+        if (-not (Test-Path -LiteralPath $storageScript)) { return 'missing' }
+        $due = $true
+        if (Test-Path -LiteralPath $stampPath) {
+            try {
+                $lastRun = [DateTime]::Parse((Get-Content -LiteralPath $stampPath -Raw).Trim())
+                if (((Get-Date) - $lastRun).TotalDays -lt $WeeklyStorageDays) { $due = $false }
+            } catch {}
+        }
+        if (-not $due) { return 'fresh' }
+        if (Test-HasActiveApplyLease) { return 'defer-lease' }
+        try {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $storageScript -Apply -SkipPkgCaches | Out-Null
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $stampPath) | Out-Null
+            Set-Content -LiteralPath $stampPath -Value (Get-Date -Format 'o') -Encoding UTF8
+            return 'applied'
+        } catch {
+            return 'error'
+        }
+    }
+
     $vdScript = Join-Path $PSScriptRoot 'virtual-desktop.ps1'
     if ($DeclutterDesktop -and (Test-Path -LiteralPath $vdScript)) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $vdScript -EnsureSecondDesktop -StayOnFirst -MoveAutomationBrowsers | Out-Null
@@ -127,10 +223,13 @@ public static class Win32SleepKeepalive {
             if ($cycle % $CleanupEveryCycles -eq 0) {
                 $nodeExe = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
                 if (-not $nodeExe) { $nodeExe = 'D:\nodejs\node.exe' }
-                $cleanArgs = @('scratch/cu-cleanup.mjs','--tabs','--scratch','--queue','--ram','--max-tabs','8')
+                $cleanArgs = @('scratch/cu-cleanup.mjs','--tabs','--scratch','--queue','--semantic-titles','--ram','--max-tabs','8')
                 $deepProbeCycle = ($cycle % ($CleanupEveryCycles * 5) -eq 0)
                 if ($deepProbeCycle) {
-                    $cleanArgs = @('scratch/cu-cleanup.mjs','--tabs','--scratch','--queue','--probe-live','6','--ram','--max-tabs','8')
+                    $cleanArgs = @('scratch/cu-cleanup.mjs','--tabs','--scratch','--queue','--semantic-titles','--probe-live','6','--ram','--max-tabs','8')
+                }
+                if ($cycle % $DbMaintEveryCycles -eq 0) {
+                    $cleanArgs += '--db-maint'
                 }
                 $cleanProc = Start-Process -FilePath $nodeExe -ArgumentList $cleanArgs -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
                 $waitMs = if ($deepProbeCycle) { 180000 } else { 60000 }
@@ -144,6 +243,12 @@ public static class Win32SleepKeepalive {
                 Get-ChildItem (Join-Path $repoRoot 'out') -Filter 'submit100-row-*.log' | Where-Object {
                     $_.LastWriteTime -lt $cutoff
                 } | Remove-Item -Force -ErrorAction SilentlyContinue
+                $recycleState = Recycle-Chrome9333IfNeeded
+                $guardianState = Invoke-RunawayGuardian
+                $storageState = Invoke-WeeklyStorageCleanupIfDue
+                if ($recycleState -ne 'ok' -or $guardianState -ne 'ok' -or $storageState -notin @('fresh','missing')) {
+                    $cleanupState = "$cleanupState chromeRecycle=$recycleState guardian=$guardianState storage=$storageState"
+                }
             }
 
             if ($chromeState -ne 'ok' -or $cleanupState -ne 'skipped') {

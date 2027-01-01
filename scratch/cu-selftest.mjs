@@ -3,10 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { classifyCleanupTabReason, cleanupQueue, loadReferencedScreenshots, normalizeJobTabUrl, reconcileSafeQ02PreSubmitLimbo } from './cu-cleanup.mjs';
-import { classifyPageState, deriveCustomEmbedUrl } from './cu-inspect.mjs';
+import { classifyCleanupTabReason, cleanupQueue, loadReferencedScreenshots, maintainSqlite, normalizeJobTabUrl, pruneTerminalPayloads, reconcileSafeQ02PreSubmitLimbo } from './cu-cleanup.mjs';
+import { classifyPageState, deriveCustomEmbedUrl, extractCompactAxControls } from './cu-inspect.mjs';
 import { pickTarget } from './lib/cdp.mjs';
-import { resolveGreenhouseEmbedUrl, selectNextCandidates, unparkFixableRows, parkAndCloseRows, loadAttemptMap, bumpAttemptCount, clearAttemptCount } from './cu-run-batch.mjs';
+import { filterCandidatesSemantically, resolveGreenhouseEmbedUrl, selectNextCandidates, unparkFixableRows, parkAndCloseRows, loadAttemptMap, bumpAttemptCount, clearAttemptCount } from './cu-run-batch.mjs';
 import { ITI_CONTAINER_SELECTOR, appendFillAuditRecord, buildPlainResumeText, isOtpSecurityField, isUploadTriggerLabel } from './cu-fill.mjs';
 import { ensureEnvLoaded, isQaCacheEntrySafe, purgePoisonedQaCache, resolveWithLlmAndCache } from './lib/llm-cache-bridge.mjs';
 import { classifyJobTitlesBatch, classifyQuestionIntentsBatch, isVagueGenericLabel, resolveGroundedMultiCheckbox } from './lib/semantic-router.mjs';
@@ -1271,6 +1271,66 @@ await checkAsync('semantic-router offline/vec_cache intents, vague-label abstent
     qdb.prepare('INSERT INTO qa_cache VALUES (?, ?, ?, ?, ?, 1, ?, ?)').run('ok1', 'Custom team question', '[]', JSON.stringify({ fieldKey: 'k2', action: 'fill_text', textValue: 'Yes', confidence: 0.9 }), 'gemini', '2027-01-01T00:00:00Z', '2027-01-01T00:00:00Z');
     qdb.close();
     assert.equal(purgePoisonedQaCache(qaDb), 1);
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+await checkAsync('pruneTerminalPayloads, maintainSqlite, filterCandidatesSemantically, and extractCompactAxControls', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-maint-'));
+  try {
+    const dbPath = path.join(tmpDir, 'queue.sqlite');
+    const qaDbPath = path.join(tmpDir, 'qa-cache.sqlite');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`CREATE TABLE applications (candidate_id TEXT NOT NULL, id TEXT NOT NULL, canonical_key TEXT, normalized_url TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, owner TEXT, expires INTEGER, last_error TEXT, PRIMARY KEY(candidate_id, id))`);
+    const bigDesc = 'X'.repeat(5000);
+    db.prepare(`INSERT INTO applications VALUES ('c1', 's1', 'k1', 'https://boards.greenhouse.io/a/jobs/1', 'skipped', ?, NULL, NULL, 'NON_TECH')`).run(JSON.stringify({ company: 'Acme', title: 'Video Editor', description: bigDesc, url: 'https://boards.greenhouse.io/a/jobs/1', reasonCode: 'NON_TECH' }));
+    db.prepare(`INSERT INTO applications VALUES ('c1', 'a1', 'k2', 'https://boards.greenhouse.io/a/jobs/2', 'applied', ?, NULL, NULL, NULL)`).run(JSON.stringify({ company: 'Acme', title: 'Backend Engineer', description: bigDesc, receipt: 'ok.png' }));
+    db.close();
+
+    const qdb = new DatabaseSync(qaDbPath);
+    qdb.exec(`CREATE TABLE qa_cache (cache_key TEXT PRIMARY KEY, question TEXT, options_json TEXT, decision_json TEXT, provider TEXT, hits INTEGER, created_at TEXT, last_hit_at TEXT)`);
+    for (let i = 0; i < 6; i++) {
+      qdb.prepare('INSERT INTO qa_cache VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(`k${i}`, `Q${i}`, '[]', '{}', 'test', i, '2026-12-01T00:00:00Z', `2026-12-0${i + 1}T00:00:00Z`);
+    }
+    qdb.close();
+
+    const prune = pruneTerminalPayloads({ dbPath });
+    assert.equal(prune.pruned, 1);
+    const verify = new DatabaseSync(dbPath, { readOnly: true });
+    const sk = JSON.parse(verify.prepare("SELECT payload FROM applications WHERE id = 's1'").get().payload);
+    const ap = JSON.parse(verify.prepare("SELECT payload FROM applications WHERE id = 'a1'").get().payload);
+    verify.close();
+    assert.equal(sk.description, undefined);
+    assert.equal(sk.company, 'Acme');
+    assert.equal(ap.description.length, 5000);
+    assert.equal(ap.receipt, 'ok.png');
+
+    const maint = maintainSqlite({ dbPath, qaDbPath, pruneTerminal: false, vacuum: true, maxQaRows: 3 });
+    assert.equal(maint.queue.integrity, 'ok');
+    assert.equal(maint.qaCache.qaDeleted, 3);
+
+    const candList = [
+      { id: '1', title: 'YouTube Video Creator Editor Graphics Designer' },
+      { id: '2', title: 'Software Engineer Backend Distributed Systems Python Java' },
+    ];
+    candList.diag = {};
+    const filtered = await filterCandidatesSemantically(candList, { offlineOnly: true, dbPath: qaDbPath });
+    assert.equal(filtered.length, 1);
+    assert.equal(filtered[0].id, '2');
+    assert.equal(filtered.diag.semanticTitleDropped, 1);
+
+    const ax = extractCompactAxControls([
+      { ignored: true, role: { value: 'combobox' }, name: { value: 'Hidden' } },
+      { ignored: false, role: { value: 'StaticText' }, name: { value: 'Label' } },
+      { ignored: false, role: { value: 'combobox' }, name: { value: 'Location (City)' }, value: { value: '' }, backendDOMNodeId: 42, properties: [{ name: 'required', value: { value: true } }, { name: 'expanded', value: { value: false } }] },
+      { ignored: false, role: { value: 'option' }, name: { value: 'Bengaluru, India' }, backendDOMNodeId: 43 },
+    ], { includeOptions: true });
+    assert.equal(ax.length, 2);
+    assert.equal(ax[0].ref, 'ax0');
+    assert.equal(ax[0].required, true);
+    assert.equal(ax[0].backendDOMNodeId, 42);
+    assert.equal(ax[1].role, 'option');
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }

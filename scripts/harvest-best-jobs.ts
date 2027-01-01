@@ -15,6 +15,7 @@ import { connectCdp, ensureAnchorAndCloseTab, openTab } from '../scratch/lib/cdp
 import { evaluateCandidateJobFit } from '../src/autoapply/candidate-fit-filter.js';
 import { isSupportedDirectAtsJobUrl } from '../src/autoapply/preflight.js';
 import { unwrapDirectAtsApplicationUrl } from '../src/autoapply/url-unwrapper.js';
+import { classifyJobTitlesBatch } from '../scratch/lib/semantic-router.mjs';
 import { TIER_0_HIGH_YIELD_BOARDS } from './harvest-100-hourly-jobs.js';
 
 interface BoardSpec {
@@ -731,6 +732,31 @@ export async function runBestJobsHarvest({
     matched.push({ ...hcPost, url: norm, ats: inferAts(norm), priorityBonus: fit.priorityBonus + 1000, isBengaluru: fit.isBengaluru, isIndia: fit.isIndia });
   }
 
+  // Semantic title gate: drop clearly non-tech titles that slip past regex rules before DB insert.
+  let semanticRejected = 0;
+  if (matched.length > 0) {
+    try {
+      const verdicts = await classifyJobTitlesBatch(
+        matched.map((m) => m.title),
+        { offlineOnly: process.env.AUTOAPPLY_SEMANTIC_OFFLINE === '1' }
+      );
+      const kept: typeof matched = [];
+      for (let i = 0; i < matched.length; i++) {
+        const item = matched[i];
+        if (!item) continue;
+        const verdict = verdicts[i];
+        if (verdict && verdict.allowed === false) {
+          semanticRejected++;
+          rejectedReasons.semantic_non_tech = (rejectedReasons.semantic_non_tech || 0) + 1;
+          continue;
+        }
+        kept.push(item);
+      }
+      matched.length = 0;
+      matched.push(...kept);
+    } catch {}
+  }
+
   let dbInserted = 0;
   let dbBoosted = 0;
   let dbSkippedTerminal = 0;
@@ -813,7 +839,10 @@ export async function runBestJobsHarvest({
           p.is_hourly_fresh = 3;
           p.category = job.category;
           p.source = job.source;
-          p.boostedAt = nowIso;
+          const postedAgeMs = Date.parse(String(job.postedAt || p.postedAt || p.publishedAt || '')) || 0;
+          const isZombieOver540d = postedAgeMs > 0 && (Date.now() - postedAgeMs) > 540 * 86400_000;
+          if (!isZombieOver540d) p.boostedAt = nowIso;
+          else delete p.boostedAt;
           updateStmt.run(JSON.stringify(p), existing.id);
           dbBoosted++;
         } else {
@@ -849,6 +878,7 @@ export async function runBestJobsHarvest({
     hiringCafeProbe,
     hiringCafeCdp: { used: hiringCafeCdp.used, rawHits: hiringCafeCdp.rawHits, directAts: hiringCafeCdp.directAts, discoveredBoards: newHcBoards.length, boardPostings: hcBoardPostings.length, note: hiringCafeCdp.note },
     rejectedReasons,
+    semanticRejected,
     dbSync: { applyDb, dbInserted, dbBoosted, dbSkippedTerminal },
     top25: matched.slice(0, 25).map((m) => ({
       category: m.category,

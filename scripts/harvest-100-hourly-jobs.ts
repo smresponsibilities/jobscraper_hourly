@@ -816,7 +816,10 @@ export async function runHourly100JobsHarvester(): Promise<{
               p.isHourlyFresh = Boolean(job.postedRecent || p.isHourlyFresh);
               p.is_hourly_fresh = freshTier;
               p.priorityBonus = Math.max(p.priorityBonus || 0, 5000);
-              p.boostedAt = nowIso;
+              const postedAgeMs = Date.parse(String(p.postedAt || p.publishedAt || '')) || 0;
+              const isZombieOver540d = postedAgeMs > 0 && (Date.now() - postedAgeMs) > 540 * 86400_000;
+              if (!isZombieOver540d) p.boostedAt = nowIso;
+              else delete p.boostedAt;
               delete p.last_error;
               delete p.error;
               delete p.reasonCode;

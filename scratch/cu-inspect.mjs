@@ -274,6 +274,43 @@ async function inspectOopifEmbedTarget(port, embedUrl, pageUrl) {
   }
 }
 
+const INTERACTIVE_AX_ROLES = /^(?:textbox|combobox|listbox|option|checkbox|radio|spinbutton|switch|button)$/i;
+
+/**
+ * Extract compact interactive role+name references from CDP Accessibility.getFullAXTree nodes
+ * for zero-vision targeting of custom ARIA comboboxes/listboxes (Greenhouse React-Select / Workday).
+ */
+export function extractCompactAxControls(axNodes, { limit = 60, includeOptions = true } = {}) {
+  const out = [];
+  for (const n of axNodes || []) {
+    if (n?.ignored) continue;
+    const role = String(n?.role?.value || '').trim();
+    if (!INTERACTIVE_AX_ROLES.test(role)) continue;
+    if (!includeOptions && /^option$/i.test(role)) continue;
+    const name = String(n?.name?.value || '').replace(/\s+/g, ' ').trim();
+    const val = String(n?.value?.value || '').replace(/\s+/g, ' ').trim();
+    if (!name && !val) continue;
+    const props = {};
+    if (Array.isArray(n?.properties)) {
+      for (const p of n.properties) {
+        if (p?.name === 'expanded' || p?.name === 'checked' || p?.name === 'selected' || p?.name === 'required' || p?.name === 'disabled') {
+          if (p.value?.value !== undefined) props[p.name] = p.value.value;
+        }
+      }
+    }
+    out.push({
+      ref: `ax${out.length}`,
+      role: role.toLowerCase(),
+      name: name.slice(0, 120),
+      ...(val ? { value: val.slice(0, 120) } : {}),
+      ...(Object.keys(props).length ? props : {}),
+      backendDOMNodeId: n.backendDOMNodeId || null,
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 export async function inspectTab(opts = {}) {
   const port = Number(opts.port || DEFAULT_CDP_PORT);
   const targets = await listTargets(port);
@@ -282,20 +319,17 @@ export async function inspectTab(opts = {}) {
   const cdp = await connectCdp(target.webSocketDebuggerUrl);
   try {
     let snap = await cdp.evalJs(PAGE_EXTRACT_EXPR, { timeout: 12000 });
-    // AXTree fallback enrichment when DOM field extraction finds 0 interactive controls or opts.axTree is requested
-    if (opts.axTree || ((snap.fields || []).length === 0 && !snap.closedDetected)) {
+    // AXTree lightweight role+name enrichment when requested, DOM finds 0 fields, or custom ARIA widgets lack labels.
+    const hasUnlabeledAria = (snap.fields || []).some((f) => (f.widget === 'combobox' || f.widget === 'aria_listbox') && !f.label);
+    if (opts.axTree || hasUnlabeledAria || ((snap.fields || []).length === 0 && !snap.closedDetected)) {
       try {
-        const ax = await cdp.send('Accessibility.getFullAXTree', { depth: 8 }, 5000);
-        const interactiveAx = [];
-        for (const n of ax?.nodes || []) {
-          const role = n?.role?.value || '';
-          if (!/^(textbox|combobox|listbox|checkbox|radio|spinbutton|switch)$/i.test(role)) continue;
-          const name = String(n?.name?.value || '').trim();
-          const val = String(n?.value?.value || '').trim();
-          if (n.ignored || (!name && !val)) continue;
-          interactiveAx.push({ role, name: name.slice(0, 120), value: val.slice(0, 120), backendDOMNodeId: n.backendDOMNodeId || null });
+        const axStart = Date.now();
+        const ax = await cdp.send('Accessibility.getFullAXTree', { depth: 10 }, 5000);
+        const interactiveAx = extractCompactAxControls(ax?.nodes || [], { limit: 60, includeOptions: Boolean(opts.axTree) });
+        if (interactiveAx.length) {
+          snap.axControls = interactiveAx;
+          snap.axMeta = { totalNodes: (ax?.nodes || []).length, emitted: interactiveAx.length, ms: Date.now() - axStart };
         }
-        if (interactiveAx.length) snap.axControls = interactiveAx.slice(0, 40);
       } catch {}
     }
     let embedUrl = deriveCustomEmbedUrl(snap);
@@ -384,13 +418,19 @@ export function formatBlindReport(report) {
   lines.push('FIELDS: total=' + fields.length + ' unresolved=' + fields.filter((f) => f.empty && f.required).length);
   lines.push(...shown.slice(0, 60));
   if ((report.buttons || []).length) lines.push('BUTTONS: ' + report.buttons.slice(0, 8).map((b) => '"' + b.text + '"@' + (b.rect ? b.rect.cx + ',' + b.rect.cy : '')).join(', '));
+  if ((report.axControls || []).length) {
+    lines.push('AX_REFS: ' + report.axControls.length + (report.axMeta ? ' (' + report.axMeta.ms + 'ms/' + report.axMeta.totalNodes + 'nodes)' : ''));
+    for (const ax of report.axControls.slice(0, 12)) {
+      lines.push('  ' + ax.ref + ' ' + ax.role + (ax.required ? '*' : '') + ' "' + ax.name + '"' + (ax.value ? ' = ' + JSON.stringify(ax.value) : ''));
+    }
+  }
   return lines.join('\n');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
   const args = process.argv.slice(2);
   const argVal = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : ''; };
-  inspectTab({ port: Number(argVal('--port') || DEFAULT_CDP_PORT), targetId: argVal('--target'), match: argVal('--match'), url: argVal('--url'), noMeta: args.includes('--no-meta'), shot: args.includes('--shot') })
+  inspectTab({ port: Number(argVal('--port') || DEFAULT_CDP_PORT), targetId: argVal('--target'), match: argVal('--match'), url: argVal('--url'), noMeta: args.includes('--no-meta'), shot: args.includes('--shot'), axTree: args.includes('--ax') })
     .then((r) => {
       if (args.includes('--json')) console.log(JSON.stringify(r, null, 2));
       else console.log(formatBlindReport(r));

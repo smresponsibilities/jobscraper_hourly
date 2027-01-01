@@ -140,6 +140,8 @@ function Clear-BrowserCacheSubdirs([string]$Label, [string]$ProfileDir) {
         'Default\DawnWebGPUCache',
         'Default\Service Worker\CacheStorage',
         'Default\Service Worker\ScriptCache',
+        'GPUPersistentCache\DawnGraphiteCache',
+        'GPUPersistentCache\DawnWebGPUCache',
         'GrShaderCache',
         'ShaderCache',
         'Crashpad\reports'
