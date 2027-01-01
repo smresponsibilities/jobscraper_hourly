@@ -49955,7 +49955,7 @@
     "token": "b12",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T16:11:54.771Z"
+    "lastIndiaAt": "2027-01-01T02:24:29.792Z"
   },
   {
     "name": "Baba",
@@ -53223,14 +53223,6 @@
     "industry": "tech",
     "source": "discovered",
     "lastIndiaAt": "2026-12-20T09:01:36.160Z"
-  },
-  {
-    "name": "CommonLit",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "commonlit",
-    "lastIndiaAt": "2026-09-14T20:46:00.660Z"
   },
   {
     "name": "commonthreadcollective",
@@ -65534,7 +65526,7 @@
     "site": "microsoft.com",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-28T11:01:59.397Z"
+    "lastIndiaAt": "2027-01-01T02:24:29.792Z"
   },
   {
     "name": "MicroStrategy",
@@ -72008,7 +72000,7 @@
     "token": "rzr",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-11-28T22:01:46.829Z"
+    "lastIndiaAt": "2027-01-01T02:24:29.792Z"
   },
   {
     "name": "S&P Global",
@@ -75042,7 +75034,7 @@
     "token": "syndigo",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-28T20:01:56.810Z"
+    "lastIndiaAt": "2027-01-01T02:24:29.792Z"
   },
   {
     "name": "synechron",
