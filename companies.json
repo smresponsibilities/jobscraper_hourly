@@ -113611,5 +113611,41 @@
     "industry": "tech",
     "source": "discovered",
     "token": "coalition"
+  },
+  {
+    "name": "Millennium Management",
+    "ats": "eightfold",
+    "industry": "quant",
+    "source": "curated",
+    "token": "mlp.eightfold.ai",
+    "site": "mlp.com"
+  },
+  {
+    "name": "Thinking Machines Lab",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "curated",
+    "token": "thinkingmachines"
+  },
+  {
+    "name": "Midjourney",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "curated",
+    "token": "midjourney"
+  },
+  {
+    "name": "Magic",
+    "ats": "ashby",
+    "industry": "tech",
+    "source": "curated",
+    "token": "magic"
+  },
+  {
+    "name": "Chime",
+    "ats": "greenhouse",
+    "industry": "fintech",
+    "source": "curated",
+    "token": "chime"
   }
 ]

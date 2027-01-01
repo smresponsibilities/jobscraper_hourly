@@ -114,9 +114,10 @@ export async function runRemoteFeedsHarvest({ applyDb = false, addBoards = false
   // 1. WeWorkRemotely RSS
   try {
     const txt = await (await fetch('https://weworkremotely.com/categories/remote-programming-jobs.rss', { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) })).text();
-    const matches = txt.match(/<title><!\[CDATA\[([^\]]+)\]\]><\/title>/g) || [];
+    const matches = txt.match(/<title>(?:<!\[CDATA\[)?([^<\]]+)(?:\]\]>)?<\/title>/g) || [];
     for (const m of matches) {
-      const inner = m.replace(/^<title><!\[CDATA\[|\]\]><\/title>$/g, '');
+      const inner = m.replace(/^<title>(?:<!\[CDATA\[)?|(?:\]\]>)?<\/title>$/g, '').trim();
+      if (!inner || /^We Work Remotely:/i.test(inner)) continue;
       if (inner.includes(':')) addCo(inner.split(':')[0] || '');
     }
     const links = txt.match(/https?:\/\/(?:job-boards|boards|jobs)\.(?:eu\.)?(?:greenhouse\.io|ashbyhq\.com|lever\.co)\/[a-zA-Z0-9._/-]+/gi) || [];
