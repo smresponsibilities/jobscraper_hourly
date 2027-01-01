@@ -273,14 +273,19 @@ async function fetchBoardPostings(board: BoardRef): Promise<RawJob[]> {
       const r = await fetch(`https://boards-api.greenhouse.io/v1/boards/${s}/jobs?content=false`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(7000) });
       if (!r.ok) return [];
       const data: any = await r.json().catch(() => null);
-      return (Array.isArray(data?.jobs) ? data.jobs : []).map((j: any) => ({
-        source: `vc_board:gh:${board.slug}`,
-        company: board.name,
-        title: String(j.title || '').trim(),
-        location: String(j.location?.name || '').trim(),
-        url: j.id ? `https://boards.greenhouse.io/${s}/jobs/${j.id}` : String(j.absolute_url || '').trim(),
-        postedAt: String(j.updated_at || '').trim(),
-      }));
+      return (Array.isArray(data?.jobs) ? data.jobs : []).map((j: any) => {
+        const abs = String(j.absolute_url || '').trim();
+        const isEu = /\.eu\.greenhouse\.io/i.test(abs);
+        const url = j.id ? `https://boards${isEu ? '.eu' : ''}.greenhouse.io/${s}/jobs/${j.id}` : abs;
+        return {
+          source: `vc_board:gh:${board.slug}`,
+          company: board.name,
+          title: String(j.title || '').trim(),
+          location: String(j.location?.name || '').trim(),
+          url,
+          postedAt: String(j.updated_at || '').trim(),
+        };
+      });
     }
     if (board.ats === 'ashby') {
       const r = await fetch(`https://api.ashbyhq.com/posting-api/job-board/${s}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(7000) });
@@ -483,7 +488,7 @@ export async function runVcPortfolioHarvest({
       rejected[r] = (rejected[r] || 0) + 1;
       continue;
     }
-    if (!fit.isIndia && !job.isRemote && !/\b(?:remote|anywhere|global|worldwide|india)\b/i.test(job.location || '')) {
+    if (!fit.isIndia && !/\b(?:remote|anywhere|global|worldwide|india)\b/i.test(job.location || '')) {
       rejected.non_india_non_remote = (rejected.non_india_non_remote || 0) + 1;
       continue;
     }
@@ -520,8 +525,14 @@ export async function runVcPortfolioHarvest({
     db.exec('PRAGMA busy_timeout = 15000; PRAGMA journal_mode = WAL;');
     try {
       const existingKeys = new Set<string>();
-      for (const row of db.prepare('SELECT normalized_url FROM applications').all() as any[]) {
+      const appliedCoTitles = new Set<string>();
+      for (const row of db.prepare(`SELECT status, normalized_url, CASE WHEN json_valid(payload) THEN json_extract(payload,'$.company') ELSE '' END AS company, CASE WHEN json_valid(payload) THEN json_extract(payload,'$.title') ELSE '' END AS title FROM applications`).all() as any[]) {
         if (row.normalized_url) existingKeys.add(canonicalKeyForUrl(String(row.normalized_url)));
+        if (row.status === 'applied' || row.status === 'submitted') {
+          const co = String(row.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+          const ti = String(row.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+          if (co && ti) appliedCoTitles.add(`${co}|${ti}`);
+        }
       }
       const candidateId = (() => {
         try {
@@ -536,7 +547,8 @@ export async function runVcPortfolioHarvest({
       db.exec('BEGIN IMMEDIATE');
       for (const job of matched) {
         const k = canonicalKeyForUrl(job.url);
-        if (existingKeys.has(k)) {
+        const coTi = `${job.company.toLowerCase().replace(/[^a-z0-9]+/g, '')}|${job.title.toLowerCase().replace(/[^a-z0-9]+/g, '')}`;
+        if (existingKeys.has(k) || (coTi.length > 3 && appliedCoTitles.has(coTi))) {
           dbSkippedExisting++;
           continue;
         }

@@ -195,6 +195,12 @@ export const TITLE_NEG_EXAMPLES = [
   'Accountant Finance Audit Payroll Tax Specialist',
   'High Voltage Power Electronics PCB ASIC Hardware Engineer',
   'Registered Nurse Clinician Dietitian Medical Writer',
+  'Technical Writer Documentation Specialist',
+  'CPU Circuit Silicon Verification SoC Power Engineer',
+  'Field Service Hardware Repair Technician Engineer',
+  'Customer Support Technical Support Specialist Engineer',
+  'System Safety Mechanical Reliability Engineer',
+  'AI Deployment Strategist Business Consultant',
 ];
 
 function openVecDb(dbPath = DEFAULT_VEC_DB) {

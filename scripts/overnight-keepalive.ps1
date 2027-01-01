@@ -115,6 +115,14 @@ public static class Win32SleepKeepalive {
         $ageHours = if ($oldest) { [Math]::Round(($now - $oldest).TotalHours, 2) } else { 0 }
         if ($privMiB -lt $ChromePrivateCapMiB -and $ageHours -lt $ChromeRecycleHours) { return 'ok' }
         if (Test-HasActiveApplyLease) { return "defer-lease(${privMiB}MiB,${ageHours}h)" }
+        # On scheduled age recycle (below private RAM cap), also defer if an active ATS tab is open.
+        if ($privMiB -lt $ChromePrivateCapMiB) {
+            try {
+                $tabs = Invoke-RestMethod -Uri 'http://127.0.0.1:9333/json' -TimeoutSec 2 -ErrorAction Stop
+                $activeAts = @($tabs | Where-Object { $_.type -eq 'page' -and $_.url -match '^https?://' -and $_.url -notmatch 'hiringcafe\.com' })
+                if ($activeAts.Count -gt 0) { return "defer-tabs($($activeAts.Count),${privMiB}MiB,${ageHours}h)" }
+            } catch {}
+        }
 
         $nodeExe = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
         if (-not $nodeExe) { $nodeExe = 'D:\nodejs\node.exe' }
@@ -140,7 +148,7 @@ public static class Win32SleepKeepalive {
             }
         }
         # Recycle only clearly orphaned/runaway headless Jobscraper node/python workers.
-        $workerRe = '(cu-cleanup\.mjs|cu-run-batch\.mjs|harvest-best-jobs\.ts|harvest-100-hourly-jobs\.ts|harvest-jobspy\.py)'
+        $workerRe = '(cu-cleanup\.mjs|cu-run-batch\.mjs|harvest-best-jobs\.ts|harvest-100-hourly-jobs\.ts|harvest-vc-portfolios\.ts|hn-hiring-thread-boards\.mjs|harvest-jobspy\.py)'
         foreach ($p in @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(node|python)\.exe$' -and $_.CommandLine -match $workerRe })) {
             if ($p.ProcessId -eq $PID) { continue }
             $privMiB = [Math]::Round(($p.PrivatePageCount / 1MB), 1)

@@ -12,6 +12,7 @@ import { ensureEnvLoaded, isQaCacheEntrySafe, purgePoisonedQaCache, resolveWithL
 import { classifyJobTitlesBatch, classifyQuestionIntentsBatch, isVagueGenericLabel, resolveGroundedMultiCheckbox } from './lib/semantic-router.mjs';
 import { runRetrospectiveQaAudit } from '../scripts/audit-qa-retrospective.mjs';
 import { recordManualConfirmation } from './record-manual-confirm.mjs';
+import { evaluateCandidateJobFit } from '../src/autoapply/fit-rules.mjs';
 import { filterSrResumeDropzones, runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { decodeQuotedPrintableMime, extractSecurityOtpFromMime, extractWorkdayVerificationFromMime, getImapConfig } from './lib/gh-otp.mjs';
 import { composeGroundedParagraph, fetchAtsPostingMetadata, loadCandidate, matchConsentOption, matchOption, matchUnlistedSchoolOption, parseAtsUrl, resolveBatch, resolveField, retrieveQaMatches, selectVerifiedRoleResume } from './lib/value-finder.mjs';
@@ -1334,6 +1335,33 @@ await checkAsync('pruneTerminalPayloads, maintainSqlite, filterCandidatesSemanti
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
+});
+
+check('nitpick regression guards: US cities, Remote-Singapore, hardware/silicon/support/writer/typo rejects', () => {
+  const badCases = [
+    { company: 'Faros AI', title: 'Software Engineer - New Grad', location: 'San Mateo' },
+    { company: 'Cohort AI', title: 'Associate Data Engineer', location: 'Naperville' },
+    { company: 'Obvio', title: 'Software Engineer, Annotation Systems', location: 'San Carlos' },
+    { company: 'Hubs.is', title: 'Business Operations and AI Implementation', location: 'Fresno' },
+    { company: 'Ria', title: 'Intermediate Software Developer', location: 'South Africa - Johannesburg (Corporate)' },
+    { company: 'SiTime', title: 'Quality Engineer II | Remote - Singapore', location: 'Remote - Singapore' },
+    { company: 'Fireworks AI', title: 'Member of Technical Staff, Systems Infrastructure (2026 PhD New Grad)', location: 'San Mateo' },
+    { company: 'TSMG', title: 'Software Developer II (Technical Support Specialist II)', location: 'Hyderabad' },
+    { company: 'TSMG', title: 'Technical Writer', location: 'Hyderabad' },
+    { company: 'MatX', title: 'Technical Editor', location: 'Remote' },
+    { company: 'Intel', title: 'CPU Circuit Engineer', location: 'India, Bangalore; India' },
+    { company: 'MatX', title: 'Methodology Engineer (Silicon)', location: 'Remote' },
+    { company: 'MatX', title: 'SoC Power Analysis & Optimization Engineer', location: 'Remote' },
+    { company: 'Nova Biomedical', title: 'Feld Service Engineer', location: 'Remote' },
+    { company: 'Scout AI', title: 'System Safety Engineer', location: 'Remote' },
+    { company: 'Freehand', title: 'AI Deployment Strategist (India)', location: 'India' },
+    { company: 'Charta Health', title: 'Customer Engineer', location: 'Global Remote' },
+  ];
+  for (const c of badCases) {
+    assert.equal(evaluateCandidateJobFit({ ...c, allowPlainRemote: true }).allowed, false, `Should reject: ${c.title} | ${c.location}`);
+  }
+  assert.equal(evaluateCandidateJobFit({ company: 'Freehand', title: 'Backend Engineer (India)', location: 'India', allowPlainRemote: true }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ company: 'Fal', title: 'Software Engineer, Site Reliability', location: 'Remote - Global', allowPlainRemote: true }).allowed, true);
 });
 
 console.log(`\n${passed} assertions passed.`);
