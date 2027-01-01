@@ -2654,14 +2654,6 @@
     "token": "nudge"
   },
   {
-    "name": "Nuitée",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "nuitee",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
     "name": "JustPlay GmbH",
     "ats": "ashby",
     "industry": "tech",
@@ -62461,7 +62453,7 @@
     "siteNumber": "CX_1001",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2027-01-01T11:01:42.200Z"
+    "lastIndiaAt": "2027-01-01T12:01:35.192Z"
   },
   {
     "name": "Jubilant Corporate",
@@ -93359,13 +93351,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "madhappy"
-  },
-  {
-    "name": "Treasury Prime",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "treasuryprime"
   },
   {
     "name": "The Quality Group GmbH",
