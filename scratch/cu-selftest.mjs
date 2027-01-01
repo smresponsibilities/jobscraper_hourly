@@ -1399,6 +1399,12 @@ check('pre-submit quality gate, Prefix-before-fullName, diacritic Karnataka, and
     todayIso: '2027-01-01',
   });
   assert.equal(ok.ok, true);
+
+  // Guard against dead CDP Page.fileChooser event name & missing rect fallback in setCombobox
+  const fillSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/cu-fill.mjs'), 'utf8');
+  assert.ok(fillSrc.includes("cdp.on('Page.fileChooserOpened'"), 'Must use Page.fileChooserOpened');
+  assert.ok(!fillSrc.includes("cdp.on('Page.fileChooser'"), 'Dead Page.fileChooser event must stay removed');
+  assert.ok(fillSrc.includes('typeahead_arrow_enter'), 'Ashby geo-combobox ArrowDown+Enter fallback must exist');
 });
 
 console.log(`\n${passed} assertions passed.`);

@@ -254,8 +254,29 @@ public static class Win32SleepKeepalive {
                 $recycleState = Recycle-Chrome9333IfNeeded
                 $guardianState = Invoke-RunawayGuardian
                 $storageState = Invoke-WeeklyStorageCleanupIfDue
-                if ($recycleState -ne 'ok' -or $guardianState -ne 'ok' -or $storageState -notin @('fresh','missing')) {
-                    $cleanupState = "$cleanupState chromeRecycle=$recycleState guardian=$guardianState storage=$storageState"
+                $supplyState = 'ok'
+                if ($cycle -gt 0 -and ($cycle % 40 -eq 0)) {
+                    $osS = Get-CimInstance Win32_OperatingSystem
+                    $freeMiBS = [Math]::Round($osS.FreePhysicalMemory / 1024, 0)
+                    if ($freeMiBS -ge 900) {
+                        $qCntRaw = & $nodeExe -e "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync('state/autoapply/portal-review/queue.sqlite',{readOnly:true}); console.log(db.prepare(\"SELECT COUNT(*) AS n FROM applications WHERE status='queued'\").get()?.n||0); db.close();" 2>$null
+                        $qCnt = 0
+                        if ([int]::TryParse(($qCntRaw | Select-Object -Last 1), [ref]$qCnt) -and $qCnt -lt 15) {
+                            $tsxCli = Join-Path $repoRoot 'node_modules\tsx\dist\cli.mjs'
+                            $vcScript = Join-Path $repoRoot 'scripts\harvest-vc-portfolios.ts'
+                            if ((Test-Path -LiteralPath $tsxCli) -and (Test-Path -LiteralPath $vcScript)) {
+                                $vp = Start-Process -FilePath $nodeExe -ArgumentList @($tsxCli, $vcScript, '--add-boards', '--apply-db') -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
+                                if ($vp.WaitForExit(150000)) { $supplyState = "vc_ran($($vp.ExitCode))" } else { try { $vp.Kill() } catch {}; $supplyState = 'vc_timeout' }
+                            }
+                            if (($cycle % 80 -eq 0) -and (Test-Path -LiteralPath 'C:\Python312\python.exe')) {
+                                $sp = Start-Process -FilePath 'C:\Python312\python.exe' -ArgumentList @('scripts/harvest-scrapling-boards.py', '--add-boards', '--pages', '12') -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
+                                if ($sp.WaitForExit(90000)) { $supplyState = "$supplyState+scrapling($($sp.ExitCode))" } else { try { $sp.Kill() } catch {} }
+                            }
+                        }
+                    }
+                }
+                if ($recycleState -ne 'ok' -or $guardianState -ne 'ok' -or $storageState -notin @('fresh','missing') -or $supplyState -ne 'ok') {
+                    $cleanupState = "$cleanupState chromeRecycle=$recycleState guardian=$guardianState storage=$storageState supply=$supplyState"
                 }
             }
 

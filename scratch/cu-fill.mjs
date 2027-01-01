@@ -216,6 +216,16 @@ async function setFileInput(cdp, field, absFilePath) {
     if (!objectId) continue;
     try {
       await cdp.send('DOM.setFileInputFiles', { files: [absFilePath], objectId }, 6000);
+      // Fire React synthetic input/change directly on the exact RemoteObjectId before reconciliation swaps nodes.
+      await cdp.send('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: `function() {
+          try {
+            this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            this.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          } catch {}
+        }`,
+      }, 3000).catch(() => {});
       const isCoverTarget = /cover/i.test([field.label, field.id, field.name].join(' '));
       const wantBase = path.basename(absFilePath).toLowerCase();
       const checkAttached = async (dispatchEvents = false) => cdp.evalJs(`(() => {
@@ -283,7 +293,8 @@ async function setFileInput(cdp, field, absFilePath) {
       setTimeout(() => resolve(null), 5000);
     });
     onChooser = (ev) => resolver && resolver(ev);
-    cdp.on('Page.fileChooser', onChooser);
+    // Chromium's CDP event name is Page.fileChooserOpened (Page.fileChooser never fires).
+    cdp.on('Page.fileChooserOpened', onChooser);
     await cdp.send('Page.setInterceptFileChooserDialog', { enabled: true }, 4000);
     chooserEnabled = true;
     const btnTarget = await cdp.evalJs(`(() => {
@@ -337,7 +348,7 @@ async function setFileInput(cdp, field, absFilePath) {
       }
     }
   } catch {} finally {
-    if (onChooser) cdp.off('Page.fileChooser', onChooser);
+    if (onChooser) cdp.off('Page.fileChooserOpened', onChooser);
     if (chooserEnabled) await cdp.send('Page.setInterceptFileChooserDialog', { enabled: false }, 3000).catch(() => {});
   }
 
@@ -906,7 +917,7 @@ async function readMenuOpts(cdp, fieldId = '') {
       if (wrap) opts = cleanVis([...wrap.querySelectorAll('.select__menu-list [role="option"], .select__option, [role="listbox"] [role="option"], [id^="react-select-"][id*="-option-"]')]);
     }
     if (!opts.length) {
-      opts = cleanVis([...document.querySelectorAll('.select__menu-list [role="option"], .select__option, [class*="select__menu" i] [role="option"], [class*="-menu"] [class*="-option"], [role="listbox"]:not(.iti__country-list) [role="option"], [data-radix-popper-content-wrapper] [role="option"], [id^="downshift-"][role="option"], [id^="react-select-"][id*="-option-"], [id$="-listbox"] li, [id$="-listbox"] [role="option"]')]);
+      opts = cleanVis([...document.querySelectorAll('.select__menu-list [role="option"], .select__option, [class*="select__menu" i] [role="option"], [class*="-menu"] [class*="-option"], [role="listbox"]:not(.iti__country-list) [role="option"], [data-radix-popper-content-wrapper] [role="option"], [id^="downshift-"][role="option"], [id^="react-select-"][id*="-option-"], [id$="-listbox"] li, [id$="-listbox"] [role="option"], [class*="autocomplete" i] [role="option"], [class*="autocomplete" i] li, [class*="suggestion" i] li, [class*="ashby-application-form" i] [role="option"]')]);
     }
     return opts.map((o, idx) => {
       const r = o.getBoundingClientRect();
@@ -1294,40 +1305,80 @@ async function setCombobox(cdp, field, desiredValue) {
     }
     if (!menuOpts?.length && bestRenderedOpts?.length) menuOpts = bestRenderedOpts;
     if (!menuOpts?.length && needles[0]) {
-      // Fallback absorbed from rs-select.mjs: real per-char keyDown/keyUp on focused react-select input
-      await cdp.evalJs(`(() => {
-        const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : document.activeElement;
-        const c = el?.closest('.select__control') || el?.parentElement;
-        if (c) c.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-        if (el) {
-          el.focus({ preventScroll: true });
-          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-          if (setter) setter.call(el, ''); else el.value = '';
-          el.dispatchEvent(new Event('input', { bubbles: true }));
+      // Locate target input by id, name, or rect (never fall back blindly to document.activeElement/body when Ashby omits id).
+      const targetFocused = await cdp.evalJs(`(() => {
+        const id = ${JSON.stringify(field.id || '')};
+        const name = ${JSON.stringify(field.name || '')};
+        let el = id ? document.getElementById(id) : null;
+        if (!el && name) el = document.querySelector('input[name="' + name.replace(/"/g, '\\"') + '"]');
+        if (!el && ${field.rect ? 'true' : 'false'}) {
+          el = [...document.querySelectorAll('input, [role="combobox"]')].find((cand) => {
+            const b = cand.getBoundingClientRect();
+            return Math.abs(Math.round(b.left) - ${field.rect?.x ?? -9999}) <= 18 && Math.abs(Math.round(b.top) - ${field.rect?.y ?? -9999}) <= 18;
+          });
         }
-      })()`, { timeout: 2500 }).catch(() => {});
-      await new Promise((r) => setTimeout(r, 350));
-      for (const ch of needles[0].slice(0, 18)) {
-        const vk = ch.toUpperCase().charCodeAt(0);
-        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: ch, unmodifiedText: ch, key: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, 2000).catch(() => {});
-        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, 2000).catch(() => {});
-        await new Promise((r) => setTimeout(r, 45));
-      }
-      await new Promise((r) => setTimeout(r, 850));
-      menuOpts = await readMenuOpts(cdp, field.id);
-      if (menuOpts?.length && pickComboMatch(menuOpts) && /location|city/i.test(field.label || '')) {
-        // EnCharge-class GH location comboboxes commit cleanly on Enter once filtered options appear.
-        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
-        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
-        await new Promise((r) => setTimeout(r, 350));
-        const enterCommitted = await cdp.evalJs(`(() => {
-          const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : null;
-          const ctrl = el ? (el.closest('.select__control') || el.parentElement) : null;
-          const sv = ctrl ? String(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '').trim() : '';
-          return sv || (el && el.value && /bengaluru|bangalore|india/i.test(el.value) ? el.value : '');
-        })()`, { timeout: 2000 }).catch(() => '');
-        if (enterCommitted && /bengaluru|bangalore|india/i.test(enterCommitted)) {
-          return { ok: true, actual: enterCommitted, method: 'typeahead_enter' };
+        if (!el) return false;
+        el.scrollIntoView({ behavior: 'instant', block: 'center' });
+        const c = el.closest('.select__control') || el.parentElement;
+        if (c) c.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        el.focus({ preventScroll: true });
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        if (setter && el.tagName === 'INPUT') setter.call(el, '');
+        else if (el.tagName === 'INPUT') el.value = '';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`, { timeout: 2500 }).catch(() => false);
+      if (targetFocused) {
+        const probeWord = /location|city|where are you|based/i.test(field.label || '') ? needles[0].split(',')[0].trim() : needles[0];
+        await new Promise((r) => setTimeout(r, 320));
+        for (const ch of probeWord.slice(0, 18)) {
+          const vk = ch.toUpperCase().charCodeAt(0);
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: ch, unmodifiedText: ch, key: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, 2000).catch(() => {});
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, 2000).catch(() => {});
+          await new Promise((r) => setTimeout(r, 45));
+        }
+        await new Promise((r) => setTimeout(r, 950));
+        menuOpts = await readMenuOpts(cdp, field.id);
+        if (!menuOpts?.length && /location|city|where are you|based/i.test(field.label || '')) {
+          // Keyboard ArrowDown+Enter fallback for Ashby/custom geo popups lacking standard ARIA listbox markup.
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
+          await new Promise((r) => setTimeout(r, 220));
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+          await new Promise((r) => setTimeout(r, 350));
+          const kbCommitted = await cdp.evalJs(`(() => {
+            const id = ${JSON.stringify(field.id || '')};
+            const name = ${JSON.stringify(field.name || '')};
+            let el = id ? document.getElementById(id) : null;
+            if (!el && name) el = document.querySelector('input[name="' + name.replace(/"/g, '\\"') + '"]');
+            if (!el && ${field.rect ? 'true' : 'false'}) {
+              el = [...document.querySelectorAll('input, [role="combobox"]')].find((cand) => {
+                const b = cand.getBoundingClientRect();
+                return Math.abs(Math.round(b.left) - ${field.rect?.x ?? -9999}) <= 18 && Math.abs(Math.round(b.top) - ${field.rect?.y ?? -9999}) <= 18;
+              });
+            }
+            const ctrl = el ? (el.closest('.select__control') || el.parentElement) : null;
+            const sv = ctrl ? String(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '').trim() : '';
+            return sv || String(el?.value || '').trim();
+          })()`, { timeout: 2000 }).catch(() => '');
+          if (kbCommitted && /bengaluru|bangalore|karnataka|india/i.test(kbCommitted)) {
+            return { ok: true, actual: kbCommitted, method: 'typeahead_arrow_enter' };
+          }
+        }
+        if (menuOpts?.length && pickComboMatch(menuOpts) && /location|city/i.test(field.label || '')) {
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+          await new Promise((r) => setTimeout(r, 350));
+          const enterCommitted = await cdp.evalJs(`(() => {
+            const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : null;
+            const ctrl = el ? (el.closest('.select__control') || el.parentElement) : null;
+            const sv = ctrl ? String(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '').trim() : '';
+            return sv || (el && el.value && /bengaluru|bangalore|india/i.test(el.value) ? el.value : '');
+          })()`, { timeout: 2000 }).catch(() => '');
+          if (enterCommitted && /bengaluru|bangalore|india/i.test(enterCommitted)) {
+            return { ok: true, actual: enterCommitted, method: 'typeahead_enter' };
+          }
         }
       }
     }
