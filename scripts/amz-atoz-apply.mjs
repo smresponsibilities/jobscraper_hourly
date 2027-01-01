@@ -301,14 +301,25 @@ async function applyOne(jobId, { submit = false, port = 9333 } = {}) {
       for (const [name, list] of groups) {
         if (list.some(r => r.checked)) continue;
         const containerText = (list[0].labels?.[0]?.innerText || list[0].closest('fieldset, [role="radiogroup"]')?.innerText || list[0].parentElement?.parentElement?.innerText || '').toLowerCase();
-        // Grounded Yes only for documented candidate skills/education; NEVER auto-Yes ungrounded AWS/Go/K8s/3+ YoE!
-        const hasUngrounded = /\b(?:aws\s+cert|kubernetes|k8s|golang|\bgo\b|ruby|salesforce|sap|oracle\s+erp|\.net|c#|phd|master'?s?\s+degree|[2-9]\+?\s*years?)\b/i.test(containerText);
-        if (!hasUngrounded && /programming language|bachelor|computer science|sql|python|java|scala|data\s+modeling|warehousing|etl|spark|pyspark|hive|big\s+data|kafka|snowflake|1\+?\s*years?\s+of\s+data\s+engineering/.test(containerText)) {
+        const pickYes = () => {
           const yes = list.find(r => /-1$/.test(r.id) || /^yes$/i.test((r.labels?.[0]?.innerText || r.parentElement?.innerText || '').trim()));
           if (yes) { yes.click(); yes.dispatchEvent(new Event('change', { bubbles: true })); handled.push('yes:' + name.slice(-8)); }
-        } else if (hasUngrounded && /\b(?:phd|master'?s?\s+degree|aws\s+cert|salesforce)\b/i.test(containerText)) {
+        };
+        const pickNo = () => {
           const no = list.find(r => /-2$/.test(r.id) || /^no$/i.test((r.labels?.[0]?.innerText || r.parentElement?.innerText || '').trim()));
           if (no) { no.click(); no.dispatchEvent(new Event('change', { bubbles: true })); handled.push('no:' + name.slice(-8)); }
+        };
+        // Explicit ungrounded qualifications or YoE >= 1 year (consistent with user-confirmed "less than 10 months" non-internship YoE)
+        const asksMultiOrOnePlusYear = /\\b(?:[1-9]\\+?\\s*(?:\\+|or\\s+more)?\\s*years?|more\\s+than\\s+(?:a|1|one|two|three|\\d+)\\s*years?)\\b/i.test(containerText);
+        const hasVerifiedSkill = /programming language|bachelor|computer science|sql|python|java|c\\+\\+|scala|kotlin|data\\s+modeling|warehousing|etl|spark|pyspark|hive|big\\s+data|kafka|snowflake|react|typescript|javascript|node|spring|linux|unix|mysql|mongodb|rest\\s+api|data\\s+structures|algorithms|scripting|query\\s+language|cloud|azure|gcp|ci\\/cd|jenkins|maven|build\\s+process|operating\\s+systems?|systems\\s+engineering\\s+fundamentals|networking|distributed\\s+systems|dashboard|bi\\s+tool|power\\s*bi|tableau|analytics/.test(containerText);
+        const isOrList = /such\\s+as|at\\s+least\\s+one|one\\s+or\\s+more|e\\.g\\.|including/i.test(containerText);
+        const asksUngroundedTechOrDeg = /\\b(?:phd|master'?s?\\s+degree|jee\\s*adv|aws\\s+cert|salesforce|sap|oracle\\s+erp)\\b/i.test(containerText) || (!isOrList && /\\b(?:kubernetes|k8s|golang|\\bgo\\b|ruby|\\.net|c#)\\b/i.test(containerText));
+        if (asksUngroundedTechOrDeg || asksMultiOrOnePlusYear) {
+          pickNo();
+        } else if (hasVerifiedSkill) {
+          pickYes();
+        } else if (/infrastructure|large-scale|deploying|automating/.test(containerText) && !asksMultiOrOnePlusYear) {
+          pickNo();
         }
       }
       return handled;
