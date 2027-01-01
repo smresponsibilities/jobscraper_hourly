@@ -9393,13 +9393,6 @@
     "token": "palmettocleantech"
   },
   {
-    "name": "PandaDoc",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "pandadoc"
-  },
-  {
     "name": "Pangea Money Transfer",
     "ats": "greenhouse",
     "industry": "tech",
@@ -47201,7 +47194,7 @@
     "token": "eibd",
     "host": "fa.em2",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2027-01-01T06:01:38.453Z"
+    "lastIndiaAt": "2027-01-01T07:01:41.216Z"
   },
   {
     "name": "adaption",
@@ -62476,7 +62469,7 @@
     "siteNumber": "CX_1001",
     "industry": "banking",
     "source": "curated",
-    "lastIndiaAt": "2027-01-01T05:01:39.992Z"
+    "lastIndiaAt": "2027-01-01T07:01:41.216Z"
   },
   {
     "name": "Jubilant Corporate",
@@ -70654,7 +70647,7 @@
     "token": "rackner",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-24T19:01:46.060Z"
+    "lastIndiaAt": "2027-01-01T07:01:41.216Z"
   },
   {
     "name": "Rackspace",
@@ -80820,7 +80813,7 @@
     "token": "infoprolearning",
     "industry": "tech",
     "source": "discovered",
-    "lastIndiaAt": "2026-12-20T09:01:36.160Z"
+    "lastIndiaAt": "2027-01-01T07:01:41.216Z"
   },
   {
     "name": "Infuse Consulting Ltd",
@@ -81310,7 +81303,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "youtrip",
-    "lastIndiaAt": "2026-12-28T04:36:42.982Z"
+    "lastIndiaAt": "2027-01-01T07:01:41.216Z"
   },
   {
     "name": "ZainTECH",
@@ -88914,7 +88907,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.terumobct.com",
-    "lastIndiaAt": "2026-12-28T10:01:43.240Z"
+    "lastIndiaAt": "2027-01-01T07:01:41.216Z"
   },
   {
     "name": "Testrcmsyncas002",
@@ -90844,7 +90837,7 @@
     "token": "leadsquaredhrms",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2026-12-18T18:01:36.791Z"
+    "lastIndiaAt": "2027-01-01T07:01:41.216Z"
   },
   {
     "name": "Lendingkart",
