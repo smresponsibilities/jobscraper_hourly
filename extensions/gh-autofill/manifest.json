@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "GH & ATS Field Autofill (Local)",
+  "version": "1.0.0",
+  "description": "One-click local-only autofill for Greenhouse, Ashby, Lever, SmartRecruiters, and Workday application fields. Zero external requests, zero auto-submit.",
+  "permissions": ["activeTab", "storage", "scripting"],
+  "host_permissions": [
+    "*://*.greenhouse.io/*",
+    "*://*.ashbyhq.com/*",
+    "*://*.lever.co/*",
+    "*://*.smartrecruiters.com/*",
+    "*://*.myworkdayjobs.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "GH Autofill (Alt+Shift+F)"
+  },
+  "commands": {
+    "autofill-form": {
+      "suggested_key": {
+        "default": "Alt+Shift+F"
+      },
+      "description": "Autofill grounded profile fields on active ATS tab"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.greenhouse.io/*",
+        "*://*.ashbyhq.com/*",
+        "*://*.lever.co/*",
+        "*://*.smartrecruiters.com/*",
+        "*://*.myworkdayjobs.com/*"
+      ],
+      "js": ["content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

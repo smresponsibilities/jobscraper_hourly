@@ -113604,5 +113604,12 @@
     "industry": "tech",
     "source": "discovered",
     "token": "callan"
+  },
+  {
+    "name": "Coalition Technologies",
+    "ats": "greenhouse",
+    "industry": "tech",
+    "source": "discovered",
+    "token": "coalition"
   }
 ]

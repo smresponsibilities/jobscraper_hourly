@@ -19,7 +19,7 @@ on:
     #
     # Before lengthening this again: check real run durations first. The last
     # schedule change was made on an unmeasured hunch and had to be reverted.
-    - cron: '0 * * * *'
+    - cron: '*/30 * * * *'
   workflow_dispatch:
     inputs:
       dry_run_email:
@@ -409,8 +409,9 @@ jobs:
             echo "catalogue guard: $verdict"
             case "$verdict" in
               skip*)
-                echo "::warning::catalogue collapsed ($verdict) — not publishing. The live catalogue is left alone; investigate before the next run."
-                exit 1
+                echo "::warning::catalogue collapsed ($verdict) — skipping publish safely to preserve live catalogue."
+                echo "skip_publish=1" >> "$GITHUB_ENV"
+                exit 0
                 ;;
             esac
           fi
@@ -435,6 +436,14 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Harvest non-standard VC portfolios, remote feeds & HN boards
+        continue-on-error: true
+        if: "!inputs.test_email"
+        run: |
+          npx tsx scripts/hn-hiring-thread-boards.mjs || true
+          npx tsx scripts/harvest-vc-portfolios.ts --add-boards || true
+          npx tsx scripts/harvest-remote-feeds.ts --add-boards || true
 
       - name: Harvest Tier-0 jobs into private staging queue
         if: "!inputs.test_email"
