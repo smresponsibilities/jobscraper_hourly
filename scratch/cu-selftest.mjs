@@ -15,7 +15,7 @@ import { recordManualConfirmation } from './record-manual-confirm.mjs';
 import { evaluateCandidateJobFit } from '../src/autoapply/fit-rules.mjs';
 import { filterSrResumeDropzones, runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { decodeQuotedPrintableMime, extractSecurityOtpFromMime, extractWorkdayVerificationFromMime, getImapConfig } from './lib/gh-otp.mjs';
-import { composeGroundedParagraph, fetchAtsPostingMetadata, loadCandidate, matchConsentOption, matchOption, matchUnlistedSchoolOption, parseAtsUrl, resolveBatch, resolveField, retrieveQaMatches, selectVerifiedRoleResume } from './lib/value-finder.mjs';
+import { composeGroundedParagraph, fetchAtsPostingMetadata, loadCandidate, matchConsentOption, matchOption, matchUnlistedSchoolOption, parseAtsUrl, resolveBatch, resolveField, retrieveQaMatches, selectVerifiedRoleResume, validatePreSubmitQuality } from './lib/value-finder.mjs';
 
 let passed = 0;
 function check(name, fn) {
@@ -1362,6 +1362,43 @@ check('nitpick regression guards: US cities, Remote-Singapore, hardware/silicon/
   }
   assert.equal(evaluateCandidateJobFit({ company: 'Freehand', title: 'Backend Engineer (India)', location: 'India', allowPlainRemote: true }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ company: 'Fal', title: 'Software Engineer, Site Reliability', location: 'Remote - Global', allowPlainRemote: true }).allowed, true);
+});
+
+check('pre-submit quality gate, Prefix-before-fullName, diacritic Karnataka, and Opt-in matching', () => {
+  const ctx = { url: 'https://wd1.myworkdayjobs.com/acme/job/1', location: 'Bengaluru, India' };
+  assert.equal(resolveField({ label: 'Prefix Select One', widget: 'aria_listbox', options: ['Mr.', 'Ms.', 'Dr.'] }, ctx).value, 'Mr.');
+  assert.equal(matchOption('Karnataka', ['Andhra Pradesh', 'Karnātaka', 'Maharashtra'])?.option.label, 'Karnataka');
+  assert.equal(matchOption('Yes', ['Opt out', 'Opt in'])?.option.label, 'Opt in');
+
+  const bad = validatePreSubmitQuality({
+    filled: [
+      { label: 'Prefix Select One', value: 'Shivam Mahajan' },
+      { label: 'Do you consent to the privacy policy?', value: 'false' },
+      { label: 'Target start date', value: '2026-08-10' },
+      { label: 'Why us?', value: 'As an AI, I cannot access [insert company name].' },
+      { label: 'Country', value: 'Select...' },
+      { label: 'Phone', value: 'ABCDE1234F' },
+    ],
+    resumePath: 'D:\\nonexistent\\tiny.pdf',
+    requireResume: true,
+    todayIso: '2027-01-01',
+  });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.issues.includes('RESUME_MISSING'));
+  assert.ok(bad.issues.some((x) => x.startsWith('NAME_IN_PREFIX')));
+  assert.ok(bad.issues.some((x) => x.startsWith('NEG_CONSENT')));
+  assert.ok(bad.issues.some((x) => x.startsWith('PAST_DATE')));
+  assert.ok(bad.issues.some((x) => x.startsWith('LLM_SLOP')));
+  assert.ok(bad.issues.some((x) => x.startsWith('PLACEHOLDER')));
+  assert.ok(bad.issues.includes('PAN_IN_PHONE'));
+
+  const ok = validatePreSubmitQuality({
+    filled: [{ label: 'Prefix', value: 'Mr.' }, { label: 'Privacy Notice', value: 'Yes' }],
+    resumePath: path.join(process.cwd(), 'state/autoapply/resumes/metric-edition/MASTER.pdf'),
+    requireResume: true,
+    todayIso: '2027-01-01',
+  });
+  assert.equal(ok.ok, true);
 });
 
 console.log(`\n${passed} assertions passed.`);

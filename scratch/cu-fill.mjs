@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { activateTab, connectCdp, DEFAULT_CDP_PORT, ensureAnchorAndCloseTab, listTargets, navigateTab, pickTarget } from './lib/cdp.mjs';
 import { formatBlindReport, inspectTab } from './cu-inspect.mjs';
 import { buildQaDocumentation } from '../scripts/document-qa.mjs';
-import { matchConsentOption, matchOption, matchUnlistedSchoolOption, loadCandidate, resolveBatch } from './lib/value-finder.mjs';
+import { matchConsentOption, matchOption, matchUnlistedSchoolOption, loadCandidate, resolveBatch, validatePreSubmitQuality } from './lib/value-finder.mjs';
 import { getImapConfig, injectGreenhouseSecurityOtp, pollGreenhouseOtp, pollWorkdayVerificationEmail } from './lib/gh-otp.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { captureAndRecordConfirmation } from './record-manual-confirm.mjs';
@@ -2119,13 +2119,21 @@ export async function fillTab(opts = {}) {
         return snap;
       };
 
+      const plannedResumePath = plan.find((item) => item.field.type === 'file' && !/cover/i.test(String(item.field.label || item.field.name || '')))?.value || '';
+      const qualityCheck = validatePreSubmitQuality({ filled, resumePath: plannedResumePath, requireResume: false });
       const nonOtpReqUnresolved = reqUnresolved.filter((f) => !isOtpSecurityField(f));
       const brokenLocCombo = nonOtpReqUnresolved.some((f) =>
         /location|city|country/i.test(`${f.label || ''} ${f.name || ''}`) &&
         failed.some((x) => x.index === f.index && /No dropdown options rendered/i.test(String(x.reason || '')))
       );
       const canSolvePreGate = Boolean(afterReport.securityCodePrompt && nonOtpReqUnresolved.length === 0 && !(afterReport.captchaDetected && !isLever) && getImapConfig().configured);
-      if (nonOtpReqUnresolved.length > 0 || (afterReport.securityCodePrompt && !canSolvePreGate) || (afterReport.captchaDetected && !isLever)) {
+      if (!qualityCheck.ok) {
+        submitResult = {
+          attempted: false,
+          reason: `PRE_SUBMIT_QUALITY_BLOCK:${qualityCheck.issues.slice(0, 3).join(',')}`,
+          qualityIssues: qualityCheck.issues,
+        };
+      } else if (nonOtpReqUnresolved.length > 0 || (afterReport.securityCodePrompt && !canSolvePreGate) || (afterReport.captchaDetected && !isLever)) {
         submitResult = {
           attempted: false,
           reason: afterReport.securityCodePrompt

@@ -633,8 +633,8 @@ export async function fetchAtsPostingMetadata(rawUrl, timeoutMs = 5000) {
 }
 
 const OPTION_BUCKETS = {
-  yes: ['yes', 'y', 'true', 'i agree', 'agree', 'i accept', 'accept', 'acknowledge', 'i acknowledge', 'confirm', 'i confirm', 'authorized', 'eligible'],
-  no: ['no', 'n', 'false', 'decline', 'do not', 'i do not', 'not applicable'],
+  yes: ['yes', 'y', 'true', 'opt in', 'opt-in', 'i agree', 'agree', 'i accept', 'accept', 'acknowledge', 'i acknowledge', 'confirm', 'i confirm', 'authorized', 'eligible'],
+  no: ['no', 'n', 'false', 'opt out', 'opt-out', 'decline', 'do not', 'i do not', 'not applicable'],
   na: ['n/a', 'not applicable', 'none of the above', 'does not apply'],
   immediate: ['immediate', 'immediately', '0 days', '0 - 15 days', '0-15 days', '0 to 15', 'less than 15', 'available immediately', 'now', 'none', '0'],
   male: ['male', 'man', 'he/him', 'he / him'],
@@ -648,10 +648,9 @@ const OPTION_BUCKETS = {
 };
 
 function normalizeOptText(opt) {
-  // Strip leading enumeration prefixes ('1. ', '2) ') — GH templates number
-  // their options and the prefix defeats exact/startsWith matching (WAVE-108).
+  // Strip leading enumeration prefixes ('1. ', '2) ') and Unicode diacritics (e.g. Workday 'Karnātaka' -> 'Karnataka').
   const raw = typeof opt === 'string' ? opt : (opt?.label ?? opt?.text ?? opt?.title ?? opt?.value ?? '');
-  return normalizeText(String(raw).replace(/^\s*\d+\s*[.)]\s*/, ''));
+  return normalizeText(String(raw).replace(/^\s*\d+\s*[.)]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
 }
 
 /**
@@ -1089,7 +1088,9 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     return hit(`${p.firstName} ${p.lastName}`.trim(), 'personal.electronicSignature', 0.98);
   }
   if (/father.?s?\s*name/.test(fullHint)) return hit(facts.fatherName || p.fatherName, 'personal.fatherName', 0.99);
-  if ((/^(?:full.?name|legal.?name|candidate.?name|your name|name)$/.test(labelClean) || /_systemfield_name/.test(attrStr) || /\b(full.?name|legal.?name|legal\s+first\s+name\s+and\s+(?:legal\s+)?last\s+name|candidate.?name|your name)\b/.test(fullHint)) && !/father|mother|company|employer|university|school|referr/.test(fullHint)) {
+  // Prefix/Salutation MUST precede fullName so Workday "Prefix Select One" never receives "Shivam Mahajan".
+  if (/\b(prefix|salutation|honourific|honorific)\b/.test(fullHint)) return hit(p.prefix || 'Mr.', 'personal.prefix', 0.97);
+  if ((/^(?:full.?name|legal.?name|candidate.?name|your name|name)$/.test(labelClean) || /_systemfield_name/.test(attrStr) || /\b(full.?name|legal.?name|legal\s+first\s+name\s+and\s+(?:legal\s+)?last\s+name|candidate.?name|your name)\b/.test(fullHint)) && !/father|mother|company|employer|university|school|referr|prefix|salutation/.test(fullHint)) {
     return hit(`${p.firstName} ${p.lastName}`.trim(), 'personal.fullName', 0.98);
   }
   if (/\b(email|e-mail)\b/.test(fullHint) && !/friend|referr|manager/.test(fullHint)) return hit(p.email, 'personal.email', 0.99);
@@ -1919,6 +1920,69 @@ export async function resolveBatch(fields, context = {}, { semantic = false, cac
     }
   }
   return results;
+}
+
+/**
+ * Hard pre-submit quality gate preventing low-quality/corrupt resumes or wrong/slop answers
+ * from ever being submitted. Returns { ok, issues }.
+ */
+export function validatePreSubmitQuality({ filled = [], resumePath = '', requireResume = false, todayIso = new Date().toISOString().slice(0, 10) } = {}) {
+  const issues = [];
+  if (requireResume || resumePath) {
+    if (!resumePath || !fs.existsSync(resumePath)) {
+      issues.push('RESUME_MISSING');
+    } else {
+      try {
+        const st = fs.statSync(resumePath);
+        if (st.size < 15_000) issues.push(`RESUME_TOO_SMALL:${st.size}`);
+        const fd = fs.openSync(resumePath, 'r');
+        const head = Buffer.alloc(5);
+        fs.readSync(fd, head, 0, 5, 0);
+        fs.closeSync(fd);
+        if (head.toString('ascii') !== '%PDF-') issues.push('RESUME_NOT_PDF');
+      } catch {
+        issues.push('RESUME_UNREADABLE');
+      }
+    }
+  }
+  const slopRe = /\b(?:as an ai|i don'?t have access|lorem ipsum|\[insert\b|\[your name\]|\[company\s*name\]|todo:)\b|```/i;
+  for (const it of filled || []) {
+    const lbl = String(it?.label || '').replace(/\s+/g, ' ').trim();
+    const val = String(it?.actual ?? it?.value ?? '').trim();
+    const valLow = val.toLowerCase();
+    if (!lbl || !val) continue;
+    if (/^(?:select\.{0,3}|choose\.{0,3}|please\s+select\b.*|--+|none\s+selected)$/i.test(val)) {
+      issues.push(`PLACEHOLDER:${lbl.slice(0, 35)}`);
+    }
+    if (/\b(?:privacy\s*(?:policy|notice)|background\s*(?:check|screening)|data\s*(?:processing|protection))\b/i.test(lbl) && !/\bsms\b|\bmarketing\b|\bnewsletter\b/i.test(lbl) && /^(?:no|false|i do not(?: agree| consent)?)$/i.test(valLow)) {
+      issues.push(`NEG_CONSENT:${lbl.slice(0, 35)}`);
+    }
+    if (/\b(?:target|desired|preferred|expected|anticipated)\s+(?:start|joining)\s+date\b/i.test(lbl) && /^\d{4}-\d{2}-\d{2}$/.test(val) && val < todayIso) {
+      issues.push(`PAST_DATE:${val}`);
+    }
+    if (/\blegally\s+(?:eligible|authorized)\b.*\b(?:us|u\.s\.|united\s+states|uk|united\s+kingdom|canada|germany|eu|europe|singapore)\b/i.test(lbl) && !/\bindia\b/i.test(lbl) && /^(?:yes|true)$/i.test(valLow)) {
+      issues.push(`FALSE_FOREIGN_AUTH:${lbl.slice(0, 35)}`);
+    }
+    if (/\b(?:require|need)\b.*\bsponsorship\b.*\b(?:us|u\.s\.|united\s+states|uk|united\s+kingdom|canada|germany|eu|europe|singapore)\b/i.test(lbl) && !/\bindia\b/i.test(lbl) && /^(?:no|false)$/i.test(valLow)) {
+      issues.push(`FALSE_NO_SPONSORSHIP:${lbl.slice(0, 35)}`);
+    }
+    if (/\b(?:prefix|salutation)\b/i.test(lbl) && /\bshivam\s+mahajan\b/i.test(val)) {
+      issues.push(`NAME_IN_PREFIX:${val.slice(0, 20)}`);
+    }
+    if (/\b(?:phone|mobile|telephone)\b/i.test(lbl) && /^[A-Z]{5}\d{4}[A-Z]$/i.test(val)) {
+      issues.push('PAN_IN_PHONE');
+    }
+    if (/\blinkedin\b/i.test(lbl) && /^https?:\/\//i.test(val) && !/linkedin\.com/i.test(val)) {
+      issues.push('BAD_LINKEDIN_URL');
+    }
+    if (/\bgithub\b/i.test(lbl) && /^https?:\/\//i.test(val) && !/github\.com/i.test(val)) {
+      issues.push('BAD_GITHUB_URL');
+    }
+    if (val.length > 15 && slopRe.test(val)) {
+      issues.push(`LLM_SLOP:${lbl.slice(0, 35)}`);
+    }
+  }
+  return { ok: issues.length === 0, issues };
 }
 
 if (process.argv[1] === __filename) {
