@@ -216,7 +216,7 @@ async function setFileInput(cdp, field, absFilePath) {
     if (!objectId) continue;
     try {
       await cdp.send('DOM.setFileInputFiles', { files: [absFilePath], objectId }, 6000);
-      const isCoverTarget = /cover/i.test(field.label || '');
+      const isCoverTarget = /cover/i.test([field.label, field.id, field.name].join(' '));
       const wantBase = path.basename(absFilePath).toLowerCase();
       const checkAttached = async (dispatchEvents = false) => cdp.evalJs(`(() => {
         const roots = [document];
@@ -1690,7 +1690,15 @@ export async function fillTab(opts = {}) {
       let res;
       try {
         if (f.type === 'file') {
-          res = await setFileInput(cdp, f, String(item.value));
+          // GH embed forms label BOTH file slots "Attach" (label carries no "cover" hint);
+          // the plan item's rule (cover_letter_pdf) is the only reliable isCover signal.
+          // Without it setFileInput filters the cover input OUT (inCover + !isCover) and
+          // the DataTransfer fallback finds no input -> "setFileInputFiles failed after 3 retries".
+          const isCoverRule = /cover/i.test(String(item.rule || '')) || /cover/i.test(String(item.value || ''));
+          const fieldForUpload = isCoverRule && !/cover/i.test(String(f.label || ''))
+            ? { ...f, label: `${f.label || ''} cover letter`, id: /cover/i.test(f.id || '') ? f.id : (f.id || 'cover_letter') }
+            : f;
+          res = await setFileInput(cdp, fieldForUpload, String(item.value));
         } else if (f.id === 'location-input' || (f.name === 'location' && beforeReport.ats === 'lever')) {
           res = await setLeverLocation(cdp, f, item.value);
         } else if (f.type === 'radio') {
@@ -2244,6 +2252,27 @@ export async function fillTab(opts = {}) {
                   realPostSettledAt = 0;
                   await dispatchMouseClick(cdp, retryPt.cx, retryPt.cy);
                   postConfirm = await waitSubmitOutcome();
+                }
+              }
+
+              // Attach grounded cover-letter PDF if ATS rejects submit for an unflagged cover letter (e.g. Newsweek GH)
+              if (postConfirm && postConfirm.pageState !== 'APPLIED_CONFIRMATION' && (postConfirm.errors || []).some((e) => /cover[\s_-]*letter\s+is\s+required/i.test(e))) {
+                const vf = await import('./lib/value-finder.mjs');
+                const coverPdf = [
+                  path.join(vf.REPO_ROOT, 'state/autoapply/portal-review/cover-letter.pdf'),
+                  path.join(vf.REPO_ROOT, 'state/autoapply/resumes/Shivam_Mahajan_Cover_Letter.pdf'),
+                ].find((cp) => fs.existsSync(cp));
+                if (coverPdf) {
+                  const coverRes = await setFileInput(cdp, { id: 'cover_letter', name: 'cover_letter', label: 'Cover Letter' }, coverPdf).catch(() => ({ ok: false }));
+                  if (coverRes?.ok) {
+                    await new Promise((r) => setTimeout(r, 1200));
+                    const retryPt = await measureSubmitButtonPoint(subBtn.text, true) || clickPt;
+                    if (retryPt && Number.isFinite(retryPt.cx)) {
+                      realPostSettledAt = 0;
+                      await dispatchMouseClick(cdp, retryPt.cx, retryPt.cy);
+                      postConfirm = await waitSubmitOutcome();
+                    }
+                  }
                 }
               }
 

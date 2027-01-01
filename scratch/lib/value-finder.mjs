@@ -1015,6 +1015,13 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   // 1. File uploads
   if (fType === 'file') {
     if (/cover.?letter/i.test(fullHint)) {
+      const coverPdf = [
+        path.join(REPO_ROOT, 'state/autoapply/portal-review/cover-letter.pdf'),
+        path.join(REPO_ROOT, 'state/autoapply/resumes/Shivam_Mahajan_Cover_Letter.pdf'),
+      ].find((cp) => fs.existsSync(cp));
+      if ((field.required || context.requireCoverLetter) && coverPdf) {
+        return { value: coverPdf, confidence: 0.95, source: 'candidate.documents', rule: 'cover_letter_pdf', abstained: false };
+      }
       return { value: null, confidence: 0.9, source: 'rule', rule: 'optional_cover_letter_skip', abstained: !field.required, reason: 'Cover letter optional' };
     }
     if ((/\bautofill\b/i.test(fullHint) || /\bapplication\s+limits\b/i.test(fullHint)) && !/^_?systemfield_resume$|^resume$/i.test(`${field.id || ''} ${field.name || ''}`.trim())) {
@@ -1370,21 +1377,34 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\bdeferred compensation\b|\bemployment agreements?\b|\bpost.?employment\b|\brestrictive covenants?\b|\bother\s+restrictions\s+that\s+would\s+prevent\b/i.test(fullHint)) {
     return hit(false, 'workAuthorization.noRestrictions', 0.94);
   }
+  if (/\b(?:if\s+(?:you\s+)?(?:answered|selected|checked)\s+['"]?yes['"]?(?:\s+above|\s+to\s+the\s+above)?|if\s+applicable)\b[,\s:]*(?:please\s+)?(?:provide|describe|list|specify|explain|state)\b/i.test(labelClean) && !/how soon|start|notice|salary|compensation/i.test(labelClean)) {
+    return hit('N/A', 'conditional.notApplicable', 0.94);
+  }
+  if (/^(?:please\s+specify|specify\s+(?:here|below|details)|if\s+other,?\s*(?:please\s+)?specify)$/i.test(labelClean) && !field.options?.length && !/salary|compensation|notice|start/i.test(fullHint)) {
+    return hit('N/A', 'conditional.pleaseSpecify', 0.91);
+  }
   if (/\b(current company|current employer|present employer|where do you currently work)\b/.test(fullHint) && !/\b(start date|end date|reason|discharged|resign|title|agreement|restriction)\b/.test(fullHint)) {
     return hit(/last|most recent/.test(fullHint) ? exp.company : (prof.currentCompany || 'Unemployed'), 'professional.currentCompany', 0.92);
   }
   if (/\b(most recent company|previous employer|previous company|employer name)\b/.test(fullHint) && !/\b(start date|end date|reason|discharged|resign|title)\b/.test(fullHint)) return hit(exp.company, 'experience.company', 0.92);
-  if (/\b(current title|job title|recent title|designation)\b/.test(fullHint)) return hit(exp.title, 'experience.title', 0.93);
+  if (/^(?:current|job|recent|position|role|work)?\s*title$|\b(?:current|job|recent|previous)\s+title\b|\bdesignation\b/i.test(labelClean)) {
+    const salOpts = (field.options || []).map((o) => String((o && o.label) ?? (o && o.value) ?? o));
+    if (salOpts.some((o) => /^(?:mr|mrs|ms|dr|mx)\.?$/i.test(o.trim()))) return hit('Mr', 'personal.salutationTitle', 0.95);
+    return hit(exp.title, 'experience.title', 0.94);
+  }
   if (/currently serving notice/i.test(fullHint)) {
     // Grounded: candidate is available immediately (noticePeriodText=Immediate), so they are NOT serving notice.
     if (field.options?.length) return hit(matchOption('No', field.options, field) ? 'No' : false, 'professional.servingNoticeNo', 0.96);
     return hit('No', 'professional.servingNoticeNo', 0.96);
   }
-  if (/\b(notice.?period|how soon (?:can you|you can|will you|you will) (?:join|start)|when (?:can you|you can|will you|you will) (?:start|join|be available(?:\s+to\s+join)?)|availabilit?y to join|available to join|days notice|earliest (?:start|available|joining)|(?:target|desired|preferred|anticipated)\s+start\s+date)\b/.test(fullHint)) {
+  if (/\b(notice.?period|how\s+much\s+notice|notice\s+(?:do\s+you\s+need|needed|to\s+provide|required|you\s+(?:can|need|have\s+to)\s+give)|how soon (?:can you|you can|will you|you will) (?:join|start)|when (?:can you|you can|will you|you will) (?:start|join|be available(?:\s+to\s+join)?)|availabilit?y to join|available to join|days notice|earliest (?:start|available|joining)|(?:target|desired|preferred|anticipated)\s+start\s+date)\b/.test(fullHint)) {
     if (fType === 'date' || /\bstart\s+date\b/.test(fullHint)) return hit(new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10), 'professional.noticeDate', 0.94);
     if (field.options?.length || fType === 'radio') return hit('Immediate', 'professional.noticePeriodOptions', 0.96);
     if (/\bdays|numeric|number|months|weeks\b/.test(fullHint) || fType === 'number') return hit('0', 'professional.noticePeriodDays', 0.97);
     return hit('Immediate (0 days notice period; available right away)', 'professional.noticePeriodText', 0.94);
+  }
+  if (/\bfull[\s-]?time\s+or\s+(?:a\s+)?part[\s-]?time\b|\bemployment\s+type\b|\bposition\s+type\b/i.test(fullHint)) {
+    return hit('Full-time', 'professional.fullTime', 0.95);
   }
   if (/\b(?:total|overall|relevant)\s+(?:professional|work|industry)?\s*experience\b/i.test(fullHint)) {
     return hit(prof.totalYearsExperience ?? 1, 'professional.totalExperience', 0.95);

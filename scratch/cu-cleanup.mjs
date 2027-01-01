@@ -681,6 +681,15 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
           syncedParked += Number(syncParkedStmt.run(parkedReasonMap.get(r.id), r.id).changes || 0);
           continue;
         }
+        const postedMs = Date.parse(String(p.postedAt || p.publishedAt || p.discoveredAt || '')) || 0;
+        const boostedMs = Date.parse(String(p.boostedAt || '')) || 0;
+        const staleDays = postedMs ? (Date.now() - postedMs) / 86400_000 : 0;
+        const freshBoost = boostedMs && (Date.now() - boostedMs) < 30 * 86400_000;
+        if (staleDays > 540 && !freshBoost) {
+          markNonFitStmt.run('STALE_POSTING_OVER_540D', r.id);
+          movedNonFit++;
+          continue;
+        }
       }
       if (probeLiveCount > 0 && (/greenhouse\.io|lever\.co|ashbyhq\.com|smartrecruiters\.com|breezy\.hr|teamtailor\.com|recruitee\.com|workable\.com|amazon\.jobs/i.test(r.normalized_url || '') || /^https?:\/\/[^/]+\/o\/[^/?#]+/i.test(r.normalized_url || ''))) {
         if (!sa) probeCandidates.push({ id: r.id, url: r.normalized_url });

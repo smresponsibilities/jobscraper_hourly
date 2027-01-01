@@ -1206,6 +1206,12 @@ check('Quant/Tier-1 unlock + priority + Senior/US(Remote)/DC/Ops reject + Quant 
     assert.equal(resolveField({ label: 'Rate your Flutter Competency on a scale of 1 - 10 (with 10 being the strongest).', type: 'text' }, genericCtx).value, '2');
     assert.equal(resolveField({ label: 'On a scale of 1 to 10, rate your Python proficiency', type: 'text' }, genericCtx).value, '8');
     assert.equal(resolveField({ label: 'What is your current and expected compensation', type: 'text' }, genericCtx).value, 'Current: 1044000 INR | Expected: 1200000 INR');
+    assert.equal(resolveField({ label: 'How much notice do you need to provide in order to start a new position?', type: 'textarea' }, genericCtx).value, 'Immediate (0 days notice period; available right away)');
+    assert.equal(resolveField({ label: 'Title', type: 'text' }, genericCtx).value, 'Technology Apprentice');
+    assert.equal(resolveField({ label: 'Title', type: 'select', options: ['Mr', 'Ms', 'Dr'] }, genericCtx).value, 'Mr');
+    assert.equal(resolveField({ label: "If you selected 'Yes' above, please describe your current immigration status", type: 'text' }, genericCtx).value, 'N/A');
+    assert.equal(resolveField({ label: 'Please specify', type: 'text' }, genericCtx).value, 'N/A');
+    assert.equal(resolveField({ label: 'Are you interested in a full-time or a part-time position? *', type: 'select', options: ['Full-time', 'Part-time'] }, genericCtx).value, 'Full-time');
     assert.equal(isQaCacheEntrySafe('Location', [], { action: 'fill_text', textValue: 'I am based in Bengaluru, Karnataka, India.' }), false);
     assert.equal(isQaCacheEntrySafe('Rate your Flutter Competency on a scale of 1 - 10', [], { action: 'fill_text', textValue: 'An 8, and they would explain the missing 2...' }), false);
 
