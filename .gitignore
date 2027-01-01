@@ -83,6 +83,7 @@ state/outreach/
 data/*.sqlite*
 data/applications.db
 STOP_AUTOAPPLY.flag
+PAUSE_CLINE_AUTORESUME.flag
 scripts/state/
 __pycache__/
 *.pyc
