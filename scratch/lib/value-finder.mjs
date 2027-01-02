@@ -1540,6 +1540,9 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\bfull[\s-]?time\s+or\s+(?:a\s+)?part[\s-]?time\b|\bemployment\s+type\b|\bposition\s+type\b/i.test(fullHint)) {
     return hit('Full-time', 'professional.fullTime', 0.95);
   }
+  if (/\b(?:open\s+to|comfortable\s+(?:working|with)|interested\s+in|willing\s+to\s+work)\b.*\bcontract(?:\s+(?:roles?|positions?|basis|engagements?|work))?\b/i.test(fullHint)) {
+    return hit(true, 'confirmedFacts.openToContract', 0.94);
+  }
   if (/\b(?:total|overall|relevant)\s+(?:professional|work|industry)?\s*experience\b/i.test(fullHint)) {
     return hit(prof.totalYearsExperience ?? 1, 'professional.totalExperience', 0.95);
   }

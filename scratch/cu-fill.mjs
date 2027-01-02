@@ -668,7 +668,15 @@ async function setRadioOrToggle(cdp, field, desiredValue) {
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const target = await locateTargets();
-    if (!target?.length) return { ok: false, reason: 'No radio/toggle candidates found' };
+    if (!target?.length) {
+      const axRadio = field.label ? await tryAccessibilityTreeRect(cdp, `${field.label} ${desiredValue}`).catch(() => null) : null;
+      if (axRadio) {
+        await dispatchMouseClick(cdp, axRadio.cx, axRadio.cy);
+        await new Promise((r) => setTimeout(r, 320));
+        return { ok: true, actual: String(desiredValue), method: 'ax_radio_fallback' };
+      }
+      return { ok: false, reason: 'No radio/toggle candidates found' };
+    }
     const m = matchOption(desiredValue, target.map((c) => c.label), field);
     if (!m) return { ok: false, reason: `No radio option match for "${desiredValue}"` };
     const chosen = target[m.option.index];
@@ -1138,15 +1146,56 @@ async function tryReactFiberCombobox(cdp, field, desiredValue) {
   return { ok: true, actual: verifiedText, method: 'fiber_match' };
 }
 
+const AX_HINTS_PATH = path.join(__dirname, '..', 'state', 'autoapply', 'ax-selector-hints.json');
+const AX_HINTS_TTL_MS = 14 * 86400_000;
+
+/** Read a bounded, TTL-checked self-healed AX selector hint (Agentic Plan Caching / Stagehand pattern). */
+export function readAxSelectorHint(labelText, hintsPath = AX_HINTS_PATH) {
+  const key = String(labelText || '').replace(/\*+$/, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 80);
+  if (key.length < 3 || !hintsPath || !fs.existsSync(hintsPath)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(hintsPath, 'utf8'));
+    const hit = data?.[key];
+    if (!hit || (Date.now() - Number(hit.ts || 0)) > AX_HINTS_TTL_MS) return null;
+    return hit;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist a self-healed AX selector hint (bounded to 300 newest entries). */
+export function writeAxSelectorHint(labelText, role, name, hintsPath = AX_HINTS_PATH) {
+  const key = String(labelText || '').replace(/\*+$/, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 80);
+  if (key.length < 3 || !hintsPath || !name) return false;
+  try {
+    let data = {};
+    if (fs.existsSync(hintsPath)) {
+      try { data = JSON.parse(fs.readFileSync(hintsPath, 'utf8')) || {}; } catch { data = {}; }
+    }
+    data[key] = { role: String(role || ''), name: String(name || '').slice(0, 120), ts: Date.now() };
+    const entries = Object.entries(data).sort((a, b) => Number(b[1]?.ts || 0) - Number(a[1]?.ts || 0)).slice(0, 300);
+    fs.mkdirSync(path.dirname(hintsPath), { recursive: true });
+    fs.writeFileSync(hintsPath, JSON.stringify(Object.fromEntries(entries), null, 2), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function tryAccessibilityTreeRect(cdp, labelText) {
   const targetLbl = String(labelText || '').replace(/\*+$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
   if (targetLbl.length < 3) return null;
+  const cachedHint = readAxSelectorHint(targetLbl);
   try {
     await cdp.send('DOM.enable', {}, 3000);
     await cdp.send('Accessibility.enable', {}, 3000);
     const tree = await cdp.send('Accessibility.getFullAXTree', { max_depth: 12 }, 5000);
     const nodes = tree?.result?.nodes || tree?.nodes || [];
-    const match = nodes.find((n) => {
+    const match = (cachedHint && nodes.find((n) => {
+      const role = String(n?.role?.value || '').toLowerCase();
+      const name = String(n?.name?.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      return role === cachedHint.role && name === cachedHint.name.toLowerCase();
+    })) || nodes.find((n) => {
       const role = String(n?.role?.value || '').toLowerCase();
       if (!/textbox|combobox|listbox|checkbox|radio/.test(role)) return false;
       const name = String(n?.name?.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -1156,6 +1205,7 @@ async function tryAccessibilityTreeRect(cdp, labelText) {
     const box = await cdp.send('DOM.getBoxModel', { backendNodeId: match.backendDOMNodeId }, 3000);
     const q = box?.result?.model?.border || box?.model?.border;
     if (!Array.isArray(q) || q.length < 8) return null;
+    writeAxSelectorHint(targetLbl, String(match?.role?.value || '').toLowerCase(), String(match?.name?.value || '').replace(/\s+/g, ' ').trim());
     return { x: Math.round(q[0]), y: Math.round(q[1]), cx: Math.round((q[0] + q[2]) / 2), cy: Math.round((q[1] + q[5]) / 2) };
   } catch {
     return null;

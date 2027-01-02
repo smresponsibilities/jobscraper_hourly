@@ -7,7 +7,7 @@ import { classifyCleanupTabReason, cleanupQueue, loadFinishedJobUrls, loadRefere
 import { classifyPageState, deriveCustomEmbedUrl, detectVisibleCaptchaInIframes, extractCompactAxControls } from './cu-inspect.mjs';
 import { pickTarget } from './lib/cdp.mjs';
 import { filterCandidatesSemantically, resolveGreenhouseEmbedUrl, selectNextCandidates, unparkFixableRows, parkAndCloseRows, loadAttemptMap, bumpAttemptCount, clearAttemptCount } from './cu-run-batch.mjs';
-import { ITI_CONTAINER_SELECTOR, appendFillAuditRecord, buildPlainResumeText, isOtpSecurityField, isUploadTriggerLabel, pickBestSubmitButton } from './cu-fill.mjs';
+import { ITI_CONTAINER_SELECTOR, appendFillAuditRecord, buildPlainResumeText, isOtpSecurityField, isUploadTriggerLabel, pickBestSubmitButton, readAxSelectorHint, writeAxSelectorHint } from './cu-fill.mjs';
 import { ensureEnvLoaded, isQaCacheEntrySafe, purgePoisonedQaCache, resolveWithLlmAndCache, sanitizeUntrustedWebText } from './lib/llm-cache-bridge.mjs';
 import { classifyJobTitlesBatch, classifyQuestionIntentsBatch, classifyRoleArchetypesBatch, isVagueGenericLabel, pickBestRoleArchetypeSync, resolveGroundedMultiCheckbox } from './lib/semantic-router.mjs';
 import { runRetrospectiveQaAudit } from '../scripts/audit-qa-retrospective.mjs';
@@ -1491,6 +1491,19 @@ check('pre-submit quality gate, Prefix-before-fullName, diacritic Karnataka, and
   assert.equal(resolveField({ label: 'Are you able to work on a W2 Status?*', widget: 'combobox', options: ['Yes', 'No'] }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).value, 'No');
   assert.equal(resolveField({ label: 'Are you able to obtain a Public Trust Clearance?*', widget: 'combobox', options: ['Yes', 'No'] }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).value, 'No');
   assert.notEqual(resolveField({ label: "Do you hold a STEM based Bachelor's Degree or higher?*", widget: 'combobox', options: ['Yes', 'No'] }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).rule, 'personal.residency_abstain');
+  assert.equal(resolveField({ label: 'This role is a 12-month contract - are you comfortable working contract positions with no guarantee past the project end date listed?*', widget: 'combobox', options: ['Yes', 'No'] }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).value, 'Yes');
+  // AX selector hint cache round-trip + TTL expiry
+  const hintTmp = path.join(os.tmpdir(), `ax-hints-${Date.now()}.json`);
+  try {
+    assert.equal(writeAxSelectorHint('Work Country*', 'combobox', 'Work Country', hintTmp), true);
+    assert.equal(readAxSelectorHint('Work Country', hintTmp)?.role, 'combobox');
+    assert.equal(readAxSelectorHint('Missing Field', hintTmp), null);
+    const stale = { 'old field': { role: 'textbox', name: 'Old', ts: Date.now() - 20 * 86400_000 } };
+    fs.writeFileSync(hintTmp, JSON.stringify(stale), 'utf8');
+    assert.equal(readAxSelectorHint('Old Field', hintTmp), null);
+  } finally {
+    try { fs.rmSync(hintTmp, { force: true }); } catch {}
+  }
   assert.equal(typeof pickBestSubmitButton, 'function');
   assert.equal(isUploadTriggerLabel('Upload File'), true);
   assert.equal(isUploadTriggerLabel('Attach resume'), true);
