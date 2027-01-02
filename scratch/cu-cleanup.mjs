@@ -729,17 +729,29 @@ export async function cleanupQueue({ probeLiveCount = 0, semanticTitles = false,
     }
 
     // Retire permanent non-fit/geo/closed rejects out of paused_for_review into skipped/skipped_closed (preserves Q02)
-    const pausedRows = db.prepare(`SELECT id, last_error, json_extract(payload, '$.submissionAttempted') AS sa, json_extract(payload, '$.submissionPhase') AS sp, COALESCE(NULLIF(last_error,''), json_extract(payload, '$.reasonCode'), json_extract(payload, '$.reason'), '') AS eff_reason FROM applications WHERE status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '') AND json_extract(payload, '$.submittedAt') IS NULL`).all();
+    const pausedRows = db.prepare(`SELECT id, normalized_url, last_error, json_extract(payload, '$.title') AS title, json_extract(payload, '$.company') AS company, json_extract(payload, '$.location') AS location, json_extract(payload, '$.submissionAttempted') AS sa, json_extract(payload, '$.submissionPhase') AS sp, (payload LIKE '%q02_dispatch_sent%') AS q02_sent, COALESCE(NULLIF(last_error,''), json_extract(payload, '$.reasonCode'), json_extract(payload, '$.reason'), '') AS eff_reason FROM applications WHERE status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '') AND json_extract(payload, '$.submittedAt') IS NULL`).all();
     const retirePausedSkipStmt = db.prepare(`UPDATE applications SET status = 'skipped', owner = NULL, expires = NULL WHERE id = ? AND status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
+    const retirePausedSkipReasonStmt = db.prepare(`UPDATE applications SET status = 'skipped', owner = NULL, expires = NULL, last_error = ? WHERE id = ? AND status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
     const retirePausedClosedStmt = db.prepare(`UPDATE applications SET status = 'skipped_closed', owner = NULL, expires = NULL WHERE id = ? AND status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
     for (const pr of pausedRows) {
       const sa = (pr.sa === 1 || pr.sa === 'true' || pr.sa === true) && !String(pr.sp || '').startsWith('q02_pre_submit');
-      if (sa) continue;
+      if (sa || pr.q02_sent) continue;
       const err = String(pr.eff_reason || '').trim();
       if (/^SR_FORM_UNAVAILABLE$/i.test(err)) {
         movedPausedClosed += Number(retirePausedClosedStmt.run(pr.id).changes || 0);
       } else if (/^(?:CAPTCHA_PRESENT_NON_TECH|GEO_KNOCKOUT|geo_outside_workcountries|ineligible_jd_location|ROLE_MISMATCH|NON_TECH\b|ineligible_role|NO_TRUTHFUL_OPTION(?:\/GEO)?|GEO\/ROLE|GEO\/LANGUAGE|Ineligible role title\/level:|NON_TECH \+ GEO)/i.test(err)) {
         movedPausedNonFit += Number(retirePausedSkipStmt.run(pr.id).changes || 0);
+      } else if (!/q02_dispatch/i.test(err) && (pr.title || pr.location)) {
+        const fit = evaluateCandidateJobFit({
+          title: pr.title || '',
+          company: pr.company || '',
+          location: pr.location || '',
+          url: pr.normalized_url || '',
+        });
+        if (!fit.allowed) {
+          const tag = `PAUSED_NON_FIT:${String(fit.reason || 'non_fit').replace(/\s+/g, ' ').slice(0, 64)}`;
+          movedPausedNonFit += Number(retirePausedSkipReasonStmt.run(tag, pr.id).changes || 0);
+        }
       }
     }
     db.exec('COMMIT');

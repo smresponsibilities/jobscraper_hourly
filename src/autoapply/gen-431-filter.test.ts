@@ -275,6 +275,9 @@ test('Wikipedia occupation leaks & German/EU geo locks rejected cleanly', async 
     assert.equal(evaluateCandidateJobFit(job).allowed, false, `Expected rejected: ${job.title}`);
   }
   assert.equal(evaluateCandidateJobFit({ company: 'CLO Virtual Fashion', title: 'Back-end Developer', location: 'Bengaluru' }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ company: 'NielsenIQ', title: 'Data Scientist', location: 'Vadodara, GJ, in' }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ company: 'Wabtec', title: 'Software Engineer', location: 'Mysore, KA, in' }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ company: 'Acme', title: 'Software Engineer', location: 'Indianapolis, IN' }).allowed, false);
 });
 
 test('P2 discovery helpers: HiringCafe worldwide remote, Workable URL support, and 3-digit Getro collectionIds', async () => {
@@ -308,6 +311,8 @@ test('P2 discovery helpers: HiringCafe worldwide remote, Workable URL support, a
     { company: 'Acron Aviation', title: 'Engineering Tools & Licensing Administrator', location: 'Bengaluru' },
     { company: 'Hudson Manpower', title: 'Transmission Line Design Engineer | Mumbai', location: 'Mumbai' },
     { company: 'Network Connex', title: 'Field Engineer II', location: 'Bengaluru' },
+    { company: 'LinuxBean Solution Pvt Ltd', title: 'CMS- Wordpress Developer', location: 'India' },
+    { company: 'PHONEPE LIMITED', title: 'Software Engineer, Backend (5-7 years)', location: 'Bengaluru' },
     { company: 'Acme UA', title: 'Інженер програмного забезпечення', location: 'Remote' },
   ]) {
     assert.equal(evaluateCandidateJobFit(leak).allowed, false, `Expected reject for ${leak.title}`);
@@ -324,5 +329,11 @@ test('P2 discovery helpers: HiringCafe worldwide remote, Workable URL support, a
   assert.equal(isSafeOutreachEmailSyntax('biopharmabd@genedx.com'), false);
   assert.equal(isSafeOutreachEmailSyntax('international@genedx.com'), false);
   assert.equal(isSafeOutreachEmailSyntax('info@vailexa.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('osa-3p@amazon.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('marketplace@gohighlevel.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('getintouch@trackmind.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('inquiries@uvation.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('mail@buspatrol.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('globaltraining@sophos.com'), false);
   assert.equal(isSafeOutreachEmailSyntax('careers@supabase.com'), true);
 });

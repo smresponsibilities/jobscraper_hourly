@@ -2267,6 +2267,8 @@ export async function fillTab(opts = {}) {
       } else {
         await cdp.send('Network.enable', {}, 4000);
         const networkPosts = [];
+        const submitRespHints = [];
+        const bodyReads = [];
         const reqUrls = new Map();
         const onReq = (ev) => {
           if (ev.request?.method === 'POST' || ev.request?.method === 'PUT') {
@@ -2280,6 +2282,39 @@ export async function fillTab(opts = {}) {
             networkPosts.push({ ...info, status });
             if (status >= 200 && status < 400 && isNonTelemetryPostUrl(info.url)) {
               realPostSettledAt = Date.now();
+            }
+            if (/api\/non-user-graphql|\/applications(?:\/|$)|\/submit\b|job_app/i.test(info.url) && bodyReads.length < 6) {
+              const reqId = ev.requestId;
+              const shortUrl = String(info.url || '').split('?')[0].slice(0, 72);
+              bodyReads.push(
+                cdp.send('Network.getResponseBody', { requestId: reqId }, 2500)
+                  .then((rb) => {
+                    if (!rb || typeof rb.body !== 'string' || !rb.body || rb.body.length > 65536) return;
+                    const raw = rb.base64Encoded ? Buffer.from(rb.body, 'base64').toString('utf8') : rb.body;
+                    try {
+                      const j = JSON.parse(raw);
+                      if (Array.isArray(j?.errors) && j.errors.length) {
+                        submitRespHints.push(`${shortUrl} err=${String(j.errors[0]?.message || j.errors[0]).slice(0, 100)}`);
+                      } else if (j?.data && typeof j.data === 'object') {
+                        const firstKey = Object.keys(j.data)[0] || '';
+                        const val = j.data[firstKey];
+                        if (val && typeof val === 'object') {
+                          const flat = JSON.stringify(val);
+                          if (/blocked|recaptcha|captcha|spam|error|invalid|denied|fail|rejected/i.test(flat)) {
+                            submitRespHints.push(`${shortUrl} ${firstKey}=${flat.slice(0, 140)}`);
+                          } else if (submitRespHints.length < 4 && /submit|apply|create/i.test(firstKey)) {
+                            submitRespHints.push(`${shortUrl} ${firstKey}=ok`);
+                          }
+                        }
+                      }
+                    } catch {
+                      if (/captcha|recaptcha|spam|blocked|error|invalid/i.test(raw)) {
+                        submitRespHints.push(`${shortUrl} raw=${raw.replace(/\s+/g, ' ').slice(0, 100)}`);
+                      }
+                    }
+                  })
+                  .catch(() => {})
+              );
             }
           }
         };
@@ -2455,12 +2490,19 @@ export async function fillTab(opts = {}) {
         if (attemptedSubmit) {
           cdp.off('Network.requestWillBeSent', onReq);
           cdp.off('Network.responseReceived', onResp);
+          if (bodyReads.length) {
+            await Promise.race([
+              Promise.allSettled(bodyReads),
+              new Promise((r) => setTimeout(r, 1500)),
+            ]);
+          }
 
           const okPost = networkPosts.find((p) => p.status >= 200 && p.status < 400 && !/sentry|analytics|datadog|segment|hcaptcha|recaptcha|SetFormValueToFile|Upload|assets?\.|static\.|fonts?|\.png|\.svg|\.css|\.js/i.test(p.url));
           const hasExplicitEndpointPost = Boolean(okPost && okPost.status < 400 && /(?:job_app|applications(?:\/|$)|\bapply\b|candidates\/|submit)/i.test(okPost.url));
           const bodyConfirmText = String((postConfirm?.url || '') + ' ' + (postConfirm?.bodySnippet || '')).toLowerCase();
           const hasConfirmSignal = /thank\s+you|application\s+(?:has\s+been\s+|was\s+|is\s+)?(?:submitted|received|sent)|we(?:'ve|\s+have)\s+received|successfully\s+(?:submitted|applied)|already\s+applied|\/thanks\b|\/confirmation\b/i.test(bodyConfirmText);
           const confirmed = postConfirm?.pageState === 'APPLIED_CONFIRMATION' || (hasExplicitEndpointPost && hasConfirmSignal && !(postConfirm?.errors?.length) && postConfirm?.pageState !== 'ACTIVE_FORM' && postConfirm?.pageState !== 'CAPTCHA_PRESENT' && postConfirm?.pageState !== 'SECURITY_CODE_GATE');
+          const spamOrCaptchaHint = submitRespHints.find((h) => /recaptcha|captcha|spam|blocked/i.test(h));
           const submitReason = confirmed
             ? 'CONFIRMED'
             : (postConfirm?.securityCodePrompt
@@ -2469,7 +2511,9 @@ export async function fillTab(opts = {}) {
                 ? 'CAPTCHA_PRESENT'
                 : (postConfirm?.errors?.[0]
                   ? 'SUBMIT_ERROR:' + String(postConfirm.errors[0]).replace(/\s+/g, ' ').slice(0, 80)
-                  : 'SUBMIT_UNCONFIRMED')));
+                  : (spamOrCaptchaHint
+                    ? 'SUBMIT_BLOCKED:' + spamOrCaptchaHint.slice(0, 80)
+                    : 'SUBMIT_UNCONFIRMED'))));
           submitResult = {
             attempted: true,
             confirmed,
@@ -2477,6 +2521,7 @@ export async function fillTab(opts = {}) {
             pageState: postConfirm?.pageState || 'UNKNOWN',
             errors: postConfirm?.errors || [],
             networkPosts,
+            submitRespHints: submitRespHints.slice(0, 4),
           };
 
           if (confirmed && opts.rowId) {
@@ -2530,6 +2575,7 @@ export async function fillTab(opts = {}) {
       postPageState: submitResult?.pageState || '',
       submitErrors: (submitResult?.errors || []).slice(0, 3).map((e) => String(e).replace(/\s+/g, ' ').slice(0, 140)),
       submitPosts: (submitResult?.networkPosts || []).slice(0, 8).map((p) => ({ m: p.method, s: p.status, u: String(p.url || '').split('?')[0].slice(0, 100) })),
+      submitRespHints: (submitResult?.submitRespHints || []).slice(0, 4),
       items: [
         ...filled.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], value: x.actual ?? x.value, planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: true })),
         ...failed.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: false, reason: x.reason || '' })),
