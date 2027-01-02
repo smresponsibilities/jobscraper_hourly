@@ -1465,6 +1465,8 @@ check('pre-submit quality gate, Prefix-before-fullName, diacritic Karnataka, and
   assert.ok(fillSrc.includes("cdp.on('Page.fileChooserOpened'"), 'Must use Page.fileChooserOpened');
   assert.ok(!fillSrc.includes("cdp.on('Page.fileChooser'"), 'Dead Page.fileChooser event must stay removed');
   assert.ok(fillSrc.includes('typeahead_arrow_enter'), 'Ashby geo-combobox ArrowDown+Enter fallback must exist');
+  assert.ok(fillSrc.includes('hasAshbyPill'), 'Ashby upload confirmation check must detect uploaded filename/replace text');
+  assert.ok(fillSrc.includes("Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')"), 'Lever radio retry must fall back to native checked setter + input/change events');
 });
 
 await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed, LinkedIn denial guard, submit prioritization, skipFiber', async () => {

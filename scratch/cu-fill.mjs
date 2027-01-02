@@ -289,7 +289,15 @@ async function setFileInput(cdp, field, absFilePath) {
           el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
           el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
         }
-        const hasPill = roots.some((r) => [...r.querySelectorAll('.file-preview, [data-testid*="file" i], [class*="uploaded" i], [class*="filename" i], .file-upload__filename, [class*="file-upload"] button, [class*="file-upload"] a, button[aria-label*="remove" i], button[aria-label*="delete" i], button[aria-label*="replace" i]')].some((n) => {
+        const hasAshbyPill = !isCover && Boolean(wantBaseLower) && roots.some((r) => [...r.querySelectorAll('[class*="ashby-application-form-field"] span, [class*="ashby-application-form-field"] p, [class*="ashby-application-form-field"] button, [class*="ashby-application-form-field"] div')].some((n) => {
+          if (n.children && n.children.length > 2) return false;
+          if (n.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]')) return false;
+          const wrapLbl = (n.closest?.('[class*="ashby-application-form-field"]')?.querySelector?.('.ashby-application-form-question-title, label')?.textContent || '').toLowerCase();
+          if (/cover\s*letter/.test(wrapLbl)) return false;
+          const tl = (n.innerText || n.textContent || '').trim().toLowerCase();
+          return tl.includes(wantBaseLower) || /^(?:replace|replace\s+file|upload\s+another(?:\s+file)?)$/.test(tl);
+        }));
+        const hasPill = hasAshbyPill || roots.some((r) => [...r.querySelectorAll('.file-preview, [data-testid*="file" i], [class*="uploaded" i], [class*="filename" i], .file-upload__filename, [class*="file-upload"] button, [class*="file-upload"] a, button[aria-label*="remove" i], button[aria-label*="delete" i], button[aria-label*="replace" i]')].some((n) => {
           if (!isCover && (n.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]') || /cover[-_ ]?letter/i.test(n.closest?.('.file-upload, .field, fieldset, section')?.querySelector?.('label, legend, .label')?.innerText || ''))) return false;
           const t = (n.innerText || n.textContent || n.getAttribute?.('aria-label') || '').trim();
           const tl = t.toLowerCase();
@@ -680,6 +688,13 @@ async function setRadioOrToggle(cdp, field, desiredValue) {
         clickEl.scrollIntoView({ behavior: 'instant', block: 'center' });
         clickEl.click();
         if (hit !== clickEl && !hit.checked) hit.click();
+        if (hit.tagName === 'INPUT' && hit.type === 'radio' && !hit.checked) {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
+          if (setter) setter.call(hit, true);
+          else hit.checked = true;
+          hit.dispatchEvent(new Event('input', { bubbles: true }));
+          hit.dispatchEvent(new Event('change', { bubbles: true }));
+        }
         return true;
       })()`, { timeout: 3500 }).catch(() => false);
     }
@@ -975,7 +990,7 @@ async function readMenuOpts(cdp, fieldId = '') {
       if (wrap) opts = cleanVis([...wrap.querySelectorAll('.select__menu-list [role="option"], .select__option, [role="listbox"] [role="option"], [id^="react-select-"][id*="-option-"]')]);
     }
     if (!opts.length) {
-      opts = cleanVis([...document.querySelectorAll('.select__menu-list [role="option"], .select__option, [class*="select__menu" i] [role="option"], [class*="-menu"] [class*="-option"], [role="listbox"]:not(.iti__country-list) [role="option"], [role="listbox"]:not(.iti__country-list) li, [role="listbox"]:not(.iti__country-list) button, [data-radix-popper-content-wrapper] [role="option"], [id^="downshift-"][role="option"], [id^="react-select-"][id*="-option-"], [id$="-listbox"] li, [id$="-listbox"] [role="option"], [class*="autocomplete" i] [role="option"], [class*="autocomplete" i] li, [class*="suggestion" i] li, [class*="ashby-application-form" i] [role="option"], [class*="ashby-application-form" i] ul li, [class*="ashby" i] [role="option"], button[class*="_option_"], div[class*="_option_"]')]);
+      opts = cleanVis([...document.querySelectorAll('.select__menu-list [role="option"], .select__option, [class*="select__menu" i] [role="option"], [class*="-menu"] [class*="-option"], [role="listbox"]:not(.iti__country-list) [role="option"], [role="listbox"]:not(.iti__country-list) li, [role="listbox"]:not(.iti__country-list) button, [data-radix-popper-content-wrapper] [role="option"], [id^="downshift-"][role="option"], [id^="react-select-"][id*="-option-"], [id$="-listbox"] li, [id$="-listbox"] [role="option"], [class*="autocomplete" i] [role="option"], [class*="autocomplete" i] li, [class*="suggestion" i] li, [class*="ashby-application-form" i] [role="option"], [class*="ashby-application-form" i] ul li, [class*="ashby" i] [role="option"], [class*="_results_"] button, [class*="_dropdown_"] li, button[class*="_option_"], div[class*="_option_"]')]);
     }
     return opts.map((o, idx) => {
       const r = o.getBoundingClientRect();
@@ -1421,16 +1436,19 @@ async function setCombobox(cdp, field, desiredValue, opts = {}) {
           await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, 2000).catch(() => {});
           await new Promise((r) => setTimeout(r, 45));
         }
-        await new Promise((r) => setTimeout(r, 950));
-        menuOpts = await readMenuOpts(cdp, field.id);
+        for (let wp = 0; wp < 3; wp++) {
+          await new Promise((r) => setTimeout(r, wp === 0 ? 700 : 500));
+          menuOpts = await readMenuOpts(cdp, field.id);
+          if (menuOpts?.length) break;
+        }
         if (!menuOpts?.length && /location|city|where are you|based/i.test(field.label || '')) {
           // Keyboard ArrowDown+Enter fallback for Ashby/custom geo popups lacking standard ARIA listbox markup.
           await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
           await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
-          await new Promise((r) => setTimeout(r, 220));
+          await new Promise((r) => setTimeout(r, 240));
           await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
           await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
-          await new Promise((r) => setTimeout(r, 350));
+          await new Promise((r) => setTimeout(r, 380));
           const kbCommitted = await cdp.evalJs(`(() => {
             const id = ${JSON.stringify(field.id || '')};
             const name = ${JSON.stringify(field.name || '')};
@@ -1442,7 +1460,18 @@ async function setCombobox(cdp, field, desiredValue, opts = {}) {
                 return Math.abs(Math.round(b.left) - ${field.rect?.x ?? -9999}) <= 18 && Math.abs(Math.round(b.top) - ${field.rect?.y ?? -9999}) <= 18;
               });
             }
-            const ctrl = el ? (el.closest('.select__control') || el.parentElement) : null;
+            if (!el) {
+              const wantLbl = String(${JSON.stringify(String(field.label || '').replace(/\*+$/, '').slice(0, 60))}).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+              if (wantLbl.length >= 3) {
+                el = [...document.querySelectorAll('input:not([type="hidden"]):not([type="file"]), [role="combobox"]')].find((cand) => {
+                  const w = cand.closest('[class*="ashby-application-form-field"], .field, fieldset, [class*="Field"], [data-automation-id^="formField-"]');
+                  const hd = w?.querySelector('.ashby-application-form-question-title, label, legend, [class*="label" i], [class*="question" i]');
+                  const t = String(hd?.innerText || hd?.textContent || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                  return Boolean(t && (t === wantLbl || t.startsWith(wantLbl) || wantLbl.startsWith(t)));
+                }) || null;
+              }
+            }
+            const ctrl = el ? (el.closest('.select__control, [class*="ashby-application-form-field"]') || el.parentElement) : null;
             const sv = ctrl ? String(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '').trim() : '';
             return sv || String(el?.value || '').trim();
           })()`, { timeout: 2000 }).catch(() => '');
