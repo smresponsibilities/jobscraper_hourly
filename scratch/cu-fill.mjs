@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { activateTab, connectCdp, DEFAULT_CDP_PORT, ensureAnchorAndCloseTab, listTargets, navigateTab, pickTarget } from './lib/cdp.mjs';
 import { formatBlindReport, inspectTab } from './cu-inspect.mjs';
 import { buildQaDocumentation } from '../scripts/document-qa.mjs';
-import { matchConsentOption, matchOption, matchUnlistedSchoolOption, loadCandidate, resolveBatch, validatePreSubmitQuality } from './lib/value-finder.mjs';
+import { isAffirmativeConsentChoice, matchConsentOption, matchOption, matchUnlistedSchoolOption, loadCandidate, resolveBatch, validatePreSubmitQuality } from './lib/value-finder.mjs';
 import { getImapConfig, injectGreenhouseSecurityOtp, pollGreenhouseOtp, pollWorkdayVerificationEmail, recordConsumedOtpCode } from './lib/gh-otp.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { captureAndRecordConfirmation } from './record-manual-confirm.mjs';
@@ -1759,6 +1759,8 @@ export async function fillTab(opts = {}) {
   }, { semantic: Boolean(opts.semantic) });
 
   const plan = [];
+  const abstainByKey = new Map();
+  const fieldAuditKey = (fld) => `${fld?.name || fld?.id || ''}|${String(fld?.label || '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
   for (let i = 0; i < batchFields.length; i++) {
     const f = batchFields[i];
     if (f.type === 'file') {
@@ -1789,17 +1791,27 @@ export async function fillTab(opts = {}) {
     }
 
     if (!f.empty && override === undefined) continue;
-    if (!pred || pred.abstained || pred.value === null || pred.value === undefined) continue;
-    if (f.type === 'checkbox' && f.empty && pred.value === false && override === undefined) continue;
+    if (!pred || pred.abstained || pred.value === null || pred.value === undefined) {
+      if (f.required) abstainByKey.set(fieldAuditKey(f), { rule: pred?.rule || 'abstained', reason: String(pred?.reason || 'no_prediction').slice(0, 120) });
+      continue;
+    }
+    if (f.type === 'checkbox' && f.empty && pred.value === false && override === undefined) {
+      if (f.required) abstainByKey.set(fieldAuditKey(f), { rule: pred?.rule || 'checkbox_false', reason: 'required_checkbox_resolved_false' });
+      continue;
+    }
     if (f.type === 'radio') {
       const choiceText = String(f.choiceLabel || '').trim();
       if (!choiceText || !matchOption(pred.value, [choiceText], f)) continue;
     } else if (f.type === 'checkbox' && (f.isMultiCheckbox || (f.name && f.name.endsWith('[]')))) {
       const choiceText = String(f.choiceLabel || '').trim();
-    if (typeof pred.value === 'boolean') {
-        const trustedMultiRule = pred.rule === 'operator_answer' || /^(?:semantic\.multiCheckbox|skills\.|location\.)/.test(pred.rule || '');
-        if (!pred.value || !choiceText || (!trustedMultiRule && !/^(?:yes|true|i agree|agree|consent|acknowledge|i understand)\b/i.test(choiceText))) continue;
+      if (typeof pred.value === 'boolean') {
+        const trustedMultiRule = pred.rule === 'operator_answer' || /^(?:semantic\.multiCheckbox|skills\.|location\.|declarations\.consent)/.test(pred.rule || '');
+        if (!pred.value || (!trustedMultiRule && !isAffirmativeConsentChoice(choiceText, pred.rule || '')) || (pred.rule === 'declarations.consent' && !isAffirmativeConsentChoice(choiceText, pred.rule))) {
+          if (f.required) abstainByKey.set(fieldAuditKey(f), { rule: pred.rule || 'multi_checkbox_guard', reason: `multi_checkbox_skipped:${choiceText.slice(0, 60)}` });
+          continue;
+        }
       } else if (!choiceText || !matchOption(pred.value, [choiceText], f)) {
+        if (f.required) abstainByKey.set(fieldAuditKey(f), { rule: pred.rule || 'multi_checkbox_mismatch', reason: `choice_mismatch:${choiceText.slice(0, 60)}` });
         continue;
       }
     }
@@ -2085,8 +2097,14 @@ export async function fillTab(opts = {}) {
       for (let i = 0; i < reqUnresolved.length; i++) {
         const cf = reqUnresolved[i];
         const cp = followPreds[i];
-        if (!cp || cp.abstained || cp.value === null || cp.value === undefined) continue;
-        if (cf.type === 'checkbox' && cf.empty && cp.value === false) continue;
+        if (!cp || cp.abstained || cp.value === null || cp.value === undefined) {
+          abstainByKey.set(fieldAuditKey(cf), { rule: cp?.rule || 'cond_abstained', reason: String(cp?.reason || 'no_prediction').slice(0, 120) });
+          continue;
+        }
+        if (cf.type === 'checkbox' && cf.empty && cp.value === false) {
+          abstainByKey.set(fieldAuditKey(cf), { rule: cp?.rule || 'cond_checkbox_false', reason: 'required_checkbox_resolved_false' });
+          continue;
+        }
         let cres;
         try {
           if (cf.widget === 'combobox') {
@@ -2754,7 +2772,21 @@ export async function fillTab(opts = {}) {
         ...filled.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], value: x.actual ?? x.value, planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: true })),
         ...failed.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: false, reason: x.reason || '' })),
       ],
-      reqUnresolved: reqUnresolved.filter((f) => !isOtpSecurityField(f)).map((f) => ({ index: f.index, label: f.label || f.name, type: f.widget || f.type, options: Array.isArray(f.options) ? f.options.slice(0, 12) : [] })),
+      reqUnresolved: reqUnresolved.filter((f) => !isOtpSecurityField(f)).map((f) => {
+        const ab = abstainByKey.get(fieldAuditKey(f));
+        return {
+          index: f.index,
+          id: f.id || '',
+          name: f.name || '',
+          label: f.label || f.name,
+          choiceLabel: f.choiceLabel || '',
+          isMultiCheckbox: Boolean(f.isMultiCheckbox),
+          type: f.widget || f.type,
+          options: Array.isArray(f.options) ? f.options.slice(0, 12) : [],
+          abstainRule: ab?.rule || '',
+          abstainReason: ab?.reason || '',
+        };
+      }),
     }, opts.auditPath);
     if (!opts.auditPath && opts.documentQa === true) {
       try { buildQaDocumentation(); } catch {}

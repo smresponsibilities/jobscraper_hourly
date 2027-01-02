@@ -47,6 +47,8 @@
     "lint:invariants:tighten": "tsx scripts/check-invariants.ts --tighten-ratchet",
     "lint:hardened": "eslint src/autoapply/guardrails/ src/autoapply/workday/ src/autoapply/answers/ src/autoapply/workday-wizard.ts src/autoapply/workday-entry.ts src/autoapply/widgets.ts src/autoapply/authentication.ts src/autoapply/imap-verifier.ts src/autoapply/validation-healer.ts src/autoapply/health-and-ram-watchdog.ts tests/autoapply.spec.ts tests/helpers/",
     "test:fixtures": "playwright test --config=playwright.config.ts",
+    "test:dom-fixtures": "node scratch/test-dom-fixtures.mjs",
+    "test:cu": "node scratch/cu-selftest.mjs && node scratch/test-dom-fixtures.mjs",
     "test:fixtures:fast": "playwright test --config=playwright.config.ts --project=chromium-fixtures --workers=2",
     "test:fixtures:firefox": "playwright test --config=playwright.config.ts --project=firefox-fixtures --workers=1",
     "test:fast": "tsx scripts/test-fast.ts",

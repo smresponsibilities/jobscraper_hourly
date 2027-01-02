@@ -931,6 +931,23 @@ function resolveSkillYears(label, candidate) {
   return { matched: true, skill: 'unlisted', years: candidate.unlistedSkillYears ?? 0 };
 }
 
+const NEG_CONSENT_CHOICE_RE = /\b(?:do\s+not|don'?t|decline|disagree|opt[\s-]?out|not\s+(?:agree|consent|accept|confirm)|withdraw)\b/i;
+const AFFIRM_CONSENT_CHOICE_RE = /^(?:yes|true|i\s+agree|agree|i\s+accept|accept|i\s+have\s+read|i\s+acknowledge|i\s+consent|i\s+confirm|by\s+checking|consent|acknowledge|i\s+understand|confirm|confirmed|acknowledged|accepted|agreed)\b/i;
+
+/**
+ * Single source of truth for whether a checkbox choice label expresses affirmative consent.
+ * Used by both value-finder.mjs and cu-fill.mjs so multi-checkbox consent rules never drift.
+ */
+export function isAffirmativeConsentChoice(choiceText, rule = '') {
+  const txt = normalizeText(choiceText || '');
+  if (txt && NEG_CONSENT_CHOICE_RE.test(txt)) return false;
+  if (AFFIRM_CONSENT_CHOICE_RE.test(txt)) return true;
+  if (rule === 'declarations.consent') {
+    return !txt || /\b(?:data\s+protection|privacy|notice|terms|gdpr|data\s+processing|background\s+check|consent|acknowledge|understand|certify|declare)\b/i.test(txt);
+  }
+  return false;
+}
+
 function coerceResult(rawVal, field, rule, source, confidence, candidate) {
   const fieldType = (field.type || '').toLowerCase();
   const options = field.options || [];
@@ -943,10 +960,9 @@ function coerceResult(rawVal, field, rule, source, confidence, candidate) {
       const vLower = val.trim().toLowerCase();
       const isAffirmStr = /^(?:yes|true|1|agree|i\s+agree|accept|i\s+accept|confirm|i\s+confirm|consent|i\s+consent|consent\s+provided|acknowledge|acknowledged|i\s+acknowledge|accepted|confirmed|i\s+understand|checked)$/i.test(vLower);
       const isNegStr = /^(?:no|false|0|decline|disagree|i\s+do\s+not\s+(?:agree|consent|accept)|do\s+not\s+(?:agree|consent|accept))$/i.test(vLower);
-      const isAffirmChoiceLbl = /^(?:yes|true|i\s+agree|agree|i\s+accept|accept|i\s+have\s+read|i\s+acknowledge|i\s+consent|i\s+confirm|consent|acknowledge|i\s+understand)\b/i.test(choiceLbl);
       if (!inGroup && isAffirmStr) val = true;
       else if (!inGroup && isNegStr) val = false;
-      else if (inGroup && isAffirmStr && isAffirmChoiceLbl && !/\b(?:do\s+not|don'?t|decline|disagree|opt[\s-]?out)\b/i.test(choiceLbl)) val = true;
+      else if (inGroup && isAffirmStr && isAffirmativeConsentChoice(choiceLbl, rule)) val = true;
       else if (choiceLbl) {
         const mChoice = matchOption(val, [choiceLbl], field);
         val = Boolean(mChoice);
@@ -962,7 +978,7 @@ function coerceResult(rawVal, field, rule, source, confidence, candidate) {
       if (trustedGroupRule && choiceLbl) {
         return { value: val, confidence, source, rule, optionMatch: null, abstained: false };
       }
-      if (!val || !choiceLbl || !/^(?:yes|true|i\s+agree|agree|i\s+accept|accept|i\s+have\s+read|i\s+acknowledge|i\s+consent|i\s+confirm|consent|acknowledge|i\s+understand)\b/i.test(choiceLbl)) {
+      if (!val || !isAffirmativeConsentChoice(choiceLbl, rule)) {
         return { value: null, confidence: 0, source, rule, optionMatch: null, abstained: true, reason: 'Refusing boolean coercion on multi-checkbox item' };
       }
       val = true;
@@ -1156,6 +1172,10 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     return hit(/last.?4/.test(fullHint) ? (p.aadhaarLast4 || '4617') : (p.aadhaarNumber || facts.aadhaarNumber), 'personal.aadhaarNumber', 0.99);
   }
 
+  if (/\b(?:address\s*(?:line\s*)?2|apartment|apt\.?|suite|unit)\b/i.test(labelClean) && !/\b(?:address\s*(?:line\s*)?1|city|state|postal|zip|email|linkedin|github|website|url)\b/i.test(labelClean)) {
+    if (field.required) return hit('N/A', 'personal.addressLine2_na', 0.96);
+    return { value: null, confidence: 0, source: 'rule', rule: 'personal.addressLine2_skip', optionMatch: null, abstained: true, reason: 'Optional Address Line 2 left empty instead of duplicating Address Line 1' };
+  }
   if (/\b(?:home\s+)?mailing\s+address\b|\bpermanent\s+address\b|^address\b/.test(fullHint) && !/email|linkedin|github|website|url|postal|zip/.test(fullHint)) {
     return hit(p.address || `${p.city}, ${p.state}, ${p.country}`, 'personal.address', 0.96);
   }
@@ -1432,6 +1452,12 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   }
   if (/\bdeferred compensation\b|\bemployment agreements?\b|\bpost.?employment\b|\brestrictive covenants?\b|\bother\s+restrictions\s+that\s+would\s+prevent\b/i.test(fullHint)) {
     return hit(false, 'workAuthorization.noRestrictions', 0.94);
+  }
+  if (/^(?:if\s+(?:you\s+)?(?:answered|selected|checked)\s+['"]?yes['"]?|if\s+yes\b|if\s+applicable\b)/i.test(labelClean) && !field.options?.length && !['checkbox', 'radio', 'select'].includes(fType) && !/how soon|start|notice|salary|compensation/i.test(labelClean)) {
+    if (field.required === false || /\(optional\)/i.test(labelClean)) {
+      return { value: null, confidence: 0, source: 'rule', rule: 'conditional.optional_skip', optionMatch: null, abstained: true, reason: 'Optional "If yes" follow-up left blank instead of filling boolean' };
+    }
+    return hit('N/A', 'conditional.notApplicable', 0.94);
   }
   if (/\b(?:if\s+(?:you\s+)?(?:answered|selected|checked)\s+['"]?yes['"]?(?:\s+above|\s+to\s+the\s+above)?|if\s+applicable)\b[,\s:]*(?:please\s+)?(?:provide|describe|list|specify|explain|state)\b/i.test(labelClean) && !/how soon|start|notice|salary|compensation/i.test(labelClean)) {
     return hit('N/A', 'conditional.notApplicable', 0.94);
@@ -2121,11 +2147,18 @@ export function validatePreSubmitQuality({ filled = [], resumePath = '', require
     }
   }
   const slopRe = /\b(?:as an ai|i don'?t have access|lorem ipsum|\[insert\b|\[your name\]|\[company\s*name\]|todo:)\b|```/i;
+  let addrLine1Val = '';
+  let addrLine2Val = '';
   for (const it of filled || []) {
     const lbl = String(it?.label || '').replace(/\s+/g, ' ').trim();
     const val = String(it?.actual ?? it?.value ?? '').trim();
     const valLow = val.toLowerCase();
     if (!lbl || !val) continue;
+    if (/\baddress\s*line\s*1\b/i.test(lbl)) addrLine1Val = valLow;
+    if (/\baddress\s*line\s*2\b/i.test(lbl)) addrLine2Val = valLow;
+    if (/^(?:if\s+(?:you\s+)?(?:answered|selected|checked)\s+['"]?yes['"]?|if\s+yes\b)/i.test(lbl) && /^(?:text|textarea)$/i.test(String(it?.type || 'text')) && /^(?:yes|no|true|false)$/i.test(valLow)) {
+      issues.push(`BOOL_IN_CONDITIONAL_TEXT:${lbl.slice(0, 35)}`);
+    }
     if (/^(?:select\.{0,3}|choose\.{0,3}|please\s+select\b.*|--+|none\s+selected)$/i.test(val)) {
       issues.push(`PLACEHOLDER:${lbl.slice(0, 35)}`);
     }
@@ -2162,6 +2195,9 @@ export function validatePreSubmitQuality({ filled = [], resumePath = '', require
     if (val.length > 15 && slopRe.test(val)) {
       issues.push(`LLM_SLOP:${lbl.slice(0, 35)}`);
     }
+  }
+  if (addrLine1Val && addrLine2Val && addrLine1Val.length >= 12 && addrLine1Val === addrLine2Val) {
+    issues.push('ADDR2_DUP_ADDR1');
   }
   return { ok: issues.length === 0, issues };
 }

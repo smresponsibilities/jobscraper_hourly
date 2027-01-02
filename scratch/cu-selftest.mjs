@@ -1485,6 +1485,24 @@ await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed,
   assert.equal(nasq[0]?.value, true);
   const nasqArr = await resolveBatch([{ index: 32, type: 'checkbox', name: 'question_123[]', label: 'Job Applicant Data Protection Notice *', choiceLabel: 'I have read and acknowledge the Job Applicant Data Protection Notice', required: true, empty: true, options: [] }], { url: 'https://job-boards.greenhouse.io/nasdaq/jobs/1', title: 'SWE' }, {});
   assert.equal(nasqArr[0]?.value, true);
+  const nasqLabelOnly = await resolveBatch([{ index: 32, type: 'checkbox', name: 'question_123[]', isMultiCheckbox: true, label: 'Job Applicant Data Protection Notice *', choiceLabel: 'Job Applicant Data Protection Notice *', required: true, empty: true, options: [] }], { url: 'https://job-boards.greenhouse.io/nasdaq/jobs/1', title: 'SWE' }, {});
+  assert.equal(nasqLabelOnly[0]?.value, true);
+  const nasqNeg = await resolveBatch([{ index: 32, type: 'checkbox', name: 'question_123[]', isMultiCheckbox: true, label: 'Job Applicant Data Protection Notice *', choiceLabel: 'I do not agree to the Data Protection Notice', required: true, empty: true, options: [] }], { url: 'https://job-boards.greenhouse.io/nasdaq/jobs/1', title: 'SWE' }, {});
+  assert.equal(nasqNeg[0]?.abstained, true);
+  // 4b. Address Line 2 and "If you answered Yes" open-text regressions
+  assert.equal(resolveField({ label: 'Address Line 2', type: 'text', required: false }, { url: 'https://job-boards.greenhouse.io/nasdaq/jobs/1' }).abstained, true);
+  assert.equal(resolveField({ label: 'Address Line 2', type: 'text', required: true }, { url: 'https://job-boards.greenhouse.io/nasdaq/jobs/1' }).value, 'N/A');
+  assert.equal(resolveField({ label: 'If you answered Yes, you may voluntarily disclose what type of work permit you currently hold and when it expires. (Optional)', type: 'text', required: false }, { url: 'https://job-boards.greenhouse.io/nasdaq/jobs/1' }).abstained, true);
+  assert.equal(resolveField({ label: 'If yes, what locations are you open to?', type: 'text', required: true }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).value, 'N/A');
+  const qBadLive = validatePreSubmitQuality({
+    filled: [
+      { label: 'Address Line 1', type: 'text', value: 'Sri Siva Balaji Coliving PG 10, Bengaluru' },
+      { label: 'Address Line 2', type: 'text', value: 'Sri Siva Balaji Coliving PG 10, Bengaluru' },
+      { label: 'If yes, what locations are you open to?', type: 'text', value: 'No' },
+    ],
+  });
+  assert.ok(qBadLive.issues.includes('ADDR2_DUP_ADDR1'));
+  assert.ok(qBadLive.issues.some((x) => x.startsWith('BOOL_IN_CONDITIONAL_TEXT')));
   // 5. Source contracts: button prioritization, error-echo filter, fiber option arg, skipFiber DOM retry
   const inspSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/cu-inspect.mjs'), 'utf8');
   const fillSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/cu-fill.mjs'), 'utf8');
