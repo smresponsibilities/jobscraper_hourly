@@ -107,6 +107,7 @@ let qaRows = 0;
 let qaHits = 0;
 if (fs.existsSync(QA_DB_PATH)) {
   const qdb = new DatabaseSync(QA_DB_PATH, { readOnly: true });
+  qdb.exec('PRAGMA busy_timeout = 5000;');
   const row = qdb.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(hits), 0) AS h FROM qa_cache').get();
   qaRows = Number(row?.n || 0);
   qaHits = Number(row?.h || 0);

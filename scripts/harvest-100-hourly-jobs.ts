@@ -680,6 +680,7 @@ export async function runHourly100JobsHarvester(): Promise<{
   let totalRawHarvested = 0;
   let totalFitMatched = 0;
   let totalInsertedNew = 0;
+  let freshFastWaveInserts = 0;
   let totalBoostedExisting = 0;
   let wavesRun = 0;
 
@@ -821,7 +822,10 @@ export async function runHourly100JobsHarvester(): Promise<{
               const res = insertStmt.run(candidateId, id, canonicalKey, normUrl, payload);
               if (res.changes > 0) {
                 existingByUrl.set(normUrl, { id, status: 'queued', last_error: '', payload: {} });
-                if (isPrimaryDb) totalInsertedNew++;
+                if (isPrimaryDb) {
+                  totalInsertedNew++;
+                  if (job.ats !== 'workday') freshFastWaveInserts++;
+                }
               }
             } else if (existing.status === 'queued' || existing.status === 'skipped') {
               const p = existing.payload || {};
@@ -911,7 +915,7 @@ export async function runHourly100JobsHarvester(): Promise<{
       }
     }
 
-    if (totalInsertedNew >= minNew) break;
+    if (freshFastWaveInserts >= minNew) break;
   }
 
   // Scheduled Tier-0 Quant/AI-Lab + JobSpy + active-CDP HiringCafe harvest integration
