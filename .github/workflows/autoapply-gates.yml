@@ -19,6 +19,7 @@ jobs:
       - run: npm run lint:hardened
       - run: npm run lint:invariants
       - run: npm test
+      - run: npm run test:cu
       - run: npm run test:autoapply:unit
       - run: npm run test:fixtures
       - run: npm run bench:gaps -- --min-rate=91

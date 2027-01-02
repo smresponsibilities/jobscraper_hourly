@@ -103,15 +103,28 @@ for (const r of db.prepare('SELECT id, normalized_url, status, payload, owner, e
 }
 db.close();
 
-// P5 QA Cache + Learnings
+// P5 QA Cache + Learnings (+ poisoned-cache audit)
 let qaRows = 0;
 let qaHits = 0;
+let qaPoisonRows = 0;
 if (fs.existsSync(QA_DB_PATH)) {
   const qdb = new DatabaseSync(QA_DB_PATH, { readOnly: true });
   qdb.exec('PRAGMA busy_timeout = 5000;');
   const row = qdb.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(hits), 0) AS h FROM qa_cache').get();
   qaRows = Number(row?.n || 0);
   qaHits = Number(row?.h || 0);
+  const pRow = qdb.prepare(`
+    SELECT COUNT(*) AS n FROM qa_cache
+    WHERE lower(decision_json) LIKE '%do not have a linkedin%'
+       OR lower(decision_json) LIKE '%do not have a github%'
+       OR lower(decision_json) LIKE '%do not have a portfolio%'
+       OR lower(decision_json) LIKE '%do not have a resume%'
+       OR lower(decision_json) LIKE '%as an ai%'
+       OR lower(decision_json) LIKE '%lorem ipsum%'
+       OR lower(decision_json) LIKE '%[insert%'
+       OR lower(decision_json) LIKE '%[your name]%'
+  `).get();
+  qaPoisonRows = Number(pRow?.n || 0);
   qdb.close();
 }
 let learningsTotal = 0;
@@ -149,7 +162,8 @@ if (fs.existsSync(LEDGER_PATH)) {
 
 // P6b ATS conversion monitor + P6c fill-quality defect monitor from fills.jsonl
 const scoreFillQuality = (subset) => {
-  const q = { window: subset.length, addrLine2Dup: 0, ifYesTextFilledBool: 0, selectLabelReq: 0, reqUnresolvedNotAttempted: 0, reqUnresolvedIndexCollision: 0, missingAbstainDiag: 0 };
+  const q = { window: subset.length, addrLine2Dup: 0, ifYesTextFilledBool: 0, selectLabelReq: 0, reqUnresolvedNotAttempted: 0, reqUnresolvedIndexCollision: 0, missingAbstainDiag: 0, failedItems: 0, topFailReasons: [] };
+  const failReasons = {};
   for (const r of subset) {
     const items = Array.isArray(r.items) ? r.items : [];
     const itemByKey = new Map();
@@ -158,6 +172,11 @@ const scoreFillQuality = (subset) => {
     let addr1 = '';
     let addr2 = '';
     for (const it of items) {
+      if (it.ok === false) {
+        q.failedItems++;
+        const fk = `${r.ats || 'unknown'}:${it.type || '?'}:${String(it.reason || 'none').slice(0, 45)}`;
+        failReasons[fk] = (failReasons[fk] || 0) + 1;
+      }
       if (it.fieldKey) itemByKey.set(String(it.fieldKey), it);
       itemByIdx.set(it.index, it);
       const lbl = String(it.label || '').trim();
@@ -187,11 +206,12 @@ const scoreFillQuality = (subset) => {
       }
     }
   }
+  q.topFailReasons = Object.entries(failReasons).sort((a, b) => b[1] - a[1]).slice(0, 5);
   return q;
 };
 
 const atsConversion = {};
-let fillQuality = { window: 0, addrLine2Dup: 0, ifYesTextFilledBool: 0, selectLabelReq: 0, reqUnresolvedNotAttempted: 0, reqUnresolvedIndexCollision: 0, missingAbstainDiag: 0 };
+let fillQuality = { window: 0, addrLine2Dup: 0, ifYesTextFilledBool: 0, selectLabelReq: 0, reqUnresolvedNotAttempted: 0, reqUnresolvedIndexCollision: 0, missingAbstainDiag: 0, failedItems: 0, topFailReasons: [] };
 let fillQualityLegacy100 = { ...fillQuality };
 if (fs.existsSync(FILLS_PATH)) {
   const fillRows = [];
@@ -309,9 +329,10 @@ const report = {
       unprobedOtherQueued,
     },
     P5_fill_grounding: {
-      status: qaRows > 0 ? 'OPTIMIZED_WITH_LEARNINGS' : 'PARTIAL',
+      status: qaRows > 0 && qaPoisonRows === 0 ? 'OPTIMIZED_WITH_LEARNINGS' : 'POISONED_QA_CACHE',
       qaCacheRows: qaRows,
       qaCacheHits: qaHits,
+      qaPoisonRows,
       learningsTotal,
       learnings24h,
     },
