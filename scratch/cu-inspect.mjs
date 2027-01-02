@@ -6,7 +6,7 @@ const __filename = new URL(import.meta.url).pathname.replace(/^\/(\w):/, '$1:');
 const __dirname = path.dirname(__filename);
 
 const L = (...lines) => lines.join('\n');
-const PAGE_EXTRACT_EXPR = L(
+export const PAGE_EXTRACT_EXPR = L(
   '(() => {',
   "  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();",
   "  const vis = (el) => { if (!el || el.nodeType !== 1) return false; if (/requiredInput/i.test(String(el.className || ''))) return false; if (el.getAttribute('aria-hidden') === 'true' && !el.closest('.select__control')) return false; const s = el.ownerDocument.defaultView.getComputedStyle(el); if (!s || s.display === 'none' || s.visibility === 'hidden') return false; if (parseFloat(s.opacity) === 0 && !el.classList.contains('select__input')) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };",
@@ -30,7 +30,7 @@ const PAGE_EXTRACT_EXPR = L(
   "    const lby = el.getAttribute('aria-labelledby');",
   "    if (lby) for (const id of lby.split(/\\s+/)) { const ref = (root.getElementById ? root.getElementById(id) : null) || document.getElementById(id); if (ref) p.push(ref.innerText); }",
   "    if (el.id) { const lb = (root.querySelector ? root.querySelector('label[for=\\\"' + CSS.escape(el.id) + '\\\"]') : null) || document.querySelector('label[for=\\\"' + CSS.escape(el.id) + '\\\"]'); if (lb) p.push(lb.innerText); }",
-  "    const cl = el.closest('label'); if (cl) p.push(cl.innerText);",
+  "    const cl = el.closest('label'); if (cl) p.push(labelTextOnly(cl));",
   "    const prevSib = el.previousElementSibling || el.parentElement?.previousElementSibling || el.parentElement?.parentElement?.previousElementSibling;",
   "    if (prevSib && /^(label|span|p|div|strong|h3|h4)$/i.test(prevSib.tagName)) p.push(prevSib.innerText);",
   "    const subWrap = el.closest('.sub-field, .column, .input-wrap, .field-row, li > div');",

@@ -55,9 +55,10 @@ export function isAtsTabUrl(rawUrl) {
 const PARKED_PATH = path.join(REPO_ROOT, 'scratch/parked-manual-rows.txt');
 
 /**
- * Load normalized URLs of jobs already applied/confirmed, paused, parked, or retired in SQLite + manual ledger.
+ * Load normalized URLs of jobs already applied/confirmed, paused, or retired in SQLite + manual ledger.
+ * SQLite status is the single source of truth; parkedPath is retained only for signature compatibility.
  */
-export function loadFinishedJobUrls({ dbPath = DB_PATH, ledgerPath = LEDGER_PATH, parkedPath = PARKED_PATH } = {}) {
+export function loadFinishedJobUrls({ dbPath = DB_PATH, ledgerPath = LEDGER_PATH, parkedPath: _parkedPath = null } = {}) {
   const urls = new Set();
   const add = (raw) => {
     const n = normalizeJobTabUrl(raw);
@@ -67,15 +68,6 @@ export function loadFinishedJobUrls({ dbPath = DB_PATH, ledgerPath = LEDGER_PATH
     if (n.ghKey) urls.add(n.ghKey);
     if (n.ghIdKey) urls.add(n.ghIdKey);
   };
-  let parkedIds = [];
-  if (parkedPath && fs.existsSync(parkedPath)) {
-    try {
-      parkedIds = fs.readFileSync(parkedPath, 'utf8')
-        .split(/\r?\n/)
-        .map((l) => l.match(/^(?:autoaply_|harvest_|hunt_)[a-z0-9_]+/i)?.[0])
-        .filter(Boolean);
-    } catch {}
-  }
   if (fs.existsSync(dbPath)) {
     let db;
     try {
@@ -86,13 +78,6 @@ export function loadFinishedJobUrls({ dbPath = DB_PATH, ledgerPath = LEDGER_PATH
         add(r.normalized_url);
         if (r.jobUrl) add(r.jobUrl);
         if (r.confirmationUrl) add(r.confirmationUrl);
-      }
-      if (parkedIds.length) {
-        const stmt = db.prepare(`SELECT normalized_url FROM applications WHERE id = ?`);
-        for (const pid of parkedIds) {
-          const r = stmt.get(pid);
-          if (r?.normalized_url) add(r.normalized_url);
-        }
       }
     } catch {} finally {
       try { db?.close(); } catch {}
@@ -665,16 +650,7 @@ export async function cleanupQueue({ probeLiveCount = 0, semanticTitles = false,
     const markNonFitStmt = db.prepare(`UPDATE applications SET status = 'skipped', owner = NULL, expires = NULL, last_error = ? WHERE id = ? AND status = 'queued' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
     const markDupStmt = db.prepare(`UPDATE applications SET status = 'skipped_duplicate', owner = NULL, expires = NULL, last_error = ? WHERE id = ? AND status = 'queued' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
 
-    const parkedReasonMap = new Map();
-    if (parkedPath && fs.existsSync(parkedPath)) {
-      for (const line of fs.readFileSync(parkedPath, 'utf8').split(/\r?\n/)) {
-        if (!line.trim() || /\|\s*RECOVERED_AT=/.test(line)) continue;
-        const m = line.match(/^([a-z0-9][a-z0-9_-]*)\s*\|[^|]*\|(.*)$/i);
-        if (m) parkedReasonMap.set(m[1], m[2].trim().slice(0, 180) || 'MANUAL_PARKED');
-      }
-    }
-    const syncParkedStmt = db.prepare(`UPDATE applications SET status = 'paused_for_review', owner = NULL, expires = NULL, last_error = COALESCE(NULLIF(last_error, ''), ?) WHERE id = ? AND status = 'queued' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
-
+    // SQLite status ('paused_for_review') is the single source of truth; parked-manual-rows.txt is append-only audit log.
     let movedNonFit = 0;
     const probeCandidates = [];
     const semanticCheckQueue = [];
@@ -705,10 +681,6 @@ export async function cleanupQueue({ probeLiveCount = 0, semanticTitles = false,
             markNonFitStmt.run('QUEUE_HYGIENE_NON_FIT', r.id);
             movedNonFit++;
           }
-          continue;
-        }
-        if (parkedReasonMap.has(r.id)) {
-          syncedParked += Number(syncParkedStmt.run(parkedReasonMap.get(r.id), r.id).changes || 0);
           continue;
         }
         const postedMs = Date.parse(String(p.postedAt || p.publishedAt || p.discoveredAt || '')) || 0;

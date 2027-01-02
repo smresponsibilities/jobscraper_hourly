@@ -29,7 +29,7 @@ export function pickBestSubmitButton(buttons = []) {
   );
 }
 
-const FIND_SUBMIT_BTN_EXPR = `((doc, hint) => {
+export const FIND_SUBMIT_BTN_EXPR = `((doc, hint) => {
   const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
   const t = (x) => String(x.innerText || x.value || '').trim();
   const ty = (x) => String(x.type || '').toLowerCase();

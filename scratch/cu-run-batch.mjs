@@ -34,17 +34,8 @@ const ATTEMPTS_PATH = path.join(__dirname, 'cu-batch-attempts.json');
 const ATS_PRIORITY = { greenhouse: 0, lever: 1, ashby: 2, breezy: 3, smartrecruiters: 4, teamtailor: 5, recruitee: 5, workable: 5, icims: 6, workday: 4, amazon: 6 };
 const TIER1_QUANT_MAANG_RE = /\b(?:point72|squarepoint|imc(?:\s+trading)?|aqr|qube(?:\s+research)?|worldquant|jump\s+trading|jumptrading|hudson\s+river\s+trading|wehrtyou|hrttalentcommunity|akuna(?:\s+capital)?|tower\s+research|jane\s+street|janestreet|drw|five\s+rings|fiverings|xtx\s+markets|citadel|two\s+sigma|twosigma|d\.?\s*e\.?\s*shaw|millennium|balyasny|optiver|radix|susquehanna|sig\.com|openai|anthropic|perplexity|databricks|snowflake|confluent|cloudflare|clickhouse|modal|baseten|together\s*ai|elevenlabs|sarvam|linear|vercel|posthog|supabase|neon|turso|google|meta|microsoft|amazon|nvidia|apple|netflix|figma|scale\s*ai|ramp|notion|adobe|salesforce|cisco|rubrik|harness|browserstack|razorpay|postman|zscaler)\b/i;
 
-function loadParkedIds() {
-  if (!fs.existsSync(PARKED_PATH)) return new Set();
-  const ids = new Set();
-  for (const line of fs.readFileSync(PARKED_PATH, 'utf8').split(/\r?\n/)) {
-if (/\|\s*RECOVERED_AT=/.test(line)) continue; // recovery lane re-opened this row
-    const m = line.match(/^(?:autoaply_|harvest_|hunt_|best_)[a-z0-9_]+/i);
-    if (m) ids.add(m[0]);
-  }
-  return ids;
-}
-
+// SQLite applications.status ('paused_for_review') is the single source of truth.
+// PARKED_PATH is retained solely as an append-only audit log written by parkRow().
 export function parkRow(rowId, reason, { dbPath = DB_PATH, fileOnly = false } = {}) {
   fs.appendFileSync(PARKED_PATH, `${rowId} | ${new Date().toISOString()} | ${reason}\n`, 'utf8');
   if (!fileOnly && fs.existsSync(dbPath)) {
@@ -231,7 +222,6 @@ export function selectNextCandidates(limit = 20, opts = {}) {
   const includeAmazon = Boolean(opts.includeAmazon || opts.ats === 'amazon');
   const includeWorkday = Boolean(opts.includeWorkday || opts.ats === 'workday');
   const wdHosts = includeWorkday ? loadWorkdayAccountHosts() : new Set();
-  const parked = loadParkedIds();
   const attemptMap = opts.ignoreCooldown ? {} : loadAttemptMap();
   const db = new DatabaseSync(opts.dbPath || DB_PATH, { readOnly: true });
   db.exec('PRAGMA busy_timeout = 10000;');
@@ -274,7 +264,6 @@ export function selectNextCandidates(limit = 20, opts = {}) {
     diag.totalQueued = rows.length + wdCount;
     const scored = [];
     for (const r of rows) {
-      if (parked.has(r.id)) { diag.parked++; continue; }
       const lastErr = String(r.last_error || '');
       if (/\b(?:login needs browser review|404\/expired|no longer available|captcha|sr_intake_blocked|security_code_gate|no_submit_button_found|llm_ungrounded)\b/i.test(lastErr)) {
         diag.erroredSkipped++;

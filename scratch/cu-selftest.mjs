@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { classifyCleanupTabReason, cleanupQueue, loadReferencedScreenshots, maintainSqlite, normalizeJobTabUrl, pruneTerminalPayloads, reconcileSafeQ02PreSubmitLimbo } from './cu-cleanup.mjs';
+import { classifyCleanupTabReason, cleanupQueue, loadFinishedJobUrls, loadReferencedScreenshots, maintainSqlite, normalizeJobTabUrl, pruneTerminalPayloads, reconcileSafeQ02PreSubmitLimbo } from './cu-cleanup.mjs';
 import { classifyPageState, deriveCustomEmbedUrl, detectVisibleCaptchaInIframes, extractCompactAxControls } from './cu-inspect.mjs';
 import { pickTarget } from './lib/cdp.mjs';
 import { filterCandidatesSemantically, resolveGreenhouseEmbedUrl, selectNextCandidates, unparkFixableRows, parkAndCloseRows, loadAttemptMap, bumpAttemptCount, clearAttemptCount } from './cu-run-batch.mjs';
@@ -752,7 +752,7 @@ await checkAsync('P4/P6/P7: Breezy/Workable/TT/Recruitee liveness, Q02 safe roll
 
     const clRes = await cleanupQueue({ probeLiveCount: 0, dbPath: dbFile, parkedPath: parkedFile });
     assert.equal(clRes.movedPolluters, 1);
-    assert.equal(clRes.syncedParked, 1);
+    assert.equal(clRes.syncedParked, 0);
     assert.equal(clRes.movedPausedNonFit, 1);
     assert.equal(clRes.movedPausedClosed, 1);
 
@@ -767,9 +767,16 @@ await checkAsync('P4/P6/P7: Breezy/Workable/TT/Recruitee liveness, Q02 safe roll
     assert.equal(chk.prepare("SELECT status FROM applications WHERE id='q_geo_limbo'").get().status, 'skipped');
     assert.equal(chk.prepare("SELECT status FROM applications WHERE id='p_geo_dead'").get().status, 'skipped');
     assert.equal(chk.prepare("SELECT status FROM applications WHERE id='p_sr_dead'").get().status, 'skipped_closed');
-    assert.equal(chk.prepare("SELECT status, last_error FROM applications WHERE id='q_sync_park'").get().status, 'paused_for_review');
+    // SQLite is single source of truth: a row listed in parked.txt WITHOUT RECOVERED_AT= stays 'queued' if DB says 'queued'.
+    assert.equal(chk.prepare("SELECT status FROM applications WHERE id='q_sync_park'").get().status, 'queued');
     assert.equal(chk.prepare("SELECT status FROM applications WHERE id='q_trainer'").get().status, 'skipped_closed');
     chk.close();
+
+    // Candidate selection and finished-URL tab cleanup must honor SQLite status, not parked.txt.
+    const selAfter = selectNextCandidates(10, { dbPath: dbFile, ignoreCooldown: true });
+    assert.ok(selAfter.some((c) => c.id === 'q_sync_park'), 'Queued row in parked.txt must remain selectable when SQLite status is queued');
+    const finishedAfter = loadFinishedJobUrls({ dbPath: dbFile, ledgerPath: path.join(tmpDir, 'missing-ledger.jsonl'), parkedPath: parkedFile });
+    assert.equal(finishedAfter.has('https://jobs.ashbyhq.com/x/6/application'), false, 'Queued row in parked.txt must not be treated as finished');
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
