@@ -41753,13 +41753,6 @@
     "token": "prophecygov"
   },
   {
-    "name": "prophero",
-    "ats": "greenhouse",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "prophero"
-  },
-  {
     "name": "prophet",
     "ats": "greenhouse",
     "industry": "tech",
@@ -48182,7 +48175,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2027-01-02T09:01:42.730Z"
+    "lastIndiaAt": "2027-01-02T10:04:50.971Z"
   },
   {
     "name": "Ambi Robotics",
@@ -49716,7 +49709,7 @@
     "token": "fa-eqzh-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "Avient",
-    "lastIndiaAt": "2026-12-31T00:01:44.208Z"
+    "lastIndiaAt": "2027-01-02T10:04:50.971Z"
   },
   {
     "name": "Avive",
@@ -109941,7 +109934,7 @@
     "token": "amazon",
     "industry": "tech",
     "source": "curated",
-    "lastIndiaAt": "2027-01-02T09:01:42.730Z"
+    "lastIndiaAt": "2027-01-02T10:04:50.971Z"
   },
   {
     "name": "anaplan",
