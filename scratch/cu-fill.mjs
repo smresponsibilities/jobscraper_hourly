@@ -1156,7 +1156,7 @@ async function tryAccessibilityTreeRect(cdp, labelText) {
     const box = await cdp.send('DOM.getBoxModel', { backendNodeId: match.backendDOMNodeId }, 3000);
     const q = box?.result?.model?.border || box?.model?.border;
     if (!Array.isArray(q) || q.length < 8) return null;
-    return { cx: Math.round((q[0] + q[2]) / 2), cy: Math.round((q[1] + q[5]) / 2) };
+    return { x: Math.round(q[0]), y: Math.round(q[1]), cx: Math.round((q[0] + q[2]) / 2), cy: Math.round((q[1] + q[5]) / 2) };
   } catch {
     return null;
   }
@@ -1935,6 +1935,12 @@ export async function fillTab(opts = {}) {
           }
           res = await setStandardControl(cdp, f, item.value);
           if (!res) res = { ok: false, reason: 'setStandardControl_null' };
+          if (!res.ok && /Element not found/i.test(String(res.reason || '')) && f.label) {
+            const axRect = await tryAccessibilityTreeRect(cdp, f.label).catch(() => null);
+            if (axRect) {
+              res = await setStandardControl(cdp, { ...f, rect: { ...(f.rect || {}), x: axRect.x, y: axRect.y } }, item.value).catch(() => res);
+            }
+          }
           if (!res.ok && (f.type === 'tel' || /phone/i.test(f.label || ''))) {
             const focusedTel = await cdp.evalJs(`(() => {
               const id = ${JSON.stringify(f.id || '')};

@@ -1201,6 +1201,9 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\bwhere are you based\b/i.test(fullHint) && fType === 'textarea') {
     return hit(`${facts.currentLocationOnForms || `${p.city}, ${p.state}, ${p.country}`} (IST, UTC+5:30)`, 'personal.basedFreeText', 0.94);
   }
+  if (/\b(?:u\.?\s*s\.?|american|united\s+states)\s+citizen(?:ship)?\b|\b(?:w-?2\s+status|work\s+on\s+(?:a\s+)?w-?2|public\s+trust\s+clearance)\b/i.test(fullHint)) {
+    return hit(false, 'workAuthorization.usOnlyNo', 0.97);
+  }
   if ((/^(?:country|country\/region)\b/.test(cleanQuestionText(field.label || '')) || field.id === 'country' || /\b(country\/region.*based|which country.*based|(?:in\s+)?what\s+country\s+(?:do|are)\s+you\b|country\s+(?:you\s+)?(?:currently\s+)?(?:live|reside)|where do you currently live|where is your current location|country of residence|citizenship|nationality|choose the country|what is your location|your location|are you based in)\b/.test(fullHint)) && !/phone|code|dial|authorized|sponsor/.test(fullHint)) {
     const opts = (field.options || []).map((o) => String((o && o.label) ?? (o && o.value) ?? o));
     const hasCountryOpt = opts.some((o) => /^(?:india|united states|afghanistan)$/i.test(o.trim()));
@@ -1234,7 +1237,7 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   // Residency yes/no questions: answer ONLY from geography, never from the
   // hybrid QA bank (it once answered "Do you live in Texas?" Yes via the
   // "do you currently live in india" bank entry - WAVE-107 bugfix).
-  if (/\b(?:live|lives|reside|residing|based|located|local to)\b/i.test(fullHint) && !/\b(?:what|which)\s+country\b/i.test(fullHint) && (field.options?.length || fType === 'radio' || field.widget === 'combobox' || ['select', 'combobox'].includes(fType)) && !/work|authorized|sponsor|legally/.test(fullHint)) {
+  if (/\b(?:live|lives|reside|residing|based|located|local to)\b/i.test(fullHint) && !/\b(?:what|which)\s+country\b/i.test(fullHint) && !/\b(?:stem|degree|bachelor|master|project|cloud|ai|web|role|team)\s+based\b|\bbased\s+(?:bachelor|master|degree|stem|on|upon)\b/i.test(fullHint) && (field.options?.length || fType === 'radio' || field.widget === 'combobox' || ['select', 'combobox'].includes(fType)) && !/work|authorized|sponsor|legally/.test(fullHint)) {
     if (/\b(?:india|bangalore|bengaluru|karnataka)\b/i.test(fullHint)) return hit(true, 'personal.livesInIndia', 0.97);
     if (/\b(?:hyderabad|mumbai|pune|chennai|delhi|ncr|noida|gurgaon)\b/i.test(fullHint)) {
       return hit(/\b(relocat|willing|open to|commute)\b/i.test(fullHint), 'personal.otherIndianCityCheck', 0.94);
