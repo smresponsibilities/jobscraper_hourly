@@ -48,6 +48,11 @@ export function cleanSemanticText(str) {
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\bback[\s-]+end\b/gi, 'backend')
+    .replace(/\bfront[\s-]+end\b/gi, 'frontend')
+    .replace(/\bfull[\s-]+stack\b/gi, 'fullstack')
+    .replace(/\bco[\s-]+founder\b/gi, 'cofounder')
+    .replace(/\bagentic[\s-]+ai\b/gi, 'agentic ai')
     .replace(/[*†✱]+/g, ' ')
     .replace(/\((?:required|optional)\)/gi, ' ')
     .replace(/\s+/g, ' ')
@@ -203,28 +208,81 @@ export const QA_INTENT_SPECS = {
     'What is your current or most recent job title or role designation?',
     'Your Job Title at your previous or current company',
   ],
+  nda_confidentiality_agree: [
+    'I acknowledge that all information regarding the company, products, financial data, and trade secrets disclosed during the interview process is confidential',
+    'Confidentiality agreement and non-disclosure acknowledgement for interview candidates',
+  ],
+  itar_export_control_no: [
+    'This position requires ITAR US export control authorization; are you a US citizen?',
+    'This position requires access to information and technology subject to US ITAR or EAR export control regulations; are you a US Person?',
+    'Are you a US citizen, permanent resident, refugee, or asylee under 8 USC for export compliance?',
+  ],
+  government_clearance_none: [
+    'Do you currently hold an active US government or DoD security clearance (Secret, Top Secret, Public Trust)?',
+    'Please select your current security clearance status',
+  ],
+  other_language_none: [
+    'What is your level of French, Spanish, German, or Portuguese proficiency?',
+    'Rate your conversational and written fluency in Spanish or French',
+  ],
+  english_hindi_proficient: [
+    'How do you classify your English skills speaking, reading, and writing?',
+    'What is your proficiency level in English and Hindi languages?',
+  ],
+  prior_org_industry: [
+    'Which industry did your most recent organization belong to?',
+    'What is your current or previous employer industry sector?',
+  ],
+  prior_org_size: [
+    'What is the employee headcount or size of your latest organization?',
+    'How large was the company where you most recently worked?',
+  ],
+  individual_contributor_capacity: [
+    'In your last roles, in what capacity did you work: Individual contributor or People leader?',
+    'Have you worked primarily as an Individual Contributor or Manager?',
+  ],
+  salary_period_annual: [
+    'Choose your salary period (Annual, Yearly, Monthly, or Hourly)',
+    'Select gross or net annual compensation period and currency INR',
+  ],
+  communication_preference_email: [
+    'How should we contact or communicate with you regarding your application?',
+    'Preferred communication method email phone call',
+  ],
+  team_area_engineering: [
+    'Which functional areas, departments, or role families are you most interested in?',
+    'Select the engineering team or technical area you want to join',
+  ],
+  available_start_date_immediate: [
+    'If you join our company, what is your available start date?',
+    'When can you start working with us full time?',
+  ],
+  non_us_state_not_in_us: [
+    'In which US State or Canadian Province do you currently reside?',
+    'Select your state of residence or Not in the US',
+  ],
 };
 
 export const ROLE_ARCHETYPE_SPECS = {
   DATA_ENGINEERING: [
     'Data Engineer ETL PySpark Apache Spark Kafka Snowflake Data Warehouse Pipelines Hive',
-    'Real-time Event Streaming Data Infrastructure Platform Engineer SQL Python',
+    'Real-time Event Streaming Data Infrastructure Platform Engineer SQL Python Analytics Engineer',
   ],
   AI_ML_SYSTEMS: [
-    'Machine Learning Engineer AI Engineer LLM RAG Agents TensorFlow Scikit-learn XGBoost NLP',
-    'Applied AI Inference Evaluation Modeling Python Quantitative Alpha Research',
+    'Machine Learning Engineer AI Engineer LLM RAG Agents Agentic AI AI Builder TensorFlow Scikit-learn XGBoost NLP',
+    'Applied AI Inference Evaluation Modeling Python Quantitative Alpha Research Researcher',
   ],
   BACKEND_DISTRIBUTED: [
-    'Backend Software Engineer Java Spring Boot Python Microservices REST APIs Distributed Systems',
-    'Core Platform Services APIs PostgreSQL OAuth RBAC Risk Technology Automation',
+    'Backend Developer Back-end Engineer Software Engineer Java Spring Boot Python Microservices REST APIs Distributed Systems',
+    'Core Platform Services APIs PostgreSQL OAuth RBAC Risk Technology Business Systems Automation',
   ],
   FULLSTACK_REACT: [
-    'Full Stack Software Engineer React TypeScript Next.js Node.js Express Frontend Backend',
+    'Full Stack Fullstack Software Engineer React TypeScript Next.js Node.js Express Frontend Backend',
     'Product Web Application Engineer UI State WebSockets Angular JavaScript',
   ],
   DEVOPS_CLOUD_PLATFORM: [
     'DevOps Site Reliability Engineer SRE Cloud Infrastructure Jenkins CI/CD Azure GCP Linux',
-    'Observability Grafana Splunk Deployment Automation Security Platform Engineer',
+    'Observability Grafana Splunk Deployment Automation Security AppSec Platform Engineer',
   ],
   SYSTEMS_LOWLEVEL: [
     'C++ Systems Software Engineer Low Latency Multithreading High Performance Computing',
@@ -235,7 +293,7 @@ export const ROLE_ARCHETYPE_SPECS = {
   ],
   GENERAL_SWE: [
     'Software Development Engineer SDE-1 New Grad Intern Algorithms Data Structures',
-    'Founding Associate Software Engineer Generalist Product Engineering',
+    'Founding Associate Software Engineer Generalist Product Engineering Member of Technical Staff',
   ],
 };
 
@@ -248,44 +306,47 @@ export const OUT_OF_STACK_ROLE_ANCHORS = [
   'Embedded Firmware RTOS Microcontroller Bare Metal 5G RAN Telecom Hardware Driver',
   'Salesforce SAP Workday ERP Functional Configuration CRM Billing Support',
   'Credit Analytics Underwriting Risk Banking AVP Assurance Audit Compliance',
+  'System Administrator Helpdesk NOC Computer Repair Operator Field Engineering Supervisor',
+  'GTM Go To Market Sales Business Development Executive Creative Artist Music Video Editor',
+  'Semiconductor ASIC VLSI Layout Power Distribution Outside Plant Hardware Architect',
 ];
 
 export const TITLE_POS_EXAMPLES = [
-  'Software Engineer Backend Distributed Systems Python Java',
-  'Full Stack Software Developer TypeScript React Node.js',
+  'Software Engineer Backend Back-end Distributed Systems Python Java',
+  'Full Stack Fullstack Software Developer TypeScript React Node.js',
   'Data Engineer PySpark Kafka Snowflake ETL Pipelines',
-  'Machine Learning Engineer AI LLM RAG Python',
-  'Forward Deployed Software Engineer AI Systems',
-  'Quantitative Python Developer Trading Risk Systems',
+  'Machine Learning Engineer AI LLM Agentic AI RAG Python',
+  'Forward Deployed Software Engineer AI Builder Research Systems',
+  'Quantitative Python Developer Quantitative Researcher Trading Risk Systems',
   'Site Reliability Engineer DevOps Cloud Kubernetes CI/CD',
   'Android Mobile Software Developer Kotlin Jetpack Compose',
   'Application Security Software Engineer AppSec',
-  'Graduate Software Development Engineer SDE-1 New Grad',
+  'Graduate Software Development Engineer SDE-1 Intern New Grad QA SDET',
 ];
 
 export const TITLE_NEG_EXAMPLES = [
   'AI Tutor Medicine Biology Chemistry Data Annotator',
-  'YouTube Video Creator Editor Graphics Motion Designer',
-  'Civil Structural Engineer Rail Construction Track',
-  'PLC Automation Commissioning Field Electrical Engineer',
-  'Salesforce CRM Administrator Functional Consultant',
+  'YouTube Video Creator Editor Graphics Motion Designer CG Artist',
+  'Civil Structural Engineer Rail Construction Estimator Architect Drafter',
+  'PLC Automation Commissioning Field Engineering Supervisor Electrical Protection Engineer',
+  'Salesforce CRM Administrator Functional Consultant ERP SAP',
   'Sales Account Executive BDR Business Development Representative',
-  'GTM Revenue Operations HubSpot Specialist',
-  'Customer Support Service Desk Helpdesk Technician IT Support',
+  'GTM Go To Market Revenue Operations HubSpot Specialist',
+  'System Administrator IT Support Service Desk Helpdesk Computer Operator Repair Technician',
   'Recruiter Talent Acquisition HR People Operations',
-  'PMO Project Coordinator Scrum Master Program Manager Non-Tech',
-  'Accountant Finance Audit Payroll Tax Specialist',
-  'High Voltage Power Electronics PCB ASIC Hardware Engineer',
-  'Registered Nurse Clinician Dietitian Medical Writer',
-  'Technical Writer Documentation Specialist',
-  'CPU Circuit Silicon Verification SoC Power Engineer',
-  'Field Service Hardware Repair Technician Engineer',
-  'Customer Support Technical Support Specialist Engineer',
-  'System Safety Mechanical Reliability Engineer',
-  'AI Deployment Strategist Business Consultant',
+  'PMO Project Coordinator Scrum Master Program Manager Business Analyst Non-Tech',
+  'Accountant Finance Audit Budget Cost Analyst Underwriter Treasurer Payroll Tax',
+  'High Voltage Power Electronics PCB ASIC VLSI Semiconductor Test Wafer Hardware Engineer',
+  'Registered Nurse Clinician Physician Anesthesiologist Dietitian Pharmacist Therapist',
+  'Technical Writer Documentation Copy Commissioning Editor Grant Writer',
+  'CPU Circuit Silicon Verification SoC Power Mechatronics Robotics Control Engineer',
+  'Field Service Hardware Outside Plant Telecom Maintenance Mechanic Repair Technician',
+  'Customer Support Technical Support Representative Call Center',
+  'System Safety Mechanical Reliability Aerospace Petroleum Engineer',
+  'AI Deployment Strategist Business Consultant Logistics Supply Chain Freight Forwarder',
   'Client Assurance Analyst Security Questionnaires GRC TPRM Compliance',
-  'Co-Founder CMO CFO CPTO Chief Marketing Officer Venture Business',
-  'Music Programmer Creative Curator Hospitality Events',
+  'Co-Founder Cofounder CMO CFO CPTO Chief Marketing Officer Venture Business',
+  'Music Programmer Sound Game Engine Gameplay Character Technical Director Animator',
   'Credit Analytics Risk Underwriting Banking AVP Finance',
   'Network Operations Center NOC L1 Monitoring Support Technician',
 ];
@@ -598,7 +659,7 @@ async function resolveVectorsAndProtos(texts, { dbPath = DEFAULT_VEC_DB, prototy
  * Pure-JS zero-network SIF-salience word + bigram + char-3gram sparse tokenizer (Arora et al. ICLR 2017).
  */
 const LOW_SALIENCE_TOKENS = new Set(['engineer', 'developer', 'software', 'applied', 'remote', 'global', 'years', 'experience', 'work', 'role', 'position', 'job', 'team', 'company', 'this', 'your', 'with', 'for', 'the', 'and', 'you', 'are', 'in', 'to', 'of', 'a', 'or']);
-const HIGH_SALIENCE_TOKENS = new Set(['cmo', 'cfo', 'cpto', 'coo', 'cro', 'co-founder', 'cofounder', 'noc', 'avp', 'assurance', 'credit', 'music', 'tutor', 'salesforce', 'plc', 'civils', 'pyspark', 'kafka', 'snowflake', 'grafana', 'splunk', 'liquibase', 'jenkins', 'resign', 'discharged', 'observability', 'notice', 'sponsorship']);
+const HIGH_SALIENCE_TOKENS = new Set(['cmo', 'cfo', 'cpto', 'coo', 'cro', 'cofounder', 'noc', 'avp', 'assurance', 'credit', 'music', 'tutor', 'salesforce', 'plc', 'civils', 'gtm', 'sysadmin', 'administrator', 'supervisor', 'pyspark', 'kafka', 'snowflake', 'grafana', 'splunk', 'liquibase', 'jenkins', 'resign', 'discharged', 'observability', 'notice', 'sponsorship', 'itar', 'export', 'clearance', 'confidential', 'period', 'backend', 'fullstack', 'frontend', 'devops', 'sre', 'appsec']);
 
 function charNgramTokens(str) {
   const clean = cleanSemanticText(str).toLowerCase();
@@ -632,9 +693,9 @@ const VERIFIED_STACK_FACETS = [
   { re: /\b(?:c\+\+|kotlin|jetpack\s*compose|android|systems|multithreading)\b/i, w: 18 },
 ];
 const MISMATCH_STACK_FACETS = [
-  { re: /\b(?:embedded|firmware|rtos|microcontroller|5g\s+ran|bare[\s-]?metal|verilog|vhdl|fpga|asic)\b/i, w: 85 },
+  { re: /\b(?:embedded|firmware|rtos|microcontroller|5g\s+ran|bare[\s-]?metal|verilog|vhdl|fpga|asic|wafer|semiconductor|outside[\s-]*plant|protection\s+engineer)\b/i, w: 85 },
   { re: /\b(?:salesforce|sap|workday|servicenow|hubspot|oracle\s+erp|dynamics\s*365)\b/i, w: 90 },
-  { re: /\b(?:co-?founder|cmo|cfo|cpto|coo|credit\s+analytics|client\s+assurance|music\s+programmer|\bavp\b|\bnoc\b)\b/i, w: 110 },
+  { re: /\b(?:cofounder|co-?founder|cmo|cfo|cpto|coo|credit\s+analytics|client\s+assurance|music\s+programmer|\bavp\b|\bnoc\b|\bgtm\b|go[\s-]*to[\s-]*market|system(?:s)?\s+administrator|field\s+engineering\s+supervisor|gameplay\s+programmer|sound\s+programmer|character\s+technical\s+director)\b/i, w: 110 },
 ];
 
 export function computeRoleStackMaxSim(text) {

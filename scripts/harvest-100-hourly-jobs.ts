@@ -350,7 +350,7 @@ export async function harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards = 650)
     }), 'utf8');
   } catch {}
 
-  const concurrency = 24;
+  const concurrency = 28;
   for (let i = 0; i < selected.length; i += concurrency) {
     const batch = selected.slice(i, i + concurrency);
     const batchResults = await Promise.all(
@@ -623,9 +623,9 @@ export async function runHourly100JobsHarvester(): Promise<{
   boostedExisting: number;
   wavesRun: number;
 }> {
-  const maxBoards = Number(process.env.HARVEST_MAX_BOARDS || 500);
-  const minNew = Number(process.env.HARVEST_MIN_NEW || 15);
-  const maxWaves = process.env.HARVEST_EXPORT_PATH ? 1 : Number(process.env.HARVEST_MAX_WAVES || 3);
+  const maxBoards = Number(process.env.HARVEST_MAX_BOARDS || 900);
+  const minNew = Number(process.env.HARVEST_MIN_NEW || 40);
+  const maxWaves = process.env.HARVEST_EXPORT_PATH ? 1 : Number(process.env.HARVEST_MAX_WAVES || 4);
   let skipWorkday = process.env.HARVEST_SKIP_WORKDAY === '1';
   if (!skipWorkday && process.env.FORCE_WORKDAY_HARVEST !== '1' && !process.env.HARVEST_EXPORT_PATH) {
     if (fs.existsSync('STOP_AUTOAPPLY.flag')) {

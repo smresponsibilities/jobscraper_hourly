@@ -446,13 +446,18 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 5): Promise<
 
   const indiaQueries = [
     'Software Engineer',
+    'Software Developer',
     'Backend Engineer',
     'Full Stack',
     'AI Engineer',
+    'ML Engineer',
     'Data Engineer',
+    'Data Scientist',
+    'DevOps',
     'SDE',
     'Junior Software',
     'Associate Software',
+    'Graduate Software',
     'Python',
     'Java',
     'Platform Engineer',
@@ -463,7 +468,9 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 5): Promise<
     'Backend Engineer',
     'AI Engineer',
     'Full Stack',
+    'Data Engineer',
     'Python Developer',
+    'Associate Software',
   ];
   const postings: Array<RawPosting & { minYoe?: number | null }> = [];
   const discoveredBoards: BoardSpec[] = [];
@@ -793,7 +800,15 @@ export async function runBestJobsHarvest({
     const dedupKey = canonicalAtsDedupKey(norm);
     if (seenUrls.has(dedupKey)) continue;
     const fit = evaluateCandidateJobFit({ title: hcPost.title, company: hcPost.company, location: hcPost.location, url: norm });
-    if (!fit.allowed || (!fit.isIndia && !hcPost.isRemote && !/\b(?:remote|anywhere|global|worldwide|india)\b/i.test(hcPost.location || ''))) continue;
+    if (!fit.allowed) {
+      const rKey = `hc_${fit.reason || 'fit_rejected'}`;
+      rejectedReasons[rKey] = (rejectedReasons[rKey] || 0) + 1;
+      continue;
+    }
+    if (!fit.isIndia && !hcPost.isRemote && !/\b(?:remote|anywhere|global|worldwide|india)\b/i.test(hcPost.location || '')) {
+      rejectedReasons.hc_non_india_non_remote = (rejectedReasons.hc_non_india_non_remote || 0) + 1;
+      continue;
+    }
     seenUrls.add(dedupKey);
     matched.push({ ...hcPost, url: norm, ats: inferAts(norm), priorityBonus: fit.priorityBonus + 1000, isBengaluru: fit.isBengaluru, isIndia: fit.isIndia });
   }

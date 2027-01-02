@@ -32,13 +32,13 @@ export function loadCandidate(candidatePath = DEFAULT_CANDIDATE_PATH) {
 const METRIC_EDITION_DIR = path.join(REPO_ROOT, 'state/autoapply/resumes/metric-edition');
 
 const ARCHETYPE_MATRIX = {
-  DATA_ENGINEERING: ['data engineer', 'data engineering', 'pyspark', 'apache spark', 'spark', 'snowflake', 'etl', 'data warehouse', 'hive', 'olap', 'clickhouse', 'data pipeline', 'data pipelines', 'airflow', 'databricks', 'dbt', 'kafka', 'quant developer', 'quantitative developer', 'analytics engineer'],
-  AI_ML_SYSTEMS: ['ml engineer', 'machine learning', 'deep learning', 'tensorflow', 'pytorch', 'scikit-learn', 'xgboost', 'llm', 'genai', 'rag', 'nlp', 'ai engineer', 'ai developer', 'ai/ml', 'applied ai', 'ai deployment', 'ai product', 'ai researcher', 'ai agent', 'mlops', 'fine-tuning', 'ml alpha', 'alpha research', 'quantitative researcher', 'quant researcher', 'quant research', 'quantitative research', 'research development', 'quantitative', 'quant', 'deep researcher', 'research scientist'],
-  DEVOPS_CLOUD_PLATFORM: ['devops', 'sre', 'site reliability', 'kubernetes', 'k8s', 'terraform', 'docker', 'ci/cd', 'jenkins', 'aws', 'cloud engineer', 'platform engineer', 'prometheus', 'grafana', 'security engineer', 'application security', 'appsec', 'cloud security', 'infosec', 'devsecops', 'cybersecurity'],
-  FULLSTACK_REACT: ['fullstack', 'react', 'next.js', 'nextjs', 'typescript', 'frontend', 'full stack', 'full-stack', 'node.js', 'html5', 'css3', 'redux', 'tailwind', 'websocket'],
+  DATA_ENGINEERING: ['data engineer', 'data engineering', 'pyspark', 'apache spark', 'spark', 'snowflake', 'etl', 'data warehouse', 'hive', 'olap', 'clickhouse', 'data pipeline', 'data pipelines', 'airflow', 'databricks', 'dbt', 'kafka', 'quant developer', 'quantitative developer', 'analytics engineer', 'big data'],
+  AI_ML_SYSTEMS: ['ml engineer', 'machine learning', 'deep learning', 'tensorflow', 'pytorch', 'scikit-learn', 'xgboost', 'llm', 'genai', 'rag', 'nlp', 'ai engineer', 'ai developer', 'ai/ml', 'applied ai', 'agentic ai', 'ai agent', 'ai builder', 'ai deployment', 'ai product', 'ai researcher', 'mlops', 'fine-tuning', 'ml alpha', 'alpha research', 'quantitative researcher', 'quant researcher', 'quant research', 'quantitative research', 'research development', 'quantitative', 'quant', 'deep researcher', 'research scientist'],
+  DEVOPS_CLOUD_PLATFORM: ['devops', 'sre', 'site reliability', 'kubernetes', 'k8s', 'terraform', 'docker', 'ci/cd', 'jenkins', 'aws', 'cloud engineer', 'platform engineer', 'prometheus', 'grafana', 'security engineer', 'application security', 'appsec', 'cloud security', 'infosec', 'devsecops', 'cybersecurity', 'security'],
+  FULLSTACK_REACT: ['fullstack', 'react', 'next.js', 'nextjs', 'typescript', 'frontend', 'front-end', 'front end', 'full stack', 'full-stack', 'node.js', 'html5', 'css3', 'redux', 'tailwind', 'websocket'],
   SYSTEMS_LOWLEVEL: ['c++', 'c99', 'rust', 'webassembly', 'wasm', 'embedded', 'kernel', 'systems programming', 'low-level', 'low latency', 'low-latency', 'hpc', 'multithreading', 'posix', 'simd'],
-  BACKEND_DISTRIBUTED: ['java', 'spring boot', 'kafka', 'microservices', 'rest api', 'distributed systems', 'golang', 'postgresql', 'redis', 'oauth', 'mtls', 'rbac', 'backend', 'bpa', 'automation', 'workflow', 'python', 'api', 'risk technology'],
-  GENERAL_SWE: ['software engineer', 'software developer', 'sde', 'developer', 'data structures', 'algorithms', 'object oriented', 'git'],
+  BACKEND_DISTRIBUTED: ['java', 'spring boot', 'kafka', 'microservices', 'rest api', 'distributed systems', 'golang', 'postgresql', 'redis', 'oauth', 'mtls', 'rbac', 'backend', 'back-end', 'back end', 'bpa', 'automation', 'workflow', 'python', 'api', 'risk technology', 'business systems'],
+  GENERAL_SWE: ['software engineer', 'software developer', 'sde', 'developer', 'data structures', 'algorithms', 'object oriented', 'git', 'qa', 'sdet', 'test engineer'],
 };
 
 function verifyMetricPair(pdfPath, hashes) {
@@ -64,12 +64,12 @@ export function selectVerifiedRoleResume(context = {}, editionDir = METRIC_EDITI
   try { hashes = JSON.parse(fs.readFileSync(manifestPath, 'utf8')); } catch { return null; }
   const title = String(context?.title || '').toLowerCase();
   const full = `${title} ${String(context?.description || '').toLowerCase()}`;
-  let role = 'MASTER';
+  let role = 'GENERAL_SWE';
   if (/\bandroid\b/i.test(title) || (!title.trim() && /jetpack compose/i.test(full))) {
     role = 'ANDROID';
   } else {
     let bestScore = 0;
-    let bestArch = 'MASTER';
+    let bestArch = 'GENERAL_SWE';
     for (const [arch, kws] of Object.entries(ARCHETYPE_MATRIX)) {
       const hasKw = (hay, kw) => {
         const esc = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1145,7 +1145,9 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   }
   if (/\b(?:in\s+which\s+)?state\s+or\s+province\b|\bstate\s*\/\s*province\b/i.test(fullHint)) {
     if (field.options?.length) {
-      const m = matchOption(p.state || 'Karnataka', field.options, field) || matchOption('Outside US/Canada', field.options, field);
+      const m = [p.state || 'Karnataka', 'Not in the US', 'Not in US', 'Outside US/Canada', 'Outside the US', 'Not Applicable', 'International']
+        .map((c) => matchOption(c, field.options, field))
+        .find(Boolean);
       if (m?.option?.label) return hit(m.option.label, 'personal.state', 0.95);
     } else {
       return hit(p.state || 'Karnataka', 'personal.state', 0.95);
@@ -1258,14 +1260,28 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     return hit(String(field.choiceLabel), 'professional.noticeImmediateRadio', 0.94);
   }
   // Foreign-language proficiency (Spanish C1, French B2, etc.): candidate
-  // speaks English + Hindi only (candidate.json) — honest No.
+  // speaks English + Hindi only (candidate.json) — honest No / Cero / None.
   if (/\b(?:spanish|french|german|portuguese|mandarin|chinese|japanese|korean|italian|dutch|arabic|russian)\b/i.test(fullHint) && /\b(?:level|proficiency|fluency|speak|speaking)\b/i.test(fullHint) && (field.options?.length || field.widget === 'combobox' || ['select', 'combobox'].includes(fType))) {
+    if (field.options?.length) {
+      const zeroPick = ['None', 'Zero', 'Cero', 'No', 'Not applicable', 'No proficiency'].find((c) => matchOption(c, field.options, field));
+      if (zeroPick) return hit(zeroPick, 'personal.noForeignLanguage', 0.94);
+    }
     return hit(false, 'personal.noForeignLanguage', 0.93);
   }
-  // English proficiency level pickers (abstains honestly when no fluent option).
-  if (/\benglish\b/.test(fullHint) && /\b(level|proficiency|fluency)\b/.test(fullHint) && field.options?.length) {
-    const cefr = (field.options || []).map((o) => String((o && o.label) ?? (o && o.value) ?? o).trim()).filter((s) => /^[a-c][12]$/i.test(s));
-    if (cefr.length >= 3) return hit('C1', 'professional.englishLevelCefr', 0.9);
+  if (/\bhindi\b/i.test(fullHint) && /\b(?:level|proficiency|fluency|speak|speaking)\b/i.test(fullHint)) {
+    if (field.options?.length) {
+      const hiPick = ['Native', 'Native or bilingual proficiency', 'Fluent', 'Bilingual', 'Proficient', 'Full professional proficiency'].find((c) => matchOption(c, field.options, field));
+      if (hiPick) return hit(hiPick, 'personal.hindiFluent', 0.94);
+    }
+    return hit('Native', 'personal.hindiFluent', 0.94);
+  }
+  // English proficiency level pickers (including "conversational English level" / "speaking, reading and writing").
+  if (/\benglish\b/.test(fullHint) && /\b(level|proficiency|fluency|classify your english|conversational english)\b/.test(fullHint) && field.options?.length) {
+    const cefr = (field.options || []).map((o) => String((o && o.label) ?? (o && o.value) ?? o).trim()).filter((s) => /^[a-c][12]\b/i.test(s));
+    if (cefr.length >= 3) {
+      const c1 = cefr.find((s) => /^c1\b/i.test(s)) || cefr.find((s) => /^c2\b/i.test(s)) || cefr[cefr.length - 1];
+      return hit(c1, 'professional.englishLevelCefr', 0.92);
+    }
     for (const desired of ['Fluent', 'Full professional', 'Full professional proficiency', 'Professional working proficiency', 'Business fluent', 'Advanced', 'Proficient', 'Native or bilingual proficiency']) {
       const m = matchOption(desired, field.options, field);
       if (m) return { value: m.option.label, confidence: 0.9, source: 'deterministic', rule: 'professional.englishLevel', optionMatch: m, abstained: false };
@@ -1306,7 +1322,7 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\b(?:second|2nd|third|3rd|prior to last)\b/.test(fullHint) && /\b(employer|company|job title|title|start date|end date|reason|discharged|resign)\b/.test(fullHint)) {
     return hit(/\b(discharged|resign)\b/.test(fullHint) ? false : 'N/A', 'experience.secondEmployerNotApplicable', 0.94);
   }
-  if (/\bstart.?date\b/.test(fullHint) && /\b(employer|company|employment|work)\b/.test(fullHint)) {
+  if (/\bstart.?date\b/.test(fullHint) && /\b(employer|company|employment|work)\b/.test(fullHint) && !/\b(available|earliest|desired|preferred|anticipated|target|if you join|join our|start working)\b/.test(fullHint)) {
     const sd = exp.startDate || '2025-08';
     return hit(fType === 'date' && /^\d{4}-\d{2}$/.test(sd) ? `${sd}-01` : sd, 'experience.startDate', 0.94);
   }
@@ -1418,11 +1434,56 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     if (field.options?.length) return hit(matchOption('No', field.options, field) ? 'No' : false, 'professional.servingNoticeNo', 0.96);
     return hit('No', 'professional.servingNoticeNo', 0.96);
   }
-  if (/\b(notice.?period|how\s+much\s+notice|notice\s+(?:do\s+you\s+need|needed|to\s+provide|required|you\s+(?:can|need|have\s+to)\s+give)|how soon (?:can you|you can|will you|you will) (?:join|start)|when (?:can you|you can|will you|you will) (?:start|join|be available(?:\s+to\s+join)?)|availabilit?y to join|available to join|days notice|earliest (?:start|available|joining)|(?:target|desired|preferred|anticipated)\s+start\s+date)\b/.test(fullHint)) {
+  if (/\b(notice.?period|how\s+much\s+notice|notice\s+(?:do\s+you\s+need|needed|to\s+provide|required|you\s+(?:can|need|have\s+to)\s+give)|how soon (?:can you|you can|will you|you will) (?:join|start)|when (?:can you|you can|will you|you will|could you) (?:start|join|be available(?:\s+to\s+(?:join|start))?)|availabilit?y to join|available to (?:join|start)|days notice|earliest (?:start|available|joining)|(?:target|desired|preferred|anticipated|available)\s+start\s+date)\b/.test(fullHint)) {
     if (fType === 'date' || /\bstart\s+date\b/.test(fullHint)) return hit(new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10), 'professional.noticeDate', 0.94);
     if (field.options?.length || fType === 'radio') return hit('Immediate', 'professional.noticePeriodOptions', 0.96);
     if (/\bdays|numeric|number|months|weeks\b/.test(fullHint) || fType === 'number') return hit('0', 'professional.noticePeriodDays', 0.97);
     return hit('Immediate (0 days notice period; available right away)', 'professional.noticePeriodText', 0.94);
+  }
+  // Additional high-frequency ATS compliance, Morgan Stanley history, and preferences
+  if (/\b(?:va\s+id|veterans?\s+affairs\s+id|enrolled\s+member\s+of\s+the\s+seneca)\b/i.test(fullHint)) {
+    if (field.options?.length) {
+      const mNo = ['I do not have a VA ID', 'No', 'Not applicable'].find((c) => matchOption(c, field.options, field));
+      if (mNo) return hit(mNo, 'personal.vaIdNo', 0.95);
+    }
+    return hit(false, 'personal.vaIdNo', 0.95);
+  }
+  if (/\b(?:salary|compensation)\s+period\b|\bchoose your salary period\b/i.test(fullHint)) {
+    const pickPer = ['Annual', 'Yearly', 'Year', 'Per Year'].find((c) => !field.options?.length || matchOption(c, field.options, field)) || 'Annual';
+    return hit(pickPer, 'professional.salaryPeriodAnnual', 0.94);
+  }
+  if (/^\s*gross or net\s*\??$/i.test(labelClean)) {
+    return hit('Gross', 'professional.salaryGross', 0.94);
+  }
+  if (/\bcurrency\b.*\b(?:salary|compensation|expectation)\b|\bselect the currency\b/i.test(fullHint)) {
+    return hit('INR', 'professional.salaryCurrency', 0.95);
+  }
+  if (/\b(?:industry|sector)\b.*\b(?:last|previous|current|recent)\s+(?:organization|company|employer)s?\b|\b(?:current|previous)\s+industry\b/i.test(fullHint)) {
+    if (field.options?.length) {
+      const indPick = ['Financial Services', 'FinTech', 'Banking', 'Information Technology', 'Technology', 'Software'].find((c) => matchOption(c, field.options, field));
+      if (indPick) return hit(indPick, 'experience.industry', 0.93);
+    }
+    return hit('Financial Services / Information Technology', 'experience.industry', 0.93);
+  }
+  if (/\bsize of your (?:latest|last|most recent) organization\b|\bcompany size\b/i.test(fullHint) && field.options?.length) {
+    const szPick = ['10,000+', '5,000+', '1,000+', '500+'].find((c) => matchOption(c, field.options, field));
+    if (szPick) return hit(szPick, 'experience.orgSize', 0.92);
+  }
+  if (/\bwhat capacity did you work in\b/i.test(fullHint) && field.options?.length) {
+    const capPick = ['Individual contributor', 'Individual Contributor', 'IC'].find((c) => matchOption(c, field.options, field));
+    if (capPick) return hit(capPick, 'experience.icCapacity', 0.93);
+  }
+  if (/\bhow should we communicate with you\b/i.test(fullHint)) {
+    return hit(field.options?.length ? (matchOption('Email', field.options, field)?.option?.label || 'Email') : 'Email', 'preferences.communicateEmail', 0.94);
+  }
+  if (/\b(?:itar|international traffic in arms|u\.?\s*s\.?\s*(?:citizen|lawful permanent resident|refugee|asylee)|export control regulations)\b/i.test(fullHint) && !/\bprivacy\b/i.test(fullHint)) {
+    return hit(false, 'workAuthorization.itarUsPersonNo', 0.95);
+  }
+  if (/\b(?:affinity or consanguinity|government officials?)\b/i.test(fullHint)) {
+    return hit(false, 'declarations.conflict', 0.95);
+  }
+  if (/\bglobally distributed engineering team\b.*\bcommunicating primarily in english\b/i.test(fullHint)) {
+    return hit(true, 'experience.distributedEnglishTeamYes', 0.94);
   }
   if (/\bfull[\s-]?time\s+or\s+(?:a\s+)?part[\s-]?time\b|\bemployment\s+type\b|\bposition\s+type\b/i.test(fullHint)) {
     return hit('Full-time', 'professional.fullTime', 0.95);
@@ -1853,6 +1914,68 @@ function resolveIntentDeterministically(intent, field, context = {}, candidate =
       return pick('Completed fixed-term 1-year Technology Apprenticeship at Morgan Stanley (2025-08 to 2026-08) and graduated B.E. CSE (2026); seeking full-time engineering roles.', intent, 0.91);
     case 'recent_job_title':
       return pick(candidate.experience?.[0]?.title || 'Technology Apprentice', intent, 0.92);
+    case 'nda_confidentiality_agree':
+      if (field.options?.length) {
+        const ack = ['I Acknowledge and Agree', 'Confirmed', 'I agree', 'Yes', 'Agree'].find((c) => matchOption(c, field.options, field));
+        if (ack) return pick(ack, intent, 0.92);
+      }
+      return pick(true, intent, 0.92);
+    case 'itar_export_control_no':
+    case 'government_clearance_none':
+      if (field.options?.length) {
+        const noOpt = ['None', 'No', 'Not a US Citizen', 'N/A'].find((c) => matchOption(c, field.options, field));
+        if (noOpt) return pick(noOpt, intent, 0.92);
+      }
+      return pick(false, intent, 0.92);
+    case 'other_language_none':
+      if (field.options?.length) {
+        const z = ['None', 'Zero', 'Cero', 'No'].find((c) => matchOption(c, field.options, field));
+        if (z) return pick(z, intent, 0.91);
+      }
+      return pick(false, intent, 0.91);
+    case 'english_hindi_proficient':
+      if (field.options?.length) {
+        const fl = ['Fluent', 'Advanced', 'C1', 'Full professional proficiency', 'Proficient'].find((c) => matchOption(c, field.options, field));
+        if (fl) return pick(fl, intent, 0.91);
+      }
+      return pick('Fluent (English, Hindi)', intent, 0.91);
+    case 'prior_org_industry':
+      if (field.options?.length) {
+        const ind = ['Financial Services', 'FinTech', 'Information Technology', 'Technology'].find((c) => matchOption(c, field.options, field));
+        if (ind) return pick(ind, intent, 0.90);
+      }
+      return pick('Financial Services / Information Technology', intent, 0.90);
+    case 'prior_org_size':
+      if (field.options?.length) {
+        const sz = ['10,000+', '5,000+', '1,000+'].find((c) => matchOption(c, field.options, field));
+        if (sz) return pick(sz, intent, 0.90);
+      }
+      return pick('10,000+', intent, 0.90);
+    case 'individual_contributor_capacity':
+      if (field.options?.length) {
+        const ic = ['Individual contributor', 'Individual Contributor'].find((c) => matchOption(c, field.options, field));
+        if (ic) return pick(ic, intent, 0.91);
+      }
+      return pick('Individual contributor', intent, 0.91);
+    case 'salary_period_annual':
+      return pick('Annual', intent, 0.91);
+    case 'communication_preference_email':
+      return pick('Email', intent, 0.91);
+    case 'team_area_engineering':
+      if (field.options?.length) {
+        const tm = ['Software Engineering', 'Engineering', 'Backend', 'Data Engineering', 'Data Science / Analytics'].find((c) => matchOption(c, field.options, field));
+        if (tm) return pick(tm, intent, 0.90);
+      }
+      return pick('Software Engineering', intent, 0.90);
+    case 'available_start_date_immediate':
+      if (fType === 'date') return pick(new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10), intent, 0.92);
+      return pick('Immediate', intent, 0.92);
+    case 'non_us_state_not_in_us':
+      if (field.options?.length) {
+        const ns = ['Not in the US', 'Outside US/Canada', 'Not Applicable', 'Karnataka'].find((c) => matchOption(c, field.options, field));
+        if (ns) return pick(ns, intent, 0.92);
+      }
+      return pick('Karnataka', intent, 0.91);
     default:
       return null;
   }

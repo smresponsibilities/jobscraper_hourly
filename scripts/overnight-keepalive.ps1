@@ -255,13 +255,13 @@ public static class Win32SleepKeepalive {
                 $guardianState = Invoke-RunawayGuardian
                 $storageState = Invoke-WeeklyStorageCleanupIfDue
                 $supplyState = 'ok'
-                if ($cycle -gt 0 -and ($cycle % 40 -eq 0)) {
+                if ($cycle -gt 0 -and ($cycle % 15 -eq 0)) {
                     $osS = Get-CimInstance Win32_OperatingSystem
                     $freeMiBS = [Math]::Round($osS.FreePhysicalMemory / 1024, 0)
                     if ($freeMiBS -ge 900) {
                         $qCntRaw = ('import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync("state/autoapply/portal-review/queue.sqlite",{readOnly:true}); console.log(db.prepare("SELECT COUNT(*) AS n FROM applications WHERE status=''queued'' AND normalized_url NOT LIKE ''%myworkday%''").get()?.n||0); db.close();' -replace "''queued''", "'queued'" -replace "''%myworkday%''", "'%myworkday%'") | & $nodeExe --input-type=module - 2>$null
                         $qCnt = 0
-                        if ([int]::TryParse(($qCntRaw | Select-Object -Last 1), [ref]$qCnt) -and $qCnt -lt 15) {
+                        if ([int]::TryParse(($qCntRaw | Select-Object -Last 1), [ref]$qCnt) -and $qCnt -lt 45) {
                             $tsxCli = Join-Path $repoRoot 'node_modules\tsx\dist\cli.mjs'
                             $bestScript = Join-Path $repoRoot 'scripts\harvest-best-jobs.ts'
                             $hourlyScript = Join-Path $repoRoot 'scripts\harvest-100-hourly-jobs.ts'

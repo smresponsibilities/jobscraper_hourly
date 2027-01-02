@@ -1264,15 +1264,23 @@ await checkAsync('semantic-router offline/vec_cache intents, vague-label abstent
       'Client Assurance Analyst (Security Questionnaires)',
       'Applied AI Co-Founder / CMO (100 % remote)',
       'Engineer,NOC',
+      'System Administrator (IT & Security Operations)',
+      'Field Engineering Supervisor',
+      'GTM - AI',
     ], { dbPath: tmpVecDb, offlineOnly: true });
     assert.equal(titleOffline[0].allowed, false);
     assert.equal(titleOffline[1].allowed, true);
     assert.equal(titleOffline[2].allowed, false);
     assert.equal(titleOffline[3].allowed, false);
     assert.equal(titleOffline[4].allowed, false);
+    assert.equal(titleOffline[5].allowed, false);
+    assert.equal(titleOffline[6].allowed, false);
+    assert.equal(titleOffline[7].allowed, false);
 
     assert.match(path.basename(selectVerifiedRoleResume({ title: 'Event Streaming Pipeline Specialist', description: 'ETL ingestion pipelines' })), /DATA_ENGINEERING\.pdf$/);
     assert.match(path.basename(selectVerifiedRoleResume({ title: 'Applied LLM Inference & Agent Workflows', description: 'RAG evals' })), /AI_ML_SYSTEMS\.pdf$/);
+    assert.match(path.basename(selectVerifiedRoleResume({ title: 'CLO Virtual Fashion - Back-end Developer', description: '' })), /BACKEND_DISTRIBUTED\.pdf$/);
+    assert.match(path.basename(selectVerifiedRoleResume({ title: 'Intern - Agentic AI @ Interview Kickstart', description: '' })), /AI_ML_SYSTEMS\.pdf$/);
     assert.equal(pickBestRoleArchetypeSync({ title: 'Microservices Services Engineer Spring Boot REST' }).role, 'BACKEND_DISTRIBUTED');
 
     const rankedRoles = await classifyRoleArchetypesBatch([
@@ -1281,14 +1289,26 @@ await checkAsync('semantic-router offline/vec_cache intents, vague-label abstent
     ], { dbPath: tmpVecDb, offlineOnly: true });
     assert.ok(rankedRoles[1].profileFitBonus > rankedRoles[0].profileFitBonus);
 
+    const cand = loadCandidate();
+    const availStart = resolveField({ label: 'If you join our company, what is your available start date?', type: 'text' }, {}, cand);
+    assert.ok(!String(availStart.value || '').includes('2025-08'), `Available start date must never return 2025-08, got ${availStart.value}`);
+    const stateNotUs = resolveField({ label: 'In which State or Province do you reside?', type: 'select', options: [{ label: 'Not in the US' }, { label: 'Alabama' }] }, {}, cand);
+    assert.equal(stateNotUs.value, 'Not in the US');
+    const spanishZero = resolveField({ label: 'What is your level of Spanish?', type: 'radio', options: [{ label: 'Cero' }, { label: 'Basic' }] }, {}, cand);
+    assert.equal(spanishZero.value, 'Cero');
+
     const obsOffline = await classifyQuestionIntentsBatch([
       'Which option best describes your experience with observability in production?',
       'Were you ever discharged, terminated, or asked to resign from a previous employer?',
       'What are or were your primary job responsibilities in your role?',
+      'This position requires ITAR US export control authorization; are you a US citizen?',
+      'Choose your salary period',
     ], { dbPath: tmpVecDb, offlineOnly: true });
     assert.equal(obsOffline[0].intent, 'observability_experience');
     assert.equal(obsOffline[1].intent, 'disciplinary_resignation_no');
     assert.equal(obsOffline[2].intent, 'prior_job_responsibilities');
+    assert.equal(obsOffline[3].intent, 'itar_export_control_no');
+    assert.equal(obsOffline[4].intent, 'salary_period_annual');
 
     const qaDb = path.join(tmpDir, 'qa-purge.sqlite');
     const qdb = new DatabaseSync(qaDb);

@@ -258,3 +258,19 @@ test('HiringCafe hit converter uses real hit.id IDs and never constructs fake-ha
     canonicalAtsDedupKey('https://boards.greenhouse.io/saigroup/jobs/5460894008')
   );
 });
+
+test('Wikipedia occupation leaks & German/EU geo locks rejected cleanly', async () => {
+  const { evaluateCandidateJobFit } = await import('./fit-rules.mjs');
+  const blocked = [
+    { company: 'Zeely Inc.', title: 'System Administrator (IT & Security Operations)', location: 'Remote' },
+    { company: 'Kalshi', title: 'GTM - AI', location: 'Remote' },
+    { company: 'National Technologies', title: 'Field Engineering Supervisor', location: 'Remote' },
+    { company: 'Sicame Group', title: 'Associate Engineer - R&D', location: 'Chennai, Tamil Nadu, India' },
+    { company: 'Powerprozesse', title: 'Fullstack-Developer (100% Remote) – Deutsch fließend', location: 'Homeoffice, Bukarest, Rumänien, Remote' },
+    { company: 'StudioX', title: 'Gameplay Programmer', location: 'Bengaluru, India' },
+  ];
+  for (const job of blocked) {
+    assert.equal(evaluateCandidateJobFit(job).allowed, false, `Expected rejected: ${job.title}`);
+  }
+  assert.equal(evaluateCandidateJobFit({ company: 'CLO Virtual Fashion', title: 'Back-end Developer', location: 'Bengaluru' }).allowed, true);
+});

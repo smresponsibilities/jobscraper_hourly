@@ -476,7 +476,7 @@ export function replenishSupply() {
     path.join(REPO_ROOT, 'scripts/harvest-100-hourly-jobs.ts'),
   ], {
     cwd: REPO_ROOT,
-    env: { ...process.env, HARVEST_MAX_BOARDS: '800', HARVEST_MIN_NEW: '20', HARVEST_MAX_WAVES: '3', HARVEST_SKIP_WORKDAY: '1' },
+    env: { ...process.env, HARVEST_MAX_BOARDS: '1000', HARVEST_MIN_NEW: '45', HARVEST_MAX_WAVES: '4', HARVEST_SKIP_WORKDAY: '1' },
     encoding: 'utf8',
     timeout: 240_000,
   });
