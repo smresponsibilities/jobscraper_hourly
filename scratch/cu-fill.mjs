@@ -2534,6 +2534,67 @@ export async function fillTab(opts = {}) {
             ]);
           }
 
+          let submitInvalid = [];
+          let submitClickHit = '';
+          const isZeroPostActive =
+            networkPosts.length === 0 &&
+            postConfirm?.pageState === 'ACTIVE_FORM' &&
+            !(postConfirm?.errors?.length) &&
+            !postConfirm?.securityCodePrompt &&
+            !postConfirm?.captchaDetected;
+          if (isZeroPostActive && clickPt && Number.isFinite(clickPt.cx) && Number.isFinite(clickPt.cy)) {
+            const diagRaw = await cdp.evalJs(`(() => {
+              const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+              const inv = [];
+              for (const el of document.querySelectorAll('input, select, textarea')) {
+                if (el.type === 'hidden' || el.disabled) continue;
+                if (typeof el.checkValidity === 'function' && !el.checkValidity()) {
+                  const lbl = el.getAttribute('aria-label') || el.id || el.name || el.type;
+                  inv.push({ field: norm(lbl).slice(0, 40), msg: norm(el.validationMessage || 'invalid').slice(0, 80) });
+                }
+                if (inv.length >= 4) break;
+              }
+              const hit = document.elementFromPoint(${Math.round(clickPt.cx)}, ${Math.round(clickPt.cy)});
+              const hitDesc = hit ? norm(hit.tagName + (hit.id ? '#' + hit.id : '') + ':' + (hit.innerText || hit.value || hit.getAttribute?.('aria-label') || '')).slice(0, 60) : 'none';
+              return JSON.stringify({ inv, hitDesc });
+            })()`, { timeout: 3000 }).catch(() => '{}');
+            try {
+              const diag = JSON.parse(diagRaw || '{}');
+              submitInvalid = Array.isArray(diag.inv) ? diag.inv : [];
+              submitClickHit = String(diag.hitDesc || '');
+            } catch {}
+
+            // Only retry with direct JS button click when literally ZERO POSTs left the browser and HTML5 validity passes (no double-send risk).
+            if (submitInvalid.length === 0) {
+              const jsClicked = await cdp.evalJs(`(() => {
+                const btns = [...document.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled);
+                const b = btns.find((x) => /^(submit application|submit my application|complete application|finish application|submit|apply now|apply|send application|send)$/i.test(String(x.innerText || x.value || '').trim()))
+                  || btns.find((x) => String(x.type || '').toLowerCase() === 'submit' && /apply|submit|send/i.test(String(x.innerText || x.value || '')));
+                if (!b) return false;
+                b.scrollIntoView({ behavior: 'auto', block: 'center' });
+                if (typeof b.click === 'function') b.click();
+                else if (typeof b.closest?.('form')?.requestSubmit === 'function') {
+                  try { b.closest('form').requestSubmit(b); } catch {}
+                }
+                return true;
+              })()`, { timeout: 3000 }).catch(() => false);
+              if (jsClicked) {
+                cdp.on('Network.requestWillBeSent', onReq);
+                cdp.on('Network.responseReceived', onResp);
+                realPostSettledAt = 0;
+                postConfirm = await waitSubmitOutcome();
+                cdp.off('Network.requestWillBeSent', onReq);
+                cdp.off('Network.responseReceived', onResp);
+                if (bodyReads.length) {
+                  await Promise.race([
+                    Promise.allSettled(bodyReads),
+                    new Promise((r) => setTimeout(r, 1500)),
+                  ]);
+                }
+              }
+            }
+          }
+
           const okPost = networkPosts.find((p) => p.status >= 200 && p.status < 400 && !/sentry|analytics|datadog|segment|hcaptcha|recaptcha|SetFormValueToFile|Upload|assets?\.|static\.|fonts?|\.png|\.svg|\.css|\.js/i.test(p.url));
           const hasExplicitEndpointPost = Boolean(okPost && okPost.status < 400 && /(?:job_app|applications(?:\/|$)|\bapply\b|candidates\/|submit)/i.test(okPost.url));
           const bodyConfirmText = String((postConfirm?.url || '') + ' ' + (postConfirm?.bodySnippet || '')).toLowerCase();
@@ -2548,9 +2609,13 @@ export async function fillTab(opts = {}) {
                 ? 'CAPTCHA_PRESENT'
                 : (postConfirm?.errors?.[0]
                   ? 'SUBMIT_ERROR:' + String(postConfirm.errors[0]).replace(/\s+/g, ' ').slice(0, 80)
-                  : (spamOrCaptchaHint
-                    ? 'SUBMIT_BLOCKED:' + spamOrCaptchaHint.slice(0, 80)
-                    : 'SUBMIT_UNCONFIRMED'))));
+                  : (submitInvalid.length
+                    ? 'SUBMIT_HTML5_INVALID:' + `${submitInvalid[0].field}:${submitInvalid[0].msg}`.slice(0, 72)
+                    : (spamOrCaptchaHint
+                      ? 'SUBMIT_BLOCKED:' + spamOrCaptchaHint.slice(0, 80)
+                      : (networkPosts.length === 0 && submitClickHit
+                        ? 'SUBMIT_ZERO_POST:' + submitClickHit.slice(0, 64)
+                        : 'SUBMIT_UNCONFIRMED'))))));
           submitResult = {
             attempted: true,
             confirmed,
@@ -2559,6 +2624,8 @@ export async function fillTab(opts = {}) {
             errors: postConfirm?.errors || [],
             networkPosts,
             submitRespHints: submitRespHints.slice(0, 4),
+            submitInvalid,
+            submitClickHit,
           };
 
           if (confirmed && opts.rowId) {
@@ -2613,6 +2680,8 @@ export async function fillTab(opts = {}) {
       submitErrors: (submitResult?.errors || []).slice(0, 3).map((e) => String(e).replace(/\s+/g, ' ').slice(0, 140)),
       submitPosts: (submitResult?.networkPosts || []).slice(0, 8).map((p) => ({ m: p.method, s: p.status, u: String(p.url || '').split('?')[0].slice(0, 100) })),
       submitRespHints: (submitResult?.submitRespHints || []).slice(0, 4),
+      submitInvalid: (submitResult?.submitInvalid || []).slice(0, 4),
+      submitClickHit: submitResult?.submitClickHit || '',
       items: [
         ...filled.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], value: x.actual ?? x.value, planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: true })),
         ...failed.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: false, reason: x.reason || '' })),
