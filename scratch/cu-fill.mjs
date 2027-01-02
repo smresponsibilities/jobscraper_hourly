@@ -1950,8 +1950,8 @@ export async function fillTab(opts = {}) {
         res = { ok: false, reason: 'field_err: ' + (err?.message || String(err)).slice(0, 80) };
       }
       const optsSnap = Array.isArray(f.options) ? f.options.slice(0, 12) : [];
-      if (res?.ok) filled.push({ index: f.index, label: f.label || f.name, type: f.widget || f.type, options: optsSnap, value: item.value, actual: res.actual || item.value, rule: item.rule, source: item.source || 'rule' });
-      else failed.push({ index: f.index, label: f.label || f.name, type: f.widget || f.type, options: optsSnap, value: item.value, rule: item.rule, source: item.source || 'rule', reason: res?.reason || 'unknown' });
+      if (res?.ok) filled.push({ index: f.index, fieldKey: fieldAuditKey(f), label: f.label || f.name, type: f.widget || f.type, options: optsSnap, value: item.value, actual: res.actual || item.value, rule: item.rule, source: item.source || 'rule' });
+      else failed.push({ index: f.index, fieldKey: fieldAuditKey(f), label: f.label || f.name, type: f.widget || f.type, options: optsSnap, value: item.value, rule: item.rule, source: item.source || 'rule', reason: res?.reason || 'unknown' });
     }
 
     // Fiber-walk rescue for react-select Country/Phone-country comboboxes that
@@ -2123,9 +2123,9 @@ export async function fillTab(opts = {}) {
         }
         if (cres?.ok) {
           filledConditional++;
-          filled.push({ index: cf.index, label: cf.label || cf.name, type: cf.widget || cf.type, options: (cf.options || []).slice(0, 12), value: cp.value, actual: cres.actual || cp.value, rule: cp.rule, source: cp.source || 'conditional' });
+          filled.push({ index: cf.index, fieldKey: fieldAuditKey(cf), label: cf.label || cf.name, type: cf.widget || cf.type, options: (cf.options || []).slice(0, 12), value: cp.value, actual: cres.actual || cp.value, rule: cp.rule, source: cp.source || 'conditional' });
         } else {
-          failed.push({ index: cf.index, label: cf.label || cf.name, type: cf.widget || cf.type, options: (cf.options || []).slice(0, 12), value: cp.value, rule: cp.rule, source: cp.source || 'conditional', reason: cres?.reason || 'conditional_fill_failed' });
+          failed.push({ index: cf.index, fieldKey: fieldAuditKey(cf), label: cf.label || cf.name, type: cf.widget || cf.type, options: (cf.options || []).slice(0, 12), value: cp.value, rule: cp.rule, source: cp.source || 'conditional', reason: cres?.reason || 'conditional_fill_failed' });
         }
       }
       if (filledConditional > 0) {
@@ -2751,6 +2751,7 @@ export async function fillTab(opts = {}) {
     const auditResumePdf = auditResumeItem?.value ? path.basename(String(auditResumeItem.value)) : '';
 
     appendFillAuditRecord({
+      auditVersion: 2,
       at: new Date().toISOString(),
       rowId: opts.rowId || '',
       company: beforeReport.employerKey || '',
@@ -2769,13 +2770,14 @@ export async function fillTab(opts = {}) {
       submitInvalid: (submitResult?.submitInvalid || []).slice(0, 4),
       submitClickHit: submitResult?.submitClickHit || '',
       items: [
-        ...filled.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], value: x.actual ?? x.value, planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: true })),
-        ...failed.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: false, reason: x.reason || '' })),
+        ...filled.map((x) => ({ index: x.index, fieldKey: x.fieldKey || '', label: x.label, type: x.type || '', options: x.options || [], value: x.actual ?? x.value, planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: true })),
+        ...failed.map((x) => ({ index: x.index, fieldKey: x.fieldKey || '', label: x.label, type: x.type || '', options: x.options || [], planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: false, reason: x.reason || '' })),
       ],
       reqUnresolved: reqUnresolved.filter((f) => !isOtpSecurityField(f)).map((f) => {
         const ab = abstainByKey.get(fieldAuditKey(f));
         return {
           index: f.index,
+          fieldKey: fieldAuditKey(f),
           id: f.id || '',
           name: f.name || '',
           label: f.label || f.name,

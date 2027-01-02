@@ -80,6 +80,12 @@ async function run() {
       assert.equal(matchConsentOption(dpField.options)?.option?.label, 'Confirmed');
       assert.equal(matchUnlistedSchoolOption(['0 - Not Applicable', '0 - Other', 'Stanford University'], 'Chitkara University')?.option?.label, '0 - Other');
 
+      // Placeholder strings ("Select...") inside .select__placeholder must NEVER become combobox labels.
+      const selectPlaceholderLeak = snap.fields.filter((f) => /^select\.{0,3}$/i.test(String(f.label || '').trim()));
+      assert.equal(selectPlaceholderLeak.length, 0, `placeholder leaked into label: ${JSON.stringify(selectPlaceholderLeak)}`);
+      const workCountryCb = snap.fields.find((f) => f.widget === 'combobox' && !f.id);
+      assert.ok(workCountryCb && /Work Country/i.test(workCountryCb.label), `expected Work Country label, got: ${workCountryCb?.label}`);
+
       assert.equal(classifyPageState(snap), 'ACTIVE_FORM');
     });
 

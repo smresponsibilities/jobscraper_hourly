@@ -148,8 +148,51 @@ if (fs.existsSync(LEDGER_PATH)) {
 }
 
 // P6b ATS conversion monitor + P6c fill-quality defect monitor from fills.jsonl
+const scoreFillQuality = (subset) => {
+  const q = { window: subset.length, addrLine2Dup: 0, ifYesTextFilledBool: 0, selectLabelReq: 0, reqUnresolvedNotAttempted: 0, reqUnresolvedIndexCollision: 0, missingAbstainDiag: 0 };
+  for (const r of subset) {
+    const items = Array.isArray(r.items) ? r.items : [];
+    const itemByKey = new Map();
+    const itemByIdx = new Map();
+    const itemLabels = new Set();
+    let addr1 = '';
+    let addr2 = '';
+    for (const it of items) {
+      if (it.fieldKey) itemByKey.set(String(it.fieldKey), it);
+      itemByIdx.set(it.index, it);
+      const lbl = String(it.label || '').trim();
+      const val = String(it.value ?? '').trim();
+      itemLabels.add(lbl.toLowerCase());
+      if (/\baddress\s*line\s*1\b/i.test(lbl)) addr1 = val.toLowerCase();
+      if (/\baddress\s*line\s*2\b/i.test(lbl)) addr2 = val.toLowerCase();
+      if (/^(?:if\s+(?:you\s+)?(?:answered|selected|checked)\s+['"]?yes['"]?|if\s+yes\b)/i.test(lbl) && /^(?:text|textarea)$/i.test(String(it.type || '')) && /^(?:yes|no|true|false)$/i.test(val)) {
+        q.ifYesTextFilledBool++;
+      }
+    }
+    if (addr1 && addr2 && addr1.length >= 12 && addr1 === addr2) q.addrLine2Dup++;
+    for (const u of (r.reqUnresolved || [])) {
+      const ulbl = String(u.label || '').trim();
+      if (/^select\.{0,3}$/i.test(ulbl)) q.selectLabelReq++;
+      const matched = (u.fieldKey && itemByKey.has(String(u.fieldKey))) || itemLabels.has(ulbl.toLowerCase());
+      if (!matched) {
+        q.reqUnresolvedNotAttempted++;
+        if (!u.abstainReason) q.missingAbstainDiag++;
+      }
+      // Index collisions only apply to rows lacking stable fieldKey correlation.
+      if (!u.fieldKey) {
+        const byIdx = itemByIdx.get(u.index);
+        if (byIdx && String(byIdx.label || '').trim().toLowerCase() !== ulbl.toLowerCase()) {
+          q.reqUnresolvedIndexCollision++;
+        }
+      }
+    }
+  }
+  return q;
+};
+
 const atsConversion = {};
-const fillQuality = { window: 0, addrLine2Dup: 0, ifYesTextFilledBool: 0, selectLabelReq: 0, reqUnresolvedNotAttempted: 0, reqUnresolvedIndexCollision: 0, missingAbstainDiag: 0 };
+let fillQuality = { window: 0, addrLine2Dup: 0, ifYesTextFilledBool: 0, selectLabelReq: 0, reqUnresolvedNotAttempted: 0, reqUnresolvedIndexCollision: 0, missingAbstainDiag: 0 };
+let fillQualityLegacy100 = { ...fillQuality };
 if (fs.existsSync(FILLS_PATH)) {
   const fillRows = [];
   for (const l of fs.readFileSync(FILLS_PATH, 'utf8').split(/\r?\n/)) {
@@ -164,39 +207,8 @@ if (fs.existsSync(FILLS_PATH)) {
       fillRows.push(r);
     } catch {}
   }
-  const recentFills = fillRows.slice(-100);
-  fillQuality.window = recentFills.length;
-  for (const r of recentFills) {
-    const items = Array.isArray(r.items) ? r.items : [];
-    const itemByIdx = new Map();
-    const itemLabels = new Set();
-    let addr1 = '';
-    let addr2 = '';
-    for (const it of items) {
-      itemByIdx.set(it.index, it);
-      const lbl = String(it.label || '').trim();
-      const val = String(it.value ?? '').trim();
-      itemLabels.add(lbl.toLowerCase());
-      if (/\baddress\s*line\s*1\b/i.test(lbl)) addr1 = val.toLowerCase();
-      if (/\baddress\s*line\s*2\b/i.test(lbl)) addr2 = val.toLowerCase();
-      if (/^(?:if\s+(?:you\s+)?(?:answered|selected|checked)\s+['"]?yes['"]?|if\s+yes\b)/i.test(lbl) && /^(?:text|textarea)$/i.test(String(it.type || '')) && /^(?:yes|no|true|false)$/i.test(val)) {
-        fillQuality.ifYesTextFilledBool++;
-      }
-    }
-    if (addr1 && addr2 && addr1.length >= 12 && addr1 === addr2) fillQuality.addrLine2Dup++;
-    for (const u of (r.reqUnresolved || [])) {
-      const ulbl = String(u.label || '').trim();
-      if (/^select\.{0,3}$/i.test(ulbl)) fillQuality.selectLabelReq++;
-      if (!itemLabels.has(ulbl.toLowerCase())) {
-        fillQuality.reqUnresolvedNotAttempted++;
-        if (!u.abstainReason) fillQuality.missingAbstainDiag++;
-      }
-      const byIdx = itemByIdx.get(u.index);
-      if (byIdx && String(byIdx.label || '').trim().toLowerCase() !== ulbl.toLowerCase()) {
-        fillQuality.reqUnresolvedIndexCollision++;
-      }
-    }
-  }
+  fillQualityLegacy100 = scoreFillQuality(fillRows.slice(-100));
+  fillQuality = scoreFillQuality(fillRows.filter((r) => Number(r.auditVersion || 0) >= 2).slice(-100));
 }
 const zeroConversionAlerts = Object.entries(atsConversion)
   .filter(([a, v]) => a !== 'other' && a !== 'unknown' && v.n >= 10 && v.ok === 0)
@@ -207,6 +219,7 @@ if (fillQuality.ifYesTextFilledBool > 0) fillQualityAlerts.push(`ifYesTextFilled
 if (fillQuality.selectLabelReq > 0) fillQualityAlerts.push(`selectLabelReq:${fillQuality.selectLabelReq}`);
 if (fillQuality.reqUnresolvedNotAttempted > 0) fillQualityAlerts.push(`reqUnresolvedNotAttempted:${fillQuality.reqUnresolvedNotAttempted}`);
 if (fillQuality.reqUnresolvedIndexCollision > 0) fillQualityAlerts.push(`reqUnresolvedIndexCollision:${fillQuality.reqUnresolvedIndexCollision}`);
+if (fillQuality.missingAbstainDiag > 0) fillQualityAlerts.push(`missingAbstainDiag:${fillQuality.missingAbstainDiag}`);
 
 // P7 Parked breakdown (DB paused_for_review is source of truth; file rows tracked separately)
 let parkedFileRows = 0;
@@ -315,6 +328,7 @@ const report = {
       zeroConversionAlerts,
       fillQuality,
       fillQualityAlerts,
+      fillQualityLegacy100,
     },
     P7_strike_recovery: {
       status: parkedReady === 0 && pausedOtp < 200 ? 'PARTIAL' : 'RECOVERABLE_BACKLOG',
