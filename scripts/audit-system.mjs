@@ -177,6 +177,17 @@ if (fs.existsSync(FILLS_PATH)) {
   }
   report.fillsLegacy200 = scanFills(rows.slice(-200));
   report.fillsV2 = scanFills(rows.filter((r) => Number(r.auditVersion || 0) >= 2).slice(-100));
+  const conv = {};
+  for (const r of rows) {
+    const a = r.ats || 'unknown';
+    conv[a] ||= { ok: 0, n: 0 };
+    conv[a].n++;
+    if (r.submitted) conv[a].ok++;
+  }
+  report.atsZeroConversion = Object.entries(conv)
+    .filter(([a, v]) => a !== 'other' && a !== 'unknown' && v.n >= 5 && v.ok === 0)
+    .map(([a, v]) => `${a}:0/${v.n}`);
+  if (report.atsZeroConversion.length) warnings.push(`atsZeroConversion:${report.atsZeroConversion.join(',')}`);
   for (const k of ['nanOrUndef', 'letterInNumber', 'badPhone', 'addrLine2Dup', 'ifYesTextFilledBool', 'selectLabelReq', 'reqUnresolvedNotAttempted', 'reqUnresolvedIndexCollision', 'missingAbstainDiag']) {
     if (report.fillsV2[k] > 0) failures.push(`fillsV2.${k}:${report.fillsV2[k]}`);
   }

@@ -30,7 +30,7 @@ export function pickBestSubmitButton(buttons = []) {
 }
 
 export const FIND_SUBMIT_BTN_EXPR = `((doc, hint) => {
-  const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
+  const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"], a.button.submit, button.submit, [data-ui*="submit" i], [data-ui*="apply" i], [data-qa*="submit" i]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
   const t = (x) => String(x.innerText || x.value || '').trim();
   const ty = (x) => String(x.type || '').toLowerCase();
   const ui = (x) => String(x.getAttribute?.('data-ui') || '').toLowerCase();
@@ -508,8 +508,10 @@ async function setStandardControl(cdp, field, val) {
     const isNumericOrCurrency = inputType === 'number' || /\\b(salary|ctc|compensation|pay|remuneration|notice|days|years?|cgpa|gpa|zip|postal|code)\\b/i.test(telMeta);
     const dWant = strVal.replace(/\\D/g, '');
     const dGot = String(el.value || '').replace(/\\D/g, '');
-    const okNumeric = isNumericOrCurrency && /^[\\d,.\\s]+$/.test(strVal) && /^[\\d,.\\s]+$/.test(String(el.value || ''))
-      && strVal.replace(/[,\\s]/g, '') === String(el.value || '').replace(/[,\\s]/g, '');
+    const stripCur = (s) => String(s || '').replace(/\\b(?:USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF)\\b/gi, '').replace(/[$₹€£¥,\\s]/g, '');
+    const sWantNum = stripCur(strVal);
+    const sGotNum = stripCur(el.value);
+    const okNumeric = Boolean(sWantNum && sGotNum && /^-?\\d+(?:\\.\\d+)?$/.test(sWantNum) && sWantNum === sGotNum && (isNumericOrCurrency || /^[$₹€£¥\\d,.\\s-]+(?:\\s*(?:USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF))?$/i.test(strVal.trim())));
     const okVal = isTelField
       ? Boolean(dGot && dWant && (dGot === dWant || dGot.endsWith(dWant)))
       : (el.value === strVal || norm(el.value) === norm(strVal) || okNumeric);
