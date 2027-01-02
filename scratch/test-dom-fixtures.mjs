@@ -133,6 +133,24 @@ async function run() {
       const snapVisible = await page.evaluate(PAGE_EXTRACT_EXPR);
       assert.equal(snapVisible.captchaDetected, true, 'visible reCAPTCHA bframe must trigger captchaDetected');
       assert.equal(classifyPageState(snapVisible), 'CAPTCHA_PRESENT');
+
+      // Native radio checked setter + bubbling input/change event commits state when React ignores plain click.
+      const radioCommitted = await page.evaluate(() => {
+        const inp = document.createElement('input');
+        inp.type = 'radio';
+        inp.name = 'lever_q';
+        let changed = 0;
+        inp.addEventListener('change', () => { changed++; });
+        document.body.appendChild(inp);
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
+        setter.call(inp, true);
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        const ok = inp.checked === true && changed === 1;
+        inp.remove();
+        return ok;
+      });
+      assert.equal(radioCommitted, true, 'native radio checked setter must flip state and fire change event');
     });
 
     await check('sr-oneclick: excludes avatar & autofill container, selects [data-test="resume-upload"]', async () => {

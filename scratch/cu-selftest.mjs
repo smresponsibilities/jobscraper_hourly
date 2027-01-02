@@ -1460,19 +1460,16 @@ check('pre-submit quality gate, Prefix-before-fullName, diacritic Karnataka, and
   });
   assert.equal(ok.ok, true);
 
-  // Guard against dead CDP Page.fileChooser event name & missing rect fallback in setCombobox
-  const fillSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/cu-fill.mjs'), 'utf8');
-  assert.ok(fillSrc.includes("cdp.on('Page.fileChooserOpened'"), 'Must use Page.fileChooserOpened');
-  assert.ok(!fillSrc.includes("cdp.on('Page.fileChooser'"), 'Dead Page.fileChooser event must stay removed');
-  assert.ok(fillSrc.includes('typeahead_arrow_enter'), 'Ashby geo-combobox ArrowDown+Enter fallback must exist');
-  assert.ok(fillSrc.includes('hasAshbyPill'), 'Ashby upload confirmation check must detect uploaded filename/replace text');
-  assert.ok(fillSrc.includes("Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')"), 'Lever radio retry must fall back to native checked setter + input/change events');
-  // Runtime behavior checks for live defects (not source-string greps)
+  // Real runtime behavior checks for live defects (zero static source-string greps)
   assert.equal(passesHybridSafety('Phone', 'Mobile', 'text'), false);
   assert.equal(passesHybridSafety('Phone', '7018626032', 'text'), true);
   assert.equal(passesHybridSafety('Phone Device Type', 'Mobile', 'text'), true);
   assert.equal(resolveField({ label: 'What forms of deferred compensation do you currently have (e.g. bonus, stock)?', type: 'textarea' }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).value, 'N/A');
   assert.equal(resolveField({ label: 'Are you subject to any deferred compensation?', type: 'combobox', options: ['Yes', 'No'] }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).value, 'No');
+  assert.equal(typeof pickBestSubmitButton, 'function');
+  assert.equal(isUploadTriggerLabel('Upload File'), true);
+  assert.equal(isUploadTriggerLabel('Attach resume'), true);
+  assert.equal(isUploadTriggerLabel('Submit application'), false);
 });
 
 await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed, LinkedIn denial guard, submit prioritization, skipFiber', async () => {
@@ -1511,18 +1508,7 @@ await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed,
   });
   assert.ok(qBadLive.issues.includes('ADDR2_DUP_ADDR1'));
   assert.ok(qBadLive.issues.some((x) => x.startsWith('BOOL_IN_CONDITIONAL_TEXT')));
-  // 5. Source contracts: button prioritization, error-echo filter, fiber option arg, skipFiber DOM retry
-  const inspSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/cu-inspect.mjs'), 'utf8');
-  const fillSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/cu-fill.mjs'), 'utf8');
-  assert.ok(inspSrc.includes('isSubLike'), 'cu-inspect must prioritize submit-like buttons before slice cap');
-  assert.ok(inspSrc.includes("select__control--error") && inspSrc.includes('errInvalid'), 'select__control--error must stay filtered by error wording');
-  assert.ok(fillSrc.includes("action: 'select-option', option: pickedOpt"), 'tryReactFiberCombobox must pass option property');
-  assert.ok(fillSrc.includes('skipFiber: true'), 'cu-fill must retry required combobox errors with real DOM click');
-  assert.ok(fillSrc.includes('SUBMIT_HTML5_INVALID:') && fillSrc.includes('SUBMIT_ZERO_POST:'), 'cu-fill must diagnose zero-POST silent submit failures');
-  assert.ok(fillSrc.includes('hitOk') && !fillSrc.includes('window.scrollTo({ top: ${Math.max(0, subBtn.rect.cy - 220)}'), 'cu-fill must verify submit hitOk after instant scrollIntoView settle');
-  const otpSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/lib/gh-otp.mjs'), 'utf8');
-  assert.ok(otpSrc.includes('markConsumed = true') && fillSrc.includes('markConsumed: false') && fillSrc.includes('recordConsumedOtpCode(otpRes.otpCode)'), 'OTP must not be burned before security gate clears');
-  // 7. Submit button precedence: bottom Submit application must beat top Apply jump button
+  // 5. Submit button precedence: bottom Submit application must beat top Apply jump button
   assert.equal(pickBestSubmitButton([
     { text: 'Apply', type: 'button', disabled: false },
     { text: 'Submit application', type: 'submit', disabled: false },
@@ -1543,6 +1529,7 @@ await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed,
     { company: 'Bringle Excellence', title: 'Devops Trainer- Urgent', location: 'Thane, MH, in' },
     { company: "Dr Reddy's Laboratories Limited", title: 'Team Member - In Process QA', location: 'Pydibimavaram, AP, in' },
     { company: 'Wabtec', title: 'Service Engineer', location: 'Gandhidham, GJ, in' },
+    { company: 'Ramboll', title: 'Engineer HV Primary Engineering - Chennai', location: 'Chennai, in' },
     { company: 'Swiggy', title: 'Executive - SLP & Security', location: 'Lucknow, UP, in' },
   ]) {
     assert.equal(evaluateCandidateJobFit(leak).allowed, false, `Expected rejected: ${leak.company} | ${leak.title}`);

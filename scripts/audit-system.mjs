@@ -44,6 +44,8 @@ if (report.db.nonAppliedWithReceipt > 0) failures.push(`db.nonAppliedWithReceipt
 if (report.db.staleLeases > 0) failures.push(`db.staleLeases:${report.db.staleLeases}`);
 if (report.db.queuedWithReceipt > 0) failures.push(`db.queuedWithReceipt:${report.db.queuedWithReceipt}`);
 if (report.db.dupAppliedKeys > 0) failures.push(`db.dupAppliedKeys:${report.db.dupAppliedKeys}`);
+if (report.db.legacyParkedStatus > 0) failures.push(`db.legacyParkedStatus:${report.db.legacyParkedStatus}`);
+if (report.db.failedStatus > 0) failures.push(`db.failedStatus:${report.db.failedStatus}`);
 if (report.db.appliedWithError > 0) warnings.push(`db.appliedWithError:${report.db.appliedWithError}`);
 
 // 2. Ledger vs recent applied receipts
@@ -201,7 +203,7 @@ if (fs.existsSync(SELFTEST_PATH)) {
     .filter((l) => /Src\.includes\(/.test(l)).length;
 }
 report.testDebt = { sourceStringAssertions };
-if (sourceStringAssertions > 12) failures.push(`testDebt.sourceStringAssertionsGrew:${sourceStringAssertions}`);
+if (sourceStringAssertions > 0) failures.push(`testDebt.sourceStringAssertions:${sourceStringAssertions}`);
 
 console.log(JSON.stringify({ ...report, failures, warnings }, null, 2));
 if (failures.length > 0 || (strict && warnings.length > 0)) process.exit(1);
