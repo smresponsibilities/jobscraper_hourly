@@ -18386,15 +18386,6 @@
     "site": "Hardees"
   },
   {
-    "name": "Bristow",
-    "ats": "workday",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "bristow",
-    "host": "wd1",
-    "site": "careers"
-  },
-  {
     "name": "FARO",
     "ats": "workday",
     "industry": "tech",
@@ -19547,15 +19538,6 @@
     "token": "blueowl",
     "host": "wd1",
     "site": "blueowl"
-  },
-  {
-    "name": "Brown Advisory",
-    "ats": "workday",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "brownadvisory",
-    "host": "wd1",
-    "site": "brown"
   },
   {
     "name": "Avav",
@@ -56919,7 +56901,7 @@
     "token": "fa-ermg-saasfaprod1",
     "host": "fa.ocs",
     "siteNumber": "CX_1",
-    "lastIndiaAt": "2026-12-31T07:39:24.952Z"
+    "lastIndiaAt": "2027-01-02T07:27:54.302Z"
   },
   {
     "name": "Fa Erno Saasfaprod1",
@@ -97371,15 +97353,6 @@
     "site": "search"
   },
   {
-    "name": "Istituto Marangoni",
-    "ats": "workday",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "galileo",
-    "host": "wd3",
-    "site": "istituto_marangoni_career_site"
-  },
-  {
     "name": "Latitudefinancial",
     "ats": "workday",
     "industry": "tech",
@@ -106406,7 +106379,7 @@
     "industry": "tech",
     "source": "discovered",
     "token": "careers.abb",
-    "lastIndiaAt": "2026-12-31T15:57:51.770Z"
+    "lastIndiaAt": "2027-01-02T07:27:54.302Z"
   },
   {
     "name": "Accion International",
