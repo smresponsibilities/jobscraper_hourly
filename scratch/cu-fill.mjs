@@ -2140,10 +2140,10 @@ export async function fillTab(opts = {}) {
         }
         const rawPt = await cdp.evalJs(`(() => {
           const find = (doc) => {
-            const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
+            const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
             const b = btns.find((x) => ${JSON.stringify(btnTextHint || '')} && String(x.innerText || x.value || '').trim() === ${JSON.stringify(btnTextHint || '')})
-              || btns.find((x) => /^(submit application|submit|apply now|send application|send|verify|continue)$/i.test(String(x.innerText || x.value || '').trim()))
-              || btns.find((x) => /submit application|submit|send application/i.test(String(x.innerText || x.value || '')))
+              || btns.find((x) => /^(submit application|submit my application|complete application|finish application|submit|apply now|apply|send application|send|verify|continue)$/i.test(String(x.innerText || x.value || '').trim()))
+              || btns.find((x) => /submit application|submit|send application/i.test(String(x.innerText || x.value || '')) || /submit|apply-button/i.test(x.getAttribute?.('data-ui') || ''))
               || btns.find((x) => String(x.type || '').toLowerCase() === 'submit' && /apply|submit|send|continue|save/i.test(String(x.innerText || x.value || '')) && !/search|filter|cancel|clear|reset/i.test(String(x.innerText || x.value || '')));
             if (b) {
               b.scrollIntoView({ behavior: 'auto', block: 'center' });
@@ -2333,16 +2333,22 @@ export async function fillTab(opts = {}) {
             postConfirm = await inspectTab({ port, targetId: target.id, noMeta: true }).catch(() => null);
           }
         } else {
-          const subBtn = afterReport.buttons.find((b) => !b.disabled && /^(submit|submit application|apply now|send application|send|save and continue|continue)$/i.test(b.text.trim())) ||
-            afterReport.buttons.find((b) => !b.disabled && /submit application|submit|send application/i.test(b.text)) ||
+          let subBtn = afterReport.buttons.find((b) => !b.disabled && /^(submit|submit application|submit my application|complete application|finish application|apply now|apply|send application|send|save and continue|continue)$/i.test(b.text.trim())) ||
+            afterReport.buttons.find((b) => !b.disabled && (/submit application|submit|send application/i.test(b.text) || /submit|apply-button/i.test(b.dataUi || ''))) ||
             afterReport.buttons.find((b) => !b.disabled && !b.inPhonePicker && b.type === 'submit' && /apply|submit|send|continue|save/i.test(b.text) && !/search|filter|cancel|clear|reset/i.test(b.text));
+          if (!subBtn) {
+            const scrolledPt = await measureSubmitButtonPoint('', true);
+            if (scrolledPt && Number.isFinite(scrolledPt.cx) && Number.isFinite(scrolledPt.cy)) {
+              subBtn = { text: 'submit', rect: scrolledPt, fallback: true };
+            }
+          }
           if (!subBtn) {
             cdp.off('Network.requestWillBeSent', onReq);
             cdp.off('Network.responseReceived', onResp);
             submitResult = { attempted: false, reason: 'NO_SUBMIT_BUTTON_FOUND' };
           } else {
             await cdp.evalJs(`(() => { window.scrollTo({ top: ${Math.max(0, subBtn.rect.cy - 220)}, behavior: 'auto' }); })()`, { timeout: 3000 }).catch(() => {});
-            const parsedFreshBtn = await measureSubmitButtonPoint(subBtn.text, subBtn.rect.cy > 600);
+            const parsedFreshBtn = subBtn.fallback ? subBtn.rect : await measureSubmitButtonPoint(subBtn.text, subBtn.rect.cy > 600);
             clickPt = parsedFreshBtn || subBtn.rect;
             if (!clickPt || !Number.isFinite(clickPt.cx) || !Number.isFinite(clickPt.cy)) {
               cdp.off('Network.requestWillBeSent', onReq);

@@ -794,12 +794,12 @@ export function matchUnlistedSchoolOption(rawOptions = [], desiredValue = 'Chitk
 
   const tiers = [
     {
-      re: /^(?:(?:my\s+)?(?:school|university|college|institution)(?:\s*[\/,&-]\s*(?:school|university|college|institution))*\s*(?:is\s+)?not\s+listed|other\s+(?:university|college|school|institution)|other\s*(?:\(\s*(?:not\s+listed|please\s+specify)\s*\)|[-–/]\s*not\s+listed)|not\s+listed\s*[-–/]\s*other)$/i,
+      re: /^(?:\d+\s*[-–:]\s*)?(?:(?:my\s+)?(?:school|university|college|institution)(?:\s*[\/,&-]\s*(?:school|university|college|institution))*\s*(?:is\s+)?not\s+listed|other\s+(?:university|college|school|institution)|other\s*(?:\(\s*(?:not\s+listed|please\s+specify)\s*\)|[-–/]\s*not\s+listed)|not\s+listed\s*[-–/]\s*other)$/i,
       score: 0.88,
       method: 'school_unlisted_specific',
     },
-    { re: /^(?:not\s+listed(?:\s+here)?|unlisted|not\s+in\s+(?:the\s+)?list)$/i, score: 0.85, method: 'school_unlisted' },
-    { re: /^(?:other|none\s+of\s+the\s+above)$/i, score: 0.82, method: 'school_other' },
+    { re: /^(?:\d+\s*[-–:]\s*)?(?:not\s+listed(?:\s+here)?|unlisted|not\s+in\s+(?:the\s+)?list)$/i, score: 0.85, method: 'school_unlisted' },
+    { re: /^(?:\d+\s*[-–:]\s*)?(?:other|none\s+of\s+the\s+above)$/i, score: 0.82, method: 'school_other' },
   ];
   for (const { re, score, method } of tiers) {
     const hit = options.find((o) => re.test(o.label));
@@ -825,11 +825,11 @@ export function matchConsentOption(rawOptions = []) {
 
   const patterns = [
     /^i\s+have\s+read(?:\s+(?:the\s+)?privacy\s+(?:notice|policy)|.*)?$/i,
-    /^(?:i\s+)?(?:acknowledge|accept|agree|consent|confirm)(?:\s+(?:and\s+)?(?:agree|accept|acknowledge|consent))?\.?$/i,
+    /^(?:i\s+)?(?:acknowledge(?:d)?|accept(?:ed)?|agree(?:d)?|consent(?:ed)?|confirm(?:ed)?)(?:\s+(?:and\s+)?(?:agree|accept|acknowledge|consent))?\.?$/i,
     /^(?:yes|true)\b/i,
   ];
   for (const re of patterns) {
-    const hit = options.find((o) => re.test(o.label) && !/\b(?:do not|don't|decline|no|opt[\s-]?out|disagree)\b/i.test(o.label));
+    const hit = options.find((o) => re.test(o.label) && !/\b(?:do not|don't|decline|no|not\s+(?:confirm|agree|accept|consent)|opt[\s-]?out|disagree)\b/i.test(o.label));
     if (hit) return { option: hit, score: 0.92, method: 'consent_affirmative' };
   }
   return null;

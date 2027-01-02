@@ -209,6 +209,13 @@ export function isQaCacheEntrySafe(question, options, decision) {
   ) {
     return false;
   }
+  if (
+    /\b(?:linkedin|github|portfolio|resume)\b/.test(ql) &&
+    !/\b(?:reference|manager|supervisor|colleague|friend|former)\b/.test(ql) &&
+    /\b(?:do\s+not\s+have|don'?t\s+have|no\s+(?:linkedin|github|portfolio|resume))\b/.test(vl)
+  ) {
+    return false;
+  }
   return true;
 }
 
