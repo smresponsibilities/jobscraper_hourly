@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { activateTab, connectCdp, DEFAULT_CDP_PORT, listTargets, pickTarget } from './lib/cdp.mjs';
+import { sanitizeUntrustedWebText } from './lib/llm-cache-bridge.mjs';
 
 const __filename = new URL(import.meta.url).pathname.replace(/^\/(\w):/, '$1:');
 const __dirname = path.dirname(__filename);
@@ -305,8 +306,8 @@ export function extractCompactAxControls(axNodes, { limit = 60, includeOptions =
     const role = String(n?.role?.value || '').trim();
     if (!INTERACTIVE_AX_ROLES.test(role)) continue;
     if (!includeOptions && /^option$/i.test(role)) continue;
-    const name = String(n?.name?.value || '').replace(/\s+/g, ' ').trim();
-    const val = String(n?.value?.value || '').replace(/\s+/g, ' ').trim();
+    const name = sanitizeUntrustedWebText(n?.name?.value || '', 120);
+    const val = sanitizeUntrustedWebText(n?.value?.value || '', 120);
     if (!name && !val) continue;
     const props = {};
     if (Array.isArray(n?.properties)) {

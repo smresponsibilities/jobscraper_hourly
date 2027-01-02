@@ -145,6 +145,10 @@ export function isQaCacheEntrySafe(question, options, decision) {
     vl = String(decision.textValue || '').trim().toLowerCase();
   }
   if (!vl) return false;
+  // Block secret/credential exfiltration and prompt-injection artifacts from entering qa_cache.
+  if (/(?:\bsk-[a-z0-9_-]{12,}|\baiza[a-z0-9_-]{16,}|\bghp_[a-z0-9]{16,}|begin\s+(?:rsa\s+|ec\s+)?private\s+key|\[redacted_|\bignore\s+(?:all\s+|previous\s+)*instructions?)/i.test(vl)) {
+    return false;
+  }
   if (/^(?:select\.{0,3}|choose\.{0,3}|please\s+select\b.*|--+|none\s+selected|n\/a\s+select)$/i.test(vl)) {
     return false;
   }
