@@ -316,6 +316,15 @@ test('P2 discovery helpers: HiringCafe worldwide remote, Workable URL support, a
     { company: 'Olsson', title: 'Fire Protection Engineer - Data Centers', location: 'Bengaluru' },
     { company: 'Olsson', title: 'Power Systems Engineer - PSCAD - Data Centers', location: 'Bengaluru' },
     { company: 'Fluidstack', title: 'Cx, QA, & Field, Controls Superintendent', location: 'Remote' },
+    { company: 'Pavago', title: 'AI Developer', location: 'South Africa, South Africa, Remote' },
+    { company: 'Pavago', title: 'DevOps Engineer', location: 'Honduras, Honduras, Remote' },
+    { company: 'Mindera', title: 'Mobile Developer (Android)', location: 'Morocco, Morocco, Remote' },
+    { company: 'Mindera', title: 'Junior Shopify Engineer ( 1 - 4 Years )', location: 'Bengaluru, Karnataka, India' },
+    { company: 'Mindera', title: 'Microsoft Viva Amplify & Communication Engineer', location: 'Bengaluru, Karnataka, India' },
+    { company: 'Infotel Uk', title: 'Adabas DBA', location: 'Bengaluru, Karnataka, India' },
+    { company: 'Moxie Labs', title: 'Test - sgupta Software eng', location: 'Bengaluru, Karnataka, India' },
+    { company: 'Acme', title: 'Software Engineer', location: 'Salem, Oregon, United States, Remote' },
+    { company: 'Acme', title: 'Software Engineer', location: 'Winston-Salem, North Carolina, United States, Remote' },
     { company: 'Acme UA', title: 'Інженер програмного забезпечення', location: 'Remote' },
   ]) {
     assert.equal(evaluateCandidateJobFit(leak).allowed, false, `Expected reject for ${leak.title}`);
