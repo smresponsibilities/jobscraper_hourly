@@ -6,7 +6,7 @@ import { activateTab, connectCdp, DEFAULT_CDP_PORT, ensureAnchorAndCloseTab, lis
 import { formatBlindReport, inspectTab } from './cu-inspect.mjs';
 import { buildQaDocumentation } from '../scripts/document-qa.mjs';
 import { matchConsentOption, matchOption, matchUnlistedSchoolOption, loadCandidate, resolveBatch, validatePreSubmitQuality } from './lib/value-finder.mjs';
-import { getImapConfig, injectGreenhouseSecurityOtp, pollGreenhouseOtp, pollWorkdayVerificationEmail } from './lib/gh-otp.mjs';
+import { getImapConfig, injectGreenhouseSecurityOtp, pollGreenhouseOtp, pollWorkdayVerificationEmail, recordConsumedOtpCode } from './lib/gh-otp.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { captureAndRecordConfirmation } from './record-manual-confirm.mjs';
 
@@ -2227,7 +2227,7 @@ export async function fillTab(opts = {}) {
       const trySolveSecurityCodeGate = async (sinceMs) => {
         if (!getImapConfig().configured) return null;
         const companyHint = deriveCompanyHint(afterReport.url || target.url, afterReport.title);
-        const otpRes = await pollGreenhouseOtp({ companyHint, sinceMs, maxWaitMs: 28000 }).catch(() => null);
+        const otpRes = await pollGreenhouseOtp({ companyHint, sinceMs, maxWaitMs: 28000, markConsumed: false }).catch(() => null);
         if (!otpRes?.found || !otpRes.otpCode) return null;
         const inj = await injectGreenhouseSecurityOtp(cdp, otpRes.otpCode);
         if (!inj?.ok) return null;
@@ -2256,9 +2256,22 @@ export async function fillTab(opts = {}) {
         if (snap?.pageState !== 'APPLIED_CONFIRMATION') {
           const freshPt = await measureSubmitButtonPoint('', true) || inj.submitPt;
           if (freshPt && Number.isFinite(freshPt.cx) && Number.isFinite(freshPt.cy)) {
-            await dispatchMouseClick(cdp, freshPt.cx, freshPt.cy);
+            if (freshPt.hitOk === false) {
+              await cdp.evalJs(`(() => {
+                const btns = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')].filter((x) => !x.disabled);
+                const b = btns.find((x) => /^(submit application|submit|verify|continue|apply now|send)$/i.test(String(x.innerText || x.value || '').trim()));
+                if (b && typeof b.click === 'function') { b.click(); return true; }
+                return false;
+              })()`, { timeout: 3000 }).catch(() => false);
+            } else {
+              await dispatchMouseClick(cdp, freshPt.cx, freshPt.cy);
+            }
             snap = await waitSubmitOutcome();
           }
+        }
+        // Only mark OTP consumed once the gate actually cleared (prevents burning a valid code on transient submit miss).
+        if (snap?.pageState === 'APPLIED_CONFIRMATION' || (snap && !snap.securityCodePrompt)) {
+          recordConsumedOtpCode(otpRes.otpCode);
         }
         return snap;
       };

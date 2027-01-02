@@ -175,7 +175,7 @@ async function withCrossProcessImapLock(fn, lockFile = IMAP_LOCK_FILE) {
 /**
  * Poll IMAP INBOX for a fresh unconsumed Greenhouse verification code.
  */
-export async function pollGreenhouseOtp({ companyHint = '', sinceMs = Date.now() - 120_000, maxWaitMs = 28_000 } = {}) {
+export async function pollGreenhouseOtp({ companyHint = '', sinceMs = Date.now() - 120_000, maxWaitMs = 28_000, markConsumed = true } = {}) {
   const cfg = getImapConfig();
   if (!cfg.configured) {
     return { found: false, reason: 'IMAP_NOT_CONFIGURED' };
@@ -259,7 +259,7 @@ export async function pollGreenhouseOtp({ companyHint = '', sinceMs = Date.now()
             const decoded = decodeQuotedPrintableMime(m.sourceText);
             const otpCode = extractSecurityOtpFromMime(decoded);
             if (!otpCode || consumed.has(otpCode)) continue;
-            recordConsumedOtpCode(otpCode);
+            if (markConsumed) recordConsumedOtpCode(otpCode);
             return { found: true, otpCode, subject: m.subject };
           }
         } finally {
