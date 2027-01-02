@@ -154,6 +154,7 @@ if (fs.existsSync(FILLS_PATH)) {
     if (!l.trim()) continue;
     try {
       const r = JSON.parse(l);
+      if (!r.rowId && (!r.url || /^about:blank|^chrome:|^edge:/i.test(String(r.url)))) continue;
       const a = r.ats || 'unknown';
       atsConversion[a] ||= { ok: 0, n: 0 };
       atsConversion[a].n++;

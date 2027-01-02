@@ -63,6 +63,8 @@ export function isOtpSecurityField(field) {
 /** Append one bounded fill-audit JSONL entry recording per-question values, rules, and outcomes. */
 export function appendFillAuditRecord(record, auditPath = DEFAULT_FILLS_AUDIT_PATH) {
   if (!auditPath || auditPath === false) return false;
+  const u = String(record?.url || '').trim();
+  if (!record?.rowId && (!u || /^about:blank|^chrome:|^edge:/i.test(u))) return false;
   try {
     fs.mkdirSync(path.dirname(auditPath), { recursive: true });
     fs.appendFileSync(auditPath, JSON.stringify(record) + '\n', 'utf8');
@@ -2410,6 +2412,14 @@ export async function fillTab(opts = {}) {
             cdp.off('Network.responseReceived', onResp);
             submitResult = { attempted: false, reason: 'NO_SUBMIT_BUTTON_FOUND' };
           } else {
+            const clickSubmitPoint = async (pt, hint = '') => {
+              if (!pt || !Number.isFinite(pt.cx) || !Number.isFinite(pt.cy)) return false;
+              if (pt.hitOk === false) {
+                return Boolean(await cdp.evalJs(`(() => { const b = ${FIND_SUBMIT_BTN_EXPR}(document, ${JSON.stringify(hint)}); if (b && typeof b.click === 'function') { b.click(); return true; } return false; })()`, { timeout: 3000 }).catch(() => false));
+              }
+              await dispatchMouseClick(cdp, pt.cx, pt.cy);
+              return true;
+            };
             const parsedFreshBtn = subBtn.fallback ? subBtn.rect : await measureSubmitButtonPoint(subBtn.text, subBtn.rect.cy > 600);
             clickPt = parsedFreshBtn || subBtn.rect;
             if (!clickPt || !Number.isFinite(clickPt.cx) || !Number.isFinite(clickPt.cy)) {
@@ -2419,11 +2429,7 @@ export async function fillTab(opts = {}) {
             } else {
               attemptedSubmit = true;
               const submitStartedAt = Date.now();
-              if (clickPt.hitOk === false) {
-                await cdp.evalJs(`(() => { const b = ${FIND_SUBMIT_BTN_EXPR}(document, ${JSON.stringify(subBtn.text || '')}); if (b && typeof b.click === 'function') { b.click(); return true; } return false; })()`, { timeout: 3000 }).catch(() => false);
-              } else {
-                await dispatchMouseClick(cdp, clickPt.cx, clickPt.cy);
-              }
+              await clickSubmitPoint(clickPt, subBtn.text || '');
               postConfirm = await waitSubmitOutcome();
 
               // Stale Resume/CV HTML5 validation or silent zero-POST after resume attach failure (NO-LLM-LEARNINGS #98/#104, CodeBlack/Glean ML)
@@ -2514,7 +2520,7 @@ export async function fillTab(opts = {}) {
                   const retryPt = await measureSubmitButtonPoint(subBtn.text, true) || clickPt;
                   if (retryPt && Number.isFinite(retryPt.cx)) {
                     realPostSettledAt = 0;
-                    await dispatchMouseClick(cdp, retryPt.cx, retryPt.cy);
+                    await clickSubmitPoint(retryPt, subBtn.text || '');
                     postConfirm = await waitSubmitOutcome();
                   }
                 }
@@ -2534,7 +2540,7 @@ export async function fillTab(opts = {}) {
                     const retryPt = await measureSubmitButtonPoint(subBtn.text, true) || clickPt;
                     if (retryPt && Number.isFinite(retryPt.cx)) {
                       realPostSettledAt = 0;
-                      await dispatchMouseClick(cdp, retryPt.cx, retryPt.cy);
+                      await clickSubmitPoint(retryPt, subBtn.text || '');
                       postConfirm = await waitSubmitOutcome();
                     }
                   }

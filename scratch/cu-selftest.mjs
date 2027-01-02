@@ -1501,6 +1501,7 @@ await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed,
   assert.equal(pickBestSubmitButton([
     { text: 'Apply now', type: 'button', disabled: false },
   ])?.text, 'Apply now');
+  assert.equal(appendFillAuditRecord({ rowId: '', url: 'about:blank' }, path.join(os.tmpdir(), 'unused-audit.jsonl')), false);
   // 6. Sandbox/test/trainer/pharma SR leaks rejected & outside business activities -> N/A
   for (const leak of [
     { company: 'Joveo Sandbox', title: 'Test MQ', location: 'Bengaluru, India' },
