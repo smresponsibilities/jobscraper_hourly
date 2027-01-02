@@ -9,7 +9,7 @@ import { pickTarget } from './lib/cdp.mjs';
 import { filterCandidatesSemantically, resolveGreenhouseEmbedUrl, selectNextCandidates, unparkFixableRows, parkAndCloseRows, loadAttemptMap, bumpAttemptCount, clearAttemptCount } from './cu-run-batch.mjs';
 import { ITI_CONTAINER_SELECTOR, appendFillAuditRecord, buildPlainResumeText, isOtpSecurityField, isUploadTriggerLabel } from './cu-fill.mjs';
 import { ensureEnvLoaded, isQaCacheEntrySafe, purgePoisonedQaCache, resolveWithLlmAndCache } from './lib/llm-cache-bridge.mjs';
-import { classifyJobTitlesBatch, classifyQuestionIntentsBatch, isVagueGenericLabel, resolveGroundedMultiCheckbox } from './lib/semantic-router.mjs';
+import { classifyJobTitlesBatch, classifyQuestionIntentsBatch, classifyRoleArchetypesBatch, isVagueGenericLabel, pickBestRoleArchetypeSync, resolveGroundedMultiCheckbox } from './lib/semantic-router.mjs';
 import { runRetrospectiveQaAudit } from '../scripts/audit-qa-retrospective.mjs';
 import { recordManualConfirmation } from './record-manual-confirm.mjs';
 import { evaluateCandidateJobFit } from '../src/autoapply/fit-rules.mjs';
@@ -1261,9 +1261,26 @@ await checkAsync('semantic-router offline/vec_cache intents, vague-label abstent
     const titleOffline = await classifyJobTitlesBatch([
       'YouTube Video Creator Editor Graphics Designer',
       'Software Engineer Backend Distributed Systems Python Java',
+      'Client Assurance Analyst (Security Questionnaires)',
     ], { dbPath: tmpVecDb, offlineOnly: true });
     assert.equal(titleOffline[0].allowed, false);
     assert.equal(titleOffline[1].allowed, true);
+    assert.equal(titleOffline[2].allowed, false);
+
+    assert.match(path.basename(selectVerifiedRoleResume({ title: 'Event Streaming Pipeline Specialist', description: 'ETL ingestion pipelines' })), /DATA_ENGINEERING\.pdf$/);
+    assert.match(path.basename(selectVerifiedRoleResume({ title: 'Applied LLM Inference & Agent Workflows', description: 'RAG evals' })), /AI_ML_SYSTEMS\.pdf$/);
+    assert.equal(pickBestRoleArchetypeSync({ title: 'Microservices Services Engineer Spring Boot REST' }).role, 'BACKEND_DISTRIBUTED');
+
+    const rankedRoles = await classifyRoleArchetypesBatch([
+      { title: 'Embedded Firmware Microcontroller Bare Metal Driver Engineer' },
+      { title: 'Backend Python Kafka Azure Snowflake Engineer' },
+    ], { dbPath: tmpVecDb, offlineOnly: true });
+    assert.ok(rankedRoles[1].profileFitBonus > rankedRoles[0].profileFitBonus);
+
+    const obsOffline = await classifyQuestionIntentsBatch([
+      'Which option best describes your experience with observability in production?',
+    ], { dbPath: tmpVecDb, offlineOnly: true });
+    assert.equal(obsOffline[0].intent, 'observability_experience');
 
     const qaDb = path.join(tmpDir, 'qa-purge.sqlite');
     const qdb = new DatabaseSync(qaDb);

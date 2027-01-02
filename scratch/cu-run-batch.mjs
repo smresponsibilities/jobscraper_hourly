@@ -11,7 +11,7 @@ import { buildQaDocumentation } from '../scripts/document-qa.mjs';
 import { getImapConfig } from './lib/gh-otp.mjs';
 import { captureAndRecordConfirmation, canonicalJobIdentity } from './record-manual-confirm.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
-import { classifyJobTitlesBatch } from './lib/semantic-router.mjs';
+import { classifyJobTitlesBatch, classifyRoleArchetypesBatch } from './lib/semantic-router.mjs';
 import { fetchAtsPostingMetadata, loadCandidate, parseAtsUrl, REPO_ROOT } from './lib/value-finder.mjs';
 import { preflightJobApi } from './api-preflight.mjs';
 import {
@@ -313,6 +313,23 @@ export function selectNextCandidates(limit = 20, opts = {}) {
         diag.polluter++;
         continue;
       }
+      // Metyisag recruitee duplicate-requisition junk (x1081): 4 identical
+      // titles posted as separate reqs, all previously skipped
+      // requisition_identity_mismatch / QUEUE_HYGIENE_NON_FIT. Every insert
+      // from this board was duplicate junk; never auto-submit again.
+      if (/metyisag/i.test(polluterHaystack)) {
+        diag.polluter++;
+        continue;
+      }
+      // Avathon greenhouse rows: boards.greenhouse.io/avathon 302s to the
+      // avathon.com careers landing page (no form); target roles are absent
+      // from the openings list (closed/filled). Verified live via cu-open +
+      // cu-inspect x4 rows (x828-x831, all SUBMIT_UNCONFIRMED phantom fills).
+      // Never auto-submit avathon GH (docs/NO-LLM-LEARNINGS.md 2027-01-01).
+      if (/greenhouse\.io/i.test(r.normalized_url || '') && /greenhouse\.io\/avathon\b/i.test(r.normalized_url || '')) {
+        diag.polluter++;
+        continue;
+      }
 
       const parsed = parseAtsUrl(r.normalized_url);
       if (parsed.ats === 'workday' && !includeWorkday) {
@@ -421,19 +438,29 @@ export async function filterCandidatesSemantically(candidates, { offlineOnly = f
   if (!Array.isArray(candidates) || candidates.length === 0) return candidates;
   const diag = candidates.diag || null;
   try {
-    const verdicts = await classifyJobTitlesBatch(
-      candidates.map((c) => c.title || ''),
-      { offlineOnly: offlineOnly || process.env.AUTOAPPLY_SEMANTIC_OFFLINE === '1', ...(dbPath ? { dbPath } : {}) }
-    );
+    const off = offlineOnly || process.env.AUTOAPPLY_SEMANTIC_OFFLINE === '1';
+    const [verdicts, roleFits] = await Promise.all([
+      classifyJobTitlesBatch(candidates.map((c) => c.title || ''), { offlineOnly: off, ...(dbPath ? { dbPath } : {}) }),
+      classifyRoleArchetypesBatch(candidates.map((c) => ({ title: c.title || '', description: c.description || '' })), { offlineOnly: off, ...(dbPath ? { dbPath } : {}) }),
+    ]);
     const kept = [];
     let dropped = 0;
     for (let i = 0; i < candidates.length; i++) {
-      if (verdicts[i] && verdicts[i].allowed === false) {
+      const rf = roleFits[i];
+      if ((verdicts[i] && verdicts[i].allowed === false) || rf?.outOfStack) {
         dropped++;
         continue;
       }
-      kept.push(candidates[i]);
+      const baseScore = Number(candidates[i].score || 0);
+      const bonus = Number(rf?.profileFitBonus || 0);
+      kept.push({
+        ...candidates[i],
+        roleArchetype: rf?.bestArchetype || 'GENERAL_SWE',
+        semanticFitBonus: bonus,
+        score: baseScore + bonus,
+      });
     }
+    kept.sort((a, b) => (b.score || 0) - (a.score || 0));
     if (diag) diag.semanticTitleDropped = (diag.semanticTitleDropped || 0) + dropped;
     kept.diag = diag;
     return kept;

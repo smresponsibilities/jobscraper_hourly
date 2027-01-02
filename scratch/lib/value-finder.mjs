@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveWithLlmAndCache } from './llm-cache-bridge.mjs';
-import { classifyQuestionIntentsBatch, embedTextsCached, isVagueGenericLabel, resolveGroundedMultiCheckbox, dotCosine } from './semantic-router.mjs';
+import { classifyQuestionIntentsBatch, classifyRoleArchetypesBatch, dotCosine, embedTextsCached, isVagueGenericLabel, pickBestRoleArchetypeSync, resolveGroundedMultiCheckbox } from './semantic-router.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,7 +80,12 @@ export function selectVerifiedRoleResume(context = {}, editionDir = METRIC_EDITI
       const score = hits * 10 + tHits * 20;
       if (score > bestScore) { bestScore = score; bestArch = arch; }
     }
-    if (bestScore > 0) role = bestArch;
+    if (bestScore > 0) {
+      role = bestArch;
+    } else {
+      const semRole = pickBestRoleArchetypeSync(context);
+      if (semRole?.role && semRole.score >= 0.22) role = semRole.role;
+    }
   }
   for (const name of new Set([role, 'GENERAL_SWE', 'MASTER'])) {
     const pdf = path.join(editionDir, `${name}.pdf`);
@@ -1826,6 +1831,20 @@ function resolveIntentDeterministically(intent, field, context = {}, candidate =
       return pick('No published peer-reviewed research papers or patents yet. My public engineering work includes a merged MediaWiki core pull request (Wikimedia Road to Wiki Cohort 1) and shipped open-source projects at https://shivammahajan.com/projects/.', intent, 0.90);
     case 'conditional_please_specify':
       return pick('N/A', intent, 0.90);
+    case 'ai_tools_experience': {
+      if (field.options?.length) {
+        const aiPick = ['Production', 'Built', 'Intermediate', 'Hands-on', 'Regular', 'Daily', 'Yes'].find((c) => matchOption(c, field.options, field));
+        if (aiPick) return pick(aiPick, intent, 0.90);
+      }
+      return pick('Hands-on Python/AI experience building RAG/LLM evaluation workflows and agent pipelines.', intent, 0.90);
+    }
+    case 'observability_experience': {
+      if (field.options?.length) {
+        const obsPick = ['Hands-on', 'Production', 'Grafana', 'Splunk', 'Intermediate', 'Yes'].find((c) => matchOption(c, field.options, field));
+        if (obsPick) return pick(obsPick, intent, 0.90);
+      }
+      return pick('Hands-on production observability, monitoring, and log analysis with Grafana and Splunk from my Morgan Stanley apprenticeship.', intent, 0.90);
+    }
     default:
       return null;
   }
@@ -1867,6 +1886,9 @@ export async function resolveWithEmbeddings(unresolvedFields, context = {}, cand
 
 export async function resolveBatch(fields, context = {}, { semantic = false, cacheDbPath, providersOverride, dryCacheOnly = false } = {}) {
   const candidate = loadCandidate();
+  if (semantic && !dryCacheOnly && !providersOverride && context?.title) {
+    await classifyRoleArchetypesBatch([{ title: context.title, description: context.description || '' }], { dbPath: cacheDbPath }).catch(() => []);
+  }
   const batchCtx = { ...context, usedParaRules: new Set(), usedQaAnswers: new Set() };
   const results = fields.map((f) => resolveField(f, batchCtx, candidate));
   if (semantic) {
