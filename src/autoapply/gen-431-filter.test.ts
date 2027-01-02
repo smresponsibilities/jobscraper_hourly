@@ -313,6 +313,9 @@ test('P2 discovery helpers: HiringCafe worldwide remote, Workable URL support, a
     { company: 'Network Connex', title: 'Field Engineer II', location: 'Bengaluru' },
     { company: 'LinuxBean Solution Pvt Ltd', title: 'CMS- Wordpress Developer', location: 'India' },
     { company: 'PHONEPE LIMITED', title: 'Software Engineer, Backend (5-7 years)', location: 'Bengaluru' },
+    { company: 'Olsson', title: 'Fire Protection Engineer - Data Centers', location: 'Bengaluru' },
+    { company: 'Olsson', title: 'Power Systems Engineer - PSCAD - Data Centers', location: 'Bengaluru' },
+    { company: 'Fluidstack', title: 'Cx, QA, & Field, Controls Superintendent', location: 'Remote' },
     { company: 'Acme UA', title: 'Інженер програмного забезпечення', location: 'Remote' },
   ]) {
     assert.equal(evaluateCandidateJobFit(leak).allowed, false, `Expected reject for ${leak.title}`);
