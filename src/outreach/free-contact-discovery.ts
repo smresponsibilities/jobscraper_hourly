@@ -286,10 +286,14 @@ export async function discoverPublicWebsiteContacts(
         for (const m of emailMatches) {
           const email = m[1]?.toLowerCase() || '';
           const emailDomain = m[2]?.toLowerCase() || '';
+          const localPart = email.split('@')[0] || '';
+          const isHiringOrEngInbox = /^(?:careers?|jobs?|talent|recruit\w*|hiring|people|hr|eng(?:ineering)?|tech|founders?)(?:[._+-]|$)/i.test(localPart);
+          const isLikelyPersonName = /^[a-z]{2,20}[._-][a-z]{2,20}$/i.test(localPart);
           if (
             email &&
             emailDomain === cleanDomain &&
             isSafeOutreachEmailSyntax(email) &&
+            (isHiringOrEngInbox || isLikelyPersonName) &&
             !seenEmails.has(email) &&
             !email.startsWith('security@')
           ) {

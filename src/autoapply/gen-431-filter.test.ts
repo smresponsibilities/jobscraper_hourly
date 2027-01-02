@@ -318,5 +318,11 @@ test('P2 discovery helpers: HiringCafe worldwide remote, Workable URL support, a
   assert.equal(isSafeOutreachEmailSyntax('talent@msn.com'), false);
   assert.equal(isSafeOutreachEmailSyntax('news@truveta.com'), false);
   assert.equal(isSafeOutreachEmailSyntax('exemptions@ownwell.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('myturn@newsweek.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('life@newsweek.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('personalfinance@newsweek.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('biopharmabd@genedx.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('international@genedx.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('info@vailexa.com'), false);
   assert.equal(isSafeOutreachEmailSyntax('careers@supabase.com'), true);
 });

@@ -34,7 +34,7 @@ const BLOCKED_ENRICH_DOMAINS_RE = /(?:^|\.)(?:msn\.com|outlook\.com|hotmail\.com
 function domainMatchesCompany(companyName: string, domain: string, clearbitName = ''): boolean {
   if (!domain || BLOCKED_ENRICH_DOMAINS_RE.test(domain)) return false;
   const hostStem = domain.toLowerCase().split('.')[0]?.replace(/[^a-z0-9]/g, '') || '';
-  const compClean = companyName.toLowerCase().replace(/\b(?:inc|llc|ltd|limited|corp|corporation|pvt|private|technologies|technology|software|labs|ai|hq|india|global)\b/g, '').replace(/[^a-z0-9]/g, '');
+  const compClean = companyName.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/\b(?:inc|llc|ltd|limited|corp|corporation|pvt|private|gmbh|ag|sa|bv|plc|co|group|sector|holdings|technologies|technology|solutions|software|systems|labs|ai|hq|india|north\s+america|apac|emea|global)\b/g, '').replace(/[^a-z0-9]/g, '');
   const cbClean = clearbitName.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!hostStem || compClean.length < 2) return false;
   if (hostStem === compClean) return true;
@@ -81,19 +81,31 @@ export async function resolveCompanyOfficialDomain(companyName: string): Promise
     // Non-fatal, try fallback
   }
 
-  // 2. Fallback heuristic: clean alphanumeric slug + .com/.io/.ai
-  const slug = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (!slug || slug.length < 3) return null;
+  // 2. Fallback heuristic: raw + legal/region-stripped slugs + .com/.io/.ai
+  const rawSlug = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const strippedName = cleanName
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b(?:inc|llc|ltd|limited|pvt|private|gmbh|ag|sa|bv|plc|co|corp|corporation|group|sector|holdings|india|north\s+america|apac|emea|technologies|technology|solutions|software|systems)\b/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim();
+  const strippedSlug = strippedName.replace(/\s+/g, '');
+  const firstToken = strippedName.split(/\s+/)[0] || '';
+  const slugs = Array.from(new Set([rawSlug, strippedSlug, firstToken.length >= 4 ? firstToken : ''].filter((s) => s.length >= 3)));
+  if (slugs.length === 0) return null;
 
-  for (const tld of ['com', 'io', 'ai']) {
-    const candidateDomain = `${slug}.${tld}`;
-    if (BLOCKED_ENRICH_DOMAINS_RE.test(candidateDomain)) continue;
-    try {
-      const records = await dns.promises.resolveMx(candidateDomain);
-      if (Array.isArray(records) && records.length > 0) {
-        return candidateDomain;
-      }
-    } catch {}
+  for (const slug of slugs) {
+    for (const tld of ['com', 'io', 'ai']) {
+      const candidateDomain = `${slug}.${tld}`;
+      if (BLOCKED_ENRICH_DOMAINS_RE.test(candidateDomain)) continue;
+      if (!domainMatchesCompany(cleanName, candidateDomain)) continue;
+      try {
+        const records = await dns.promises.resolveMx(candidateDomain);
+        if (Array.isArray(records) && records.length > 0) {
+          return candidateDomain;
+        }
+      } catch {}
+    }
   }
 
   return null;
@@ -140,6 +152,9 @@ export async function enrichAppliedOutreachQueue(
   let totalContactsDiscovered = 0;
 
   for (const company of selectedCompanies) {
+    if (enrichedResults.length > 0) {
+      await new Promise((r) => setTimeout(r, 150));
+    }
     const jobTitles = companyJobsMap.get(company) || [];
     const domain = await resolveCompanyOfficialDomain(company);
 

@@ -934,7 +934,7 @@ async function readMenuOpts(cdp, fieldId = '') {
       if (wrap) opts = cleanVis([...wrap.querySelectorAll('.select__menu-list [role="option"], .select__option, [role="listbox"] [role="option"], [id^="react-select-"][id*="-option-"]')]);
     }
     if (!opts.length) {
-      opts = cleanVis([...document.querySelectorAll('.select__menu-list [role="option"], .select__option, [class*="select__menu" i] [role="option"], [class*="-menu"] [class*="-option"], [role="listbox"]:not(.iti__country-list) [role="option"], [data-radix-popper-content-wrapper] [role="option"], [id^="downshift-"][role="option"], [id^="react-select-"][id*="-option-"], [id$="-listbox"] li, [id$="-listbox"] [role="option"], [class*="autocomplete" i] [role="option"], [class*="autocomplete" i] li, [class*="suggestion" i] li, [class*="ashby-application-form" i] [role="option"]')]);
+      opts = cleanVis([...document.querySelectorAll('.select__menu-list [role="option"], .select__option, [class*="select__menu" i] [role="option"], [class*="-menu"] [class*="-option"], [role="listbox"]:not(.iti__country-list) [role="option"], [role="listbox"]:not(.iti__country-list) li, [role="listbox"]:not(.iti__country-list) button, [data-radix-popper-content-wrapper] [role="option"], [id^="downshift-"][role="option"], [id^="react-select-"][id*="-option-"], [id$="-listbox"] li, [id$="-listbox"] [role="option"], [class*="autocomplete" i] [role="option"], [class*="autocomplete" i] li, [class*="suggestion" i] li, [class*="ashby-application-form" i] [role="option"], [class*="ashby-application-form" i] ul li, [class*="ashby" i] [role="option"], button[class*="_option_"], div[class*="_option_"]')]);
     }
     return opts.map((o, idx) => {
       const r = o.getBoundingClientRect();
@@ -1111,11 +1111,23 @@ async function setCombobox(cdp, field, desiredValue) {
     const walk = (r) => { for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) { roots.push(el.shadowRoot); walk(el.shadowRoot); } } };
     walk(document);
     const all = roots.flatMap((r) => [...r.querySelectorAll('input, [role="combobox"], .select__control')]);
+    const normLbl = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const wantLbl = normLbl(${JSON.stringify(String(field.label || '').replace(/\*+$/, '').slice(0, 60))});
+    const wantName = ${JSON.stringify(field.name || '')};
+    const wrapLabelMatch = (c) => {
+      if (!wantLbl || wantLbl.length < 3) return false;
+      const w = c.closest('[class*="ashby-application-form-field"], .field, fieldset, [class*="Field"], [data-automation-id^="formField-"]');
+      if (!w) return false;
+      const hd = w.querySelector('.ashby-application-form-question-title, label, legend, [class*="label" i], [class*="question" i]');
+      const t = normLbl(hd?.innerText || hd?.textContent || '');
+      return Boolean(t && (t === wantLbl || t.startsWith(wantLbl) || wantLbl.startsWith(t)));
+    };
     const el = all.find((c) => {
       if (${JSON.stringify(field.id || '')} && c.id === ${JSON.stringify(field.id || '')}) return true;
+      if (wantName && c.getAttribute?.('name') === wantName) return true;
       const b = c.getBoundingClientRect();
       return Math.abs(Math.round(b.left) - ${field.rect?.x ?? -9999}) <= 16 && Math.abs(Math.round(b.top) - ${field.rect?.y ?? -9999}) <= 16;
-    });
+    }) || (wantLbl.length >= 3 ? all.find((c) => c.type !== 'hidden' && c.type !== 'file' && wrapLabelMatch(c)) : null);
     if (!el) return null;
     const clickBox = el.closest('.select__control') || el;
     clickBox.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
@@ -1296,7 +1308,7 @@ async function setCombobox(cdp, field, desiredValue) {
       await cdp.send('Input.insertText', { text: needle }, 4000);
       let curOpts = [];
       for (let waitTry = 0; waitTry < 6; waitTry++) {
-        await new Promise((r) => setTimeout(r, isSchool ? 520 : 400));
+        await new Promise((r) => setTimeout(r, isSchool || /location|city|where are you|based/i.test(field.label || '') ? 600 : 400));
         curOpts = await readMenuOpts(cdp, field.id);
         if (curOpts?.length && !/loading|searching/i.test(curOpts[0].label)) break;
         if (waitTry === 0 && !curOpts?.length) {
@@ -1333,6 +1345,17 @@ async function setCombobox(cdp, field, desiredValue) {
             const b = cand.getBoundingClientRect();
             return Math.abs(Math.round(b.left) - ${field.rect?.x ?? -9999}) <= 18 && Math.abs(Math.round(b.top) - ${field.rect?.y ?? -9999}) <= 18;
           });
+        }
+        if (!el) {
+          const wantLbl = String(${JSON.stringify(String(field.label || '').replace(/\*+$/, '').slice(0, 60))}).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          if (wantLbl.length >= 3) {
+            el = [...document.querySelectorAll('input:not([type="hidden"]):not([type="file"]), [role="combobox"]')].find((cand) => {
+              const w = cand.closest('[class*="ashby-application-form-field"], .field, fieldset, [class*="Field"], [data-automation-id^="formField-"]');
+              const hd = w?.querySelector('.ashby-application-form-question-title, label, legend, [class*="label" i], [class*="question" i]');
+              const t = String(hd?.innerText || hd?.textContent || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+              return Boolean(t && (t === wantLbl || t.startsWith(wantLbl) || wantLbl.startsWith(t)));
+            }) || null;
+          }
         }
         if (!el) return false;
         el.scrollIntoView({ behavior: 'instant', block: 'center' });
