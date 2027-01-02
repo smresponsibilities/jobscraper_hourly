@@ -1046,7 +1046,8 @@ async function tryReactFiberCombobox(cdp, field, desiredValue) {
     for (let hop = 0; hop < 22 && f; hop++) {
       const mp = f.memoizedProps;
       if (mp && Array.isArray(mp.options) && mp.options.length > ${m.option.index} && typeof mp.onChange === 'function') {
-        mp.onChange(mp.options[${m.option.index}], { action: 'select-option' });
+        const pickedOpt = mp.options[${m.option.index}];
+        mp.onChange(pickedOpt, { action: 'select-option', option: pickedOpt });
         return { ok: true };
       }
       f = f.return;

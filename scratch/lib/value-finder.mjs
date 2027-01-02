@@ -941,8 +941,8 @@ function coerceResult(rawVal, field, rule, source, confidence, candidate) {
     const inGroup = Boolean(field.isMultiCheckbox || (field.name && field.name.endsWith('[]')) || options.length > 1);
     if (typeof val === 'string') {
       const vLower = val.trim().toLowerCase();
-      if (!inGroup && ['yes', 'true', '1', 'agree', 'accept', 'confirm'].includes(vLower)) val = true;
-      else if (!inGroup && ['no', 'false', '0', 'decline'].includes(vLower)) val = false;
+      if (!inGroup && /^(?:yes|true|1|agree|i\s+agree|accept|i\s+accept|confirm|i\s+confirm|consent|i\s+consent|consent\s+provided|acknowledge|acknowledged|i\s+acknowledge|accepted|confirmed|i\s+understand|checked)$/i.test(vLower)) val = true;
+      else if (!inGroup && /^(?:no|false|0|decline|disagree|i\s+do\s+not\s+(?:agree|consent|accept)|do\s+not\s+(?:agree|consent|accept))$/i.test(vLower)) val = false;
       else if (choiceLbl) {
         const mChoice = matchOption(val, [choiceLbl], field);
         val = Boolean(mChoice);
