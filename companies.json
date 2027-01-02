@@ -15388,13 +15388,6 @@
     "token": "secondnature"
   },
   {
-    "name": "Seedify Fund",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "seedify-fund"
-  },
-  {
     "name": "Seeka Technology",
     "ats": "smartrecruiters",
     "industry": "tech",
@@ -43917,13 +43910,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "telixus"
-  },
-  {
-    "name": "Teller",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "teller"
   },
   {
     "name": "telli",
@@ -73356,14 +73342,6 @@
     "lastIndiaAt": "2026-12-04T23:01:52.786Z"
   },
   {
-    "name": "Slangai",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "slangai",
-    "lastIndiaAt": "2026-11-30T02:01:51.215Z"
-  },
-  {
     "name": "Slash Financial",
     "ats": "ashby",
     "industry": "tech",
@@ -95079,13 +95057,6 @@
     "industry": "tech",
     "source": "discovered",
     "token": "biobus.org"
-  },
-  {
-    "name": "Biodigital",
-    "ats": "lever",
-    "industry": "tech",
-    "source": "discovered",
-    "token": "biodigital"
   },
   {
     "name": "Biofire",
