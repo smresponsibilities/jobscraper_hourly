@@ -931,7 +931,7 @@ function resolveSkillYears(label, candidate) {
   return { matched: true, skill: 'unlisted', years: candidate.unlistedSkillYears ?? 0 };
 }
 
-const NEG_CONSENT_CHOICE_RE = /\b(?:do\s+not|don'?t|decline|disagree|opt[\s-]?out|not\s+(?:agree|consent|accept|confirm)|withdraw)\b/i;
+const NEG_CONSENT_CHOICE_RE = /^\s*no\b|\b(?:do\s+not|don'?t|decline|disagree|refuse|deny|reject|neither|opt[\s-]?out|prefer\s+not|not\s+(?:agree|consent|accept|confirm|willing)|withdraw)\b/i;
 const AFFIRM_CONSENT_CHOICE_RE = /^(?:yes|true|i\s+agree|agree|i\s+accept|accept|i\s+have\s+read|i\s+acknowledge|i\s+consent|i\s+confirm|by\s+checking|consent|acknowledge|i\s+understand|confirm|confirmed|acknowledged|accepted|agreed)\b/i;
 
 /**
@@ -1173,7 +1173,7 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     return hit(/last.?4/.test(fullHint) ? (p.aadhaarLast4 || '4617') : (p.aadhaarNumber || facts.aadhaarNumber), 'personal.aadhaarNumber', 0.99);
   }
 
-  if (/\b(?:address\s*(?:line\s*)?2|apartment|apt\.?|suite|unit)\b/i.test(labelClean) && !/\b(?:address\s*(?:line\s*)?1|city|state|postal|zip|email|linkedin|github|website|url)\b/i.test(labelClean)) {
+  if (/^(?:address\s*(?:line\s*)?2|apt\.?|apartment|suite|unit)(?:\s*[\/,&]\s*(?:apt\.?|apartment|suite|unit))?(?:\s*(?:number|num|no\.?|#))?\*?$/i.test(labelClean) || /\baddress\s*(?:line\s*)?2\b|\b(?:apt|apartment|suite|unit)\s*(?:#|no\.?|number)\b/i.test(labelClean)) {
     if (field.required) return hit('N/A', 'personal.addressLine2_na', 0.96);
     return { value: null, confidence: 0, source: 'rule', rule: 'personal.addressLine2_skip', optionMatch: null, abstained: true, reason: 'Optional Address Line 2 left empty instead of duplicating Address Line 1' };
   }

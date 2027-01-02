@@ -293,9 +293,10 @@ async function setFileInput(cdp, field, absFilePath) {
           if (n.children && n.children.length > 2) return false;
           if (n.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]')) return false;
           const wrapLbl = (n.closest?.('[class*="ashby-application-form-field"]')?.querySelector?.('.ashby-application-form-question-title, label')?.textContent || '').toLowerCase();
-          if (/cover\s*letter/.test(wrapLbl)) return false;
+          if (/cover\\s*letter/.test(wrapLbl)) return false;
           const tl = (n.innerText || n.textContent || '').trim().toLowerCase();
-          return tl.includes(wantBaseLower) || /^(?:replace|replace\s+file|upload\s+another(?:\s+file)?)$/.test(tl);
+          if (tl.includes(wantBaseLower)) return true;
+          return /^(?:BUTTON|A)$/.test(n.tagName) && /^(?:replace|replace\\s+file|upload\\s+another(?:\\s+file)?)$/.test(tl);
         }));
         const hasPill = hasAshbyPill || roots.some((r) => [...r.querySelectorAll('.file-preview, [data-testid*="file" i], [class*="uploaded" i], [class*="filename" i], .file-upload__filename, [class*="file-upload"] button, [class*="file-upload"] a, button[aria-label*="remove" i], button[aria-label*="delete" i], button[aria-label*="replace" i]')].some((n) => {
           if (!isCover && (n.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]') || /cover[-_ ]?letter/i.test(n.closest?.('.file-upload, .field, fieldset, section')?.querySelector?.('label, legend, .label')?.innerText || ''))) return false;
@@ -508,10 +509,14 @@ async function setStandardControl(cdp, field, val) {
     const isNumericOrCurrency = inputType === 'number' || /\\b(salary|ctc|compensation|pay|remuneration|notice|days|years?|cgpa|gpa|zip|postal|code)\\b/i.test(telMeta);
     const dWant = strVal.replace(/\\D/g, '');
     const dGot = String(el.value || '').replace(/\\D/g, '');
+    const curOf = (s) => (String(s || '').match(/\\b(USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF)\\b/i)?.[1] || '').toUpperCase();
     const stripCur = (s) => String(s || '').replace(/\\b(?:USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF)\\b/gi, '').replace(/[$₹€£¥,\\s]/g, '');
+    const curWant = curOf(strVal);
+    const curGot = curOf(el.value);
     const sWantNum = stripCur(strVal);
     const sGotNum = stripCur(el.value);
-    const okNumeric = Boolean(sWantNum && sGotNum && /^-?\\d+(?:\\.\\d+)?$/.test(sWantNum) && sWantNum === sGotNum && (isNumericOrCurrency || /^[$₹€£¥\\d,.\\s-]+(?:\\s*(?:USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF))?$/i.test(strVal.trim())));
+    const curOk = !curWant || !curGot || curWant === curGot;
+    const okNumeric = Boolean(curOk && sWantNum && sGotNum && /^-?\\d+(?:\\.\\d+)?$/.test(sWantNum) && /^-?\\d+(?:\\.\\d+)?$/.test(sGotNum) && Number(sWantNum) === Number(sGotNum) && (isNumericOrCurrency || /^[$₹€£¥\\d,.\\s-]+(?:\\s*(?:USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF))?$/i.test(strVal.trim())));
     const okVal = isTelField
       ? Boolean(dGot && dWant && (dGot === dWant || dGot.endsWith(dWant)))
       : (el.value === strVal || norm(el.value) === norm(strVal) || okNumeric);
@@ -2728,7 +2733,8 @@ export async function fillTab(opts = {}) {
           const hasConfirmSignal = /thank\s+you|application\s+(?:has\s+been\s+|was\s+|is\s+)?(?:submitted|received|sent)|we(?:'ve|\s+have)\s+received|successfully\s+(?:submitted|applied)|already\s+applied|\/thanks\b|\/confirmation\b/i.test(bodyConfirmText);
           const confirmed = postConfirm?.pageState === 'APPLIED_CONFIRMATION' || (hasExplicitEndpointPost && hasConfirmSignal && !(postConfirm?.errors?.length) && postConfirm?.pageState !== 'ACTIVE_FORM' && postConfirm?.pageState !== 'CAPTCHA_PRESENT' && postConfirm?.pageState !== 'SECURITY_CODE_GATE');
           const spamOrCaptchaHint = submitRespHints.find((h) => /recaptcha|captcha|spam|blocked/i.test(h));
-          const hadGh428 = networkPosts.some((p) => p.status === 428 && /greenhouse\.io/i.test(p.url));
+          const ghPosts = networkPosts.filter((p) => /greenhouse\.io/i.test(p.url));
+          const hadGh428 = ghPosts[ghPosts.length - 1]?.status === 428;
           const submitReason = confirmed
             ? 'CONFIRMED'
             : (postConfirm?.securityCodePrompt

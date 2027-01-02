@@ -15,7 +15,7 @@ import { recordManualConfirmation } from './record-manual-confirm.mjs';
 import { evaluateCandidateJobFit } from '../src/autoapply/fit-rules.mjs';
 import { filterSrResumeDropzones, runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { decodeQuotedPrintableMime, extractSecurityOtpFromMime, extractWorkdayVerificationFromMime, getImapConfig } from './lib/gh-otp.mjs';
-import { composeGroundedParagraph, fetchAtsPostingMetadata, loadCandidate, matchConsentOption, matchOption, matchUnlistedSchoolOption, parseAtsUrl, passesHybridSafety, resolveBatch, resolveField, retrieveQaMatches, selectVerifiedRoleResume, validatePreSubmitQuality } from './lib/value-finder.mjs';
+import { composeGroundedParagraph, fetchAtsPostingMetadata, isAffirmativeConsentChoice, loadCandidate, matchConsentOption, matchOption, matchUnlistedSchoolOption, parseAtsUrl, passesHybridSafety, resolveBatch, resolveField, retrieveQaMatches, selectVerifiedRoleResume, validatePreSubmitQuality } from './lib/value-finder.mjs';
 
 let passed = 0;
 function check(name, fn) {
@@ -1466,6 +1466,18 @@ check('pre-submit quality gate, Prefix-before-fullName, diacritic Karnataka, and
   assert.equal(passesHybridSafety('Phone Device Type', 'Mobile', 'text'), true);
   assert.equal(resolveField({ label: 'What forms of deferred compensation do you currently have (e.g. bonus, stock)?', type: 'textarea' }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).value, 'N/A');
   assert.equal(resolveField({ label: 'Are you subject to any deferred compensation?', type: 'combobox', options: ['Yes', 'No'] }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).value, 'No');
+  // Edge-case regressions: Address Line 2 must NOT hijack "unit testing", "Adobe Creative Suite", or "Business Unit"
+  assert.notEqual(resolveField({ label: 'Do you have experience with unit testing?', type: 'radio', options: ['Yes', 'No'] }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).rule, 'personal.addressLine2_skip');
+  assert.notEqual(resolveField({ label: 'Adobe Creative Suite experience', type: 'number', required: false }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).rule, 'personal.addressLine2_skip');
+  assert.notEqual(resolveField({ label: 'Business Unit', type: 'text', required: true }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).rule, 'personal.addressLine2_na');
+  assert.equal(resolveField({ label: 'Suite / Apt #', type: 'text', required: false }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).rule, 'personal.addressLine2_skip');
+  assert.equal(resolveField({ label: 'If applicable, please share your LinkedIn profile URL', type: 'text', required: true }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).rule, 'personal.linkedinUrl');
+  // Consent negative wording edge cases
+  assert.equal(isAffirmativeConsentChoice('No, I decline', 'declarations.consent'), false);
+  assert.equal(isAffirmativeConsentChoice('I refuse to consent', 'declarations.consent'), false);
+  assert.equal(isAffirmativeConsentChoice('I disagree', 'declarations.consent'), false);
+  assert.equal(isAffirmativeConsentChoice('Not willing', 'declarations.consent'), false);
+  assert.equal(isAffirmativeConsentChoice('I have read and acknowledge', 'declarations.consent'), true);
   assert.equal(typeof pickBestSubmitButton, 'function');
   assert.equal(isUploadTriggerLabel('Upload File'), true);
   assert.equal(isUploadTriggerLabel('Attach resume'), true);

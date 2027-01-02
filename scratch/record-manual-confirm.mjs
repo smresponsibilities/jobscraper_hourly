@@ -187,7 +187,7 @@ export function recordManualConfirmation(suffixOrId, jobUrl = '', shot = '', com
           db.exec('COMMIT');
           return { ok: true, alreadyApplied: true, id: row.id, message: 'RACE: already applied' };
         }
-        db.prepare('UPDATE applications SET status = ?, owner = NULL, expires = NULL, payload = ? WHERE id = ? AND status = ?')
+        db.prepare('UPDATE applications SET status = ?, owner = NULL, expires = NULL, last_error = NULL, payload = ? WHERE id = ? AND status = ?')
           .run('applied', JSON.stringify(p), row.id, cur?.status || row.status);
         db.exec('COMMIT');
         fs.mkdirSync(path.dirname(ledgerPath), { recursive: true });
@@ -197,7 +197,8 @@ export function recordManualConfirmation(suffixOrId, jobUrl = '', shot = '', com
           for (const eline of existingLines) {
             if (!eline.trim()) continue;
             try {
-              if (JSON.parse(eline)?.id === row.id) { alreadyInLedger = true; break; }
+              const rec = JSON.parse(eline);
+              if ((rec?.id || rec?.rowId) === row.id) { alreadyInLedger = true; break; }
             } catch {}
           }
         }
