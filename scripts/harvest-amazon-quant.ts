@@ -473,6 +473,154 @@ async function fetchManualProprietaryIndia(): Promise<RawPosting[]> {
     } catch {}
   }
 
+  // 9. D.E. Shaw India (Next.js __NEXT_DATA__.props.pageProps.regularJobs)
+  try {
+    const r = await fetch('https://www.deshawindia.com/careers', {
+      headers: { 'User-Agent': BROWSER_UA, Accept: 'text/html' },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (r.ok) {
+      const html = await r.text();
+      const ndM = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+      if (ndM?.[1]) {
+        const nd = JSON.parse(ndM[1]);
+        const rJobs = Array.isArray(nd?.props?.pageProps?.regularJobs) ? nd.props.pageProps.regularJobs : [];
+        for (const j of rJobs) {
+          const ttl = String(j.displayName || j.data?.displayName || '').trim();
+          const slug = String(j.data?.jobUrl || '').trim();
+          if (!ttl || !slug) continue;
+          const locs = (Array.isArray(j.office) ? j.office : j.data?.jobMetadata?.jobLocations || [])
+            .map((o: any) => String(o?.name || '').trim())
+            .filter(Boolean);
+          out.push({
+            source: 'manual_deshaw_india',
+            company: 'D. E. Shaw India',
+            title: ttl,
+            location: locs.length ? `${locs.join(', ')}, India` : 'India',
+            url: `https://www.deshawindia.com/careers/${slug}`,
+            postedAt: '',
+            externalId: String(j.id || ''),
+          });
+        }
+      }
+    }
+  } catch {}
+
+  // 10. Goldman Sachs (reverse-engineered public GraphQL https://api-higher.gs.com/gateway/api/v1/graphql)
+  try {
+    const gsQuery = `query GetRoles($searchQueryInput: RoleSearchQueryInput!) {
+      roleSearch(searchQueryInput: $searchQueryInput) {
+        totalCount
+        items {
+          roleId
+          corporateTitle
+          jobTitle
+          jobFunction
+          locations { primary state country city }
+          division
+          jobType { code description }
+        }
+      }
+    }`;
+    const r = await fetch('https://api-higher.gs.com/gateway/api/v1/graphql', {
+      method: 'POST',
+      headers: {
+        'User-Agent': BROWSER_UA,
+        'Content-Type': 'application/json',
+        Origin: 'https://higher.gs.com',
+        Referer: 'https://higher.gs.com/',
+      },
+      body: JSON.stringify({
+        operationName: 'GetRoles',
+        variables: {
+          searchQueryInput: {
+            page: { pageSize: 50, pageNumber: 0 },
+            sort: { sortStrategy: 'RELEVANCE', sortOrder: 'DESC' },
+            filters: [{ filterCategoryType: 'LOCATION', filters: [{ filter: 'India' }] }],
+            experiences: ['EARLY_CAREER', 'PROFESSIONAL'],
+          },
+        },
+        query: gsQuery,
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (r.ok) {
+      const gsData: any = await r.json();
+      for (const it of gsData?.data?.roleSearch?.items || []) {
+        const rid = String(it.roleId || '').trim();
+        const ttl = String(it.jobTitle || '').trim();
+        if (!rid || !ttl) continue;
+        const locs = Array.isArray(it.locations)
+          ? it.locations.map((l: any) => [l?.city, l?.country].filter(Boolean).join(', ')).filter(Boolean)
+          : ['India'];
+        const cleanId = rid.replace(/_GS_.*$/, '');
+        out.push({
+          source: 'manual_goldman_graphql',
+          company: 'Goldman Sachs',
+          title: ttl,
+          location: locs.join('; ') || 'India',
+          url: `https://higher.gs.com/roles/${cleanId}`,
+          postedAt: '',
+          externalId: rid,
+          isIntern: /intern|summer analyst/i.test(ttl),
+        });
+      }
+    }
+  } catch {}
+
+  // 11. Two Sigma (Avature public SSR /careers/OpenRoles & /careers/InternshipsAndEarlyCareers)
+  for (const tsUrl of [
+    'https://careers.twosigma.com/careers/OpenRoles',
+    'https://careers.twosigma.com/careers/InternshipsAndEarlyCareers',
+  ]) {
+    try {
+      const r = await fetch(tsUrl, { headers: { 'User-Agent': BROWSER_UA, Accept: 'text/html' }, signal: AbortSignal.timeout(10000) });
+      if (!r.ok) continue;
+      const html = await r.text();
+      const seenTs = new Set<string>();
+      for (const m of html.matchAll(/https:\/\/careers\.twosigma\.com\/careers\/JobDetail\/([a-zA-Z0-9-]+)\/(\d+)/g)) {
+        const [, slug, jid] = m;
+        if (!slug || !jid || seenTs.has(jid)) continue;
+        seenTs.add(jid);
+        const pretty = slug.replace(/-/g, ' ').trim();
+        out.push({
+          source: 'manual_twosigma_avature',
+          company: 'Two Sigma',
+          title: pretty,
+          location: /London|New-York|Houston|Shanghai|Tokyo/i.test(slug) ? slug.split('-').slice(0, 3).join(' ') : 'Global/Check Portal',
+          url: `https://careers.twosigma.com/careers/JobDetail/${slug}/${jid}`,
+          postedAt: '',
+          externalId: jid,
+          isIntern: /intern/i.test(slug),
+        });
+      }
+    } catch {}
+  }
+
+  // 12. Balyasny Asset Management (Workday CXS public JSON; handles 429 cleanly)
+  try {
+    const r = await fetch('https://bamlp.wd5.myworkdayjobs.com/wday/cxs/bamlp/Balyasny/jobs', {
+      method: 'POST',
+      headers: { 'User-Agent': BROWSER_UA, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ appliedFacets: {}, limit: 20, offset: 0, searchText: '' }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (r.ok) {
+      const bj: any = await r.json();
+      for (const p of bj?.jobPostings || []) {
+        if (!p?.externalPath || !p?.title) continue;
+        out.push({
+          source: 'manual_balyasny_workday',
+          company: 'Balyasny',
+          title: String(p.title),
+          location: String(p.locationsText || 'Global/Check Portal'),
+          url: `https://bamlp.wd5.myworkdayjobs.com/Balyasny${p.externalPath}`,
+          postedAt: String(p.postedOn || ''),
+        });
+      }
+    }
+  } catch {}
+
   return out;
 }
 
@@ -792,7 +940,7 @@ export async function runAmazonQuantHarvest({
     `Generated: ${new Date().toISOString()}`,
     `Raw pulled: ${manualRaw.length} | Fit: ${manualFiltered.length}`,
     '',
-    'Sources: Quadeye (`/api/zoho-recruit/job-openings`), PhonePe (`/apollo/job-postings/latest.json` -> SmartRecruiters `PHONEPELIMITED`), Google Careers India SSR, Citadel & Citadel Securities SSR, Rippling API, Millennium Eightfold, Microsoft PCSX, Netflix Eightfold.',
+    'Sources: Quadeye (`/api/zoho-recruit/job-openings`), PhonePe (`/apollo/job-postings/latest.json` -> SmartRecruiters `PHONEPELIMITED`), Goldman Sachs (`api-higher.gs.com/gateway/api/v1/graphql`), D.E. Shaw India (`deshawindia.com/careers` `__NEXT_DATA__`), Two Sigma (`careers.twosigma.com` Avature), Balyasny (`bamlp.wd5` CXS), Google Careers India SSR, Citadel & Citadel Securities SSR, Rippling API, Millennium Eightfold, Microsoft PCSX, Netflix Eightfold.',
     '',
     '| # | Company | Title | Location | Source | URL |',
     '|---|---------|-------|----------|--------|-----|',

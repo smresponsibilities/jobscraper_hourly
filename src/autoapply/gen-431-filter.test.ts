@@ -268,6 +268,8 @@ test('Wikipedia occupation leaks & German/EU geo locks rejected cleanly', async 
     { company: 'Sicame Group', title: 'Associate Engineer - R&D', location: 'Chennai, Tamil Nadu, India' },
     { company: 'Powerprozesse', title: 'Fullstack-Developer (100% Remote) – Deutsch fließend', location: 'Homeoffice, Bukarest, Rumänien, Remote' },
     { company: 'StudioX', title: 'Gameplay Programmer', location: 'Bengaluru, India' },
+    { company: 'Network Connex', title: 'Field Engineer II', location: 'Remote' },
+    { company: 'Hudson Manpower', title: 'Transmission Line Design Engineer', location: 'Bengaluru, India' },
   ];
   for (const job of blocked) {
     assert.equal(evaluateCandidateJobFit(job).allowed, false, `Expected rejected: ${job.title}`);

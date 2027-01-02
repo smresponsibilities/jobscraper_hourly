@@ -4,7 +4,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { classifyCleanupTabReason, cleanupQueue, loadReferencedScreenshots, maintainSqlite, normalizeJobTabUrl, pruneTerminalPayloads, reconcileSafeQ02PreSubmitLimbo } from './cu-cleanup.mjs';
-import { classifyPageState, deriveCustomEmbedUrl, extractCompactAxControls } from './cu-inspect.mjs';
+import { classifyPageState, deriveCustomEmbedUrl, detectVisibleCaptchaInIframes, extractCompactAxControls } from './cu-inspect.mjs';
 import { pickTarget } from './lib/cdp.mjs';
 import { filterCandidatesSemantically, resolveGreenhouseEmbedUrl, selectNextCandidates, unparkFixableRows, parkAndCloseRows, loadAttemptMap, bumpAttemptCount, clearAttemptCount } from './cu-run-batch.mjs';
 import { ITI_CONTAINER_SELECTOR, appendFillAuditRecord, buildPlainResumeText, isOtpSecurityField, isUploadTriggerLabel } from './cu-fill.mjs';
@@ -15,7 +15,7 @@ import { recordManualConfirmation } from './record-manual-confirm.mjs';
 import { evaluateCandidateJobFit } from '../src/autoapply/fit-rules.mjs';
 import { filterSrResumeDropzones, runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { decodeQuotedPrintableMime, extractSecurityOtpFromMime, extractWorkdayVerificationFromMime, getImapConfig } from './lib/gh-otp.mjs';
-import { composeGroundedParagraph, fetchAtsPostingMetadata, loadCandidate, matchConsentOption, matchOption, matchUnlistedSchoolOption, parseAtsUrl, resolveBatch, resolveField, retrieveQaMatches, selectVerifiedRoleResume, validatePreSubmitQuality } from './lib/value-finder.mjs';
+import { composeGroundedParagraph, fetchAtsPostingMetadata, loadCandidate, matchConsentOption, matchOption, matchUnlistedSchoolOption, parseAtsUrl, passesHybridSafety, resolveBatch, resolveField, retrieveQaMatches, selectVerifiedRoleResume, validatePreSubmitQuality } from './lib/value-finder.mjs';
 
 let passed = 0;
 function check(name, fn) {
@@ -125,6 +125,14 @@ check('classifyPageState differentiates form, applied confirmation, closed, capt
   assert.equal(classifyPageState({ title: 'Apply', bodySnippet: 'Please enter the security code emailed to you', securityCodePrompt: true, fields: [{}, {}], buttons: [{ text: 'Submit Application' }] }), 'SECURITY_CODE_GATE');
   assert.equal(classifyPageState({ title: 'Apply', bodySnippet: 'First Name', captchaDetected: true, fields: [{}, {}], buttons: [{ text: 'Submit Application' }] }), 'CAPTCHA_PRESENT');
   assert.equal(classifyPageState({ title: 'Apply', bodySnippet: 'First Name', fields: [{}, {}], buttons: [{ text: 'Submit Application' }] }), 'ACTIVE_FORM');
+  // 09ad0c57 regressions: hidden pre-mounted reCAPTCHA Enterprise bframes must NOT trigger captchaDetected, while visible bframes must.
+  assert.equal(detectVisibleCaptchaInIframes([{ src: 'https://www.google.com/recaptcha/enterprise/bframe?hl=en', title: 'recaptcha challenge', w: 400, h: 580, vis: false }]), false);
+  assert.equal(detectVisibleCaptchaInIframes([{ src: 'https://www.google.com/recaptcha/enterprise/bframe?hl=en', title: 'recaptcha challenge', w: 400, h: 580, vis: true }]), true);
+  // 09ad0c57 regressions: passesHybridSafety blocks PAN/Aadhaar on phone fields & Yes/No on open "anything else" textareas.
+  assert.equal(passesHybridSafety('Phone Number', 'HRTPM0852F', 'text'), false);
+  assert.equal(passesHybridSafety('Mobile Number', '536162784617', 'tel'), false);
+  assert.equal(passesHybridSafety('Is there anything else you want to share?', 'Yes', 'textarea'), false);
+  assert.equal(passesHybridSafety('Phone Number', '7018626032', 'tel'), true);
 });
 
 check('cu-cleanup detects confirmation URLs, SPA DOM confirmations, applied DB rows, and protects active/personal tabs', () => {

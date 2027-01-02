@@ -45,6 +45,7 @@ export function isSafeOutreachEmailSyntax(email: string): boolean {
   if (!match || !match[1] || !match[2]) return false;
   const localPart = match[1];
   const domain = match[2];
+  if (/^u00[0-9a-f]{2}/i.test(localPart)) return false;
   const normalizedPrefix = localPart.split('+')[0] || '';
   if (POISON_EMAIL_PREFIXES.has(normalizedPrefix)) return false;
   if (/^(?:security|privacy|legal|abuse|noreply|no-reply|donotreply|mediainquiries|media-inquiries)/i.test(localPart)) return false;

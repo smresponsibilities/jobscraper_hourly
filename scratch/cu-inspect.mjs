@@ -173,6 +173,17 @@ const PAGE_EXTRACT_EXPR = L(
 );
 // __PART2__
 
+export function detectVisibleCaptchaInIframes(iframes = []) {
+  return iframes.some((f) => {
+    if (!f || !f.vis) return false;
+    const t = `${f.src || ''} ${f.title || ''}`;
+    if (/hcaptcha|turnstile|arkoselabs/i.test(t) && (f.w > 20 || f.h > 20)) return true;
+    if (/recaptcha/i.test(t) && /bframe/i.test(t) && f.w > 180 && f.h > 180) return true;
+    if (/recaptcha\/(?:api2?|enterprise)\/anchor/i.test(t) && !/size=invisible/i.test(t) && f.w > 180 && f.h > 50) return true;
+    return false;
+  });
+}
+
 export function classifyPageState(snap) {
   const url = String(snap.url || '').toLowerCase();
   const btnText = (snap.buttons || []).map((b) => b.text || '').join(' ');

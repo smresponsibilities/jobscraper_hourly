@@ -171,7 +171,8 @@ export async function resolveEmployerDomain(company: string, jobUrl?: string): P
 
 export async function backfillAppliedOutreachLeads(
   dbPath = 'state/autoapply/portal-review/queue.sqlite',
-  leadsPath = 'state/autoapply/portal-review/outreach-leads.json'
+  leadsPath = 'state/autoapply/portal-review/outreach-leads.json',
+  maxNew = 50
 ): Promise<{ totalApplied: number; existingLeads: number; newlyAdded: number }> {
   if (!fs.existsSync(dbPath)) {
     console.warn(`[OUTREACH_BACKFILL] Database not found at ${dbPath}`);
@@ -209,6 +210,7 @@ export async function backfillAppliedOutreachLeads(
   let newlyAdded = 0;
 
   for (const row of rows) {
+    if (newlyAdded >= maxNew) break;
     let payloadObj: any = {};
     try {
       payloadObj = JSON.parse(row.payload || '{}');
@@ -326,6 +328,10 @@ export async function backfillAppliedOutreachLeads(
     leads.push(lead);
     existingMap.add(key);
     newlyAdded++;
+    if (newlyAdded % 10 === 0) {
+      fs.mkdirSync(path.dirname(leadsPath), { recursive: true });
+      fs.writeFileSync(leadsPath, JSON.stringify(leads, null, 2), 'utf8');
+    }
   }
 
   fs.mkdirSync(path.dirname(leadsPath), { recursive: true });
@@ -336,5 +342,7 @@ export async function backfillAppliedOutreachLeads(
 }
 
 if (process.argv[1] && (process.argv[1].endsWith('backfill-applied-outreach.ts') || process.argv[1].endsWith('backfill-applied-outreach.js'))) {
-  backfillAppliedOutreachLeads().catch(console.error);
+  const limIdx = process.argv.indexOf('--limit');
+  const maxNew = limIdx >= 0 && process.argv[limIdx + 1] ? Number(process.argv[limIdx + 1]) : 40;
+  backfillAppliedOutreachLeads('state/autoapply/portal-review/queue.sqlite', 'state/autoapply/portal-review/outreach-leads.json', Number.isFinite(maxNew) && maxNew > 0 ? maxNew : 40).catch(console.error);
 }

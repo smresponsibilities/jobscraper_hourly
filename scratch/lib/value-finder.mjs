@@ -985,11 +985,12 @@ function coerceResult(rawVal, field, rule, source, confidence, candidate) {
   return { value: outStr, confidence, source, rule, optionMatch: null, abstained: false };
 }
 
-function passesHybridSafety(label, val, fType, field = {}) {
+export function passesHybridSafety(label, val, fType, field = {}) {
   const q = cleanQuestionText(label);
   const valStr = String(val ?? '').trim();
   if (/vivek mahajan/i.test(valStr) && !/\bfather\b/.test(q)) return false;
-  const isSalaryVal = /^\d{4,}$/.test(valStr) || /\b(?:lpa|usd|inr)\b/i.test(valStr);
+  const isPhoneOrCodeField = /\b(?:phone|mobile|telephone|contact\s+number|postal|zip|pin.?code|pincode|year|graduation|date|aadhaar|aadhar)\b/.test(q);
+  const isSalaryVal = !isPhoneOrCodeField && (/^\d{4,9}$/.test(valStr) || /\b(?:lpa|usd|inr)\b/i.test(valStr));
   const isBoolVal = typeof val === 'boolean' || /^(?:yes|no|true|false)$/i.test(valStr);
   const isCompanyVal = /^(?:unemployed|morgan stanley)$/i.test(valStr);
   const openTextPrompt = /\b(start date|end date|reason|employer|company|job title|signature|who|responsibilities|describe|explain)\b/.test(q);
