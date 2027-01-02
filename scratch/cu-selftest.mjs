@@ -1484,6 +1484,19 @@ await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed,
   assert.ok(fillSrc.includes("action: 'select-option', option: pickedOpt"), 'tryReactFiberCombobox must pass option property');
   assert.ok(fillSrc.includes('skipFiber: true'), 'cu-fill must retry required combobox errors with real DOM click');
   assert.ok(fillSrc.includes('SUBMIT_HTML5_INVALID:') && fillSrc.includes('SUBMIT_ZERO_POST:'), 'cu-fill must diagnose zero-POST silent submit failures');
+  // 6. Sandbox/test/trainer/pharma SR leaks rejected & outside business activities -> N/A
+  for (const leak of [
+    { company: 'Joveo Sandbox', title: 'Test MQ', location: 'Bengaluru, India' },
+    { company: 'Whatfix', title: 'test', location: 'Chennai, India' },
+    { company: 'Ramboll2', title: 'Test Job', location: 'Hyderabad, India' },
+    { company: 'Bringle Excellence', title: 'Devops Trainer- Urgent', location: 'Thane, MH, in' },
+    { company: "Dr Reddy's Laboratories Limited", title: 'Team Member - In Process QA', location: 'Pydibimavaram, AP, in' },
+    { company: 'Wabtec', title: 'Service Engineer', location: 'Gandhidham, GJ, in' },
+    { company: 'Swiggy', title: 'Executive - SLP & Security', location: 'Lucknow, UP, in' },
+  ]) {
+    assert.equal(evaluateCandidateJobFit(leak).allowed, false, `Expected rejected: ${leak.company} | ${leak.title}`);
+  }
+  assert.equal(resolveField({ label: 'If you answered Yes, please indicate the details of your outside business activities. If you answered No, enter N/A', type: 'text' }, { url: 'https://job-boards.greenhouse.io/nasdaq/jobs/1' }).value, 'N/A');
 });
 
 console.log(`\n${passed} assertions passed.`);

@@ -1082,6 +1082,12 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\bmcp servers?\b|\bagent-?based\b/.test(fullHint)) return hit(field.options?.length ? 'Limited exposure' : 'Limited practical exposure with MCP servers and AI coding agents.', 'skills.mcpAgents', 0.91);
   if (/\bfull sdlc\b|\bacross the full sdlc\b/.test(fullHint)) return hit(prof.totalYearsExperience ?? 1, 'professional.sdlcYears', 0.92);
   if (/\bavailable immediately\b/.test(fullHint) && field.options?.length) return hit('I am available immediately', 'professional.availableImmediately', 0.94);
+  if (/outside\s+business\s+activit/i.test(fullHint)) {
+    if (fType === 'text' || fType === 'textarea' || (!field.options?.length && fType !== 'checkbox' && fType !== 'radio')) {
+      return hit('N/A', 'declarations.outsideBusinessActivities_na', 0.95);
+    }
+    if (yesNo || field.options?.length) return hit(false, 'declarations.outsideBusinessActivities_no', 0.95);
+  }
   // WAVE-117: acknowledgement/consent comboboxes (Privacy Notice*, availability*, declare*) -> Yes.
   // Allow empty options too since modern Greenhouse React-Selects lazy-load consent options on click.
   if ((/^(?:privacy\s*(?:notice|policy)|data\s*(?:processing|protection|privacy))\b/i.test(fullHint) || (field.options?.length && /privacy|data (processing|protection)|consent|declare|acknowledg|i agree/.test(fullHint)) || /\bconsent\s+to\s+(?:the\s+)?(?:privacy|data\s+protection|receiv(?:e|ing)\s+follow[- ]?up)/i.test(fullHint)) && !/\b(?:sms|text\s*messag|whatsapp|marketing|promotional|newsletter|commercial|special\s+offers)\b/i.test(fullHint)) return hit(true, 'declarations.privacy_yes', 0.93);
