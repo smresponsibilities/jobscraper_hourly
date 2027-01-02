@@ -510,7 +510,7 @@ async function setStandardControl(cdp, field, val) {
     const dWant = strVal.replace(/\\D/g, '');
     const dGot = String(el.value || '').replace(/\\D/g, '');
     const curOf = (s) => (String(s || '').match(/\\b(USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF)\\b/i)?.[1] || '').toUpperCase();
-    const stripCur = (s) => String(s || '').replace(/\\b(?:USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF)\\b/gi, '').replace(/[$₹€£¥,\\s]/g, '');
+    const stripCur = (s) => String(s || '').replace(/\\b(?:USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF|LPA|lakhs?|lacs?|crores?|p\\.?a\\.?|per\\s+annum|per\\s+year|annually)\\b/gi, '').replace(/[$₹€£¥,\\s]/g, '');
     const curWant = curOf(strVal);
     const curGot = curOf(el.value);
     const sWantNum = stripCur(strVal);
@@ -648,7 +648,10 @@ async function setRadioOrToggle(cdp, field, desiredValue) {
       }
     } else {
       const wantOpts = ${JSON.stringify(field.options || [])};
-      const allBtns = roots.flatMap((r) => [...r.querySelectorAll('button[data-option], button[aria-pressed]')]);
+      const allBtns = roots.flatMap((r) => [...r.querySelectorAll('button[data-option], button[aria-pressed], .ashby-application-form-field-entry button')]).filter((b) => {
+        const bt = norm(b.innerText || b.getAttribute('data-option') || '');
+        return bt && !/^(?:attach|upload|remove|delete|clear|submit|apply|cancel|replace|choose\\s+file|browse)/i.test(bt);
+      });
       const scopedBtns = fieldLabel ? allBtns.filter(inQuestionContainer) : [];
       const btnPool = scopedBtns.length ? scopedBtns : allBtns.filter((b) => Math.abs(Math.round(b.getBoundingClientRect().top) - ${field.rect?.y ?? -9999}) <= 140);
       for (const btn of btnPool) {
@@ -661,8 +664,10 @@ async function setRadioOrToggle(cdp, field, desiredValue) {
     return candidates.map((c, idx) => {
       c.clickEl.scrollIntoView({ behavior: 'instant', block: 'center' });
       const r = c.clickEl.getBoundingClientRect();
-      const pressed = c.el.getAttribute('aria-pressed') === 'true' || Boolean(c.el.checked);
-      return { idx, label: c.label, pressed, cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) };
+      const cls = String(c.el.className || '');
+      const bg = (() => { try { return getComputedStyle(c.el).backgroundColor || ''; } catch { return ''; } })();
+      const pressed = c.el.getAttribute('aria-pressed') === 'true' || c.el.getAttribute('data-selected') === 'true' || c.el.getAttribute('aria-checked') === 'true' || Boolean(c.el.checked) || /(?:^|[\\s_-])(?:active|selected|checked)(?:[\\s_-]|$)/i.test(cls);
+      return { idx, label: c.label, pressed, bg, cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) };
     });
   })()`, { timeout: 5000 });
 
@@ -691,7 +696,7 @@ async function setRadioOrToggle(cdp, field, desiredValue) {
         const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
         const want = ${JSON.stringify(String(chosen.label || '').toLowerCase())};
         const fy = ${Number(chosen.cy || 0)};
-        const els = roots.flatMap((r) => [...r.querySelectorAll('input[type="radio"], button[data-option], button[aria-pressed]')]);
+        const els = roots.flatMap((r) => [...r.querySelectorAll('input[type="radio"], button[data-option], button[aria-pressed], .ashby-application-form-field-entry button')]);
         const hit = els.find((el) => {
           const clickEl = el.closest('label') || el;
           const r = clickEl.getBoundingClientRect();
@@ -717,6 +722,9 @@ async function setRadioOrToggle(cdp, field, desiredValue) {
     const verify = await locateTargets().catch(() => []);
     const chk = verify[m.option.index];
     if (chk?.pressed) return { ok: true, actual: chosen.label };
+    if (field.widget === 'toggle_buttons' && chk && chosen.bg && chk.bg && chk.bg !== chosen.bg) {
+      return { ok: true, actual: chosen.label, method: 'bg_change' };
+    }
   }
   return { ok: false, reason: `Radio/toggle did not commit "${desiredValue}"` };
 }
@@ -2207,6 +2215,8 @@ export async function fillTab(opts = {}) {
             }
           } else if (cf.type === 'radio' || cf.widget === 'radio_group' || cf.widget === 'toggle_buttons') {
             cres = await setRadioOrToggle(cdp, { ...cf, widget: cf.type === 'radio' ? 'radio_group' : cf.widget }, cf.choiceLabel || cp.value);
+          } else if (cf.type === 'file' && cp.value) {
+            cres = await setFileInput(cdp, cf, String(cp.value));
           } else if (cf.type !== 'file') {
             cres = await setStandardControl(cdp, cf, cp.value);
           }
@@ -2541,6 +2551,13 @@ export async function fillTab(opts = {}) {
               const submitStartedAt = Date.now();
               await clickSubmitPoint(clickPt, subBtn.text || '');
               postConfirm = await waitSubmitOutcome();
+              if (networkPosts.length === 0 && postConfirm && postConfirm.pageState !== 'APPLIED_CONFIRMATION' && !postConfirm.securityCodePrompt && !postConfirm.captchaDetected && !(postConfirm.errors?.length)) {
+                const domClicked = await cdp.evalJs(`(() => { const b = ${FIND_SUBMIT_BTN_EXPR}(document, ${JSON.stringify(subBtn.text || '')}); if (b && !b.disabled && typeof b.click === 'function') { b.scrollIntoView({ behavior: 'instant', block: 'center' }); b.click(); return true; } return false; })()`, { timeout: 3000 }).catch(() => false);
+                if (domClicked) {
+                  realPostSettledAt = 0;
+                  postConfirm = await waitSubmitOutcome();
+                }
+              }
 
               // Stale Resume/CV HTML5 validation or silent zero-POST after resume attach failure (NO-LLM-LEARNINGS #98/#104, CodeBlack/Glean ML)
               const hasRealSubmitPostBeforeRetry = networkPosts.some((p) => p.status >= 200 && p.status < 400 && !/sentry|analytics|datadog|segment|hcaptcha|recaptcha|SetFormValueToFile|Upload|assets?\.|static\.|fonts?|\.png|\.svg|\.css|\.js/i.test(p.url));

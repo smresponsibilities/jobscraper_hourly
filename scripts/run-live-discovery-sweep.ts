@@ -23,13 +23,20 @@ export async function runLiveHnAndNewsDiscoverySweep(): Promise<{
 
   try {
     const searchRes = await fetch(
-      'https://hn.algolia.com/api/v1/search_by_date?tags=story,ask_hn&query=Ask+HN:+Who+is+hiring&hitsPerPage=3'
+      'https://hn.algolia.com/api/v1/search_by_date?tags=story,ask_hn&query=Ask+HN:+Who+is+hiring&hitsPerPage=10&restrictSearchableAttributes=title',
+      { headers: { 'User-Agent': 'Mozilla/5.0' } }
     ).catch(() => null);
     if (searchRes && searchRes.ok) {
       const searchJson = (await searchRes.json().catch(() => null)) as any;
-      const latestStoryId = searchJson?.hits?.[0]?.objectID;
+      const hits: any[] = Array.isArray(searchJson?.hits) ? searchJson.hits : [];
+      const picked =
+        hits.find((h) => /who is hiring/i.test(String(h?.title || '')) && Number(h?.num_comments || 0) >= 10) ||
+        hits.find((h) => /who is hiring/i.test(String(h?.title || '')));
+      const latestStoryId = picked?.objectID;
       if (latestStoryId) {
-        const threadRes = await fetch(`https://hn.algolia.com/api/v1/items/${latestStoryId}`).catch(() => null);
+        const threadRes = await fetch(`https://hn.algolia.com/api/v1/items/${latestStoryId}`, {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+        }).catch(() => null);
         if (threadRes && threadRes.ok) {
           const threadJson = (await threadRes.json().catch(() => null)) as any;
           const children = Array.isArray(threadJson?.children) ? threadJson.children : [];
@@ -80,7 +87,7 @@ export async function runLiveHnAndNewsDiscoverySweep(): Promise<{
       const list: any[] = isWrapper ? raw.companies : raw;
       const sample = list[0] || { name: 'Example', ats: 'greenhouse', slug: 'example' };
       const seen = new Set(
-        list.map((c) => `${String(c.ats || c.provider || '').toLowerCase()}:${String(c.slug || c.board || '').toLowerCase()}`)
+        list.map((c) => `${String(c.ats || c.provider || '').toLowerCase()}:${String(c.token || c.slug || c.board || '').toLowerCase()}`)
       );
 
       for (const b of discoveredBoards) {
@@ -92,7 +99,8 @@ export async function runLiveHnAndNewsDiscoverySweep(): Promise<{
         else entry.company = b.name;
         if ('ats' in sample) entry.ats = b.ats;
         else entry.provider = b.ats;
-        if ('slug' in sample) entry.slug = b.slug;
+        if ('token' in sample) entry.token = b.slug;
+        else if ('slug' in sample) entry.slug = b.slug;
         else entry.board = b.slug;
         list.push(entry);
         newBoardsAddedToCompaniesJson++;
