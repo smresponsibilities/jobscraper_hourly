@@ -153,6 +153,12 @@ test('GEN-431: evaluateCandidateJobFit enforces zero-leak gating with whitelist 
   assert.equal(evaluateCandidateJobFit({ title: 'Agentic AI Co-Founder / CPTO (100 % remote)', company: 'EWOR GmbH', location: 'Remote' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Cybersecurity Co-Founder / CFO (100 % remote)', company: 'EWOR GmbH', location: 'Remote' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Music Programmer', company: 'Soho House & Co.', location: 'Mumbai, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Client Assurance Analyst (Security Questionnaires)', company: 'AlphaSense', location: 'Bengaluru, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Engineer,NOC', company: 'Consilio', location: 'Bangalore, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Senior Associate - Credit Analytics - CRE', company: 'OakNorth', location: 'Gurugram, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'AVP - Credit Analytics', company: 'OakNorth', location: 'Gurugram, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Associate Sr. SDET', company: 'Netspend', location: 'India (Noida)' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Associate Software Engineer', company: 'TechCorp', location: 'Bengaluru, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'Data Engineer - Bridges Analytics', company: 'Acme', location: 'Bengaluru, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'Junior Quant Researcher - ML Alpha Research', company: 'Squarepoint Capital', location: 'Bangalore, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'C++ Software Engineer', company: 'IMC', location: 'Mumbai, India' }).allowed, true);

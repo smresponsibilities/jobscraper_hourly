@@ -185,7 +185,10 @@ async function setFileInput(cdp, field, absFilePath) {
           const acc = (el.accept || '').toLowerCase();
           const wrapTxt = (el.closest?.('.file-upload, .field, fieldset, .application-field, [data-field], [class*="field" i], li, section')?.querySelector?.('label, legend, .label, h3, h4')?.innerText || '').toLowerCase();
           const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || '', wrapTxt].join(' ').toLowerCase();
-          const inResumeDrop = Boolean(el.closest('spl-dropzone, [data-test*="resume" i], [class*="resume" i], [id*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
+          const isExplicitResumeSlot = /^_?systemfield_resume$|^resume$/i.test((el.id || '').trim()) || /^_?systemfield_resume$|^resume$/i.test((el.name || '').trim());
+          const inResumeDrop = isExplicitResumeSlot || Boolean(el.closest('spl-dropzone, [data-test*="resume" i], [class*="resume" i], [id*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
+          const inAutofill = !isExplicitResumeSlot && (/\\bautofill\\b|\\bapplication\\s+limits\\b/i.test(meta) || Boolean(el.closest('[class*="autofill" i], [data-field*="autofill" i]')));
+          if (inAutofill) return false;
           const isImg = acc.includes('image/') && !acc.includes('pdf') && !acc.includes('.doc');
           const isAvatar = /\\b(avatar|photo|headshot|profile[-_ ]?(?:pic|picture|image))\\b/i.test(meta);
           const inCover = /\\bcover[-_ ]?letter\\b/i.test(meta) || Boolean(el.closest('[data-field*="cover" i], [class*="cover" i], [id*="cover" i]'));
@@ -316,7 +319,9 @@ async function setFileInput(cdp, field, absFilePath) {
         const ctx = (e.closest('[data-field], [id], [class]')?.outerHTML?.slice(0, 240) || '') + ' ' + txt + ' ' + forAttr + ' ' + fieldWrapTxt;
         const nearCover = /\\bcover[-_ ]?letter\\b/i.test(ctx) || Boolean(e.closest('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]'));
         const nearAvatar = /\\b(?:avatar|headshot|profile[-_ ]?photo)\\b/i.test(ctx);
-        const nearResume = /\\b(?:resume|cv)\\b/i.test(ctx) || Boolean(e.closest('[data-field*="resume" i], [id*="resume" i], [class*="resume" i], spl-dropzone'));
+        const nearAutofill = /\\bautofill\\b|\\bapplication\\s+limits\\b/i.test(ctx) || Boolean(e.closest('[class*="autofill" i], [data-field*="autofill" i]'));
+        const nearResume = !nearAutofill && (/\\b(?:resume|cv)\\b/i.test(ctx) || Boolean(e.closest('[data-field*="resume" i], [id*="resume" i], [class*="resume" i], spl-dropzone')));
+        if (nearAutofill) continue;
         if (!isCoverTarget && ((nearCover && !nearResume) || nearAvatar)) continue;
         if (isCoverTarget && !nearCover) continue;
         scored.push({ el: e, score: (nearResume ? 10 : 0) + (e.tagName === 'BUTTON' ? 2 : 0) });
@@ -1415,16 +1420,35 @@ async function setCombobox(cdp, field, desiredValue) {
 
   const chosen = menuOpts[m.option.index];
   await dispatchMouseClick(cdp, chosen.cx, chosen.cy);
-  await new Promise((r) => setTimeout(r, 220));
-  // Verify React-Select committed the chip; retry keyboard ArrowDown+Enter if click left value blank (Echodyne location #117).
-  const committed = await cdp.evalJs(`(() => {
+  await new Promise((r) => setTimeout(r, 240));
+  // Verify React-Select committed the chip; retry direct DOM option click + keyboard Enter if click left value blank.
+  let committed = await cdp.evalJs(`(() => {
     const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
     const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : null;
     const ctrl = el ? (el.closest('.select__control') || el) : null;
     const sv = ctrl ? norm(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '') : '';
     return { hasCtrl: Boolean(ctrl && ctrl.classList?.contains('select__control')), sv };
   })()`, { timeout: 2500 }).catch(() => null);
-  if (committed?.hasCtrl && !committed.sv && targetFocused && (menuOpts.length === 1 || /location/i.test(field.label || ''))) {
+  if (committed?.hasCtrl && !committed.sv) {
+    await cdp.evalJs(`(() => {
+      const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      const want = ${JSON.stringify(chosen.label.toLowerCase())};
+      const opt = [...document.querySelectorAll('.select__option, [role="option"]')].find((o) => norm(o.innerText).toLowerCase() === want);
+      if (opt) {
+        opt.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+        for (const t of ['mousedown', 'mouseup', 'click']) opt.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, button: 0 }));
+      }
+    })()`, { timeout: 2500 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 180));
+    committed = await cdp.evalJs(`(() => {
+      const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : null;
+      const ctrl = el ? (el.closest('.select__control') || el) : null;
+      const sv = ctrl ? norm(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '') : '';
+      return { hasCtrl: Boolean(ctrl && ctrl.classList?.contains('select__control')), sv };
+    })()`, { timeout: 2500 }).catch(() => null);
+  }
+  if (committed?.hasCtrl && !committed.sv && targetFocused) {
     await dispatchMouseClick(cdp, coords.cx, coords.cy);
     await new Promise((r) => setTimeout(r, 150));
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
@@ -1433,8 +1457,18 @@ async function setCombobox(cdp, field, desiredValue) {
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
     await new Promise((r) => setTimeout(r, 180));
+    committed = await cdp.evalJs(`(() => {
+      const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : null;
+      const ctrl = el ? (el.closest('.select__control') || el) : null;
+      const sv = ctrl ? norm(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '') : '';
+      return { hasCtrl: Boolean(ctrl && ctrl.classList?.contains('select__control')), sv };
+    })()`, { timeout: 2500 }).catch(() => null);
   }
-  return { ok: true, actual: chosen.label };
+  if (committed?.hasCtrl && !committed.sv) {
+    return { ok: false, reason: `react_select_not_committed: ${chosen.label}` };
+  }
+  return { ok: true, actual: committed?.sv || chosen.label };
 }
 
 /**

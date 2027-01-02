@@ -401,30 +401,40 @@ export function hiringCafeHitToAtsUrl(hit: any): string {
   return '';
 }
 
-export function buildHiringCafeNextDataUrl(buildId: string, query: string, page = 1, remoteGlobal = false): string {
+export function buildHiringCafeNextDataUrl(
+  buildId: string,
+  query: string,
+  page = 1,
+  remoteGlobal = false,
+  extraState: Record<string, any> = {}
+): string {
   const searchState = remoteGlobal
     ? {
         searchQuery: query,
+        sortBy: 'date',
         workplaceTypes: ['Remote'],
         defaultToUserLocation: false,
+        ...extraState,
       }
     : {
         searchQuery: query,
+        sortBy: 'date',
         selectedPlaceDetail: {
           formatted_address: 'India',
           short_address: 'India',
           address_components: [{ long_name: 'India', short_name: 'IN', types: ['country'] }],
         },
+        ...extraState,
       };
   return `/_next/data/${encodeURIComponent(buildId)}/classic.json?page=${Math.max(1, Number(page || 1))}&searchState=${encodeURIComponent(JSON.stringify(searchState))}`;
 }
 
-async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<{
+async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 5): Promise<{
   used: boolean;
   rawHits: number;
   directAts: number;
   discoveredBoards: BoardSpec[];
-  postings: RawPosting[];
+  postings: Array<RawPosting & { minYoe?: number | null }>;
   note: string;
 }> {
   try {
@@ -440,10 +450,12 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
     'Full Stack',
     'AI Engineer',
     'Data Engineer',
-    'Machine Learning',
-    'Platform Engineer',
-    'DevOps',
+    'SDE',
+    'Junior Software',
+    'Associate Software',
     'Python',
+    'Java',
+    'Platform Engineer',
     'Quantitative',
   ];
   const remoteQueries = [
@@ -453,7 +465,7 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
     'Full Stack',
     'Python Developer',
   ];
-  const postings: RawPosting[] = [];
+  const postings: Array<RawPosting & { minYoe?: number | null }> = [];
   const discoveredBoards: BoardSpec[] = [];
   const seenBoardKeys = new Set<string>();
   const seenIds = new Set<string>();
@@ -476,13 +488,23 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
     }
 
     const reqPaths: string[] = [];
+    const juniorFilter = {
+      seniorityLevel: ['No Prior Experience Required', 'Entry Level', 'Associate'],
+      departments: ['Engineering', 'Software Development', 'Information Technology', 'Data and Analytics'],
+    };
+    for (let page = 1; page <= 5; page++) {
+      reqPaths.push(buildHiringCafeNextDataUrl(buildId, '', page, false, juniorFilter));
+    }
+    for (let page = 1; page <= 3; page++) {
+      reqPaths.push(buildHiringCafeNextDataUrl(buildId, '', page, true, juniorFilter));
+    }
     for (const q of indiaQueries) {
       for (let page = 1; page <= pagesPerQuery; page++) {
         reqPaths.push(buildHiringCafeNextDataUrl(buildId, q, page, false));
       }
     }
     for (const q of remoteQueries) {
-      for (let page = 1; page <= 2; page++) {
+      for (let page = 1; page <= 3; page++) {
         reqPaths.push(buildHiringCafeNextDataUrl(buildId, q, page, true));
       }
     }
@@ -496,6 +518,7 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
       requisition_id: h.requisition_id,
       apply_url: h.apply_url,
       is_expired: h.is_expired,
+      minYoe: h.v5_processed_job_data?.min_industry_and_role_yoe ?? null,
       title: h.job_information?.title || h.v5_processed_job_data?.core_job_title || '',
       company: h.v5_processed_job_data?.company_name || h.attributed_org_card?.aliases?.[0] || h.board_token || '',
       location: h.v5_processed_job_data?.formatted_workplace_location || (h.v5_processed_job_data?.is_workplace_worldwide_ok ? 'Remote - Global' : ''),
@@ -503,8 +526,8 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
     })))()`, { timeout: 5000 }).catch(() => []);
     hits.push(...ssrInitial);
 
-    for (let i = 0; i < reqPaths.length; i += 5) {
-      const batch = reqPaths.slice(i, i + 5);
+    for (let i = 0; i < reqPaths.length; i += 6) {
+      const batch = reqPaths.slice(i, i + 6);
       const batchHits: any[] = await cdp.evalJs(`(async () => {
         const urls = ${JSON.stringify(batch)};
         const out = [];
@@ -522,6 +545,7 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
                 requisition_id: h.requisition_id,
                 apply_url: h.apply_url,
                 is_expired: h.is_expired,
+                minYoe: h.v5_processed_job_data?.min_industry_and_role_yoe ?? null,
                 title: h.job_information?.title || h.v5_processed_job_data?.core_job_title || '',
                 company: h.v5_processed_job_data?.company_name || h.attributed_org_card?.aliases?.[0] || h.board_token || '',
                 location: h.v5_processed_job_data?.formatted_workplace_location || (h.v5_processed_job_data?.is_workplace_worldwide_ok ? 'Remote - Global' : ''),
@@ -567,6 +591,7 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
         url: atsUrl,
         postedAt: String(h.postedAt || ''),
         isRemote: /remote|worldwide/i.test(String(h.location || '')),
+        minYoe: typeof h.minYoe === 'number' && Number.isFinite(h.minYoe) ? h.minYoe : null,
       });
     }
   } catch {
@@ -580,7 +605,7 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 3): Promise<
     directAts: postings.length,
     discoveredBoards,
     postings,
-    note: `Paginated _next/data/classic.json (${indiaQueries.length}x${pagesPerQuery} IN + ${remoteQueries.length}x2 Remote) via single Chrome CDP tab`,
+    note: `Date-sorted _next/data/classic.json (${indiaQueries.length}x${pagesPerQuery} IN + ${remoteQueries.length}x3 Remote + entry-level filter) via Chrome CDP`,
   };
 }
 
@@ -711,17 +736,58 @@ export async function runBestJobsHarvest({
   const hiringCafeCdp = withHiringCafeCdp ? await harvestHiringCafeViaCdp() : { used: false, rawHits: 0, directAts: 0, discoveredBoards: [] as BoardSpec[], postings: [] as RawPosting[], note: 'skipped (--with-hiringcafe-cdp not set)' };
 
   const existingBoardSet = new Set(boards.map((b) => `${b.ats}:${b.slug.toLowerCase()}`));
-  const newHcBoards = (hiringCafeCdp.discoveredBoards || []).filter((b) => !existingBoardSet.has(`${b.ats}:${b.slug.toLowerCase()}`)).slice(0, 120);
+  const companiesPath = path.resolve('companies.json');
+  const companiesBoardSet = new Set<string>();
+  let companiesRaw: any = null;
+  let companiesList: any[] = [];
+  let companiesWrapped = false;
+  if (fs.existsSync(companiesPath)) {
+    try {
+      companiesRaw = JSON.parse(fs.readFileSync(companiesPath, 'utf8'));
+      companiesWrapped = !Array.isArray(companiesRaw) && Array.isArray(companiesRaw?.companies);
+      companiesList = companiesWrapped ? companiesRaw.companies : (Array.isArray(companiesRaw) ? companiesRaw : []);
+      for (const it of companiesList) {
+        const a = String(it.ats || it.provider || it.type || '').toLowerCase();
+        const s = String(it.token || it.slug || it.board || it.id || '').toLowerCase();
+        if (a && s) companiesBoardSet.add(`${a}:${s}`);
+      }
+    } catch {}
+  }
+  const newHcBoards = (hiringCafeCdp.discoveredBoards || []).filter((b) => {
+    const k = `${b.ats}:${b.slug.toLowerCase()}`;
+    return !existingBoardSet.has(k) && !companiesBoardSet.has(k);
+  }).slice(0, 180);
   const hcBoardPostings: RawPosting[] = [];
+  const verifiedNewHcBoards: BoardSpec[] = [];
   for (let i = 0; i < newHcBoards.length; i += 14) {
     const slice = newHcBoards.slice(i, i + 14);
-    const settled = await Promise.all(slice.map(async (b) => fetchBoardPostings(b).catch(() => ({ status: 0, postings: [] as RawPosting[] }))));
-    for (const item of settled) {
+    const settled = await Promise.all(slice.map(async (b) => ({ b, res: await fetchBoardPostings(b).catch(() => ({ status: 0, postings: [] as RawPosting[] })) })));
+    for (const { b, res: item } of settled) {
+      if (item.status === 200 && item.postings.length > 0) verifiedNewHcBoards.push(b);
       hcBoardPostings.push(...item.postings);
+    }
+  }
+  if (applyDb && verifiedNewHcBoards.length > 0 && companiesList.length > 0) {
+    let addedBoards = 0;
+    for (const b of verifiedNewHcBoards) {
+      const k = `${b.ats}:${b.slug.toLowerCase()}`;
+      if (companiesBoardSet.has(k)) continue;
+      companiesBoardSet.add(k);
+      companiesList.push({ name: b.name, ats: b.ats, industry: 'tech', source: 'hiringcafe_cdp', token: b.slug });
+      addedBoards++;
+    }
+    if (addedBoards > 0) {
+      try {
+        fs.writeFileSync(companiesPath, JSON.stringify(companiesWrapped ? { ...companiesRaw, companies: companiesList } : companiesList, null, 2) + '\n', 'utf8');
+      } catch {}
     }
   }
 
   for (const hcPost of [...hiringCafeCdp.postings, ...hcBoardPostings]) {
+    if (typeof (hcPost as any).minYoe === 'number' && (hcPost as any).minYoe > 2) {
+      rejectedReasons.hiringcafe_yoe_over_2 = (rejectedReasons.hiringcafe_yoe_over_2 || 0) + 1;
+      continue;
+    }
     const norm = unwrapDirectAtsApplicationUrl(hcPost.url).trim();
     if (!isSupportedDirectAtsJobUrl(norm)) continue;
     const dedupKey = canonicalAtsDedupKey(norm);

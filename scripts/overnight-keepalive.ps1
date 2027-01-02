@@ -259,14 +259,25 @@ public static class Win32SleepKeepalive {
                     $osS = Get-CimInstance Win32_OperatingSystem
                     $freeMiBS = [Math]::Round($osS.FreePhysicalMemory / 1024, 0)
                     if ($freeMiBS -ge 900) {
-                        $qCntRaw = ('import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync("state/autoapply/portal-review/queue.sqlite",{readOnly:true}); console.log(db.prepare("SELECT COUNT(*) AS n FROM applications WHERE status=''queued''").get()?.n||0); db.close();' -replace "''queued''", "'queued'") | & $nodeExe --input-type=module - 2>$null
+                        $qCntRaw = ('import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync("state/autoapply/portal-review/queue.sqlite",{readOnly:true}); console.log(db.prepare("SELECT COUNT(*) AS n FROM applications WHERE status=''queued'' AND normalized_url NOT LIKE ''%myworkday%''").get()?.n||0); db.close();' -replace "''queued''", "'queued'" -replace "''%myworkday%''", "'%myworkday%'") | & $nodeExe --input-type=module - 2>$null
                         $qCnt = 0
                         if ([int]::TryParse(($qCntRaw | Select-Object -Last 1), [ref]$qCnt) -and $qCnt -lt 15) {
                             $tsxCli = Join-Path $repoRoot 'node_modules\tsx\dist\cli.mjs'
+                            $bestScript = Join-Path $repoRoot 'scripts\harvest-best-jobs.ts'
+                            $hourlyScript = Join-Path $repoRoot 'scripts\harvest-100-hourly-jobs.ts'
                             $vcScript = Join-Path $repoRoot 'scripts\harvest-vc-portfolios.ts'
-                            if ((Test-Path -LiteralPath $tsxCli) -and (Test-Path -LiteralPath $vcScript)) {
+                            if ((Test-Path -LiteralPath $tsxCli) -and (Test-Path -LiteralPath $bestScript)) {
+                                $bp = Start-Process -FilePath $nodeExe -ArgumentList @($tsxCli, $bestScript, '--apply-db', '--with-hiringcafe-cdp') -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
+                                if ($bp.WaitForExit(180000)) { $supplyState = "best_hc($($bp.ExitCode))" } else { try { $bp.Kill() } catch {}; $supplyState = 'best_hc_timeout' }
+                            }
+                            if (($cycle % 80 -eq 0) -and (Test-Path -LiteralPath $tsxCli) -and (Test-Path -LiteralPath $hourlyScript)) {
+                                $prevSkip = $env:HARVEST_SKIP_BEST_EXT; $env:HARVEST_SKIP_BEST_EXT = '1'
+                                $hp = Start-Process -FilePath $nodeExe -ArgumentList @($tsxCli, $hourlyScript) -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
+                                if ($prevSkip) { $env:HARVEST_SKIP_BEST_EXT = $prevSkip } else { Remove-Item Env:HARVEST_SKIP_BEST_EXT -ErrorAction SilentlyContinue }
+                                if ($hp.WaitForExit(180000)) { $supplyState = "$supplyState+hourly($($hp.ExitCode))" } else { try { $hp.Kill() } catch {}; $supplyState = "$supplyState+hourly_timeout" }
+                            } elseif ((Test-Path -LiteralPath $tsxCli) -and (Test-Path -LiteralPath $vcScript)) {
                                 $vp = Start-Process -FilePath $nodeExe -ArgumentList @($tsxCli, $vcScript, '--add-boards', '--apply-db') -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
-                                if ($vp.WaitForExit(150000)) { $supplyState = "vc_ran($($vp.ExitCode))" } else { try { $vp.Kill() } catch {}; $supplyState = 'vc_timeout' }
+                                if ($vp.WaitForExit(150000)) { $supplyState = "$supplyState+vc($($vp.ExitCode))" } else { try { $vp.Kill() } catch {} }
                             }
                             if (($cycle % 80 -eq 0) -and (Test-Path -LiteralPath 'C:\Python312\python.exe')) {
                                 $sp = Start-Process -FilePath 'C:\Python312\python.exe' -ArgumentList @('scripts/harvest-scrapling-boards.py', '--add-boards', '--pages', '12') -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
