@@ -1262,10 +1262,14 @@ await checkAsync('semantic-router offline/vec_cache intents, vague-label abstent
       'YouTube Video Creator Editor Graphics Designer',
       'Software Engineer Backend Distributed Systems Python Java',
       'Client Assurance Analyst (Security Questionnaires)',
+      'Applied AI Co-Founder / CMO (100 % remote)',
+      'Engineer,NOC',
     ], { dbPath: tmpVecDb, offlineOnly: true });
     assert.equal(titleOffline[0].allowed, false);
     assert.equal(titleOffline[1].allowed, true);
     assert.equal(titleOffline[2].allowed, false);
+    assert.equal(titleOffline[3].allowed, false);
+    assert.equal(titleOffline[4].allowed, false);
 
     assert.match(path.basename(selectVerifiedRoleResume({ title: 'Event Streaming Pipeline Specialist', description: 'ETL ingestion pipelines' })), /DATA_ENGINEERING\.pdf$/);
     assert.match(path.basename(selectVerifiedRoleResume({ title: 'Applied LLM Inference & Agent Workflows', description: 'RAG evals' })), /AI_ML_SYSTEMS\.pdf$/);
@@ -1279,8 +1283,12 @@ await checkAsync('semantic-router offline/vec_cache intents, vague-label abstent
 
     const obsOffline = await classifyQuestionIntentsBatch([
       'Which option best describes your experience with observability in production?',
+      'Were you ever discharged, terminated, or asked to resign from a previous employer?',
+      'What are or were your primary job responsibilities in your role?',
     ], { dbPath: tmpVecDb, offlineOnly: true });
     assert.equal(obsOffline[0].intent, 'observability_experience');
+    assert.equal(obsOffline[1].intent, 'disciplinary_resignation_no');
+    assert.equal(obsOffline[2].intent, 'prior_job_responsibilities');
 
     const qaDb = path.join(tmpDir, 'qa-purge.sqlite');
     const qdb = new DatabaseSync(qaDb);

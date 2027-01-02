@@ -1845,6 +1845,14 @@ function resolveIntentDeterministically(intent, field, context = {}, candidate =
       }
       return pick('Hands-on production observability, monitoring, and log analysis with Grafana and Splunk from my Morgan Stanley apprenticeship.', intent, 0.90);
     }
+    case 'disciplinary_resignation_no':
+      return pick(false, intent, 0.93);
+    case 'prior_job_responsibilities':
+      return pick(candidate.experience?.[0]?.description || 'Built Big Data CIAM workflows using Spark, Kafka, PySpark, Azure Snowflake and Jenkins CI/CD. Developed Python ETL pipelines and maintained Java REST APIs.', intent, 0.91);
+    case 'reason_leaving_role':
+      return pick('Completed fixed-term 1-year Technology Apprenticeship at Morgan Stanley (2025-08 to 2026-08) and graduated B.E. CSE (2026); seeking full-time engineering roles.', intent, 0.91);
+    case 'recent_job_title':
+      return pick(candidate.experience?.[0]?.title || 'Technology Apprentice', intent, 0.92);
     default:
       return null;
   }

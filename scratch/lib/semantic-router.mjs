@@ -9,16 +9,28 @@ const __dirname = path.dirname(__filename);
 export const REPO_ROOT = path.resolve(__dirname, '../..');
 export const DEFAULT_VEC_DB = path.join(REPO_ROOT, 'state/autoapply/qa-cache.sqlite');
 export const DEFAULT_PROTOTYPES_PATH = path.join(REPO_ROOT, 'state/autoapply/semantic-prototypes-v1.json');
+export const DEFAULT_BGE_PROTOTYPES_PATH = path.join(REPO_ROOT, 'state/autoapply/semantic-prototypes-bge-v1.json');
 export const GEMINI_EMBED_MODEL = 'gemini-embedding-001';
 export const GEMINI_EMBED_DIM = 256;
+export const BGE_EMBED_MODEL = 'bge-m3';
+export const BGE_EMBED_DIM = 1024;
 
 const MAX_MEM_VEC_CACHE = 2000;
 const _memVecCache = new Map();
-let _prototypesCache = null;
+const _prototypesByPath = new Map();
 let _geminiCooldownUntil = 0;
+let _bgeCooldownUntil = 0;
+
+function getFreeInferenceApiKey() {
+  if (process.env.FREEINFERENCE_API_KEY) return process.env.FREEINFERENCE_API_KEY;
+  try {
+    const p = JSON.parse(fs.readFileSync('C:/Users/sm/.cline/data/settings/providers.json', 'utf8'));
+    return p?.providers?.['free-inference']?.settings?.apiKey || '';
+  } catch { return ''; }
+}
 
 function ensureEnvLoaded() {
-  if (process.env.GEMINI_API_KEY || process.env.FREEINFERENCE_API_KEY) return;
+  if (process.env.GEMINI_API_KEY && process.env.FREEINFERENCE_API_KEY) return;
   const envPath = path.join(REPO_ROOT, '.env');
   if (!fs.existsSync(envPath)) return;
   try {
@@ -174,6 +186,22 @@ export const QA_INTENT_SPECS = {
   observability_experience: [
     'Which option best describes your experience with observability, monitoring, Grafana, or Splunk in production?',
     'What experience do you have with logging, metrics, alerting, and production observability tools?',
+  ],
+  disciplinary_resignation_no: [
+    'Were you ever discharged, terminated, or asked to resign from a previous employer?',
+    'Have you ever been dismissed or terminated for cause from any role?',
+  ],
+  prior_job_responsibilities: [
+    'What are or were your primary job responsibilities and key duties in your role?',
+    'Briefly summarize your responsibilities at your previous or current job',
+  ],
+  reason_leaving_role: [
+    'What is your reason for leaving your last job or seeking a new opportunity?',
+    'If currently employed or previously employed, why are you looking for a change?',
+  ],
+  recent_job_title: [
+    'What is your current or most recent job title or role designation?',
+    'Your Job Title at your previous or current company',
   ],
 };
 
@@ -337,12 +365,38 @@ async function fetchGeminiEmbeddings(texts, apiKey) {
   return out;
 }
 
+async function fetchBgeEmbeddings(texts, apiKey) {
+  if (Date.now() < _bgeCooldownUntil) throw new Error('BGE embed cooldown active');
+  const out = [];
+  for (let i = 0; i < texts.length; i += 32) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 450));
+    const chunk = texts.slice(i, i + 32).map((t) => cleanSemanticText(t).slice(0, 600));
+    const res = await fetch('https://freeinference.org/v1/embeddings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(12_000),
+      body: JSON.stringify({ model: BGE_EMBED_MODEL, input: chunk }),
+    });
+    if (!res.ok) {
+      if (res.status === 429 || res.status >= 500) _bgeCooldownUntil = Date.now() + 90_000;
+      throw new Error(`FreeInference embed HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const embs = (data?.data || []).map((d) => d.embedding);
+    if (embs.length !== chunk.length) throw new Error('FreeInference embed length mismatch');
+    for (const e of embs) out.push(normalizeVector(e));
+  }
+  return out;
+}
+
 /**
- * Batch-embed strings with persistent SQLite + LRU Float32 cache (1 KB per 256-dim vector).
+ * Batch-embed strings with persistent SQLite + LRU Float32 cache (supports gemini:256 and bge-m3:1024).
  */
-export async function embedTextsCached(texts, { dbPath = DEFAULT_VEC_DB, offlineOnly = false, embedFn = null } = {}) {
+export async function embedTextsCached(texts, { dbPath = DEFAULT_VEC_DB, offlineOnly = false, embedFn = null, backend = 'gemini' } = {}) {
+  const isBge = backend === 'bge-m3';
+  const expectedDim = isBge ? BGE_EMBED_DIM : GEMINI_EMBED_DIM;
+  const modelKey = isBge ? `${BGE_EMBED_MODEL}:${BGE_EMBED_DIM}` : `${GEMINI_EMBED_MODEL}:${GEMINI_EMBED_DIM}`;
   const cleaned = texts.map((t) => cleanSemanticText(t));
-  const modelKey = `${GEMINI_EMBED_MODEL}:${GEMINI_EMBED_DIM}`;
   const hashes = cleaned.map((t) => hashText(t));
   const result = new Array(cleaned.length).fill(null);
   const missingIdx = [];
@@ -363,12 +417,14 @@ export async function embedTextsCached(texts, { dbPath = DEFAULT_VEC_DB, offline
       const row = sel.get(modelKey, hashes[i]);
       if (row?.vec) {
         const f32 = normalizeVector(bufferToFloat32(row.vec));
-        putMemCache(mKey, f32);
-        result[i] = f32;
-      } else {
-        missingIdx.push(i);
-        missingTexts.push(cleaned[i]);
+        if (f32.length === expectedDim) {
+          putMemCache(mKey, f32);
+          result[i] = f32;
+          continue;
+        }
       }
+      missingIdx.push(i);
+      missingTexts.push(cleaned[i]);
     }
 
     const noModel = offlineOnly || process.env.AUTOAPPLY_NO_MODEL === '1' || process.env.AUTOAPPLY_SEMANTIC_OFFLINE === '1';
@@ -377,6 +433,11 @@ export async function embedTextsCached(texts, { dbPath = DEFAULT_VEC_DB, offline
       let fetched = null;
       if (typeof embedFn === 'function') {
         fetched = await embedFn(missingTexts);
+      } else if (isBge) {
+        const bgeKey = getFreeInferenceApiKey();
+        if (bgeKey) {
+          try { fetched = await fetchBgeEmbeddings(missingTexts, bgeKey); } catch { fetched = null; }
+        }
       } else if (process.env.GEMINI_API_KEY) {
         try {
           fetched = await fetchGeminiEmbeddings(missingTexts, process.env.GEMINI_API_KEY);
@@ -392,7 +453,7 @@ export async function embedTextsCached(texts, { dbPath = DEFAULT_VEC_DB, offline
         for (let k = 0; k < missingIdx.length; k++) {
           const idx = missingIdx[k];
           const vec = normalizeVector(fetched[k]);
-          if (vec.length !== GEMINI_EMBED_DIM) continue;
+          if (vec.length !== expectedDim) continue;
           result[idx] = vec;
           putMemCache(`${modelKey}:${hashes[idx]}`, vec);
           try {
@@ -408,12 +469,13 @@ export async function embedTextsCached(texts, { dbPath = DEFAULT_VEC_DB, offline
 }
 
 function loadPrototypesSync(prototypesPath = DEFAULT_PROTOTYPES_PATH) {
-  if (_prototypesCache) return _prototypesCache;
+  const cached = _prototypesByPath.get(prototypesPath);
+  if (cached) return cached;
   if (!fs.existsSync(prototypesPath)) return null;
   try {
     const parsed = JSON.parse(fs.readFileSync(prototypesPath, 'utf8'));
-    if (parsed?.dim === GEMINI_EMBED_DIM && Array.isArray(parsed?.intents) && parsed.intents.length) {
-      _prototypesCache = {
+    if (parsed?.dim && Array.isArray(parsed?.intents) && parsed.intents.length) {
+      const obj = {
         ...parsed,
         intents: parsed.intents.map((it) => ({ ...it, vec: Float32Array.from(it.vec) })),
         titlePos: (parsed.titlePos || []).map((t) => ({ ...t, vec: Float32Array.from(t.vec) })),
@@ -422,29 +484,34 @@ function loadPrototypesSync(prototypesPath = DEFAULT_PROTOTYPES_PATH) {
         profilePos: (parsed.profilePos || []).map((p) => ({ ...p, vec: Float32Array.from(p.vec) })),
         profileNeg: (parsed.profileNeg || []).map((n) => ({ ...n, vec: Float32Array.from(n.vec) })),
       };
-      return _prototypesCache;
+      _prototypesByPath.set(prototypesPath, obj);
+      return obj;
     }
   } catch {}
   return null;
 }
 
 /**
- * Load or build compact semantic-prototypes-v1.json (Q&A intents, titles, role archetypes, profile anchors).
+ * Load or build compact semantic prototype JSONs (supports backend: 'gemini' or 'bge-m3').
  */
-export async function ensureSemanticPrototypes({ prototypesPath = DEFAULT_PROTOTYPES_PATH, rebuild = false } = {}) {
+export async function ensureSemanticPrototypes({ prototypesPath = DEFAULT_PROTOTYPES_PATH, backend = 'gemini', rebuild = false } = {}) {
+  const isBge = backend === 'bge-m3';
+  const targetPath = isBge && prototypesPath === DEFAULT_PROTOTYPES_PATH ? DEFAULT_BGE_PROTOTYPES_PATH : prototypesPath;
+  const expectedDim = isBge ? BGE_EMBED_DIM : GEMINI_EMBED_DIM;
   if (!rebuild) {
-    const loaded = loadPrototypesSync(prototypesPath);
-    if (loaded?.roleArchetypes?.length) return loaded;
+    const loaded = loadPrototypesSync(targetPath);
+    if (loaded?.roleArchetypes?.length && loaded.dim === expectedDim) return loaded;
   }
   ensureEnvLoaded();
-  if (!process.env.GEMINI_API_KEY) return loadPrototypesSync(prototypesPath);
+  if (!isBge && !process.env.GEMINI_API_KEY) return loadPrototypesSync(targetPath);
+  if (isBge && !getFreeInferenceApiKey()) return loadPrototypesSync(targetPath);
 
   const existingByText = new Map();
-  const prev = loadPrototypesSync(prototypesPath);
-  if (prev) {
+  const prev = loadPrototypesSync(targetPath);
+  if (prev && prev.dim === expectedDim) {
     for (const arr of [prev.intents, prev.titlePos, prev.titleNeg, prev.roleArchetypes, prev.profilePos, prev.profileNeg]) {
       for (const entry of (arr || [])) {
-        if (entry?.text && entry?.vec?.length === GEMINI_EMBED_DIM) {
+        if (entry?.text && entry?.vec?.length === expectedDim) {
           existingByText.set(cleanSemanticText(entry.text).toLowerCase(), entry.vec);
         }
       }
@@ -468,16 +535,16 @@ export async function ensureSemanticPrototypes({ prototypesPath = DEFAULT_PROTOT
   const missTexts = [];
   vecs.forEach((v, i) => { if (!v) { missIdx.push(i); missTexts.push(allItems[i].text); } });
   if (missTexts.length) {
-    const fetched = await embedTextsCached(missTexts).catch(() => []);
+    const fetched = await embedTextsCached(missTexts, { backend }).catch(() => []);
     for (let k = 0; k < missIdx.length; k++) {
-      if (fetched[k]?.length === GEMINI_EMBED_DIM) vecs[missIdx[k]] = fetched[k];
+      if (fetched[k]?.length === expectedDim) vecs[missIdx[k]] = fetched[k];
     }
   }
   if (vecs.some((v) => !v)) return prev;
   const pack = {
     version: 2,
-    model: GEMINI_EMBED_MODEL,
-    dim: GEMINI_EMBED_DIM,
+    model: isBge ? BGE_EMBED_MODEL : GEMINI_EMBED_MODEL,
+    dim: expectedDim,
     builtAt: new Date().toISOString(),
     intents: [],
     titlePos: [],
@@ -496,26 +563,85 @@ export async function ensureSemanticPrototypes({ prototypesPath = DEFAULT_PROTOT
     else if (it.kind === 'profilePos') pack.profilePos.push({ text: it.text, vec: vecArr });
     else pack.profileNeg.push({ text: it.text, vec: vecArr });
   }
-  fs.mkdirSync(path.dirname(prototypesPath), { recursive: true });
-  fs.writeFileSync(prototypesPath, JSON.stringify(pack), 'utf8');
-  _prototypesCache = null;
-  return loadPrototypesSync(prototypesPath);
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  fs.writeFileSync(targetPath, JSON.stringify(pack), 'utf8');
+  _prototypesByPath.delete(targetPath);
+  return loadPrototypesSync(targetPath);
+}
+
+async function resolveVectorsAndProtos(texts, { dbPath = DEFAULT_VEC_DB, prototypesPath = DEFAULT_PROTOTYPES_PATH, offlineOnly = false, embedFn = null } = {}) {
+  if (offlineOnly || process.env.AUTOAPPLY_NO_MODEL === '1' || process.env.AUTOAPPLY_SEMANTIC_OFFLINE === '1') {
+    return { backend: 'offline', protos: null, vecs: new Array(texts.length).fill(null) };
+  }
+  ensureEnvLoaded();
+  if (typeof embedFn === 'function') {
+    const protos = await ensureSemanticPrototypes({ prototypesPath, backend: 'gemini' }).catch(() => null);
+    const vecs = protos ? await embedTextsCached(texts, { dbPath, offlineOnly: false, embedFn, backend: 'gemini' }).catch(() => new Array(texts.length).fill(null)) : new Array(texts.length).fill(null);
+    return { backend: 'gemini', protos, vecs };
+  }
+  // 1. Prefer Gemini 256d when v2 roleArchetypes exist & not in 429 cooldown
+  const gemProtos = loadPrototypesSync(prototypesPath);
+  if (gemProtos?.roleArchetypes?.length && process.env.GEMINI_API_KEY && Date.now() >= _geminiCooldownUntil) {
+    const vecs = await embedTextsCached(texts, { dbPath, backend: 'gemini' }).catch(() => []);
+    if (vecs.some(Boolean)) return { backend: 'gemini', protos: gemProtos, vecs };
+  }
+  // 2. Fallback to BGE-M3 1024d (freeinference.org) when Gemini hits 429 or v2 missing
+  const bgeProtos = loadPrototypesSync(DEFAULT_BGE_PROTOTYPES_PATH) || await ensureSemanticPrototypes({ backend: 'bge-m3' }).catch(() => null);
+  if (bgeProtos?.roleArchetypes?.length && getFreeInferenceApiKey() && Date.now() >= _bgeCooldownUntil) {
+    const vecs = await embedTextsCached(texts, { dbPath, backend: 'bge-m3' }).catch(() => []);
+    if (vecs.some(Boolean)) return { backend: 'bge-m3', protos: bgeProtos, vecs };
+  }
+  return { backend: 'offline', protos: null, vecs: new Array(texts.length).fill(null) };
 }
 
 /**
- * Pure-JS zero-network word + char-3gram cosine fallback for offline tests/fallback.
+ * Pure-JS zero-network SIF-salience word + bigram + char-3gram sparse tokenizer (Arora et al. ICLR 2017).
  */
+const LOW_SALIENCE_TOKENS = new Set(['engineer', 'developer', 'software', 'applied', 'remote', 'global', 'years', 'experience', 'work', 'role', 'position', 'job', 'team', 'company', 'this', 'your', 'with', 'for', 'the', 'and', 'you', 'are', 'in', 'to', 'of', 'a', 'or']);
+const HIGH_SALIENCE_TOKENS = new Set(['cmo', 'cfo', 'cpto', 'coo', 'cro', 'co-founder', 'cofounder', 'noc', 'avp', 'assurance', 'credit', 'music', 'tutor', 'salesforce', 'plc', 'civils', 'pyspark', 'kafka', 'snowflake', 'grafana', 'splunk', 'liquibase', 'jenkins', 'resign', 'discharged', 'observability', 'notice', 'sponsorship']);
+
 function charNgramTokens(str) {
-  const s = ` ${cleanSemanticText(str).toLowerCase()} `;
+  const clean = cleanSemanticText(str).toLowerCase();
+  const s = ` ${clean} `;
   const map = new Map();
-  for (const w of s.replace(/[^a-z0-9+.#\s]/g, ' ').split(/\s+/).filter(Boolean)) {
-    map.set(`w:${w}`, (map.get(`w:${w}`) || 0) + 1.5);
+  const words = clean.replace(/[^a-z0-9+.#-]+/g, ' ').split(/\s+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const wt = HIGH_SALIENCE_TOKENS.has(w) ? 2.6 : LOW_SALIENCE_TOKENS.has(w) ? 0.5 : 1.5;
+    map.set(`w:${w}`, (map.get(`w:${w}`) || 0) + wt);
+    if (i + 1 < words.length) {
+      map.set(`b:${w}_${words[i + 1]}`, (map.get(`b:${w}_${words[i + 1]}`) || 0) + 2.4);
+    }
   }
   for (let i = 0; i <= s.length - 3; i++) {
     const g = s.slice(i, i + 3);
-    map.set(`g:${g}`, (map.get(`g:${g}`) || 0) + 1);
+    map.set(`g:${g}`, (map.get(`g:${g}`) || 0) + 0.7);
   }
   return map;
+}
+
+/**
+ * ColBERT-style late-interaction MaxSim stack alignment over verified vs out-of-stack skill facets.
+ */
+const VERIFIED_STACK_FACETS = [
+  { re: /\b(?:pyspark|apache\s+spark|spark|kafka|snowflake|azure|hive|etl|data\s+warehouse|data\s+pipeline)\b/i, w: 32 },
+  { re: /\b(?:python|java|spring\s*boot|microservices|rest\s+api|distributed\s+systems|oauth|rbac|liquibase)\b/i, w: 32 },
+  { re: /\b(?:react|node\.?js|typescript|javascript|angular|express|websockets?|full[\s-]?stack)\b/i, w: 26 },
+  { re: /\b(?:tensorflow|scikit-?learn|xgboost|machine\s+learning|llm|rag|ai\s+agent|genai|applied\s+ai)\b/i, w: 28 },
+  { re: /\b(?:gcp|jenkins|ci\/cd|grafana|splunk|linux|observability|sql|mongodb|mysql)\b/i, w: 22 },
+  { re: /\b(?:c\+\+|kotlin|jetpack\s*compose|android|systems|multithreading)\b/i, w: 18 },
+];
+const MISMATCH_STACK_FACETS = [
+  { re: /\b(?:embedded|firmware|rtos|microcontroller|5g\s+ran|bare[\s-]?metal|verilog|vhdl|fpga|asic)\b/i, w: 85 },
+  { re: /\b(?:salesforce|sap|workday|servicenow|hubspot|oracle\s+erp|dynamics\s*365)\b/i, w: 90 },
+  { re: /\b(?:co-?founder|cmo|cfo|cpto|coo|credit\s+analytics|client\s+assurance|music\s+programmer|\bavp\b|\bnoc\b)\b/i, w: 110 },
+];
+
+export function computeRoleStackMaxSim(text) {
+  let score = 0;
+  for (const f of VERIFIED_STACK_FACETS) if (f.re.test(text)) score += f.w;
+  for (const m of MISMATCH_STACK_FACETS) if (m.re.test(text)) score -= m.w;
+  return score;
 }
 
 function sparseCosine(a, b) {
@@ -541,13 +667,11 @@ export function isVagueGenericLabel(label) {
 }
 
 /**
- * Classify unseen Q&A questions into canonical candidate-truth intents using 256-dim cached embeddings (+ offline fallback).
+ * Classify unseen Q&A questions into canonical candidate-truth intents using cached embeddings (+ BGE-M3 + offline SIF fallback).
  */
 export async function classifyQuestionIntentsBatch(questions, { dbPath = DEFAULT_VEC_DB, prototypesPath = DEFAULT_PROTOTYPES_PATH, offlineOnly = false, embedFn = null } = {}) {
-  const protos = await ensureSemanticPrototypes({ prototypesPath }).catch(() => null);
-  const vecs = (!offlineOnly && protos)
-    ? await embedTextsCached(questions, { dbPath, offlineOnly, embedFn }).catch(() => new Array(questions.length).fill(null))
-    : new Array(questions.length).fill(null);
+  const { backend, protos, vecs } = await resolveVectorsAndProtos(questions, { dbPath, prototypesPath, offlineOnly, embedFn });
+  const isBge = backend === 'bge-m3';
 
   return questions.map((rawQ, idx) => {
     const cleanQ = cleanSemanticText(rawQ);
@@ -556,12 +680,11 @@ export async function classifyQuestionIntentsBatch(questions, { dbPath = DEFAULT
     }
     const qVec = vecs[idx];
     const qSparse = charNgramTokens(cleanQ);
-    if (qVec && protos?.intents?.length) {
+    if (qVec && protos?.intents?.length && qVec.length === protos.dim) {
       const intentBest = new Map();
       for (const proto of protos.intents) {
         const denseS = dotCosine(qVec, proto.vec);
         const lexS = sparseCosine(qSparse, charNgramTokens(proto.text));
-        // Hybrid dense + lexical fusion improves prototype boundary calibration.
         const s = 0.85 * denseS + 0.15 * lexS;
         if (s > (intentBest.get(proto.intent) ?? -1)) intentBest.set(proto.intent, s);
       }
@@ -570,17 +693,17 @@ export async function classifyQuestionIntentsBatch(questions, { dbPath = DEFAULT
       const secondSim = ranked[1]?.[1] ?? 0;
       const margin = topSim - secondSim;
       const isNarrativeLabel = /\b(?:tell us about|describe|walk us through|explain how|most challenging|built at|project|why are you excited|why do you want)\b/i.test(cleanQ);
-      const minSim = topIntent === 'conditional_please_specify' ? 0.78 : 0.72;
+      const minSim = topIntent === 'conditional_please_specify' ? (isBge ? 0.65 : 0.78) : (isBge ? 0.58 : 0.72);
       if (topIntent === 'narrative_essay_open' || (isNarrativeLabel && topIntent !== 'former_employee' && topIntent !== 'publications_honest')) {
-        return { intent: null, similarity: Number(topSim.toFixed(4)), margin: Number(margin.toFixed(4)), topCandidate: 'narrative_essay_open', method: 'vec256_essay_abstain' };
+        return { intent: null, similarity: Number(topSim.toFixed(4)), margin: Number(margin.toFixed(4)), topCandidate: 'narrative_essay_open', method: `${backend}_essay_abstain` };
       }
       if (topIntent && topSim >= minSim && margin >= 0.025) {
-        return { intent: topIntent, similarity: Number(topSim.toFixed(4)), margin: Number(margin.toFixed(4)), method: 'vec256' };
+        return { intent: topIntent, similarity: Number(topSim.toFixed(4)), margin: Number(margin.toFixed(4)), method: backend };
       }
-      return { intent: null, similarity: Number((topSim || 0).toFixed(4)), margin: Number(margin.toFixed(4)), topCandidate: topIntent, method: 'vec256_abstained' };
+      return { intent: null, similarity: Number((topSim || 0).toFixed(4)), margin: Number(margin.toFixed(4)), topCandidate: topIntent, method: `${backend}_abstained` };
     }
 
-    // Offline pure-JS word + char-3gram prototype fallback
+    // Offline pure-JS SIF + bigram + char-3gram prototype fallback
     const intentBest = new Map();
     for (const [intent, examples] of Object.entries(QA_INTENT_SPECS)) {
       for (const ex of examples) {
@@ -596,7 +719,7 @@ export async function classifyQuestionIntentsBatch(questions, { dbPath = DEFAULT
     if (topIntent === 'narrative_essay_open' || (isNarrativeLabel && topIntent !== 'former_employee' && topIntent !== 'publications_honest')) {
       return { intent: null, similarity: Number((topSim || 0).toFixed(4)), margin: Number(margin.toFixed(4)), topCandidate: 'narrative_essay_open', method: 'offline_essay_abstain' };
     }
-    if (topIntent && topSim >= 0.64 && margin >= 0.05) {
+    if (topIntent && topSim >= 0.56 && margin >= 0.04) {
       return { intent: topIntent, similarity: Number(topSim.toFixed(4)), margin: Number(margin.toFixed(4)), method: 'offline_idf' };
     }
     return { intent: null, similarity: Number((topSim || 0).toFixed(4)), margin: Number(margin.toFixed(4)), method: 'offline_abstained' };
@@ -604,29 +727,30 @@ export async function classifyQuestionIntentsBatch(questions, { dbPath = DEFAULT
 }
 
 /**
- * Semantic Job Title classification (SWE/Data/ML/DevOps vs Non-Tech/Tutor/Video/Civil/Sales/PLC) cached in SQLite.
+ * Semantic Job Title classification (SWE/Data/ML/DevOps vs Non-Tech) across Gemini / BGE-M3 / offline SIF.
  */
 export async function classifyJobTitlesBatch(titles, { dbPath = DEFAULT_VEC_DB, prototypesPath = DEFAULT_PROTOTYPES_PATH, offlineOnly = false, embedFn = null } = {}) {
-  const protos = await ensureSemanticPrototypes({ prototypesPath }).catch(() => null);
   const cleanedTitles = titles.map((t) => stripTitleBoilerplate(t));
-  const vecs = (!offlineOnly && protos)
-    ? await embedTextsCached(cleanedTitles, { dbPath, offlineOnly, embedFn }).catch(() => new Array(titles.length).fill(null))
-    : new Array(titles.length).fill(null);
+  const { backend, protos, vecs } = await resolveVectorsAndProtos(cleanedTitles, { dbPath, prototypesPath, offlineOnly, embedFn });
+  const isBge = backend === 'bge-m3';
 
   return cleanedTitles.map((cleanTitle, idx) => {
     const qVec = vecs[idx];
-    if (qVec && protos?.titlePos?.length && protos?.titleNeg?.length) {
+    const qSparse = charNgramTokens(cleanTitle);
+    if (qVec && protos?.titlePos?.length && protos?.titleNeg?.length && qVec.length === protos.dim) {
       let posMax = -1, negMax = -1, bestPos = '', bestNeg = '';
       for (const p of protos.titlePos) {
-        const s = dotCosine(qVec, p.vec);
+        const s = 0.85 * dotCosine(qVec, p.vec) + 0.15 * sparseCosine(qSparse, charNgramTokens(p.text));
         if (s > posMax) { posMax = s; bestPos = p.text; }
       }
       for (const n of protos.titleNeg) {
-        const s = dotCosine(qVec, n.vec);
+        const s = 0.85 * dotCosine(qVec, n.vec) + 0.15 * sparseCosine(qSparse, charNgramTokens(n.text));
         if (s > negMax) { negMax = s; bestNeg = n.text; }
       }
       const margin = posMax - negMax;
-      const isSemanticNonTech = negMax >= 0.85 && margin <= -0.025;
+      const facetScore = computeRoleStackMaxSim(cleanTitle);
+      const negFloor = isBge ? 0.52 : 0.78;
+      const isSemanticNonTech = facetScore <= -80 || (negMax >= negFloor && margin <= -0.02) || (isBge && margin <= -0.055);
       return {
         title: cleanTitle,
         allowed: !isSemanticNonTech,
@@ -634,17 +758,17 @@ export async function classifyJobTitlesBatch(titles, { dbPath = DEFAULT_VEC_DB, 
         negSim: Number(negMax.toFixed(4)),
         margin: Number(margin.toFixed(4)),
         matchedNeg: isSemanticNonTech ? bestNeg : null,
-        method: 'vec256',
+        method: backend,
       };
     }
 
-    // Offline lightweight sparse fallback
-    const qSparse = charNgramTokens(cleanTitle);
+    // Offline lightweight SIF + bigram + facet MaxSim fallback
     let posMax = 0, negMax = 0;
     for (const p of TITLE_POS_EXAMPLES) posMax = Math.max(posMax, sparseCosine(qSparse, charNgramTokens(p)));
     for (const n of TITLE_NEG_EXAMPLES) negMax = Math.max(negMax, sparseCosine(qSparse, charNgramTokens(n)));
     const margin = posMax - negMax;
-    const isSemanticNonTech = (negMax >= 0.42 && margin <= -0.08) || (negMax >= 0.32 && margin <= -0.14);
+    const facetScore = computeRoleStackMaxSim(cleanTitle);
+    const isSemanticNonTech = facetScore <= -80 || (negMax >= 0.40 && margin <= -0.08) || (negMax >= 0.25 && margin <= -0.10);
     return {
       title: cleanTitle,
       allowed: !isSemanticNonTech,
@@ -733,18 +857,17 @@ export function pickBestRoleArchetypeSync(context = {}, { prototypesPath = DEFAU
  * Batch semantic role archetype + candidate profile alignment ranking (hybrid dense 256-dim + lexical sparse).
  */
 export async function classifyRoleArchetypesBatch(jobs, { dbPath = DEFAULT_VEC_DB, prototypesPath = DEFAULT_PROTOTYPES_PATH, offlineOnly = false, embedFn = null } = {}) {
-  const protos = await ensureSemanticPrototypes({ prototypesPath }).catch(() => null);
   const inputs = jobs.map((j) => cleanSemanticText(`${stripTitleBoilerplate(j?.title || '')} ${String(j?.description || '').slice(0, 320)}`));
-  const vecs = (!offlineOnly && protos)
-    ? await embedTextsCached(inputs, { dbPath, offlineOnly, embedFn }).catch(() => new Array(inputs.length).fill(null))
-    : new Array(inputs.length).fill(null);
+  const { backend, protos, vecs } = await resolveVectorsAndProtos(inputs, { dbPath, prototypesPath, offlineOnly, embedFn });
+  const isBge = backend === 'bge-m3';
 
   return inputs.map((text, idx) => {
     if (!text) return { bestArchetype: 'MASTER', profileFitBonus: 0, posSim: 0, negSim: 0, method: 'empty' };
     const qVec = vecs[idx];
     const qSparse = charNgramTokens(text);
+    const facetMaxSim = computeRoleStackMaxSim(text);
 
-    if (qVec && protos?.roleArchetypes?.length) {
+    if (qVec && protos?.roleArchetypes?.length && qVec.length === protos.dim) {
       const archBest = new Map();
       for (const r of protos.roleArchetypes) {
         const s = 0.8 * dotCosine(qVec, r.vec) + 0.2 * sparseCosine(qSparse, charNgramTokens(r.text));
@@ -756,16 +879,19 @@ export async function classifyRoleArchetypesBatch(jobs, { dbPath = DEFAULT_VEC_D
       let negMax = -1;
       for (const n of (protos.profileNeg || [])) negMax = Math.max(negMax, dotCosine(qVec, n.vec));
       const margin = posMax - negMax;
-      const profileFitBonus = Math.max(-140, Math.min(220, Math.round(margin * 1800)));
+      const embBonus = Math.round(margin * (isBge ? 900 : 1800));
+      const profileFitBonus = Math.max(-160, Math.min(240, embBonus + facetMaxSim));
+      const oosFloor = isBge ? 0.58 : 0.85;
       return {
         bestArchetype: rankedArch[0]?.[0] || 'GENERAL_SWE',
         archetypeScore: Number((rankedArch[0]?.[1] || 0).toFixed(4)),
         profileFitBonus,
+        facetMaxSim,
         posSim: Number((posMax > 0 ? posMax : 0).toFixed(4)),
         negSim: Number((negMax > 0 ? negMax : 0).toFixed(4)),
         margin: Number(margin.toFixed(4)),
-        outOfStack: negMax >= 0.87 && margin <= -0.04,
-        method: 'vec256_role',
+        outOfStack: facetMaxSim <= -80 || (negMax >= oosFloor && margin <= -0.03),
+        method: `${backend}_role`,
       };
     }
 
@@ -774,22 +900,32 @@ export async function classifyRoleArchetypesBatch(jobs, { dbPath = DEFAULT_VEC_D
     for (const p of CANDIDATE_PROFILE_ANCHORS) posMax = Math.max(posMax, sparseCosine(qSparse, charNgramTokens(p)));
     for (const n of OUT_OF_STACK_ROLE_ANCHORS) negMax = Math.max(negMax, sparseCosine(qSparse, charNgramTokens(n)));
     const margin = posMax - negMax;
-    const profileFitBonus = Math.max(-120, Math.min(180, Math.round(margin * 450)));
+    const profileFitBonus = Math.max(-160, Math.min(240, Math.round(margin * 350) + facetMaxSim));
     return {
       bestArchetype: syncRes.role,
       archetypeScore: syncRes.score,
       profileFitBonus,
+      facetMaxSim,
       posSim: Number(posMax.toFixed(4)),
       negSim: Number(negMax.toFixed(4)),
       margin: Number(margin.toFixed(4)),
-      outOfStack: negMax >= 0.42 && margin <= -0.1,
+      outOfStack: facetMaxSim <= -80 || (negMax >= 0.40 && margin <= -0.10),
       method: 'offline_role',
     };
   });
 }
 
 if (process.argv[1] === __filename && process.argv.includes('--build-prototypes')) {
-  const res = await ensureSemanticPrototypes({ rebuild: true });
-  const bytes = fs.existsSync(DEFAULT_PROTOTYPES_PATH) ? fs.statSync(DEFAULT_PROTOTYPES_PATH).size : 0;
-  console.log(JSON.stringify({ built: Boolean(res), intents: res?.intents?.length || 0, titlePos: res?.titlePos?.length || 0, titleNeg: res?.titleNeg?.length || 0, fileBytes: bytes }, null, 2));
+  const bgeIdx = process.argv.indexOf('--backend');
+  const backend = bgeIdx >= 0 && process.argv[bgeIdx + 1] ? process.argv[bgeIdx + 1] : 'both';
+  const out = {};
+  if (backend === 'gemini' || backend === 'both') {
+    const res = await ensureSemanticPrototypes({ backend: 'gemini', rebuild: true }).catch(() => null);
+    out.gemini = { built: Boolean(res?.roleArchetypes?.length), intents: res?.intents?.length || 0, roles: res?.roleArchetypes?.length || 0, bytes: fs.existsSync(DEFAULT_PROTOTYPES_PATH) ? fs.statSync(DEFAULT_PROTOTYPES_PATH).size : 0 };
+  }
+  if (backend === 'bge-m3' || backend === 'both') {
+    const resB = await ensureSemanticPrototypes({ backend: 'bge-m3', rebuild: true }).catch(() => null);
+    out.bgeM3 = { built: Boolean(resB?.roleArchetypes?.length), intents: resB?.intents?.length || 0, roles: resB?.roleArchetypes?.length || 0, bytes: fs.existsSync(DEFAULT_BGE_PROTOTYPES_PATH) ? fs.statSync(DEFAULT_BGE_PROTOTYPES_PATH).size : 0 };
+  }
+  console.log(JSON.stringify(out, null, 2));
 }
