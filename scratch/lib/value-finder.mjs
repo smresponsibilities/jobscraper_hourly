@@ -941,8 +941,12 @@ function coerceResult(rawVal, field, rule, source, confidence, candidate) {
     const inGroup = Boolean(field.isMultiCheckbox || (field.name && field.name.endsWith('[]')) || options.length > 1);
     if (typeof val === 'string') {
       const vLower = val.trim().toLowerCase();
-      if (!inGroup && /^(?:yes|true|1|agree|i\s+agree|accept|i\s+accept|confirm|i\s+confirm|consent|i\s+consent|consent\s+provided|acknowledge|acknowledged|i\s+acknowledge|accepted|confirmed|i\s+understand|checked)$/i.test(vLower)) val = true;
-      else if (!inGroup && /^(?:no|false|0|decline|disagree|i\s+do\s+not\s+(?:agree|consent|accept)|do\s+not\s+(?:agree|consent|accept))$/i.test(vLower)) val = false;
+      const isAffirmStr = /^(?:yes|true|1|agree|i\s+agree|accept|i\s+accept|confirm|i\s+confirm|consent|i\s+consent|consent\s+provided|acknowledge|acknowledged|i\s+acknowledge|accepted|confirmed|i\s+understand|checked)$/i.test(vLower);
+      const isNegStr = /^(?:no|false|0|decline|disagree|i\s+do\s+not\s+(?:agree|consent|accept)|do\s+not\s+(?:agree|consent|accept))$/i.test(vLower);
+      const isAffirmChoiceLbl = /^(?:yes|true|i\s+agree|agree|i\s+accept|accept|i\s+have\s+read|i\s+acknowledge|i\s+consent|i\s+confirm|consent|acknowledge|i\s+understand)\b/i.test(choiceLbl);
+      if (!inGroup && isAffirmStr) val = true;
+      else if (!inGroup && isNegStr) val = false;
+      else if (inGroup && isAffirmStr && isAffirmChoiceLbl && !/\b(?:do\s+not|don'?t|decline|disagree|opt[\s-]?out)\b/i.test(choiceLbl)) val = true;
       else if (choiceLbl) {
         const mChoice = matchOption(val, [choiceLbl], field);
         val = Boolean(mChoice);
@@ -958,7 +962,7 @@ function coerceResult(rawVal, field, rule, source, confidence, candidate) {
       if (trustedGroupRule && choiceLbl) {
         return { value: val, confidence, source, rule, optionMatch: null, abstained: false };
       }
-      if (!val || !choiceLbl || !/^(?:yes|true|i agree|agree|i accept|accept|consent|acknowledge|i understand)\b/i.test(choiceLbl)) {
+      if (!val || !choiceLbl || !/^(?:yes|true|i\s+agree|agree|i\s+accept|accept|i\s+have\s+read|i\s+acknowledge|i\s+consent|i\s+confirm|consent|acknowledge|i\s+understand)\b/i.test(choiceLbl)) {
         return { value: null, confidence: 0, source, rule, optionMatch: null, abstained: true, reason: 'Refusing boolean coercion on multi-checkbox item' };
       }
       val = true;

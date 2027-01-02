@@ -2084,6 +2084,7 @@ export async function fillTab(opts = {}) {
         const cf = reqUnresolved[i];
         const cp = followPreds[i];
         if (!cp || cp.abstained || cp.value === null || cp.value === undefined) continue;
+        if (cf.type === 'checkbox' && cf.empty && cp.value === false) continue;
         let cres;
         try {
           if (cf.widget === 'combobox') {

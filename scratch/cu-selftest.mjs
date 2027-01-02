@@ -1476,6 +1476,8 @@ await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed,
   // 4. Single-checkbox affirmative string resolution (Nasdaq Data Protection Notice)
   const nasq = await resolveBatch([{ index: 32, type: 'checkbox', label: 'Job Applicant Data Protection Notice *', choiceLabel: 'Job Applicant Data Protection Notice *', required: true, empty: true, options: [] }], { url: 'https://job-boards.greenhouse.io/nasdaq/jobs/1', title: 'SWE' }, {});
   assert.equal(nasq[0]?.value, true);
+  const nasqArr = await resolveBatch([{ index: 32, type: 'checkbox', name: 'question_123[]', label: 'Job Applicant Data Protection Notice *', choiceLabel: 'I have read and acknowledge the Job Applicant Data Protection Notice', required: true, empty: true, options: [] }], { url: 'https://job-boards.greenhouse.io/nasdaq/jobs/1', title: 'SWE' }, {});
+  assert.equal(nasqArr[0]?.value, true);
   // 5. Source contracts: button prioritization, error-echo filter, fiber option arg, skipFiber DOM retry
   const inspSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/cu-inspect.mjs'), 'utf8');
   const fillSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/cu-fill.mjs'), 'utf8');
