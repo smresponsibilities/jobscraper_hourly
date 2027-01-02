@@ -1460,4 +1460,29 @@ check('pre-submit quality gate, Prefix-before-fullName, diacritic Karnataka, and
   assert.ok(fillSrc.includes('typeahead_arrow_enter'), 'Ashby geo-combobox ArrowDown+Enter fallback must exist');
 });
 
+await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed, LinkedIn denial guard, submit prioritization, skipFiber', async () => {
+  // 1. Allowlist-first location gating (zero country whack-a-mole)
+  assert.equal(evaluateCandidateJobFit({ company: 'Acme', title: 'Software Engineer', location: 'Zanzibar, Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ company: 'Acme', title: 'Software Engineer', location: 'Salem, Oregon, United States, Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ company: 'Acme', title: 'Software Engineer', location: 'Salem, TN, India' }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ company: 'Metabase', title: 'Software Engineer (Frontend)', location: 'Global Remote · remote' }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ company: 'Colonist', title: 'DevOps Engineer', location: 'Any Location, Remote' }).allowed, true);
+  // 2. Coinbase numeric-prefix school & past-tense consent options
+  assert.equal(matchUnlistedSchoolOption(['0 - Not Applicable', '0 - Other', 'Aalborg University'], 'Chitkara University')?.option?.label, '0 - Other');
+  assert.equal(matchConsentOption(['Confirmed'])?.option?.label, 'Confirmed');
+  assert.equal(matchConsentOption(['Not confirmed']), null);
+  // 3. qa_cache profile-denial lie blocked
+  assert.equal(isQaCacheEntrySafe('Please share your LinkedIn profile URL.', [], { action: 'fill_text', textValue: 'I do not have a LinkedIn profile.', confidence: 0.95 }), false);
+  // 4. Single-checkbox affirmative string resolution (Nasdaq Data Protection Notice)
+  const nasq = await resolveBatch([{ index: 32, type: 'checkbox', label: 'Job Applicant Data Protection Notice *', choiceLabel: 'Job Applicant Data Protection Notice *', required: true, empty: true, options: [] }], { url: 'https://job-boards.greenhouse.io/nasdaq/jobs/1', title: 'SWE' }, {});
+  assert.equal(nasq[0]?.value, true);
+  // 5. Source contracts: button prioritization, error-echo filter, fiber option arg, skipFiber DOM retry
+  const inspSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/cu-inspect.mjs'), 'utf8');
+  const fillSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/cu-fill.mjs'), 'utf8');
+  assert.ok(inspSrc.includes('isSubLike'), 'cu-inspect must prioritize submit-like buttons before slice cap');
+  assert.ok(inspSrc.includes("select__control--error") && inspSrc.includes('errInvalid'), 'select__control--error must stay filtered by error wording');
+  assert.ok(fillSrc.includes("action: 'select-option', option: pickedOpt"), 'tryReactFiberCombobox must pass option property');
+  assert.ok(fillSrc.includes('skipFiber: true'), 'cu-fill must retry required combobox errors with real DOM click');
+});
+
 console.log(`\n${passed} assertions passed.`);

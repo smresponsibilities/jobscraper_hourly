@@ -17,6 +17,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const DB_PATH = path.join(REPO_ROOT, 'state/autoapply/portal-review/queue.sqlite');
 const QA_DB_PATH = path.join(REPO_ROOT, 'state/autoapply/qa-cache.sqlite');
 const LEDGER_PATH = path.join(REPO_ROOT, 'out/manual-cu/ledger.jsonl');
+const FILLS_PATH = path.join(REPO_ROOT, 'out/manual-cu/fills.jsonl');
 const LEARNINGS_PATH = path.join(REPO_ROOT, 'out/manual-cu/no-llm-learnings.jsonl');
 const PARKED_PATH = path.join(REPO_ROOT, 'scratch/parked-manual-rows.txt');
 const COMPANIES_PATH = path.join(REPO_ROOT, 'companies.json');
@@ -146,6 +147,24 @@ if (fs.existsSync(LEDGER_PATH)) {
   }
 }
 
+// P6b ATS conversion monitor from fills.jsonl (alerts on >=10 attempts with 0% confirmation)
+const atsConversion = {};
+if (fs.existsSync(FILLS_PATH)) {
+  for (const l of fs.readFileSync(FILLS_PATH, 'utf8').split(/\r?\n/)) {
+    if (!l.trim()) continue;
+    try {
+      const r = JSON.parse(l);
+      const a = r.ats || 'unknown';
+      atsConversion[a] ||= { ok: 0, n: 0 };
+      atsConversion[a].n++;
+      if (r.submitted) atsConversion[a].ok++;
+    } catch {}
+  }
+}
+const zeroConversionAlerts = Object.entries(atsConversion)
+  .filter(([a, v]) => a !== 'other' && a !== 'unknown' && v.n >= 10 && v.ok === 0)
+  .map(([a, v]) => `${a}:0/${v.n}`);
+
 // P7 Parked breakdown (DB paused_for_review is source of truth; file rows tracked separately)
 let parkedFileRows = 0;
 let parkedReady = 0;
@@ -249,6 +268,8 @@ const report = {
       appliedNoReceipt,
       nonAppliedWithReceipt,
       q02Limbo,
+      atsConversion,
+      zeroConversionAlerts,
     },
     P7_strike_recovery: {
       status: parkedReady === 0 && pausedOtp < 200 ? 'PARTIAL' : 'RECOVERABLE_BACKLOG',
