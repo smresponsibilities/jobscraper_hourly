@@ -1020,7 +1020,8 @@ export function passesHybridSafety(label, val, fType, field = {}) {
   if (fType === 'date' && (isBoolVal || isCompanyVal)) return false;
   if ((fType === 'combobox' || /\b(?:location|city)\b/.test(q)) && /^i am based in\b/i.test(valStr)) return false;
   if (/\b(?:scale\s+of|1\s*(?:-|to)\s*(?:5|10)|rate\s+your|competency)\b/.test(q) && (valStr.length > 40 || !/\d/.test(valStr))) return false;
-  // Never let PAN/Aadhaar/SSN identifiers leak onto phone/mobile/telephone fields via fuzzy qaMatch.
+  // Never let PAN/Aadhaar/SSN or words like "Mobile" (from "Phone Device Type") leak onto phone number fields via fuzzy qaMatch.
+  if (/\b(?:phone|mobile|telephone|contact\s+number)\b/.test(q) && !/\b(?:device|phone|number)\s*type\b/.test(q) && valStr.replace(/\D/g, '').length < 7) return false;
   if (/\b(?:phone|mobile|telephone|contact\s+number)\b/.test(q) && (/^[A-Z]{5}\d{4}[A-Z]$/i.test(valStr) || /^\d{12}$/.test(valStr))) return false;
   if (/\b(?:pan\b|aadhaar|aadhar|ssn|passport)\b/.test(q) && /^\+?[\d\s()-]{10,14}$/.test(valStr) && !/aadhaar|aadhar/.test(q)) return false;
   // Never return Yes/No on open-ended "anything else / tell us about you" narrative prompts.
@@ -1449,6 +1450,9 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   }
   if (/\b(?:currently\s+)?employed\s+by\s+(?:a\s+)?(?:client|partner|competitor|customer)\b|\bpartner\s+or\s+customer\s+of\b|\bcurrent\s+user\s+of\b.{0,45}\bsuite\b|\bhave\s+used\s+in\s+the\s+past\b.{0,45}\b(?:suite|products)\b/i.test(fullHint)) {
     return hit(false, 'declarations.notPartnerClientCompetitorOrUser', 0.94);
+  }
+  if (/\bdeferred compensation\b/i.test(fullHint) && !field.options?.length && ['text', 'textarea'].includes(fType)) {
+    return hit('N/A', 'conditional.notApplicable', 0.94);
   }
   if (/\bdeferred compensation\b|\bemployment agreements?\b|\bpost.?employment\b|\brestrictive covenants?\b|\bother\s+restrictions\s+that\s+would\s+prevent\b/i.test(fullHint)) {
     return hit(false, 'workAuthorization.noRestrictions', 0.94);

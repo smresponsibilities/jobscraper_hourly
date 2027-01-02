@@ -2632,6 +2632,16 @@ export async function fillTab(opts = {}) {
                 }
               }
 
+              // Greenhouse signals emailed OTP requirement with HTTP 428 before the code inputs always finish painting.
+              if (!postConfirm?.securityCodePrompt && postConfirm?.pageState !== 'APPLIED_CONFIRMATION' && networkPosts.some((p) => p.status === 428 && /greenhouse\.io/i.test(p.url))) {
+                for (let wp = 0; wp < 4; wp++) {
+                  await new Promise((r) => setTimeout(r, 1000));
+                  const refreshed = await inspectTab({ port, targetId: target.id, noMeta: true }).catch(() => null);
+                  if (refreshed) postConfirm = refreshed;
+                  if (postConfirm?.securityCodePrompt || postConfirm?.pageState === 'APPLIED_CONFIRMATION') break;
+                }
+              }
+
               // Auto-solve Greenhouse post-submit Email Verification Code via IMAP OTP
               if (postConfirm?.securityCodePrompt) {
                 const otpSnap = await trySolveSecurityCodeGate(submitStartedAt);
@@ -2716,11 +2726,14 @@ export async function fillTab(opts = {}) {
           const hasConfirmSignal = /thank\s+you|application\s+(?:has\s+been\s+|was\s+|is\s+)?(?:submitted|received|sent)|we(?:'ve|\s+have)\s+received|successfully\s+(?:submitted|applied)|already\s+applied|\/thanks\b|\/confirmation\b/i.test(bodyConfirmText);
           const confirmed = postConfirm?.pageState === 'APPLIED_CONFIRMATION' || (hasExplicitEndpointPost && hasConfirmSignal && !(postConfirm?.errors?.length) && postConfirm?.pageState !== 'ACTIVE_FORM' && postConfirm?.pageState !== 'CAPTCHA_PRESENT' && postConfirm?.pageState !== 'SECURITY_CODE_GATE');
           const spamOrCaptchaHint = submitRespHints.find((h) => /recaptcha|captcha|spam|blocked/i.test(h));
+          const hadGh428 = networkPosts.some((p) => p.status === 428 && /greenhouse\.io/i.test(p.url));
           const submitReason = confirmed
             ? 'CONFIRMED'
             : (postConfirm?.securityCodePrompt
               ? 'SECURITY_CODE_GATE'
-              : (postConfirm?.captchaDetected
+              : (hadGh428 && postConfirm?.pageState !== 'APPLIED_CONFIRMATION'
+                ? 'SECURITY_CODE_GATE_428'
+                : (postConfirm?.captchaDetected
                 ? 'CAPTCHA_PRESENT'
                 : (postConfirm?.errors?.[0]
                   ? 'SUBMIT_ERROR:' + String(postConfirm.errors[0]).replace(/\s+/g, ' ').slice(0, 80)
@@ -2730,7 +2743,7 @@ export async function fillTab(opts = {}) {
                       ? 'SUBMIT_BLOCKED:' + spamOrCaptchaHint.slice(0, 80)
                       : (networkPosts.length === 0 && submitClickHit
                         ? 'SUBMIT_ZERO_POST:' + submitClickHit.slice(0, 64)
-                        : 'SUBMIT_UNCONFIRMED'))))));
+                        : 'SUBMIT_UNCONFIRMED')))))));
           submitResult = {
             attempted: true,
             confirmed,

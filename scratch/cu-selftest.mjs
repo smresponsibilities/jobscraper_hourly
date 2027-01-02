@@ -1467,6 +1467,12 @@ check('pre-submit quality gate, Prefix-before-fullName, diacritic Karnataka, and
   assert.ok(fillSrc.includes('typeahead_arrow_enter'), 'Ashby geo-combobox ArrowDown+Enter fallback must exist');
   assert.ok(fillSrc.includes('hasAshbyPill'), 'Ashby upload confirmation check must detect uploaded filename/replace text');
   assert.ok(fillSrc.includes("Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')"), 'Lever radio retry must fall back to native checked setter + input/change events');
+  // Runtime behavior checks for live defects (not source-string greps)
+  assert.equal(passesHybridSafety('Phone', 'Mobile', 'text'), false);
+  assert.equal(passesHybridSafety('Phone', '7018626032', 'text'), true);
+  assert.equal(passesHybridSafety('Phone Device Type', 'Mobile', 'text'), true);
+  assert.equal(resolveField({ label: 'What forms of deferred compensation do you currently have (e.g. bonus, stock)?', type: 'textarea' }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).value, 'N/A');
+  assert.equal(resolveField({ label: 'Are you subject to any deferred compensation?', type: 'combobox', options: ['Yes', 'No'] }, { url: 'https://job-boards.greenhouse.io/x/jobs/1' }).value, 'No');
 });
 
 await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed, LinkedIn denial guard, submit prioritization, skipFiber', async () => {

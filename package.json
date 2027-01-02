@@ -62,7 +62,8 @@
     "diag:live": "tsx scripts/diagnose-live-failures.ts",
     "gate:epic0": "npm run typecheck && npm run lint:hardened && npm run lint:invariants && npm test && npm run test:cu && npm run test:autoapply:unit && npm run test:fixtures && npm run bench:gaps",
     "gate:full": "npm run typecheck && npm run lint:hardened && npm run lint:invariants && npm test && npm run test:cu && npm run test:autoapply:unit && npm run test:fixtures && npm run bench:gaps",
-    "audit:applications": "node scripts/audit-application-flow.mjs"
+    "audit:applications": "node scripts/audit-application-flow.mjs",
+    "audit:all": "node scripts/audit-system.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
