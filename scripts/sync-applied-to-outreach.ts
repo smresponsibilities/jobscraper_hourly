@@ -71,17 +71,17 @@ export function composeAppliedFollowUpPitch(company: string, roleTitle: string):
   const cleanRole = roleTitle.trim() || 'Software Engineer';
   const tailoredProjects = pickRoleTailoredProjectsSummary(cleanRole);
   return {
-    subject: `Applied: ${cleanRole} at ${cleanCompany} — Shivam Mahajan (Morgan Stanley / 9.35 CGPA)`,
+    subject: `${cleanRole} at ${cleanCompany} — Shivam Mahajan`.slice(0, 62),
     body: [
       `Hi ${cleanCompany} Engineering & Recruiting Team,`,
       ``,
-      `I just submitted my application for the ${cleanRole} role at ${cleanCompany} and wanted to share a brief summary of my background:`,
+      `I applied for the ${cleanRole} role at ${cleanCompany} and wanted to share a quick snapshot:`,
       ``,
-      `• Morgan Stanley (Technology Apprentice, Bengaluru): Engineered Customer Identity & Access Management (CIAM) data warehouse pipelines using Apache Kafka, PySpark, Apache Spark, Hive, and Azure Snowflake (processing 5,000,000+ events with zero row-count tolerance, secured with mTLS/OAuth 2.0/RBAC) and built distributed Java Spring Boot REST APIs.`,
-      `• Engineering Projects (https://shivammahajan.com/projects/): ${tailoredProjects}.`,
-      `• Education & Consistency: B.E. CSE at Chitkara University (9.35 / 10.0 CGPA), 1,255+ consecutive days of code, and 2,600+ algorithmic problems solved.`,
+      `• Morgan Stanley (Technology Apprentice, Aug 2025 – Aug 2026, Bengaluru): Built CIAM data warehouse pipelines with Apache Kafka, PySpark, Apache Spark, Hive, and Azure Snowflake (5M+ events reconciled with zero row loss, mTLS/OAuth 2.0/RBAC) and Java Spring Boot REST APIs.`,
+      `• Projects (https://shivammahajan.com/projects/): ${tailoredProjects}.`,
+      `• Education: B.E. CSE, Chitkara University (9.35 / 10.0 CGPA), 2,700+ algorithmic problems solved.`,
       ``,
-      `I am based in Bengaluru, can start immediately, and would love to chat if my background aligns with what you are building at ${cleanCompany}.`,
+      `Based in Bengaluru with immediate availability — open to a quick look at my resume?`,
       ``,
       `Best regards,`,
       `Shivam Mahajan`,

@@ -999,6 +999,11 @@ function passesHybridSafety(label, val, fType, field = {}) {
   if (fType === 'date' && (isBoolVal || isCompanyVal)) return false;
   if ((fType === 'combobox' || /\b(?:location|city)\b/.test(q)) && /^i am based in\b/i.test(valStr)) return false;
   if (/\b(?:scale\s+of|1\s*(?:-|to)\s*(?:5|10)|rate\s+your|competency)\b/.test(q) && (valStr.length > 40 || !/\d/.test(valStr))) return false;
+  // Never let PAN/Aadhaar/SSN identifiers leak onto phone/mobile/telephone fields via fuzzy qaMatch.
+  if (/\b(?:phone|mobile|telephone|contact\s+number)\b/.test(q) && (/^[A-Z]{5}\d{4}[A-Z]$/i.test(valStr) || /^\d{12}$/.test(valStr))) return false;
+  if (/\b(?:pan\b|aadhaar|aadhar|ssn|passport)\b/.test(q) && /^\+?[\d\s()-]{10,14}$/.test(valStr) && !/aadhaar|aadhar/.test(q)) return false;
+  // Never return Yes/No on open-ended "anything else / tell us about you" narrative prompts.
+  if (isBoolVal && /\b(?:anything\s+(?:else|more)|additional\s+info(?:rmation)?|tell\s+us\s+about\s+you)\b/.test(q)) return false;
   return true;
 }
 

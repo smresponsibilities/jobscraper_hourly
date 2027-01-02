@@ -2,6 +2,8 @@
 import {
   composeDay5FollowUpWithNewProof,
   composeTechnicalOpenerHook,
+  composeTouch2ThreadNudge,
+  composeTouch4Breakup,
   type HookInput,
 } from './personalized-hook-composer.js';
 import {
@@ -9,7 +11,13 @@ import {
   type InboxLifecycleEvent,
 } from '../autoapply/inbox-lifecycle-tracker.js';
 
-export { composeDay5FollowUpWithNewProof, composeTechnicalOpenerHook, type HookInput };
+export {
+  composeDay5FollowUpWithNewProof,
+  composeTechnicalOpenerHook,
+  composeTouch2ThreadNudge,
+  composeTouch4Breakup,
+  type HookInput,
+};
 
 export interface Day5FollowUpDraft {
   eligible: boolean;
@@ -101,4 +109,49 @@ export function buildDay5FollowUpDraft(
     body: draft.body,
     lead: originalLead,
   };
+}
+
+export interface MultiTouchFollowUpDraft extends Day5FollowUpDraft {
+  touchNumber?: 2 | 3 | 4;
+}
+
+/**
+ * 2026 4-touch cadence (Touch 1 at Day 0, Touch 2 nudge at Day 3,
+ * Touch 3 proof artifact at Day 8, Touch 4 graceful breakup at Day 14).
+ */
+export function buildMultiTouchFollowUpDraft(
+  originalLead: HookInput & { domain?: string; followUpCount?: number },
+  sentAtIso: string,
+  lifecycleEvents: InboxLifecycleEvent[] = loadInboxLifecycleEvents(),
+  now = Date.now()
+): MultiTouchFollowUpDraft {
+  const sentMs = Date.parse(sentAtIso || '');
+  if (!sentAtIso || Number.isNaN(sentMs)) {
+    return { eligible: false, reason: 'missing_or_invalid_sent_at', lead: originalLead };
+  }
+  const done = originalLead.followUpCount ?? 0;
+  if (done >= 3) {
+    return { eligible: false, reason: 'sequence_complete', lead: originalLead };
+  }
+  const ageDays = (now - sentMs) / 86_400_000;
+  const nextTouch = (done + 2) as 2 | 3 | 4;
+  const minDays = nextTouch === 2 ? 3 : nextTouch === 3 ? 8 : 14;
+  if (ageDays < minDays) {
+    return { eligible: false, reason: `under_${minDays}_days_for_touch_${nextTouch}`, lead: originalLead };
+  }
+  // Reuse lifecycle suppression rules (skip age/count checks by passing fake 6d age and count 0)
+  const sup = isDay5FollowUpEligible(
+    { company: originalLead.company, domain: originalLead.domain, sentAt: new Date(now - 6 * 86_400_000).toISOString(), followUpCount: 0 },
+    lifecycleEvents,
+    now
+  );
+  if (!sup.eligible) {
+    return { eligible: false, reason: sup.reason, lead: originalLead };
+  }
+  const draft = nextTouch === 2
+    ? composeTouch2ThreadNudge(originalLead)
+    : nextTouch === 3
+      ? composeDay5FollowUpWithNewProof(originalLead)
+      : composeTouch4Breakup(originalLead);
+  return { eligible: true, touchNumber: nextTouch, subject: draft.subject, body: draft.body, lead: originalLead };
 }
