@@ -1484,6 +1484,7 @@ await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed,
   assert.ok(fillSrc.includes("action: 'select-option', option: pickedOpt"), 'tryReactFiberCombobox must pass option property');
   assert.ok(fillSrc.includes('skipFiber: true'), 'cu-fill must retry required combobox errors with real DOM click');
   assert.ok(fillSrc.includes('SUBMIT_HTML5_INVALID:') && fillSrc.includes('SUBMIT_ZERO_POST:'), 'cu-fill must diagnose zero-POST silent submit failures');
+  assert.ok(fillSrc.includes('hitOk') && !fillSrc.includes('window.scrollTo({ top: ${Math.max(0, subBtn.rect.cy - 220)}'), 'cu-fill must verify submit hitOk after instant scrollIntoView settle');
   // 6. Sandbox/test/trainer/pharma SR leaks rejected & outside business activities -> N/A
   for (const leak of [
     { company: 'Joveo Sandbox', title: 'Test MQ', location: 'Bengaluru, India' },

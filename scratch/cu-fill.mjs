@@ -2137,9 +2137,27 @@ export async function fillTab(opts = {}) {
 
       const measureSubmitButtonPoint = async (btnTextHint, scrollBottomFirst = false) => {
         if (scrollBottomFirst) {
-          await cdp.evalJs(`(() => { window.scrollTo({ top: document.body.scrollHeight, behavior: 'auto' }); true; })()`, { timeout: 2500 }).catch(() => {});
+          await cdp.evalJs(`(() => { document.documentElement.style.scrollBehavior = 'auto'; if (document.body) document.body.style.scrollBehavior = 'auto'; window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }); true; })()`, { timeout: 2500 }).catch(() => {});
           await new Promise((r) => setTimeout(r, 250));
         }
+        // First scroll the button into view instantly, then settle 140ms before reading getBoundingClientRect() so smooth-scroll/layout never leaves coords over the Job Alert card.
+        await cdp.evalJs(`(() => {
+          document.documentElement.style.scrollBehavior = 'auto';
+          if (document.body) document.body.style.scrollBehavior = 'auto';
+          const find = (doc) => {
+            const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
+            const b = btns.find((x) => ${JSON.stringify(btnTextHint || '')} && String(x.innerText || x.value || '').trim() === ${JSON.stringify(btnTextHint || '')})
+              || btns.find((x) => /^(submit application|submit my application|complete application|finish application|submit|apply now|apply|send application|send|verify|continue)$/i.test(String(x.innerText || x.value || '').trim()))
+              || btns.find((x) => /submit application|submit|send application/i.test(String(x.innerText || x.value || '')) || /submit|apply-button/i.test(x.getAttribute?.('data-ui') || ''))
+              || btns.find((x) => String(x.type || '').toLowerCase() === 'submit' && /apply|submit|send|continue|save/i.test(String(x.innerText || x.value || '')) && !/search|filter|cancel|clear|reset/i.test(String(x.innerText || x.value || '')));
+            if (b) { b.scrollIntoView({ behavior: 'instant', block: 'center' }); return true; }
+            for (const el of doc.querySelectorAll('*')) if (el.shadowRoot && find(el.shadowRoot)) return true;
+            for (const fr of doc.querySelectorAll('iframe')) { try { if (fr.contentDocument && find(fr.contentDocument)) return true; } catch {} }
+            return false;
+          };
+          return find(document);
+        })()`, { timeout: 3000 }).catch(() => false);
+        await new Promise((r) => setTimeout(r, 140));
         const rawPt = await cdp.evalJs(`(() => {
           const find = (doc) => {
             const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
@@ -2148,9 +2166,12 @@ export async function fillTab(opts = {}) {
               || btns.find((x) => /submit application|submit|send application/i.test(String(x.innerText || x.value || '')) || /submit|apply-button/i.test(x.getAttribute?.('data-ui') || ''))
               || btns.find((x) => String(x.type || '').toLowerCase() === 'submit' && /apply|submit|send|continue|save/i.test(String(x.innerText || x.value || '')) && !/search|filter|cancel|clear|reset/i.test(String(x.innerText || x.value || '')));
             if (b) {
-              b.scrollIntoView({ behavior: 'auto', block: 'center' });
               const r = b.getBoundingClientRect();
-              return { cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) };
+              const cx = Math.round(r.left + r.width / 2);
+              const cy = Math.round(r.top + r.height / 2);
+              const hit = doc.elementFromPoint ? doc.elementFromPoint(cx, cy) : null;
+              const hitOk = !hit || hit === b || b.contains(hit) || hit.contains(b);
+              return { cx, cy, hitOk };
             }
             for (const el of doc.querySelectorAll('*')) {
               if (el.shadowRoot) {
@@ -2349,7 +2370,6 @@ export async function fillTab(opts = {}) {
             cdp.off('Network.responseReceived', onResp);
             submitResult = { attempted: false, reason: 'NO_SUBMIT_BUTTON_FOUND' };
           } else {
-            await cdp.evalJs(`(() => { window.scrollTo({ top: ${Math.max(0, subBtn.rect.cy - 220)}, behavior: 'auto' }); })()`, { timeout: 3000 }).catch(() => {});
             const parsedFreshBtn = subBtn.fallback ? subBtn.rect : await measureSubmitButtonPoint(subBtn.text, subBtn.rect.cy > 600);
             clickPt = parsedFreshBtn || subBtn.rect;
             if (!clickPt || !Number.isFinite(clickPt.cx) || !Number.isFinite(clickPt.cy)) {
@@ -2359,7 +2379,17 @@ export async function fillTab(opts = {}) {
             } else {
               attemptedSubmit = true;
               const submitStartedAt = Date.now();
-              await dispatchMouseClick(cdp, clickPt.cx, clickPt.cy);
+              if (clickPt.hitOk === false) {
+                await cdp.evalJs(`(() => {
+                  const btns = [...document.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled);
+                  const b = btns.find((x) => ${JSON.stringify(subBtn.text || '')} && String(x.innerText || x.value || '').trim() === ${JSON.stringify(subBtn.text || '')})
+                    || btns.find((x) => /^(submit application|submit my application|complete application|finish application|submit|apply now|apply|send application|send)$/i.test(String(x.innerText || x.value || '').trim()));
+                  if (b && typeof b.click === 'function') { b.click(); return true; }
+                  return false;
+                })()`, { timeout: 3000 }).catch(() => false);
+              } else {
+                await dispatchMouseClick(cdp, clickPt.cx, clickPt.cy);
+              }
               postConfirm = await waitSubmitOutcome();
 
               // Stale Resume/CV HTML5 validation or silent zero-POST after resume attach failure (NO-LLM-LEARNINGS #98/#104, CodeBlack/Glean ML)
