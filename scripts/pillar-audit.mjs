@@ -146,16 +146,16 @@ if (fs.existsSync(LEDGER_PATH)) {
   }
 }
 
-// P7 Parked breakdown
-let parkedActive = 0;
+// P7 Parked breakdown (DB paused_for_review is source of truth; file rows tracked separately)
+let parkedFileRows = 0;
 let parkedReady = 0;
-let parkedOtp = 0;
+let parkedFileOtp = 0;
 if (fs.existsSync(PARKED_PATH)) {
   for (const l of fs.readFileSync(PARKED_PATH, 'utf8').split(/\r?\n/)) {
     if (!l.trim() || /RECOVERED_AT=/.test(l)) continue;
-    parkedActive++;
+    parkedFileRows++;
     if (/FILLED_READY_FOR_SUBMIT/.test(l)) parkedReady++;
-    if (/SECURITY_CODE|EMAIL_CODE|EMAIL_OTP|OTP_OR_IMAP|OTP_GATE_NO_IMAP/i.test(l)) parkedOtp++;
+    if (/SECURITY_CODE|EMAIL_CODE|EMAIL_OTP|OTP_OR_IMAP|OTP_GATE_NO_IMAP/i.test(l)) parkedFileOtp++;
   }
 }
 
@@ -200,6 +200,7 @@ const totalQueued = Object.values(byAts).reduce((s, a) => s + a.queued, 0);
 const workdayQueued = byAts.workday?.queued || 0;
 const fastQueued = totalQueued - workdayQueued - (byAts.other?.queued || 0);
 const appliedTotal = Object.values(byAts).reduce((s, a) => s + a.applied, 0);
+const pausedDbTotal = Object.values(byAts).reduce((s, a) => s + a.paused, 0);
 const freeRamMiB = Math.round(os.freemem() / 1048576);
 const stopFlag = fs.existsSync(path.join(REPO_ROOT, 'STOP_AUTOAPPLY.flag'));
 
@@ -251,9 +252,10 @@ const report = {
     },
     P7_strike_recovery: {
       status: parkedReady === 0 && pausedOtp < 200 ? 'PARTIAL' : 'RECOVERABLE_BACKLOG',
-      parkedActive,
+      parkedActive: pausedDbTotal,
+      parkedFileRows,
       parkedReadyStalled: parkedReady,
-      parkedOtp,
+      parkedOtp: parkedFileOtp,
       pausedGhSecurityCodeGate: pausedOtp,
     },
     P8_supervision: {
