@@ -18,7 +18,7 @@ import { unwrapDirectAtsApplicationUrl } from '../src/autoapply/url-unwrapper.js
 import { classifyJobTitlesBatch } from '../scratch/lib/semantic-router.mjs';
 import { TIER_0_HIGH_YIELD_BOARDS } from './harvest-100-hourly-jobs.js';
 
-interface BoardSpec {
+export interface BoardSpec {
   ats: 'greenhouse' | 'ashby' | 'lever' | 'smartrecruiters' | 'workable' | 'breezy' | 'teamtailor' | 'recruitee';
   slug: string;
   name: string;
@@ -118,7 +118,7 @@ function inferAts(url: string): string {
   return 'other';
 }
 
-interface RawPosting {
+export interface RawPosting {
   source: string;
   category: 'quant' | 'ai_lab' | 'tier1' | 'jobspy';
   title: string;
@@ -130,7 +130,7 @@ interface RawPosting {
   isRemote?: boolean;
 }
 
-async function fetchBoardPostings(board: BoardSpec): Promise<{ postings: RawPosting[]; status: number }> {
+export async function fetchBoardPostings(board: BoardSpec): Promise<{ postings: RawPosting[]; status: number }> {
   if (board.ats === 'greenhouse') {
     const { status, data } = await fetchJson(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(board.slug)}/jobs?content=false`);
     const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
@@ -401,7 +401,17 @@ export function hiringCafeHitToAtsUrl(hit: any): string {
   return '';
 }
 
-export function buildHiringCafeNextDataUrl(
+export function formatHiringCafeLocation(v5: any): string {
+  const baseLoc = String(v5?.formatted_workplace_location || '').trim();
+  const wwOk = Boolean(v5?.is_workplace_worldwide_ok);
+  if (!baseLoc) return wwOk ? 'Remote - Global' : '';
+  if (wwOk && /^(?:remote|anywhere|worldwide|flexible)\b/i.test(baseLoc) && !/\b(?:global|worldwide|india)\b/i.test(baseLoc)) {
+    return `${baseLoc}; Global Remote`;
+  }
+  return baseLoc;
+}
+
+function buildHiringCafeNextDataUrl(
   buildId: string,
   query: string,
   page = 1,
@@ -505,6 +515,12 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 5): Promise<
     for (let page = 1; page <= 3; page++) {
       reqPaths.push(buildHiringCafeNextDataUrl(buildId, '', page, true, juniorFilter));
     }
+    for (let page = 1; page <= 8; page++) {
+      reqPaths.push(buildHiringCafeNextDataUrl(buildId, '', page, false));
+    }
+    for (let page = 1; page <= 5; page++) {
+      reqPaths.push(buildHiringCafeNextDataUrl(buildId, '', page, true));
+    }
     for (const q of indiaQueries) {
       for (let page = 1; page <= pagesPerQuery; page++) {
         reqPaths.push(buildHiringCafeNextDataUrl(buildId, q, page, false));
@@ -528,7 +544,8 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 5): Promise<
       minYoe: h.v5_processed_job_data?.min_industry_and_role_yoe ?? null,
       title: h.job_information?.title || h.v5_processed_job_data?.core_job_title || '',
       company: h.v5_processed_job_data?.company_name || h.attributed_org_card?.aliases?.[0] || h.board_token || '',
-      location: h.v5_processed_job_data?.formatted_workplace_location || (h.v5_processed_job_data?.is_workplace_worldwide_ok ? 'Remote - Global' : ''),
+      v5loc: h.v5_processed_job_data?.formatted_workplace_location || '',
+      worldwideOk: Boolean(h.v5_processed_job_data?.is_workplace_worldwide_ok),
       postedAt: h.v5_processed_job_data?.estimated_publish_date || '',
     })))()`, { timeout: 5000 }).catch(() => []);
     hits.push(...ssrInitial);
@@ -555,7 +572,8 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 5): Promise<
                 minYoe: h.v5_processed_job_data?.min_industry_and_role_yoe ?? null,
                 title: h.job_information?.title || h.v5_processed_job_data?.core_job_title || '',
                 company: h.v5_processed_job_data?.company_name || h.attributed_org_card?.aliases?.[0] || h.board_token || '',
-                location: h.v5_processed_job_data?.formatted_workplace_location || (h.v5_processed_job_data?.is_workplace_worldwide_ok ? 'Remote - Global' : ''),
+                v5loc: h.v5_processed_job_data?.formatted_workplace_location || '',
+                worldwideOk: Boolean(h.v5_processed_job_data?.is_workplace_worldwide_ok),
                 postedAt: h.v5_processed_job_data?.estimated_publish_date || '',
               });
             }
@@ -589,15 +607,19 @@ async function harvestHiringCafeViaCdp(port = 9333, pagesPerQuery = 5): Promise<
 
       const atsUrl = hiringCafeHitToAtsUrl(h);
       if (!atsUrl) continue;
+      const formattedLoc = formatHiringCafeLocation({
+        formatted_workplace_location: h.v5loc,
+        is_workplace_worldwide_ok: h.worldwideOk,
+      });
       postings.push({
         source: `hiringcafe:${h.source || 'unknown'}`,
         category: 'tier1',
         title: String(h.title || '').trim(),
         company: String(h.company || '').trim() || 'Unknown',
-        location: String(h.location || '').trim(),
+        location: formattedLoc,
         url: atsUrl,
         postedAt: String(h.postedAt || ''),
-        isRemote: /remote|worldwide/i.test(String(h.location || '')),
+        isRemote: /remote|worldwide/i.test(formattedLoc),
         minYoe: typeof h.minYoe === 'number' && Number.isFinite(h.minYoe) ? h.minYoe : null,
       });
     }
@@ -764,15 +786,34 @@ export async function runBestJobsHarvest({
     const k = `${b.ats}:${b.slug.toLowerCase()}`;
     return !existingBoardSet.has(k) && !companiesBoardSet.has(k);
   }).slice(0, 180);
+  // Existing Workable/SmartRecruiters/Recruitee boards found in HiringCafe hits cannot build direct URLs from HC requisition_id hashes alone; refresh their open JSON jobs directly too.
+  const knownHashBoards = (hiringCafeCdp.discoveredBoards || []).filter((b) => {
+    const k = `${b.ats}:${b.slug.toLowerCase()}`;
+    return !existingBoardSet.has(k) && companiesBoardSet.has(k) && (b.ats === 'workable' || b.ats === 'smartrecruiters' || b.ats === 'recruitee');
+  }).slice(0, 60);
   const hcBoardPostings: RawPosting[] = [];
   const verifiedNewHcBoards: BoardSpec[] = [];
-  for (let i = 0; i < newHcBoards.length; i += 14) {
-    const slice = newHcBoards.slice(i, i + 14);
+  const nonWorkableHc = [...newHcBoards, ...knownHashBoards].filter((b) => b.ats !== 'workable');
+  const workableHc = [...newHcBoards, ...knownHashBoards].filter((b) => b.ats === 'workable');
+  const newHcKeySet = new Set(newHcBoards.map((b) => `${b.ats}:${b.slug.toLowerCase()}`));
+  for (let i = 0; i < nonWorkableHc.length; i += 14) {
+    const slice = nonWorkableHc.slice(i, i + 14);
     const settled = await Promise.all(slice.map(async (b) => ({ b, res: await fetchBoardPostings(b).catch(() => ({ status: 0, postings: [] as RawPosting[] })) })));
     for (const { b, res: item } of settled) {
-      if (item.status === 200 && item.postings.length > 0) verifiedNewHcBoards.push(b);
+      if (item.status === 200 && item.postings.length > 0 && newHcKeySet.has(`${b.ats}:${b.slug.toLowerCase()}`)) verifiedNewHcBoards.push(b);
       hcBoardPostings.push(...item.postings);
     }
+  }
+  for (let i = 0; i < workableHc.length; i += 2) {
+    const slice = workableHc.slice(i, i + 2);
+    const settled = await Promise.all(slice.map(async (b) => ({ b, res: await fetchBoardPostings(b).catch(() => ({ status: 0, postings: [] as RawPosting[] })) })));
+    let hit429 = false;
+    for (const { b, res: item } of settled) {
+      if (item.status === 429) hit429 = true;
+      if (item.status === 200 && item.postings.length > 0 && newHcKeySet.has(`${b.ats}:${b.slug.toLowerCase()}`)) verifiedNewHcBoards.push(b);
+      hcBoardPostings.push(...item.postings);
+    }
+    if (hit429) break;
   }
   if (applyDb && verifiedNewHcBoards.length > 0 && companiesList.length > 0) {
     let addedBoards = 0;

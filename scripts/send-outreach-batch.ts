@@ -486,7 +486,7 @@ export async function runOutreachBatch(options: {
   const rawLeads: OutreachLeadItem[] = JSON.parse(fs.readFileSync(leadsPath, 'utf8'));
   const quantTier1LeadRe = /\b(?:point72|squarepoint|imc|aqr|qube|worldquant|jump\s*trading|hudson\s+river|akuna|tower\s+research|jane\s+street|drw|five\s+rings|xtx|citadel|two\s+sigma|openai|anthropic|databricks|snowflake|confluent|cloudflare|google|meta|microsoft|amazon|nvidia)\b/i;
   const nonFitLeadRe = /\b(?:audio\s+transcription|voice\s+act|appointment\s+setter|freelance\s+ai\s+trainer|data\s+annotat|nurse|therapist|accountant|legal\s+counsel|endeavor\s+it|welo\s+global)\b/i;
-  const freemailDomainRe = /^(?:gmail\.com|yahoo\.com|outlook\.com|hotmail\.com|icloud\.com|proton\.me|protonmail\.com)$/i;
+  const freemailDomainRe = /^(?:gmail\.com|googlemail\.com|yahoo\.com|yahoo\.co\.in|rediffmail\.com|outlook\.com|hotmail\.com|live\.com|msn\.com|icloud\.com|me\.com|aol\.com|proton\.me|protonmail\.com|1point3acres\.com|gutenberg\.org)$/i;
   const leads = [...rawLeads].sort((a, b) => {
     const qa = quantTier1LeadRe.test(String(a.company || '')) ? 1 : 0;
     const qb = quantTier1LeadRe.test(String(b.company || '')) ? 1 : 0;

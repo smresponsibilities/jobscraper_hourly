@@ -1119,6 +1119,9 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
 
   if (/\b(prefix|salutation|title mr|honourific)\b/.test(fullHint)) return hit(p.prefix || 'Mr.', 'personal.prefix', 0.95);
   if (/\bpronouns?\b/.test(fullHint)) return hit(p.pronouns || 'He/Him', 'personal.pronouns', 0.95);
+  if (/\b(?:professional\s+)?references?\b|\breferees?\b|\bprovide\s+\d+\s+.*contacts?\b/i.test(fullHint) && !/\b(?:your|candidate|applicant|personal)\s+(?:linkedin|email|phone|contact)\b/i.test(fullHint)) {
+    return { value: null, confidence: 0.96, source: 'rule', rule: 'references.abstain', abstained: true, reason: 'Professional references cannot be fabricated from candidate profile' };
+  }
   if (/\blinkedin\b/.test(fullHint)) return hit(p.linkedinUrl, 'personal.linkedinUrl', 0.99);
   if (/\bgithub\b/.test(fullHint)) return hit(p.githubUrl, 'personal.githubUrl', 0.99);
   if (/\b(?:twitter|x\s*\(fka\s*twitter\)|facebook)\b/i.test(fullHint) && !/\b(?:experience|ads|marketing|api)\b/i.test(fullHint)) {

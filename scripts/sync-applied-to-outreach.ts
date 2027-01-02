@@ -37,6 +37,21 @@ export const POISON_EMAIL_PREFIXES = new Set([
   'ir',
   'unsubscribe',
   'bounce',
+  'news',
+  'newsroom',
+  'newsletter',
+  'alerts',
+  'notifications',
+  'editorial',
+  'pressroom',
+  'feedback',
+  'exemptions',
+  'expert',
+  'premium',
+  'investors',
+  'cybersecurity',
+  'licensing',
+  'opeds',
 ]);
 
 export function isSafeOutreachEmailSyntax(email: string): boolean {
@@ -48,8 +63,8 @@ export function isSafeOutreachEmailSyntax(email: string): boolean {
   if (/^u00[0-9a-f]{2}/i.test(localPart)) return false;
   const normalizedPrefix = localPart.split('+')[0] || '';
   if (POISON_EMAIL_PREFIXES.has(normalizedPrefix)) return false;
-  if (/^(?:security|privacy|legal|abuse|noreply|no-reply|donotreply|mediainquiries|media-inquiries)/i.test(localPart)) return false;
-  if (/(?:example\.com|test\.com|localhost|sentry\.io|greenhouse\.io|ashbyhq\.com|lever\.co|breezy\.hr|smartrecruiters\.com|recruitee\.com|teamtailor\.com|workable\.com|myworkdayjobs\.com|news\.ycombinator\.com|ycombinator\.com|github\.com|linkedin\.com)$/i.test(domain)) {
+  if (/^(?:security|privacy|legal|abuse|noreply|no-reply|donotreply|(?:media|press|rankings)[._-]?inquiries)/i.test(localPart)) return false;
+  if (/(?:example\.com|test\.com|localhost|sentry\.io|greenhouse\.io|ashbyhq\.com|lever\.co|breezy\.hr|smartrecruiters\.com|recruitee\.com|teamtailor\.com|workable\.com|myworkdayjobs\.com|news\.ycombinator\.com|ycombinator\.com|github\.com|linkedin\.com|msn\.com|outlook\.com|hotmail\.com|live\.com|gmail\.com|googlemail\.com|yahoo\.com|icloud\.com|me\.com|aol\.com|proton\.me|protonmail\.com)$/i.test(domain)) {
     return false;
   }
   return true;

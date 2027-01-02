@@ -276,3 +276,47 @@ test('Wikipedia occupation leaks & German/EU geo locks rejected cleanly', async 
   }
   assert.equal(evaluateCandidateJobFit({ company: 'CLO Virtual Fashion', title: 'Back-end Developer', location: 'Bengaluru' }).allowed, true);
 });
+
+test('P2 discovery helpers: HiringCafe worldwide remote, Workable URL support, and 3-digit Getro collectionIds', async () => {
+  const { formatHiringCafeLocation } = await import('../../scripts/harvest-best-jobs.js');
+  const { extractGetroCollectionId } = await import('../../scripts/harvest-vc-portfolios.js');
+  const { isSupportedDirectAtsJobUrl } = await import('./preflight.js');
+  const { evaluateCandidateJobFit } = await import('./fit-rules.mjs');
+
+  const wwLoc = formatHiringCafeLocation({ formatted_workplace_location: 'Remote', is_workplace_worldwide_ok: true });
+  assert.equal(wwLoc, 'Remote; Global Remote');
+  const wwFit = evaluateCandidateJobFit({ company: 'Acme AI', title: 'Software Engineer', location: wwLoc });
+  assert.equal(wwFit.allowed, true);
+  assert.equal(wwFit.isIndia, false);
+
+  const plainRemote = formatHiringCafeLocation({ formatted_workplace_location: 'Remote', is_workplace_worldwide_ok: false });
+  assert.equal(plainRemote, 'Remote');
+  const plainFit = evaluateCandidateJobFit({ company: 'Acme AI', title: 'Software Engineer', location: plainRemote });
+  assert.ok(wwFit.priorityBonus > plainFit.priorityBonus, 'Global Remote must outrank plain Remote');
+
+  const usLoc = formatHiringCafeLocation({ formatted_workplace_location: 'San Francisco, CA', is_workplace_worldwide_ok: true });
+  assert.equal(usLoc, 'San Francisco, CA');
+  assert.equal(evaluateCandidateJobFit({ company: 'Acme AI', title: 'Software Engineer', location: usLoc }).allowed, false);
+
+  assert.equal(isSupportedDirectAtsJobUrl('https://apply.workable.com/rokt/j/AB12CD34/apply'), true);
+  assert.equal(extractGetroCollectionId('{"networkId":246,"loaded":true}'), '246');
+  assert.equal(extractGetroCollectionId('https://cdn.getro.com/collections/858/logo.png'), '858');
+
+  // Deep audit fit leaks + Cyrillic guard
+  for (const leak of [
+    { company: 'RosaicLabs', title: 'CPU Design Verification Engineer - Full Time', location: 'Bengaluru' },
+    { company: 'Acron Aviation', title: 'Engineering Tools & Licensing Administrator', location: 'Bengaluru' },
+    { company: 'Hudson Manpower', title: 'Transmission Line Design Engineer | Mumbai', location: 'Mumbai' },
+    { company: 'Network Connex', title: 'Field Engineer II', location: 'Bengaluru' },
+    { company: 'Acme UA', title: 'Інженер програмного забезпечення', location: 'Remote' },
+  ]) {
+    assert.equal(evaluateCandidateJobFit(leak).allowed, false, `Expected reject for ${leak.title}`);
+  }
+
+  // Outreach consumer-webmail & poison-prefix guards
+  const { isSafeOutreachEmailSyntax } = await import('../../scripts/sync-applied-to-outreach.js');
+  assert.equal(isSafeOutreachEmailSyntax('talent@msn.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('news@truveta.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('exemptions@ownwell.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('careers@supabase.com'), true);
+});

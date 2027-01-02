@@ -536,6 +536,18 @@ async function setLeverLocation(cdp, field, val) {
       if (hidVal.trim().startsWith('{') || query === 'Bangalore') {
         return { ok: true, actual: picked.text, leverLocation: { ...picked, selectedLocationJson: hidVal.trim().startsWith('{') } };
       }
+    } else {
+      // Keyboard fallback when Lever's autocomplete container uses custom class names.
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
+      await new Promise((r) => setTimeout(r, 150));
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+      await new Promise((r) => setTimeout(r, 450));
+      const hidVal = await cdp.evalJs(`(() => String(document.querySelector('input[name="selectedLocation"]')?.value || ''))()`, { timeout: 2500 }).catch(() => '');
+      if (hidVal.trim().startsWith('{')) {
+        return { ok: true, actual: query, leverLocation: { method: 'arrow_enter', selectedLocationJson: true } };
+      }
     }
   }
 
@@ -2424,7 +2436,7 @@ export async function fillTab(opts = {}) {
           const okPost = networkPosts.find((p) => p.status >= 200 && p.status < 400 && !/sentry|analytics|datadog|segment|hcaptcha|recaptcha|SetFormValueToFile|Upload|assets?\.|static\.|fonts?|\.png|\.svg|\.css|\.js/i.test(p.url));
           const hasExplicitEndpointPost = Boolean(okPost && okPost.status < 400 && /(?:job_app|applications(?:\/|$)|\bapply\b|candidates\/|submit)/i.test(okPost.url));
           const bodyConfirmText = String((postConfirm?.url || '') + ' ' + (postConfirm?.bodySnippet || '')).toLowerCase();
-          const hasConfirmSignal = /thank\s+you|application\s+submitted|application\s+(?:has\s+been\s+)?received|we\s+have\s+received|already\s+applied|\/thanks\b|\/confirmation\b/i.test(bodyConfirmText);
+          const hasConfirmSignal = /thank\s+you|application\s+(?:has\s+been\s+|was\s+|is\s+)?(?:submitted|received|sent)|we(?:'ve|\s+have)\s+received|successfully\s+(?:submitted|applied)|already\s+applied|\/thanks\b|\/confirmation\b/i.test(bodyConfirmText);
           const confirmed = postConfirm?.pageState === 'APPLIED_CONFIRMATION' || (hasExplicitEndpointPost && hasConfirmSignal && !(postConfirm?.errors?.length) && postConfirm?.pageState !== 'ACTIVE_FORM' && postConfirm?.pageState !== 'CAPTCHA_PRESENT' && postConfirm?.pageState !== 'SECURITY_CODE_GATE');
           const submitReason = confirmed
             ? 'CONFIRMED'
@@ -2492,6 +2504,9 @@ export async function fillTab(opts = {}) {
       failedCount: failed.length,
       submitted: Boolean(submitResult?.confirmed),
       submitReason: submitResult?.reason || '',
+      postPageState: submitResult?.pageState || '',
+      submitErrors: (submitResult?.errors || []).slice(0, 3).map((e) => String(e).replace(/\s+/g, ' ').slice(0, 140)),
+      submitPosts: (submitResult?.networkPosts || []).slice(0, 8).map((p) => ({ m: p.method, s: p.status, u: String(p.url || '').split('?')[0].slice(0, 100) })),
       items: [
         ...filled.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], value: x.actual ?? x.value, planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: true })),
         ...failed.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: false, reason: x.reason || '' })),

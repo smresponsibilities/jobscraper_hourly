@@ -150,7 +150,9 @@ async function fetchConsiderBoard(board: { name: string; base: string; id: strin
       { promoteFeatured: false, locations: ['Remote'] },
     ];
     for (const q of queries) {
-      const maxPages = board.name === 'lightspeed' ? 8 : 5;
+      const maxPages = q.locations[0] === 'India' ? 40 : 10;
+      let fetchedForQuery = 0;
+      let queryTotal = 0;
       for (let page = 0; page < maxPages; page++) {
         const r2 = await fetch(`${board.base}/api-boards/search-jobs`, {
           method: 'POST',
@@ -171,7 +173,8 @@ async function fetchConsiderBoard(board: { name: string; base: string; id: strin
         if (!r2.ok) break;
         const data: any = await r2.json().catch(() => null);
         const batch = Array.isArray(data?.jobs) ? data.jobs : [];
-        if (q.locations[0] === 'India' && page === 0) total = Number(data?.total || batch.length);
+        if (page === 0) queryTotal = Number(data?.total || batch.length);
+        if (q.locations[0] === 'India' && page === 0) total = queryTotal;
         for (const j of batch) {
           const url = String(j?.applyUrl || j?.url || '').trim();
           if (!url) continue;
@@ -186,13 +189,18 @@ async function fetchConsiderBoard(board: { name: string; base: string; id: strin
             isRemote: Boolean(j?.remote || /remote/i.test(locs)),
           });
         }
-        if (batch.length < 50) break;
+        fetchedForQuery += batch.length;
+        if (batch.length < 50 || (queryTotal > 0 && fetchedForQuery >= queryTotal)) break;
       }
     }
     return { jobs, total, ok: true };
   } catch {
     return { jobs, total: 0, ok: false };
   }
+}
+
+export function extractGetroCollectionId(html: string): string {
+  return (String(html || '').match(/"networkId"\s*:\s*(\d{2,})|"collection_id"\s*:\s*(\d{2,})|collections\/(\d{3,})/) || []).slice(1).find(Boolean) || '';
 }
 
 async function fetchGetroBoard(board: { name: string; base: string; knownCollectionId?: string }): Promise<{ jobs: RawJob[]; collectionId: string; ok: boolean }> {
@@ -203,39 +211,45 @@ async function fetchGetroBoard(board: { name: string; base: string; knownCollect
       const r1 = await fetch(`${board.base}/jobs`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
       if (!r1.ok) return { jobs, collectionId: '', ok: false };
       const html = await r1.text();
-      collectionId = (html.match(/collections\/(\d{4,})|"networkId"\s*:\s*(\d{4,})|"collection_id"\s*:\s*(\d{4,})/) || []).slice(1).find(Boolean) || '';
+      collectionId = extractGetroCollectionId(html);
     }
     if (!collectionId) return { jobs, collectionId: '', ok: false };
 
-    for (let page = 0; page < 4; page++) {
-      const r2 = await fetch(`https://api.getro.com/api/v2/collections/${collectionId}/search/jobs`, {
-        method: 'POST',
-        headers: { 'User-Agent': UA, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          hitsPerPage: 20,
-          page,
-          filters: { page, ...(board.name === '3one4capital' ? {} : { searchable_locations: ['India'] }) },
-        }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!r2.ok) break;
-      const data: any = await r2.json().catch(() => null);
-      const batch = Array.isArray(data?.results?.jobs) ? data.results.jobs : [];
-      for (const j of batch) {
-        const url = String(j?.url || j?.apply_url || '').trim();
-        if (!url) continue;
-        const locs = Array.isArray(j?.searchable_locations) ? j.searchable_locations.slice(0, 3).join('; ') : '';
-        jobs.push({
-          source: `getro:${board.name}`,
-          company: String(j?.organization?.name || j?.company_name || '').trim() || board.name,
-          title: String(j?.title || '').trim(),
-          location: locs || (j?.work_mode === 'remote' ? 'Remote' : ''),
-          url,
-          postedAt: j?.created_at ? new Date(Number(j.created_at) * 1000).toISOString() : '',
-          isRemote: j?.work_mode === 'remote' || /remote/i.test(locs),
+    const filtersList = board.name === '3one4capital'
+      ? [{}]
+      : [{ searchable_locations: ['India'] }, { work_mode: 'remote' }];
+    for (const extraFilter of filtersList) {
+      const maxPages = Object.keys(extraFilter).length > 0 && 'work_mode' in extraFilter ? 4 : 12;
+      for (let page = 0; page < maxPages; page++) {
+        const r2 = await fetch(`https://api.getro.com/api/v2/collections/${collectionId}/search/jobs`, {
+          method: 'POST',
+          headers: { 'User-Agent': UA, 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            hitsPerPage: 20,
+            page,
+            filters: { page, ...extraFilter },
+          }),
+          signal: AbortSignal.timeout(10_000),
         });
+        if (!r2.ok) break;
+        const data: any = await r2.json().catch(() => null);
+        const batch = Array.isArray(data?.results?.jobs) ? data.results.jobs : [];
+        for (const j of batch) {
+          const url = String(j?.url || j?.apply_url || '').trim();
+          if (!url) continue;
+          const locs = Array.isArray(j?.searchable_locations) ? j.searchable_locations.slice(0, 3).join('; ') : '';
+          jobs.push({
+            source: `getro:${board.name}`,
+            company: String(j?.organization?.name || j?.company_name || '').trim() || board.name,
+            title: String(j?.title || '').trim(),
+            location: locs || (j?.work_mode === 'remote' ? 'Remote' : ''),
+            url,
+            postedAt: j?.created_at ? new Date(Number(j.created_at) * 1000).toISOString() : '',
+            isRemote: j?.work_mode === 'remote' || /remote/i.test(locs),
+          });
+        }
+        if (batch.length < 20) break;
       }
-      if (batch.length < 20) break;
     }
     return { jobs, collectionId, ok: true };
   } catch {
@@ -243,26 +257,26 @@ async function fetchGetroBoard(board: { name: string; base: string; knownCollect
   }
 }
 
-async function checkBoardHasLiveJobs(ats: FastAts, slug: string, timeoutMs = 4500): Promise<number> {
+async function checkBoardHasLiveJobs(ats: FastAts, slug: string, timeoutMs = 4500): Promise<{ count: number; status: number }> {
   const s = encodeURIComponent(slug);
   let url = '';
   if (ats === 'greenhouse') url = `https://boards-api.greenhouse.io/v1/boards/${s}/jobs?content=false`;
   else if (ats === 'ashby') url = `https://api.ashbyhq.com/posting-api/job-board/${s}`;
   else if (ats === 'lever') url = `https://api.lever.co/v0/postings/${s}?mode=json&limit=5`;
   else if (ats === 'smartrecruiters') url = `https://api.smartrecruiters.com/v1/companies/${s}/postings?limit=5`;
-  else if (ats === 'workable') url = `https://apply.workable.com/api/v3/accounts/${s}/jobs`;
-  else return 0;
+  else if (ats === 'workable') url = `https://apply.workable.com/api/v1/widget/accounts/${s}`;
+  else return { count: 0, status: 0 };
   try {
     const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
-    if (!r.ok) return 0;
+    if (!r.ok) return { count: 0, status: r.status };
     const data: any = await r.json().catch(() => null);
-    if (!data) return 0;
-    if (Array.isArray(data)) return data.length;
-    if (Array.isArray(data.jobs)) return data.jobs.length;
-    if (Array.isArray(data.content)) return data.content.length;
-    return 0;
+    if (!data) return { count: 0, status: r.status };
+    if (Array.isArray(data)) return { count: data.length, status: r.status };
+    if (Array.isArray(data.jobs)) return { count: data.jobs.length, status: r.status };
+    if (Array.isArray(data.content)) return { count: data.content.length, status: r.status };
+    return { count: 0, status: r.status };
   } catch {
-    return 0;
+    return { count: 0, status: 0 };
   }
 }
 
@@ -313,6 +327,44 @@ async function fetchBoardPostings(board: BoardRef): Promise<RawJob[]> {
         url: String(j.hostedUrl || j.applyUrl || '').trim(),
         postedAt: j.createdAt ? new Date(j.createdAt).toISOString() : '',
       }));
+    }
+    if (board.ats === 'smartrecruiters') {
+      const r = await fetch(`https://api.smartrecruiters.com/v1/companies/${s}/postings?limit=100`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(7000) });
+      if (!r.ok) return [];
+      const data: any = await r.json().catch(() => null);
+      return (Array.isArray(data?.content) ? data.content : [])
+        .filter((j: any) => j?.id)
+        .map((j: any) => ({
+          source: `vc_board:smartrecruiters:${board.slug}`,
+          company: board.name,
+          title: String(j.name || '').trim(),
+          location: [j.location?.city, j.location?.region, j.location?.country, j.location?.remote ? 'Remote' : ''].filter(Boolean).join(', '),
+          url: `https://jobs.smartrecruiters.com/${s}/${encodeURIComponent(String(j.id))}`,
+          postedAt: String(j.releasedDate || '').trim(),
+          isRemote: Boolean(j.location?.remote),
+        }));
+    }
+    if (board.ats === 'workable') {
+      const r = await fetch(`https://apply.workable.com/api/v1/widget/accounts/${s}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(7000) });
+      if (!r.ok) return [];
+      const data: any = await r.json().catch(() => null);
+      return (Array.isArray(data?.jobs) ? data.jobs : [])
+        .filter((j: any) => j?.shortcode)
+        .map((j: any) => {
+          const locs = Array.isArray(j.locations)
+            ? j.locations.map((l: any) => [l?.city, l?.region, l?.country].filter(Boolean).join(', ')).filter(Boolean)
+            : [];
+          const baseLoc = [j.city, j.state, j.country, ...locs].filter(Boolean).join(', ');
+          return {
+            source: `vc_board:workable:${board.slug}`,
+            company: board.name,
+            title: String(j.title || '').trim(),
+            location: j.telecommuting && !/\bremote\b/i.test(baseLoc) ? [baseLoc, 'Remote'].filter(Boolean).join(', ') : baseLoc,
+            url: `https://apply.workable.com/${s}/j/${encodeURIComponent(String(j.shortcode))}/apply`,
+            postedAt: String(j.published_on || j.created_at || '').trim(),
+            isRemote: Boolean(j.telecommuting),
+          };
+        });
     }
   } catch {}
   return [];
@@ -427,19 +479,67 @@ export async function runVcPortfolioHarvest({
       return `${ats}:${slug}`;
     }));
 
-    const newCandidates = [...discoveredBoards.values()].filter((b) => !existing.has(`${b.ats}:${b.slug.toLowerCase()}`)).slice(0, 600);
+    const vcDiscoverCursorPath = path.resolve('state/vc-discover-cursor.json');
+  const deadSlugsPath = path.resolve('state/dead-board-slugs.json');
+  let vcCursorOffset = 0;
+  try {
+    vcCursorOffset = Number(JSON.parse(fs.readFileSync(vcDiscoverCursorPath, 'utf8')).offset || 0) || 0;
+  } catch {}
+  let deadSlugsMap: Record<string, number> = {};
+  try {
+    const parsedDead = JSON.parse(fs.readFileSync(deadSlugsPath, 'utf8'));
+    if (parsedDead && typeof parsedDead === 'object') deadSlugsMap = parsedDead;
+  } catch {}
+  const nowMs = Date.now();
+  const allUnseen = [...discoveredBoards.values()].filter((b) => {
+    const k = `${b.ats}:${b.slug.toLowerCase()}`;
+    if (existing.has(k)) return false;
+    const deadTs = Number(deadSlugsMap[k] || 0);
+    if (deadTs && nowMs - deadTs < 14 * 24 * 3600_000) return false;
+    return true;
+  });
+  // Prioritize direct VC/HTML boards before old Simplify archive lists, then rotate cursor so every batch tests fresh boards.
+  allUnseen.sort((a, b) => {
+    const aIsSimplify = a.source.startsWith('simplify') ? 1 : 0;
+    const bIsSimplify = b.source.startsWith('simplify') ? 1 : 0;
+    return aIsSimplify - bIsSimplify;
+  });
+  const vcPart = allUnseen.filter((b) => !b.source.startsWith('simplify'));
+  const simplifyPart = allUnseen.filter((b) => b.source.startsWith('simplify'));
+  const probeBudget = 600;
+  const simSliceBudget = Math.max(0, probeBudget - vcPart.length);
+  const simStart = simplifyPart.length > 0 ? (vcCursorOffset % simplifyPart.length) : 0;
+  const simPicked: typeof allUnseen = [];
+  for (let i = 0; i < Math.min(simSliceBudget, simplifyPart.length); i++) {
+    simPicked.push(simplifyPart[(simStart + i) % simplifyPart.length]);
+  }
+  const newCandidates = [...vcPart.slice(0, probeBudget), ...simPicked];
+  try {
+    fs.mkdirSync(path.dirname(vcDiscoverCursorPath), { recursive: true });
+    fs.writeFileSync(vcDiscoverCursorPath, JSON.stringify({ offset: simplifyPart.length > 0 ? (simStart + simPicked.length) % simplifyPart.length : 0, unseenTotal: allUnseen.length, updatedAt: new Date().toISOString() }, null, 2));
+  } catch {}
+    let newlyDead = 0;
     for (let i = 0; i < newCandidates.length; i += 30) {
       const batch = newCandidates.slice(i, i + 30);
-      const checked = await Promise.all(batch.map(async (b) => ({ b, count: await checkBoardHasLiveJobs(b.ats, b.slug) })));
-      for (const { b, count } of checked) {
+      const checked = await Promise.all(batch.map(async (b) => ({ b, ...(await checkBoardHasLiveJobs(b.ats, b.slug)) })));
+      for (const { b, count, status } of checked) {
         if (count > 0) {
           verifiedNewBoards.push(b);
           if (addBoards) {
             list.push({ name: b.name, ats: b.ats, industry: 'tech', source: 'discovered', token: b.slug });
             existing.add(`${b.ats}:${b.slug.toLowerCase()}`);
           }
+        } else if (b.ats !== 'workable' && (status === 404 || (status === 200 && count === 0))) {
+          deadSlugsMap[`${b.ats}:${b.slug.toLowerCase()}`] = nowMs;
+          newlyDead++;
         }
       }
+    }
+    if (newlyDead > 0) {
+      try {
+        fs.mkdirSync(path.dirname(deadSlugsPath), { recursive: true });
+        fs.writeFileSync(deadSlugsPath, JSON.stringify(deadSlugsMap, null, 2));
+      } catch {}
     }
     companiesAfter = list.length;
     if (addBoards && verifiedNewBoards.length > 0) {
@@ -447,7 +547,7 @@ export async function runVcPortfolioHarvest({
     }
 
     // Pull live postings from newly verified fast-ATS boards right away!
-    const toPull = verifiedNewBoards.filter((b) => b.ats === 'greenhouse' || b.ats === 'ashby' || b.ats === 'lever').slice(0, 220);
+    const toPull = verifiedNewBoards.slice(0, 220);
     for (let i = 0; i < toPull.length; i += 16) {
       const batch = toPull.slice(i, i + 16);
       const res = await Promise.all(batch.map((b) => fetchBoardPostings(b)));

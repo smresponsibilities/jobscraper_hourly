@@ -194,8 +194,10 @@ export function classifyPageState(snap) {
   );
   if (isGhErrorOrBoardRoot) return 'CLOSED_OR_EXPIRED';
   const hasActionBtn = (snap.buttons || []).some((b) => /submit|apply|next|continue|\bsend\b|save and continue/i.test(b.text)) || Boolean(snap.hiddenSubmit);
+  const hasResumeInput = (snap.fields || []).some((f) => f.type === 'file' && !/cover/i.test(`${f.name || ''} ${f.id || ''} ${f.label || ''}`));
+  const hasSubmitAppBtn = (snap.buttons || []).some((b) => !b.disabled && /submit\s+application|send\s+application|apply\s+now/i.test(b.text));
   const hasForm = ((snap.fields || []).length >= 2 && hasActionBtn) || (snap.fields || []).length >= 4;
-  if (/thank you for applying|application submitted|application has been received|we have received your application|you have already applied|already applied/i.test(txt) && !hasForm) return 'APPLIED_CONFIRMATION';
+  if (/thank you for applying|application submitted|application has been (?:submitted|received)|your application was (?:submitted|received)|we(?:'ve| have) received your application|you have already applied|already applied/i.test(txt) && (!hasForm || (!hasResumeInput && !hasSubmitAppBtn))) return 'APPLIED_CONFIRMATION';
   if ((snap.closedDetected && !hasForm) || /oneclick-ui\/session\/expired/i.test(url) || (/^https?:\/\/[^/]+\.breezy\.hr\/?(?:\?.*)?$/i.test(url) && !hasForm) || (/job posting you are looking for is no longer open|sorry,?\s*this job has expired|this job is no longer available|no longer accepting applications|no longer available|position has been filled|job not found|page not found|\b404\b|form has been expired|session has expired|due to inactivity|this job has expired/i.test(txt) && !hasForm)) return 'CLOSED_OR_EXPIRED';
   const isWorkdayAuth = /myworkday(?:jobs|site)\.com/i.test(url) && /\bcreate account\b/i.test(txt) && /\bsign in\b/i.test(txt) && ((snap.fields || []).length <= 5 || /\bverify new password\b/i.test(txt));
   // Workday apply URLs that render only the careers chrome (Sign In / Search, no form fields) are sign-in-gated, not form failures.

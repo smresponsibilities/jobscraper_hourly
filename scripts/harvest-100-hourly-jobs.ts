@@ -242,7 +242,10 @@ export const TIER_0_HIGH_YIELD_BOARDS: Array<{ ats: string; slug: string; name: 
   { ats: 'lever', slug: 'porter', name: 'Porter' },
 ];
 
-export async function harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards = 650): Promise<HarvestedJob[]> {
+export async function harvestLiveFastAtsBoardsFromCompaniesJson(
+  maxBoards = 650,
+  opts: { includeTier0?: boolean; includeVerified?: boolean } = {}
+): Promise<HarvestedJob[]> {
   const harvested: HarvestedJob[] = [];
   if (!fs.existsSync('companies.json')) return harvested;
 
@@ -273,9 +276,10 @@ export async function harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards = 650)
     smartrecruiters: 4,
     teamtailor: 5,
     recruitee: 6,
+    workable: 6,
     workday: 7,
   };
-  const fastSet = new Set(['greenhouse', 'ashby', 'lever', 'breezy', 'smartrecruiters', 'teamtailor', 'recruitee']);
+  const fastSet = new Set(['greenhouse', 'ashby', 'lever', 'breezy', 'smartrecruiters', 'teamtailor', 'recruitee', 'workable']);
   const fastBoards = companies
     .filter((c) => {
       const ats = String(c.ats || c.provider || c.type || '').toLowerCase();
@@ -302,20 +306,26 @@ export async function harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards = 650)
   try {
     if (fs.existsSync(cursorPath)) cursor = { ...cursor, ...JSON.parse(fs.readFileSync(cursorPath, 'utf8')) };
   } catch {}
-  const tier0Limit = Math.min(TIER_0_HIGH_YIELD_BOARDS.length, Math.max(35, Math.floor(maxBoards * 0.35)));
+  const includeTier0 = opts.includeTier0 ?? true;
+  const includeVerified = opts.includeVerified ?? true;
+  const tier0Limit = includeTier0 ? Math.min(TIER_0_HIGH_YIELD_BOARDS.length, Math.max(35, Math.floor(maxBoards * 0.35))) : 0;
   const tier0Offset = Number(cursor.tier0Offset || 0) % Math.max(1, TIER_0_HIGH_YIELD_BOARDS.length);
-  const rotatedTier0 = [
-    ...TIER_0_HIGH_YIELD_BOARDS.slice(tier0Offset, tier0Offset + tier0Limit),
-    ...TIER_0_HIGH_YIELD_BOARDS.slice(0, Math.max(0, tier0Limit - (TIER_0_HIGH_YIELD_BOARDS.length - tier0Offset))),
-  ];
+  const rotatedTier0 = includeTier0
+    ? [
+        ...TIER_0_HIGH_YIELD_BOARDS.slice(tier0Offset, tier0Offset + tier0Limit),
+        ...TIER_0_HIGH_YIELD_BOARDS.slice(0, Math.max(0, tier0Limit - (TIER_0_HIGH_YIELD_BOARDS.length - tier0Offset))),
+      ]
+    : [];
 
   const verifiedFast = verifiedLiveBoards.filter((b: any) => fastSet.has(String(b.ats || b.provider || b.type || '').toLowerCase()));
-  const verLimit = Math.min(verifiedFast.length, Math.max(25, Math.floor(maxBoards * 0.25)));
+  const verLimit = includeVerified ? Math.min(verifiedFast.length, Math.max(25, Math.floor(maxBoards * 0.25))) : 0;
   const verOffset = Number(cursor.verifiedOffset || 0) % Math.max(1, verifiedFast.length);
-  const rotatedVerified = [
-    ...verifiedFast.slice(verOffset, verOffset + verLimit),
-    ...verifiedFast.slice(0, Math.max(0, verLimit - (verifiedFast.length - verOffset))),
-  ];
+  const rotatedVerified = includeVerified
+    ? [
+        ...verifiedFast.slice(verOffset, verOffset + verLimit),
+        ...verifiedFast.slice(0, Math.max(0, verLimit - (verifiedFast.length - verOffset))),
+      ]
+    : [];
 
   const freshBudget = Math.max(maxBoards - rotatedTier0.length - rotatedVerified.length, Math.floor(maxBoards * 0.6));
   const hourOffset = Number(cursor.companiesOffset || 0) % Math.max(1, fastBoards.length);
@@ -343,16 +353,20 @@ export async function harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards = 650)
   try {
     fs.mkdirSync(path.dirname(cursorPath), { recursive: true });
     fs.writeFileSync(cursorPath, JSON.stringify({
-      tier0Offset: (tier0Offset + tier0Limit) % Math.max(1, TIER_0_HIGH_YIELD_BOARDS.length),
-      verifiedOffset: (verOffset + verLimit) % Math.max(1, verifiedFast.length),
+      tier0Offset: includeTier0 ? (tier0Offset + tier0Limit) % Math.max(1, TIER_0_HIGH_YIELD_BOARDS.length) : tier0Offset,
+      verifiedOffset: includeVerified ? (verOffset + verLimit) % Math.max(1, verifiedFast.length) : verOffset,
       companiesOffset: (hourOffset + Math.max(freshBudget, freshCount)) % Math.max(1, fastBoards.length),
       updatedAt: new Date().toISOString(),
     }), 'utf8');
   } catch {}
 
-  const concurrency = 28;
-  for (let i = 0; i < selected.length; i += concurrency) {
-    const batch = selected.slice(i, i + concurrency);
+  let workableRateLimited = false;
+  const nonWorkableSelected = selected.filter((b) => String(b.ats || b.provider || b.type || '').toLowerCase() !== 'workable');
+  const workableSelected = selected.filter((b) => String(b.ats || b.provider || b.type || '').toLowerCase() === 'workable');
+  for (const [laneList, laneConcurrency] of [[nonWorkableSelected, 28], [workableSelected, 2]] as Array<[any[], number]>) {
+    for (let i = 0; i < laneList.length; i += laneConcurrency) {
+      if (laneList === workableSelected && workableRateLimited) break;
+      const batch = laneList.slice(i, i + laneConcurrency);
     const batchResults = await Promise.all(
       batch.map(async (b): Promise<HarvestedJob[]> => {
         const ats = String(b.ats || b.provider || b.type || '').toLowerCase();
@@ -464,6 +478,23 @@ export async function harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards = 650)
             const url = String(j.links?.careersite_job_url || j.url || (j.id ? `https://${slug}.teamtailor.com/jobs/${j.id}` : ''));
             if (url) jobsOut.push({ company: companyName, title: String(j.title || ''), location: loc, url, ats: 'teamtailor', postedRecent: isPostedWithinHours(j.updated_at || j.created_at, 72) });
           }
+        } else if (ats === 'workable') {
+          if (!workableRateLimited) {
+            const { data, status } = await fetchJsonFast(`https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(slug)}`);
+            if (status === 429) workableRateLimited = true;
+            else if (status === 404) deadSlugs[`${ats}:${slug.toLowerCase()}`] = now;
+            const list = Array.isArray(data?.jobs) ? data.jobs : [];
+            for (const j of list) {
+              if (!j?.shortcode) continue;
+              const locs = Array.isArray(j.locations)
+                ? j.locations.map((l: any) => [l?.city, l?.region, l?.country].filter(Boolean).join(', ')).filter(Boolean)
+                : [];
+              const baseLoc = [j.city, j.state, j.country, ...locs].filter(Boolean).join(', ');
+              const loc = j.telecommuting && !/\bremote\b/i.test(baseLoc) ? [baseLoc, 'Remote'].filter(Boolean).join(', ') : baseLoc;
+              const url = `https://apply.workable.com/${encodeURIComponent(slug)}/j/${encodeURIComponent(String(j.shortcode))}/apply`;
+              jobsOut.push({ company: companyName, title: String(j.title || ''), location: loc, url, ats: 'workable', postedRecent: isPostedWithinHours(j.published_on || j.created_at, 72) });
+            }
+          }
         } else if (ats === 'workday') {
           const tenant = slug;
           const site = String(b.site || 'External_Career_Site');
@@ -493,6 +524,7 @@ export async function harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards = 650)
       })
     );
     for (const res of batchResults) harvested.push(...res);
+    }
   }
 
   saveDeadBoardSlugs(deadSlugs);
@@ -663,7 +695,7 @@ export async function runHourly100JobsHarvester(): Promise<{
   for (let wave = 1; wave <= maxWaves; wave++) {
     wavesRun = wave;
     const [fastAtsJobs, workdayJobs] = await Promise.all([
-      harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards),
+      harvestLiveFastAtsBoardsFromCompaniesJson(maxBoards, { includeTier0: wave === 1, includeVerified: wave === 1 }),
       wave === 1 && !skipWorkday ? harvestLiveWorkdayBengaluruGccJobs().catch(() => []) : Promise.resolve([]),
     ]);
     const liveJobs = [...fastAtsJobs, ...workdayJobs];
