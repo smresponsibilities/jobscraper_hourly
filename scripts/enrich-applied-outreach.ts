@@ -29,11 +29,30 @@ export interface EnrichedAppliedOutreachSummary {
   companies: EnrichedCompanyOutreach[];
 }
 
+const BLOCKED_ENRICH_DOMAINS_RE = /(?:^|\.)(?:msn\.com|outlook\.com|hotmail\.com|live\.com|gmail\.com|googlemail\.com|yahoo\.com|yahoo\.co\.in|rediffmail\.com|icloud\.com|me\.com|aol\.com|proton\.me|protonmail\.com|1point3acres\.com|gutenberg\.org|linkedin\.com|github\.com|facebook\.com|twitter\.com|x\.com|instagram\.com|youtube\.com|wikipedia\.org|glassdoor\.com|indeed\.com|levels\.fyi|crunchbase\.com|ycombinator\.com|greenhouse\.io|ashbyhq\.com|lever\.co|workable\.com|smartrecruiters\.com|myworkdayjobs\.com)$/i;
+
+function domainMatchesCompany(companyName: string, domain: string, clearbitName = ''): boolean {
+  if (!domain || BLOCKED_ENRICH_DOMAINS_RE.test(domain)) return false;
+  const hostStem = domain.toLowerCase().split('.')[0]?.replace(/[^a-z0-9]/g, '') || '';
+  const compClean = companyName.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/\b(?:inc|llc|ltd|limited|corp|corporation|pvt|private|gmbh|ag|sa|bv|plc|co|group|sector|holdings|technologies|technology|solutions|software|systems|labs|ai|hq|india|north\s+america|apac|emea|global)\b/g, '').replace(/[^a-z0-9]/g, '');
+  const cbClean = clearbitName.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!hostStem || compClean.length < 2) return false;
+  if (hostStem === compClean) return true;
+  if (compClean.length >= 4 && (hostStem.startsWith(compClean) || compClean.startsWith(hostStem))) {
+    // Reject near-miss collisions like gehc -> gehco unless Clearbit name also confirms.
+    if (Math.abs(hostStem.length - compClean.length) <= 4 || (cbClean && (cbClean.includes(compClean) || compClean.includes(cbClean)))) {
+      return true;
+    }
+  }
+  if (compClean.length >= 4 && cbClean && cbClean === compClean) return true;
+  return false;
+}
+
 export async function resolveCompanyOfficialDomain(companyName: string): Promise<string | null> {
   const cleanName = String(companyName || '').trim();
   if (!cleanName || cleanName.length < 2) return null;
 
-  // 1. Try Clearbit autocomplete API
+  // 1. Try Clearbit autocomplete API with strict company/domain collision checks
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 4000);
@@ -48,11 +67,13 @@ export async function resolveCompanyOfficialDomain(companyName: string): Promise
     clearTimeout(timer);
 
     if (res && res.ok) {
-      const data = (await res.json().catch(() => [])) as Array<{ domain?: string }>;
-      if (Array.isArray(data) && data.length > 0) {
-        const topDomain = String(data[0]?.domain || '').trim().toLowerCase();
-        if (topDomain && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(topDomain)) {
-          return topDomain;
+      const data = (await res.json().catch(() => [])) as Array<{ domain?: string; name?: string }>;
+      if (Array.isArray(data)) {
+        for (const item of data.slice(0, 5)) {
+          const topDomain = String(item?.domain || '').trim().toLowerCase();
+          if (topDomain && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(topDomain) && domainMatchesCompany(cleanName, topDomain, String(item?.name || ''))) {
+            return topDomain;
+          }
         }
       }
     }
@@ -60,17 +81,32 @@ export async function resolveCompanyOfficialDomain(companyName: string): Promise
     // Non-fatal, try fallback
   }
 
-  // 2. Fallback heuristic: clean alphanumeric slug + .com
-  const slug = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (!slug) return null;
+  // 2. Fallback heuristic: raw + legal/region-stripped slugs + .com/.io/.ai
+  const rawSlug = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const strippedName = cleanName
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b(?:inc|llc|ltd|limited|pvt|private|gmbh|ag|sa|bv|plc|co|corp|corporation|group|sector|holdings|india|north\s+america|apac|emea|technologies|technology|solutions|software|systems)\b/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim();
+  const strippedSlug = strippedName.replace(/\s+/g, '');
+  const firstToken = strippedName.split(/\s+/)[0] || '';
+  const slugs = Array.from(new Set([rawSlug, strippedSlug, firstToken.length >= 4 ? firstToken : ''].filter((s) => s.length >= 3)));
+  if (slugs.length === 0) return null;
 
-  const candidateDomain = `${slug}.com`;
-  try {
-    const records = await dns.promises.resolveMx(candidateDomain);
-    if (Array.isArray(records) && records.length > 0) {
-      return candidateDomain;
+  for (const slug of slugs) {
+    for (const tld of ['com', 'io', 'ai']) {
+      const candidateDomain = `${slug}.${tld}`;
+      if (BLOCKED_ENRICH_DOMAINS_RE.test(candidateDomain)) continue;
+      if (!domainMatchesCompany(cleanName, candidateDomain)) continue;
+      try {
+        const records = await dns.promises.resolveMx(candidateDomain);
+        if (Array.isArray(records) && records.length > 0) {
+          return candidateDomain;
+        }
+      } catch {}
     }
-  } catch {}
+  }
 
   return null;
 }
@@ -116,6 +152,9 @@ export async function enrichAppliedOutreachQueue(
   let totalContactsDiscovered = 0;
 
   for (const company of selectedCompanies) {
+    if (enrichedResults.length > 0) {
+      await new Promise((r) => setTimeout(r, 150));
+    }
     const jobTitles = companyJobsMap.get(company) || [];
     const domain = await resolveCompanyOfficialDomain(company);
 

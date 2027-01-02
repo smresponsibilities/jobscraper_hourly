@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveWithLlmAndCache } from './llm-cache-bridge.mjs';
+import { classifyQuestionIntentsBatch, classifyRoleArchetypesBatch, dotCosine, embedTextsCached, isVagueGenericLabel, pickBestRoleArchetypeSync, resolveGroundedMultiCheckbox } from './semantic-router.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,13 +32,13 @@ export function loadCandidate(candidatePath = DEFAULT_CANDIDATE_PATH) {
 const METRIC_EDITION_DIR = path.join(REPO_ROOT, 'state/autoapply/resumes/metric-edition');
 
 const ARCHETYPE_MATRIX = {
-  DATA_ENGINEERING: ['data engineer', 'data engineering', 'pyspark', 'apache spark', 'spark', 'snowflake', 'etl', 'data warehouse', 'hive', 'olap', 'clickhouse', 'data pipeline', 'data pipelines', 'airflow', 'databricks', 'dbt', 'kafka', 'quant developer', 'quantitative developer', 'analytics engineer'],
-  AI_ML_SYSTEMS: ['ml engineer', 'machine learning', 'deep learning', 'tensorflow', 'pytorch', 'scikit-learn', 'xgboost', 'llm', 'genai', 'rag', 'nlp', 'ai engineer', 'ai developer', 'ai/ml', 'applied ai', 'ai deployment', 'ai product', 'ai researcher', 'ai agent', 'mlops', 'fine-tuning', 'ml alpha', 'alpha research', 'quantitative researcher', 'quant researcher', 'quant research', 'quantitative research', 'research development', 'quantitative', 'quant', 'deep researcher', 'research scientist'],
-  DEVOPS_CLOUD_PLATFORM: ['devops', 'sre', 'site reliability', 'kubernetes', 'k8s', 'terraform', 'docker', 'ci/cd', 'jenkins', 'aws', 'cloud engineer', 'platform engineer', 'prometheus', 'grafana', 'security engineer', 'application security', 'appsec', 'cloud security', 'infosec', 'devsecops', 'cybersecurity'],
-  FULLSTACK_REACT: ['fullstack', 'react', 'next.js', 'nextjs', 'typescript', 'frontend', 'full stack', 'full-stack', 'node.js', 'html5', 'css3', 'redux', 'tailwind', 'websocket'],
+  DATA_ENGINEERING: ['data engineer', 'data engineering', 'pyspark', 'apache spark', 'spark', 'snowflake', 'etl', 'data warehouse', 'hive', 'olap', 'clickhouse', 'data pipeline', 'data pipelines', 'airflow', 'databricks', 'dbt', 'kafka', 'quant developer', 'quantitative developer', 'analytics engineer', 'big data'],
+  AI_ML_SYSTEMS: ['ml engineer', 'machine learning', 'deep learning', 'tensorflow', 'pytorch', 'scikit-learn', 'xgboost', 'llm', 'genai', 'rag', 'nlp', 'ai engineer', 'ai developer', 'ai/ml', 'applied ai', 'agentic ai', 'ai agent', 'ai builder', 'ai deployment', 'ai product', 'ai researcher', 'mlops', 'fine-tuning', 'ml alpha', 'alpha research', 'quantitative researcher', 'quant researcher', 'quant research', 'quantitative research', 'research development', 'quantitative', 'quant', 'deep researcher', 'research scientist'],
+  DEVOPS_CLOUD_PLATFORM: ['devops', 'sre', 'site reliability', 'kubernetes', 'k8s', 'terraform', 'docker', 'ci/cd', 'jenkins', 'aws', 'cloud engineer', 'platform engineer', 'prometheus', 'grafana', 'security engineer', 'application security', 'appsec', 'cloud security', 'infosec', 'devsecops', 'cybersecurity', 'security'],
+  FULLSTACK_REACT: ['fullstack', 'react', 'next.js', 'nextjs', 'typescript', 'frontend', 'front-end', 'front end', 'full stack', 'full-stack', 'node.js', 'html5', 'css3', 'redux', 'tailwind', 'websocket'],
   SYSTEMS_LOWLEVEL: ['c++', 'c99', 'rust', 'webassembly', 'wasm', 'embedded', 'kernel', 'systems programming', 'low-level', 'low latency', 'low-latency', 'hpc', 'multithreading', 'posix', 'simd'],
-  BACKEND_DISTRIBUTED: ['java', 'spring boot', 'kafka', 'microservices', 'rest api', 'distributed systems', 'golang', 'postgresql', 'redis', 'oauth', 'mtls', 'rbac', 'backend', 'bpa', 'automation', 'workflow', 'python', 'api', 'risk technology'],
-  GENERAL_SWE: ['software engineer', 'software developer', 'sde', 'developer', 'data structures', 'algorithms', 'object oriented', 'git'],
+  BACKEND_DISTRIBUTED: ['java', 'spring boot', 'kafka', 'microservices', 'rest api', 'distributed systems', 'golang', 'postgresql', 'redis', 'oauth', 'mtls', 'rbac', 'backend', 'back-end', 'back end', 'bpa', 'automation', 'workflow', 'python', 'api', 'risk technology', 'business systems'],
+  GENERAL_SWE: ['software engineer', 'software developer', 'sde', 'developer', 'data structures', 'algorithms', 'object oriented', 'git', 'qa', 'sdet', 'test engineer'],
 };
 
 function verifyMetricPair(pdfPath, hashes) {
@@ -63,12 +64,12 @@ export function selectVerifiedRoleResume(context = {}, editionDir = METRIC_EDITI
   try { hashes = JSON.parse(fs.readFileSync(manifestPath, 'utf8')); } catch { return null; }
   const title = String(context?.title || '').toLowerCase();
   const full = `${title} ${String(context?.description || '').toLowerCase()}`;
-  let role = 'MASTER';
+  let role = 'GENERAL_SWE';
   if (/\bandroid\b/i.test(title) || (!title.trim() && /jetpack compose/i.test(full))) {
     role = 'ANDROID';
   } else {
     let bestScore = 0;
-    let bestArch = 'MASTER';
+    let bestArch = 'GENERAL_SWE';
     for (const [arch, kws] of Object.entries(ARCHETYPE_MATRIX)) {
       const hasKw = (hay, kw) => {
         const esc = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -79,7 +80,12 @@ export function selectVerifiedRoleResume(context = {}, editionDir = METRIC_EDITI
       const score = hits * 10 + tHits * 20;
       if (score > bestScore) { bestScore = score; bestArch = arch; }
     }
-    if (bestScore > 0) role = bestArch;
+    if (bestScore > 0) {
+      role = bestArch;
+    } else {
+      const semRole = pickBestRoleArchetypeSync(context);
+      if (semRole?.role && semRole.score >= 0.22) role = semRole.role;
+    }
   }
   for (const name of new Set([role, 'GENERAL_SWE', 'MASTER'])) {
     const pdf = path.join(editionDir, `${name}.pdf`);
@@ -223,6 +229,7 @@ function ensureRetrievalIndex(candidate = loadCandidate()) {
  * Retrieve top matching Q&A entries using hybrid BM25 + char-3gram RRF + cosine similarity.
  */
 export function retrieveQaMatches(query, { employerKey = '', limit = 5 } = {}, candidate = loadCandidate()) {
+  if (isVagueGenericLabel(query)) return [];
   const { docs, df, N, avgLen } = ensureRetrievalIndex(candidate);
   const qNorm = cleanQuestionText(query);
   const qTokens = tokenize(query, true);
@@ -631,8 +638,8 @@ export async function fetchAtsPostingMetadata(rawUrl, timeoutMs = 5000) {
 }
 
 const OPTION_BUCKETS = {
-  yes: ['yes', 'y', 'true', 'i agree', 'agree', 'i accept', 'accept', 'acknowledge', 'i acknowledge', 'confirm', 'i confirm', 'authorized', 'eligible'],
-  no: ['no', 'n', 'false', 'decline', 'do not', 'i do not', 'not applicable'],
+  yes: ['yes', 'y', 'true', 'opt in', 'opt-in', 'i agree', 'agree', 'i accept', 'accept', 'acknowledge', 'i acknowledge', 'confirm', 'i confirm', 'authorized', 'eligible'],
+  no: ['no', 'n', 'false', 'opt out', 'opt-out', 'decline', 'do not', 'i do not', 'not applicable'],
   na: ['n/a', 'not applicable', 'none of the above', 'does not apply'],
   immediate: ['immediate', 'immediately', '0 days', '0 - 15 days', '0-15 days', '0 to 15', 'less than 15', 'available immediately', 'now', 'none', '0'],
   male: ['male', 'man', 'he/him', 'he / him'],
@@ -646,10 +653,9 @@ const OPTION_BUCKETS = {
 };
 
 function normalizeOptText(opt) {
-  // Strip leading enumeration prefixes ('1. ', '2) ') — GH templates number
-  // their options and the prefix defeats exact/startsWith matching (WAVE-108).
+  // Strip leading enumeration prefixes ('1. ', '2) ') and Unicode diacritics (e.g. Workday 'Karnātaka' -> 'Karnataka').
   const raw = typeof opt === 'string' ? opt : (opt?.label ?? opt?.text ?? opt?.title ?? opt?.value ?? '');
-  return normalizeText(String(raw).replace(/^\s*\d+\s*[.)]\s*/, ''));
+  return normalizeText(String(raw).replace(/^\s*\d+\s*[.)]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
 }
 
 /**
@@ -788,12 +794,12 @@ export function matchUnlistedSchoolOption(rawOptions = [], desiredValue = 'Chitk
 
   const tiers = [
     {
-      re: /^(?:(?:my\s+)?(?:school|university|college|institution)(?:\s*[\/,&-]\s*(?:school|university|college|institution))*\s*(?:is\s+)?not\s+listed|other\s+(?:university|college|school|institution)|other\s*(?:\(\s*(?:not\s+listed|please\s+specify)\s*\)|[-–/]\s*not\s+listed)|not\s+listed\s*[-–/]\s*other)$/i,
+      re: /^(?:\d+\s*[-–:]\s*)?(?:(?:my\s+)?(?:school|university|college|institution)(?:\s*[\/,&-]\s*(?:school|university|college|institution))*\s*(?:is\s+)?not\s+listed|other\s+(?:university|college|school|institution)|other\s*(?:\(\s*(?:not\s+listed|please\s+specify)\s*\)|[-–/]\s*not\s+listed)|not\s+listed\s*[-–/]\s*other)$/i,
       score: 0.88,
       method: 'school_unlisted_specific',
     },
-    { re: /^(?:not\s+listed(?:\s+here)?|unlisted|not\s+in\s+(?:the\s+)?list)$/i, score: 0.85, method: 'school_unlisted' },
-    { re: /^(?:other|none\s+of\s+the\s+above)$/i, score: 0.82, method: 'school_other' },
+    { re: /^(?:\d+\s*[-–:]\s*)?(?:not\s+listed(?:\s+here)?|unlisted|not\s+in\s+(?:the\s+)?list)$/i, score: 0.85, method: 'school_unlisted' },
+    { re: /^(?:\d+\s*[-–:]\s*)?(?:other|none\s+of\s+the\s+above)$/i, score: 0.82, method: 'school_other' },
   ];
   for (const { re, score, method } of tiers) {
     const hit = options.find((o) => re.test(o.label));
@@ -819,11 +825,11 @@ export function matchConsentOption(rawOptions = []) {
 
   const patterns = [
     /^i\s+have\s+read(?:\s+(?:the\s+)?privacy\s+(?:notice|policy)|.*)?$/i,
-    /^(?:i\s+)?(?:acknowledge|accept|agree|consent|confirm)(?:\s+(?:and\s+)?(?:agree|accept|acknowledge|consent))?\.?$/i,
+    /^(?:i\s+)?(?:acknowledge(?:d)?|accept(?:ed)?|agree(?:d)?|consent(?:ed)?|confirm(?:ed)?)(?:\s+(?:and\s+)?(?:agree|accept|acknowledge|consent))?\.?$/i,
     /^(?:yes|true)\b/i,
   ];
   for (const re of patterns) {
-    const hit = options.find((o) => re.test(o.label) && !/\b(?:do not|don't|decline|no|opt[\s-]?out|disagree)\b/i.test(o.label));
+    const hit = options.find((o) => re.test(o.label) && !/\b(?:do not|don't|decline|no|not\s+(?:confirm|agree|accept|consent)|opt[\s-]?out|disagree)\b/i.test(o.label));
     if (hit) return { option: hit, score: 0.92, method: 'consent_affirmative' };
   }
   return null;
@@ -925,6 +931,23 @@ function resolveSkillYears(label, candidate) {
   return { matched: true, skill: 'unlisted', years: candidate.unlistedSkillYears ?? 0 };
 }
 
+const NEG_CONSENT_CHOICE_RE = /^\s*no\b|\b(?:do\s+not|don'?t|decline|disagree|refuse|deny|reject|neither|opt[\s-]?out|prefer\s+not|not\s+(?:agree|consent|accept|confirm|willing)|withdraw)\b/i;
+const AFFIRM_CONSENT_CHOICE_RE = /^(?:yes|true|i\s+agree|agree|i\s+accept|accept|i\s+have\s+read|i\s+acknowledge|i\s+consent|i\s+confirm|by\s+checking|consent|acknowledge|i\s+understand|confirm|confirmed|acknowledged|accepted|agreed)\b/i;
+
+/**
+ * Single source of truth for whether a checkbox choice label expresses affirmative consent.
+ * Used by both value-finder.mjs and cu-fill.mjs so multi-checkbox consent rules never drift.
+ */
+export function isAffirmativeConsentChoice(choiceText, rule = '') {
+  const txt = normalizeText(choiceText || '');
+  if (txt && NEG_CONSENT_CHOICE_RE.test(txt)) return false;
+  if (AFFIRM_CONSENT_CHOICE_RE.test(txt)) return true;
+  if (rule === 'declarations.consent') {
+    return !txt || /\b(?:data\s+protection|privacy|notice|terms|gdpr|data\s+processing|background\s+check|consent|acknowledge|understand|certify|declare)\b/i.test(txt);
+  }
+  return false;
+}
+
 function coerceResult(rawVal, field, rule, source, confidence, candidate) {
   const fieldType = (field.type || '').toLowerCase();
   const options = field.options || [];
@@ -935,8 +958,11 @@ function coerceResult(rawVal, field, rule, source, confidence, candidate) {
     const inGroup = Boolean(field.isMultiCheckbox || (field.name && field.name.endsWith('[]')) || options.length > 1);
     if (typeof val === 'string') {
       const vLower = val.trim().toLowerCase();
-      if (!inGroup && ['yes', 'true', '1', 'agree', 'accept', 'confirm'].includes(vLower)) val = true;
-      else if (!inGroup && ['no', 'false', '0', 'decline'].includes(vLower)) val = false;
+      const isAffirmStr = /^(?:yes|true|1|agree|i\s+agree|accept|i\s+accept|confirm|i\s+confirm|consent|i\s+consent|consent\s+provided|acknowledge|acknowledged|i\s+acknowledge|accepted|confirmed|i\s+understand|checked)$/i.test(vLower);
+      const isNegStr = /^(?:no|false|0|decline|disagree|i\s+do\s+not\s+(?:agree|consent|accept)|do\s+not\s+(?:agree|consent|accept))$/i.test(vLower);
+      if (!inGroup && isAffirmStr) val = true;
+      else if (!inGroup && isNegStr) val = false;
+      else if (inGroup && isAffirmStr && isAffirmativeConsentChoice(choiceLbl, rule)) val = true;
       else if (choiceLbl) {
         const mChoice = matchOption(val, [choiceLbl], field);
         val = Boolean(mChoice);
@@ -948,7 +974,11 @@ function coerceResult(rawVal, field, rule, source, confidence, candidate) {
         return { value: null, confidence: 0, source, rule, optionMatch: null, abstained: true, reason: `Multi-checkbox choice label unknown for "${val}"` };
       }
     } else if (typeof val === 'boolean' && inGroup) {
-      if (!val || !choiceLbl || !/^(?:yes|true|i agree|agree|i accept|accept|consent|acknowledge|i understand)\b/i.test(choiceLbl)) {
+      const trustedGroupRule = /^(?:semantic\.multiCheckbox|skills\.cloudPlatformCheckbox|location\.preferredOfficeCheckbox)/.test(rule || '');
+      if (trustedGroupRule && choiceLbl) {
+        return { value: val, confidence, source, rule, optionMatch: null, abstained: false };
+      }
+      if (!val || !isAffirmativeConsentChoice(choiceLbl, rule)) {
         return { value: null, confidence: 0, source, rule, optionMatch: null, abstained: true, reason: 'Refusing boolean coercion on multi-checkbox item' };
       }
       val = true;
@@ -975,11 +1005,12 @@ function coerceResult(rawVal, field, rule, source, confidence, candidate) {
   return { value: outStr, confidence, source, rule, optionMatch: null, abstained: false };
 }
 
-function passesHybridSafety(label, val, fType, field = {}) {
+export function passesHybridSafety(label, val, fType, field = {}) {
   const q = cleanQuestionText(label);
   const valStr = String(val ?? '').trim();
   if (/vivek mahajan/i.test(valStr) && !/\bfather\b/.test(q)) return false;
-  const isSalaryVal = /^\d{4,}$/.test(valStr) || /\b(?:lpa|usd|inr)\b/i.test(valStr);
+  const isPhoneOrCodeField = /\b(?:phone|mobile|telephone|contact\s+number|postal|zip|pin.?code|pincode|year|graduation|date|aadhaar|aadhar)\b/.test(q);
+  const isSalaryVal = !isPhoneOrCodeField && (/^\d{4,9}$/.test(valStr) || /\b(?:lpa|usd|inr)\b/i.test(valStr));
   const isBoolVal = typeof val === 'boolean' || /^(?:yes|no|true|false)$/i.test(valStr);
   const isCompanyVal = /^(?:unemployed|morgan stanley)$/i.test(valStr);
   const openTextPrompt = /\b(start date|end date|reason|employer|company|job title|signature|who|responsibilities|describe|explain)\b/.test(q);
@@ -989,6 +1020,12 @@ function passesHybridSafety(label, val, fType, field = {}) {
   if (fType === 'date' && (isBoolVal || isCompanyVal)) return false;
   if ((fType === 'combobox' || /\b(?:location|city)\b/.test(q)) && /^i am based in\b/i.test(valStr)) return false;
   if (/\b(?:scale\s+of|1\s*(?:-|to)\s*(?:5|10)|rate\s+your|competency)\b/.test(q) && (valStr.length > 40 || !/\d/.test(valStr))) return false;
+  // Never let PAN/Aadhaar/SSN or words like "Mobile" (from "Phone Device Type") leak onto phone number fields via fuzzy qaMatch.
+  if (/\b(?:phone|mobile|telephone|contact\s+number)\b/.test(q) && !/\b(?:device|phone|number)\s*type\b/.test(q) && valStr.replace(/\D/g, '').length < 7) return false;
+  if (/\b(?:phone|mobile|telephone|contact\s+number)\b/.test(q) && (/^[A-Z]{5}\d{4}[A-Z]$/i.test(valStr) || /^\d{12}$/.test(valStr))) return false;
+  if (/\b(?:pan\b|aadhaar|aadhar|ssn|passport)\b/.test(q) && /^\+?[\d\s()-]{10,14}$/.test(valStr) && !/aadhaar|aadhar/.test(q)) return false;
+  // Never return Yes/No on open-ended "anything else / tell us about you" narrative prompts.
+  if (isBoolVal && /\b(?:anything\s+(?:else|more)|additional\s+info(?:rmation)?|tell\s+us\s+about\s+you)\b/.test(q)) return false;
   return true;
 }
 
@@ -1066,15 +1103,32 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\bmcp servers?\b|\bagent-?based\b/.test(fullHint)) return hit(field.options?.length ? 'Limited exposure' : 'Limited practical exposure with MCP servers and AI coding agents.', 'skills.mcpAgents', 0.91);
   if (/\bfull sdlc\b|\bacross the full sdlc\b/.test(fullHint)) return hit(prof.totalYearsExperience ?? 1, 'professional.sdlcYears', 0.92);
   if (/\bavailable immediately\b/.test(fullHint) && field.options?.length) return hit('I am available immediately', 'professional.availableImmediately', 0.94);
+  if (/outside\s+business\s+activit/i.test(fullHint)) {
+    if (fType === 'text' || fType === 'textarea' || (!field.options?.length && fType !== 'checkbox' && fType !== 'radio')) {
+      return hit('N/A', 'declarations.outsideBusinessActivities_na', 0.95);
+    }
+    if (yesNo || field.options?.length) return hit(false, 'declarations.outsideBusinessActivities_no', 0.95);
+  }
   // WAVE-117: acknowledgement/consent comboboxes (Privacy Notice*, availability*, declare*) -> Yes.
   // Allow empty options too since modern Greenhouse React-Selects lazy-load consent options on click.
-  if ((/^(?:privacy\s*(?:notice|policy)|data\s*(?:processing|protection|privacy))\b/i.test(fullHint) || (field.options?.length && /privacy|data (processing|protection)|consent|declare|acknowledg|i agree/.test(fullHint))) && !/\b(?:sms|text\s*messag|whatsapp|marketing|promotional|newsletter|commercial|special\s+offers)\b/i.test(fullHint)) return hit(true, 'declarations.privacy_yes', 0.93);
+  if ((/^(?:privacy\s*(?:notice|policy)|data\s*(?:processing|protection|privacy))\b/i.test(fullHint) || (field.options?.length && /privacy|data (processing|protection)|consent|declare|acknowledg|i agree/.test(fullHint)) || /\bconsent\s+to\s+(?:the\s+)?(?:privacy|data\s+protection|receiv(?:e|ing)\s+follow[- ]?up)/i.test(fullHint)) && !/\b(?:sms|text\s*messag|whatsapp|marketing|promotional|newsletter|commercial|special\s+offers)\b/i.test(fullHint)) return hit(true, 'declarations.privacy_yes', 0.93);
+  if (/\bconsent\s+to\s+receiv(?:e|ing)\s+(?:follow[- ]?up\s+communications|sms|text\s*messages?|whatsapp)\b/i.test(fullHint)) return hit(true, 'declarations.followup_yes', 0.92);
+  if (/\b(?:employment\s+history)\b/i.test(fullHint) && !/\b(?:upload|attach|list|describe|provide|previous\s+employer)\b/i.test(fullHint)) return hit(false, 'workAuthorization.formerEmployee', 0.92);
+  if (/\b(?:highest\s+level\s+of\s+education|what\s+degree\s+have\s+you\s+earned)\b/i.test(fullHint)) {
+    if (field.options?.length) {
+      const degPick = ['Bachelor of Engineering', "Bachelor's Degree", 'Bachelor', 'Undergraduate', 'B.E.', 'B.Tech'].find((c) => matchOption(c, field.options, field));
+      if (degPick) return hit(degPick, 'education.degreeLevel', 0.95);
+    }
+    return hit(edu.degree || 'Bachelor of Engineering', 'education.degreeLevel', 0.94);
+  }
   if (field.options?.length && /are you available|you are available|can you (join|start)|willing to (relocate|commute|work (on)?-?site|hybrid)/.test(fullHint)) return hit(true, 'declarations.availability_yes', 0.9);
   if (fType !== 'checkbox' && /\b(?:electronic|e\s*-?|digital)\s*signature\b|\bapplicant'?s?\s+signature\b/.test(fullHint)) {
     return hit(`${p.firstName} ${p.lastName}`.trim(), 'personal.electronicSignature', 0.98);
   }
   if (/father.?s?\s*name/.test(fullHint)) return hit(facts.fatherName || p.fatherName, 'personal.fatherName', 0.99);
-  if ((/^(?:full.?name|legal.?name|candidate.?name|your name|name)$/.test(labelClean) || /_systemfield_name/.test(attrStr) || /\b(full.?name|legal.?name|legal\s+first\s+name\s+and\s+(?:legal\s+)?last\s+name|candidate.?name|your name)\b/.test(fullHint)) && !/father|mother|company|employer|university|school|referr/.test(fullHint)) {
+  // Prefix/Salutation MUST precede fullName so Workday "Prefix Select One" never receives "Shivam Mahajan".
+  if (/\b(prefix|salutation|honourific|honorific)\b/.test(fullHint)) return hit(p.prefix || 'Mr.', 'personal.prefix', 0.97);
+  if ((/^(?:full.?name|legal.?name|candidate.?name|your name|name)$/.test(labelClean) || /_systemfield_name/.test(attrStr) || /\b(full.?name|legal.?name|legal\s+first\s+name\s+and\s+(?:legal\s+)?last\s+name|candidate.?name|your name)\b/.test(fullHint)) && !/father|mother|company|employer|university|school|referr|prefix|salutation/.test(fullHint)) {
     return hit(`${p.firstName} ${p.lastName}`.trim(), 'personal.fullName', 0.98);
   }
   if (/\b(email|e-mail)\b/.test(fullHint) && !/friend|referr|manager/.test(fullHint)) return hit(p.email, 'personal.email', 0.99);
@@ -1092,6 +1146,9 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
 
   if (/\b(prefix|salutation|title mr|honourific)\b/.test(fullHint)) return hit(p.prefix || 'Mr.', 'personal.prefix', 0.95);
   if (/\bpronouns?\b/.test(fullHint)) return hit(p.pronouns || 'He/Him', 'personal.pronouns', 0.95);
+  if (/\b(?:professional\s+)?references?\b|\breferees?\b|\bprovide\s+\d+\s+.*contacts?\b/i.test(fullHint) && !/\b(?:your|candidate|applicant|personal)\s+(?:linkedin|email|phone|contact)\b/i.test(fullHint)) {
+    return { value: null, confidence: 0.96, source: 'rule', rule: 'references.abstain', abstained: true, reason: 'Professional references cannot be fabricated from candidate profile' };
+  }
   if (/\blinkedin\b/.test(fullHint)) return hit(p.linkedinUrl, 'personal.linkedinUrl', 0.99);
   if (/\bgithub\b/.test(fullHint)) return hit(p.githubUrl, 'personal.githubUrl', 0.99);
   if (/\b(?:twitter|x\s*\(fka\s*twitter\)|facebook)\b/i.test(fullHint) && !/\b(?:experience|ads|marketing|api)\b/i.test(fullHint)) {
@@ -1116,6 +1173,10 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     return hit(/last.?4/.test(fullHint) ? (p.aadhaarLast4 || '4617') : (p.aadhaarNumber || facts.aadhaarNumber), 'personal.aadhaarNumber', 0.99);
   }
 
+  if (/^(?:address\s*(?:line\s*)?2|apt\.?|apartment|suite|unit)(?:\s*[\/,&]\s*(?:apt\.?|apartment|suite|unit))?(?:\s*(?:number|num|no\.?|#))?\*?$/i.test(labelClean) || /\baddress\s*(?:line\s*)?2\b|\b(?:apt|apartment|suite|unit)\s*(?:#|no\.?|number)\b/i.test(labelClean)) {
+    if (field.required) return hit('N/A', 'personal.addressLine2_na', 0.96);
+    return { value: null, confidence: 0, source: 'rule', rule: 'personal.addressLine2_skip', optionMatch: null, abstained: true, reason: 'Optional Address Line 2 left empty instead of duplicating Address Line 1' };
+  }
   if (/\b(?:home\s+)?mailing\s+address\b|\bpermanent\s+address\b|^address\b/.test(fullHint) && !/email|linkedin|github|website|url|postal|zip/.test(fullHint)) {
     return hit(p.address || `${p.city}, ${p.state}, ${p.country}`, 'personal.address', 0.96);
   }
@@ -1124,7 +1185,9 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   }
   if (/\b(?:in\s+which\s+)?state\s+or\s+province\b|\bstate\s*\/\s*province\b/i.test(fullHint)) {
     if (field.options?.length) {
-      const m = matchOption(p.state || 'Karnataka', field.options, field) || matchOption('Outside US/Canada', field.options, field);
+      const m = [p.state || 'Karnataka', 'Not in the US', 'Not in US', 'Outside US/Canada', 'Outside the US', 'Not Applicable', 'International']
+        .map((c) => matchOption(c, field.options, field))
+        .find(Boolean);
       if (m?.option?.label) return hit(m.option.label, 'personal.state', 0.95);
     } else {
       return hit(p.state || 'Karnataka', 'personal.state', 0.95);
@@ -1137,6 +1200,9 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   // "Where are you based? (City, country, time zone)" free-text location.
   if (/\bwhere are you based\b/i.test(fullHint) && fType === 'textarea') {
     return hit(`${facts.currentLocationOnForms || `${p.city}, ${p.state}, ${p.country}`} (IST, UTC+5:30)`, 'personal.basedFreeText', 0.94);
+  }
+  if (/\b(?:u\.?\s*s\.?|american|united\s+states)\s+citizen(?:ship)?\b|\b(?:w-?2\s+status|work\s+on\s+(?:a\s+)?w-?2|public\s+trust\s+clearance)\b/i.test(fullHint)) {
+    return hit(false, 'workAuthorization.usOnlyNo', 0.97);
   }
   if ((/^(?:country|country\/region)\b/.test(cleanQuestionText(field.label || '')) || field.id === 'country' || /\b(country\/region.*based|which country.*based|(?:in\s+)?what\s+country\s+(?:do|are)\s+you\b|country\s+(?:you\s+)?(?:currently\s+)?(?:live|reside)|where do you currently live|where is your current location|country of residence|citizenship|nationality|choose the country|what is your location|your location|are you based in)\b/.test(fullHint)) && !/phone|code|dial|authorized|sponsor/.test(fullHint)) {
     const opts = (field.options || []).map((o) => String((o && o.label) ?? (o && o.value) ?? o));
@@ -1171,7 +1237,7 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   // Residency yes/no questions: answer ONLY from geography, never from the
   // hybrid QA bank (it once answered "Do you live in Texas?" Yes via the
   // "do you currently live in india" bank entry - WAVE-107 bugfix).
-  if (/\b(?:live|lives|reside|residing|based|located|local to)\b/i.test(fullHint) && !/\b(?:what|which)\s+country\b/i.test(fullHint) && (field.options?.length || fType === 'radio' || field.widget === 'combobox' || ['select', 'combobox'].includes(fType)) && !/work|authorized|sponsor|legally/.test(fullHint)) {
+  if (/\b(?:live|lives|reside|residing|based|located|local to)\b/i.test(fullHint) && !/\b(?:what|which)\s+country\b/i.test(fullHint) && !/\b(?:stem|degree|bachelor|master|project|cloud|ai|web|role|team)\s+based\b|\bbased\s+(?:bachelor|master|degree|stem|on|upon)\b/i.test(fullHint) && (field.options?.length || fType === 'radio' || field.widget === 'combobox' || ['select', 'combobox'].includes(fType)) && !/work|authorized|sponsor|legally/.test(fullHint)) {
     if (/\b(?:india|bangalore|bengaluru|karnataka)\b/i.test(fullHint)) return hit(true, 'personal.livesInIndia', 0.97);
     if (/\b(?:hyderabad|mumbai|pune|chennai|delhi|ncr|noida|gurgaon)\b/i.test(fullHint)) {
       return hit(/\b(relocat|willing|open to|commute)\b/i.test(fullHint), 'personal.otherIndianCityCheck', 0.94);
@@ -1237,14 +1303,28 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     return hit(String(field.choiceLabel), 'professional.noticeImmediateRadio', 0.94);
   }
   // Foreign-language proficiency (Spanish C1, French B2, etc.): candidate
-  // speaks English + Hindi only (candidate.json) — honest No.
+  // speaks English + Hindi only (candidate.json) — honest No / Cero / None.
   if (/\b(?:spanish|french|german|portuguese|mandarin|chinese|japanese|korean|italian|dutch|arabic|russian)\b/i.test(fullHint) && /\b(?:level|proficiency|fluency|speak|speaking)\b/i.test(fullHint) && (field.options?.length || field.widget === 'combobox' || ['select', 'combobox'].includes(fType))) {
+    if (field.options?.length) {
+      const zeroPick = ['None', 'Zero', 'Cero', 'No', 'Not applicable', 'No proficiency'].find((c) => matchOption(c, field.options, field));
+      if (zeroPick) return hit(zeroPick, 'personal.noForeignLanguage', 0.94);
+    }
     return hit(false, 'personal.noForeignLanguage', 0.93);
   }
-  // English proficiency level pickers (abstains honestly when no fluent option).
-  if (/\benglish\b/.test(fullHint) && /\b(level|proficiency|fluency)\b/.test(fullHint) && field.options?.length) {
-    const cefr = (field.options || []).map((o) => String((o && o.label) ?? (o && o.value) ?? o).trim()).filter((s) => /^[a-c][12]$/i.test(s));
-    if (cefr.length >= 3) return hit('C1', 'professional.englishLevelCefr', 0.9);
+  if (/\bhindi\b/i.test(fullHint) && /\b(?:level|proficiency|fluency|speak|speaking)\b/i.test(fullHint)) {
+    if (field.options?.length) {
+      const hiPick = ['Native', 'Native or bilingual proficiency', 'Fluent', 'Bilingual', 'Proficient', 'Full professional proficiency'].find((c) => matchOption(c, field.options, field));
+      if (hiPick) return hit(hiPick, 'personal.hindiFluent', 0.94);
+    }
+    return hit('Native', 'personal.hindiFluent', 0.94);
+  }
+  // English proficiency level pickers (including "conversational English level" / "speaking, reading and writing").
+  if (/\benglish\b/.test(fullHint) && /\b(level|proficiency|fluency|classify your english|conversational english)\b/.test(fullHint) && field.options?.length) {
+    const cefr = (field.options || []).map((o) => String((o && o.label) ?? (o && o.value) ?? o).trim()).filter((s) => /^[a-c][12]\b/i.test(s));
+    if (cefr.length >= 3) {
+      const c1 = cefr.find((s) => /^c1\b/i.test(s)) || cefr.find((s) => /^c2\b/i.test(s)) || cefr[cefr.length - 1];
+      return hit(c1, 'professional.englishLevelCefr', 0.92);
+    }
     for (const desired of ['Fluent', 'Full professional', 'Full professional proficiency', 'Professional working proficiency', 'Business fluent', 'Advanced', 'Proficient', 'Native or bilingual proficiency']) {
       const m = matchOption(desired, field.options, field);
       if (m) return { value: m.option.label, confidence: 0.9, source: 'deterministic', rule: 'professional.englishLevel', optionMatch: m, abstained: false };
@@ -1285,7 +1365,7 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\b(?:second|2nd|third|3rd|prior to last)\b/.test(fullHint) && /\b(employer|company|job title|title|start date|end date|reason|discharged|resign)\b/.test(fullHint)) {
     return hit(/\b(discharged|resign)\b/.test(fullHint) ? false : 'N/A', 'experience.secondEmployerNotApplicable', 0.94);
   }
-  if (/\bstart.?date\b/.test(fullHint) && /\b(employer|company|employment|work)\b/.test(fullHint)) {
+  if (/\bstart.?date\b/.test(fullHint) && /\b(employer|company|employment|work)\b/.test(fullHint) && !/\b(available|earliest|desired|preferred|anticipated|target|if you join|join our|start working)\b/.test(fullHint)) {
     const sd = exp.startDate || '2025-08';
     return hit(fType === 'date' && /^\d{4}-\d{2}$/.test(sd) ? `${sd}-01` : sd, 'experience.startDate', 0.94);
   }
@@ -1374,8 +1454,17 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\b(?:currently\s+)?employed\s+by\s+(?:a\s+)?(?:client|partner|competitor|customer)\b|\bpartner\s+or\s+customer\s+of\b|\bcurrent\s+user\s+of\b.{0,45}\bsuite\b|\bhave\s+used\s+in\s+the\s+past\b.{0,45}\b(?:suite|products)\b/i.test(fullHint)) {
     return hit(false, 'declarations.notPartnerClientCompetitorOrUser', 0.94);
   }
+  if (/\bdeferred compensation\b/i.test(fullHint) && !field.options?.length && ['text', 'textarea'].includes(fType)) {
+    return hit('N/A', 'conditional.notApplicable', 0.94);
+  }
   if (/\bdeferred compensation\b|\bemployment agreements?\b|\bpost.?employment\b|\brestrictive covenants?\b|\bother\s+restrictions\s+that\s+would\s+prevent\b/i.test(fullHint)) {
     return hit(false, 'workAuthorization.noRestrictions', 0.94);
+  }
+  if (/^(?:if\s+(?:you\s+)?(?:answered|selected|checked)\s+['"]?yes['"]?|if\s+yes\b|if\s+applicable\b)/i.test(labelClean) && !field.options?.length && !['checkbox', 'radio', 'select'].includes(fType) && !/how soon|start|notice|salary|compensation/i.test(labelClean)) {
+    if (field.required === false || /\(optional\)/i.test(labelClean)) {
+      return { value: null, confidence: 0, source: 'rule', rule: 'conditional.optional_skip', optionMatch: null, abstained: true, reason: 'Optional "If yes" follow-up left blank instead of filling boolean' };
+    }
+    return hit('N/A', 'conditional.notApplicable', 0.94);
   }
   if (/\b(?:if\s+(?:you\s+)?(?:answered|selected|checked)\s+['"]?yes['"]?(?:\s+above|\s+to\s+the\s+above)?|if\s+applicable)\b[,\s:]*(?:please\s+)?(?:provide|describe|list|specify|explain|state)\b/i.test(labelClean) && !/how soon|start|notice|salary|compensation/i.test(labelClean)) {
     return hit('N/A', 'conditional.notApplicable', 0.94);
@@ -1383,7 +1472,7 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/^(?:please\s+specify|specify\s+(?:here|below|details)|if\s+other,?\s*(?:please\s+)?specify)$/i.test(labelClean) && !field.options?.length && !/salary|compensation|notice|start/i.test(fullHint)) {
     return hit('N/A', 'conditional.pleaseSpecify', 0.91);
   }
-  if (/\b(current company|current employer|present employer|where do you currently work)\b/.test(fullHint) && !/\b(start date|end date|reason|discharged|resign|title|agreement|restriction)\b/.test(fullHint)) {
+  if (/\b(current company|current employer|present employer|where do you currently work)\b/.test(fullHint) && !/\b(start date|end date|reason|discharged|resign|title|agreement|restriction|notice|how soon|availab|join)\b/.test(fullHint)) {
     return hit(/last|most recent/.test(fullHint) ? exp.company : (prof.currentCompany || 'Unemployed'), 'professional.currentCompany', 0.92);
   }
   if (/\b(most recent company|previous employer|previous company|employer name)\b/.test(fullHint) && !/\b(start date|end date|reason|discharged|resign|title)\b/.test(fullHint)) return hit(exp.company, 'experience.company', 0.92);
@@ -1397,14 +1486,62 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
     if (field.options?.length) return hit(matchOption('No', field.options, field) ? 'No' : false, 'professional.servingNoticeNo', 0.96);
     return hit('No', 'professional.servingNoticeNo', 0.96);
   }
-  if (/\b(notice.?period|how\s+much\s+notice|notice\s+(?:do\s+you\s+need|needed|to\s+provide|required|you\s+(?:can|need|have\s+to)\s+give)|how soon (?:can you|you can|will you|you will) (?:join|start)|when (?:can you|you can|will you|you will) (?:start|join|be available(?:\s+to\s+join)?)|availabilit?y to join|available to join|days notice|earliest (?:start|available|joining)|(?:target|desired|preferred|anticipated)\s+start\s+date)\b/.test(fullHint)) {
+  if (/\b(notice.?period|how\s+much\s+notice|notice\s+(?:do\s+you\s+need|needed|to\s+provide|required|you\s+(?:can|need|have\s+to)\s+give)|how soon (?:can you|you can|will you|you will) (?:join|start)|when (?:can you|you can|will you|you will|could you) (?:start|join|be available(?:\s+to\s+(?:join|start))?)|availabilit?y to join|available to (?:join|start)|days notice|earliest (?:start|available|joining)|(?:target|desired|preferred|anticipated|available)\s+start\s+date)\b/.test(fullHint)) {
     if (fType === 'date' || /\bstart\s+date\b/.test(fullHint)) return hit(new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10), 'professional.noticeDate', 0.94);
     if (field.options?.length || fType === 'radio') return hit('Immediate', 'professional.noticePeriodOptions', 0.96);
     if (/\bdays|numeric|number|months|weeks\b/.test(fullHint) || fType === 'number') return hit('0', 'professional.noticePeriodDays', 0.97);
     return hit('Immediate (0 days notice period; available right away)', 'professional.noticePeriodText', 0.94);
   }
+  // Additional high-frequency ATS compliance, Morgan Stanley history, and preferences
+  if (/\b(?:va\s+id|veterans?\s+affairs\s+id|enrolled\s+member\s+of\s+the\s+seneca)\b/i.test(fullHint)) {
+    if (field.options?.length) {
+      const mNo = ['I do not have a VA ID', 'No', 'Not applicable'].find((c) => matchOption(c, field.options, field));
+      if (mNo) return hit(mNo, 'personal.vaIdNo', 0.95);
+    }
+    return hit(false, 'personal.vaIdNo', 0.95);
+  }
+  if (/\b(?:salary|compensation)\s+period\b|\bchoose your salary period\b/i.test(fullHint)) {
+    const pickPer = ['Annual', 'Yearly', 'Year', 'Per Year'].find((c) => !field.options?.length || matchOption(c, field.options, field)) || 'Annual';
+    return hit(pickPer, 'professional.salaryPeriodAnnual', 0.94);
+  }
+  if (/^\s*gross or net\s*\??$/i.test(labelClean)) {
+    return hit('Gross', 'professional.salaryGross', 0.94);
+  }
+  if (/\bcurrency\b.*\b(?:salary|compensation|expectation)\b|\bselect the currency\b/i.test(fullHint)) {
+    return hit('INR', 'professional.salaryCurrency', 0.95);
+  }
+  if (/\b(?:industry|sector)\b.*\b(?:last|previous|current|recent)\s+(?:organization|company|employer)s?\b|\b(?:current|previous)\s+industry\b/i.test(fullHint)) {
+    if (field.options?.length) {
+      const indPick = ['Financial Services', 'FinTech', 'Banking', 'Information Technology', 'Technology', 'Software'].find((c) => matchOption(c, field.options, field));
+      if (indPick) return hit(indPick, 'experience.industry', 0.93);
+    }
+    return hit('Financial Services / Information Technology', 'experience.industry', 0.93);
+  }
+  if (/\bsize of your (?:latest|last|most recent) organization\b|\bcompany size\b/i.test(fullHint) && field.options?.length) {
+    const szPick = ['10,000+', '5,000+', '1,000+', '500+'].find((c) => matchOption(c, field.options, field));
+    if (szPick) return hit(szPick, 'experience.orgSize', 0.92);
+  }
+  if (/\bwhat capacity did you work in\b/i.test(fullHint) && field.options?.length) {
+    const capPick = ['Individual contributor', 'Individual Contributor', 'IC'].find((c) => matchOption(c, field.options, field));
+    if (capPick) return hit(capPick, 'experience.icCapacity', 0.93);
+  }
+  if (/\bhow should we communicate with you\b/i.test(fullHint)) {
+    return hit(field.options?.length ? (matchOption('Email', field.options, field)?.option?.label || 'Email') : 'Email', 'preferences.communicateEmail', 0.94);
+  }
+  if (/\b(?:itar|international traffic in arms|u\.?\s*s\.?\s*(?:citizen|lawful permanent resident|refugee|asylee)|export control regulations)\b/i.test(fullHint) && !/\bprivacy\b/i.test(fullHint)) {
+    return hit(false, 'workAuthorization.itarUsPersonNo', 0.95);
+  }
+  if (/\b(?:affinity or consanguinity|government officials?)\b/i.test(fullHint)) {
+    return hit(false, 'declarations.conflict', 0.95);
+  }
+  if (/\bglobally distributed engineering team\b.*\bcommunicating primarily in english\b/i.test(fullHint)) {
+    return hit(true, 'experience.distributedEnglishTeamYes', 0.94);
+  }
   if (/\bfull[\s-]?time\s+or\s+(?:a\s+)?part[\s-]?time\b|\bemployment\s+type\b|\bposition\s+type\b/i.test(fullHint)) {
     return hit('Full-time', 'professional.fullTime', 0.95);
+  }
+  if (/\b(?:open\s+to|comfortable\s+(?:working|with)|interested\s+in|willing\s+to\s+work)\b.*\bcontract(?:\s+(?:roles?|positions?|basis|engagements?|work))?\b/i.test(fullHint)) {
+    return hit(true, 'confirmedFacts.openToContract', 0.94);
   }
   if (/\b(?:total|overall|relevant)\s+(?:professional|work|industry)?\s*experience\b/i.test(fullHint)) {
     return hit(prof.totalYearsExperience ?? 1, 'professional.totalExperience', 0.95);
@@ -1491,6 +1628,11 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
   if (/\bwilling\s+to\s+(?:take|complete)\b.*\b(?:assessment|coding\s+(?:test|challenge)|technical\s+test|take[- ]home|exercise)\b/i.test(fullHint)) {
     return hit(true, 'declarations.assessmentYes', 0.95);
   }
+  // Grounded multi-checkbox domains / subdomains / languages / cloud / office locations
+  if (fType === 'checkbox' && field.choiceLabel) {
+    const multiHit = resolveGroundedMultiCheckbox(labelClean, field.choiceLabel, candidate);
+    if (multiHit) return hit(multiHit.matched, multiHit.rule, 0.93);
+  }
   // Office / preferred location multi-checkboxes: only select India / Bengaluru / Bangalore / Remote
   if (fType === 'checkbox' && field.choiceLabel && /\b(?:preferred\s+.*office\s+location|locations?)\b/i.test(labelClean)) {
     const cl = String(field.choiceLabel || '');
@@ -1527,7 +1669,10 @@ export function resolveField(field, context = {}, candidate = loadCandidate()) {
 
   if (!isNarrativeEssayPrompt && /\b(willing to relocate|relocation|commute|on.?site|work from office|hybrid|in.?person)\b/.test(fullHint)) {
     if (ctxLoc.target === 'foreign') return hit(false, 'location.foreignRelocate', 0.91);
-    if (/\bhybrid|on.?site|remote|work mode|arrangement\b/.test(fullHint) && field.options?.length) return hit('Hybrid', 'professional.workPreference', 0.93);
+    const hasYesNoOnly = (field.options || []).length > 0 && (field.options || []).length <= 3 && (field.options || []).some((o) => /^\s*yes\b/i.test(String(o))) && (field.options || []).some((o) => /^\s*no\b/i.test(String(o)));
+    if (!hasYesNoOnly && /\bhybrid|on.?site|remote|work mode|arrangement\b/.test(fullHint) && field.options?.length && (field.options || []).some((o) => /hybrid|remote|on.?site/i.test(String(o)))) {
+      return hit('Hybrid', 'professional.workPreference', 0.93);
+    }
     return hit(Boolean(facts.allIndianOfficeCities ?? prof.willingToRelocate ?? true), 'confirmedFacts.allIndianOfficeCities', 0.94);
   }
   if (!isNarrativeEssayPrompt && /\b(shift|night shift|rotational|weekend|travel)\b/.test(fullHint)) return hit(true, 'confirmedFacts.shiftFlexibility', 0.93);
@@ -1745,78 +1890,225 @@ export function composeGroundedParagraph(field, context = {}, candidate = loadCa
   return pickUnused([FACETS.general_bio, FACETS.achievements, FACETS.data_backend_liquibase, FACETS.production_deployment, FACETS.ai_and_python_systems, FACETS.evaluation_and_guardrails, FACETS.agent_orchestration]);
 }
 
-/**
- * Optional FreeInference bge-m3 semantic embedding fallback for unresolved custom questions.
- */
-export async function resolveWithEmbeddings(unresolvedFields, context = {}, candidate = loadCandidate()) {
-  if (!unresolvedFields?.length) return [];
-  const apiKey = process.env.FREEINFERENCE_API_KEY || (() => {
-    try {
-      const p = JSON.parse(fs.readFileSync('C:/Users/sm/.cline/data/settings/providers.json', 'utf8'));
-      return p?.providers?.['free-inference']?.settings?.apiKey || '';
-    } catch { return ''; }
-  })();
-  if (!apiKey) return [];
+function resolveIntentDeterministically(intent, field, context = {}, candidate = loadCandidate()) {
+  const prof = candidate.professional || {};
+  const facts = candidate.confirmedFacts || {};
+  const eeo = candidate.eeo || {};
+  const edu = (candidate.education && candidate.education[0]) || {};
+  const rawLabel = normalizeText([field.label, field.ariaLabel, field.placeholder].filter(Boolean).join(' '));
+  const fType = (field.type || field.tag || '').toLowerCase();
+  const ctxLoc = resolveCountryTarget(rawLabel, context);
+  const pick = (v, r, conf) => coerceResult(v, field, `semIntent(${r})`, 'semantic_intent', conf, candidate);
 
+  switch (intent) {
+    case 'notice_period':
+      if (fType === 'number' || /\bdays\b/i.test(rawLabel)) return pick('0', intent, 0.92);
+      if (field.options?.length || fType === 'radio') return pick('Immediate', intent, 0.92);
+      return pick('Immediate (0 days notice period; available right away)', intent, 0.92);
+    case 'currently_serving_notice':
+      return pick(false, intent, 0.92);
+    case 'former_employee':
+      return pick(false, intent, 0.92);
+    case 'conflict_of_interest':
+      return pick(false, intent, 0.92);
+    case 'privacy_consent':
+    case 'followup_sms_consent':
+    case 'background_check_consent':
+    case 'assessment_willingness':
+      return pick(true, intent, 0.92);
+    case 'full_or_part_time':
+      return pick('Full-time', intent, 0.92);
+    case 'education_degree_level': {
+      if (field.options?.length) {
+        const d = ['Bachelor of Engineering', "Bachelor's Degree", 'Bachelor', 'Undergraduate', 'B.E.', 'B.Tech'].find((c) => matchOption(c, field.options, field));
+        if (d) return pick(d, intent, 0.91);
+      }
+      return pick(edu.degree || 'Bachelor of Engineering', intent, 0.91);
+    }
+    case 'education_major':
+      return pick(edu.fieldOfStudy || 'Computer Science and Engineering', intent, 0.91);
+    case 'work_auth_india':
+      return pick(ctxLoc.target === 'india', intent, 0.91);
+    case 'visa_sponsorship_foreign':
+      return pick(ctxLoc.target === 'foreign', intent, 0.91);
+    case 'relocation_india':
+      return pick(ctxLoc.target !== 'foreign', intent, 0.90);
+    case 'work_arrangement_mode':
+      return pick(field.options?.length ? 'Hybrid' : (prof.workPreference || 'Hybrid'), intent, 0.90);
+    case 'expected_salary':
+    case 'current_salary':
+      return pick(formatSalaryValue(cleanQuestionText(rawLabel), fType, facts, prof), intent, 0.90);
+    case 'current_company':
+      return pick(prof.currentCompany || 'Unemployed', intent, 0.90);
+    case 'referral_source':
+      return pick('LinkedIn', intent, 0.91);
+    case 'publications_honest':
+      if (field.options?.length || fType === 'radio' || fType === 'checkbox') return pick(false, intent, 0.91);
+      return pick('No published peer-reviewed research papers or patents yet. My public engineering work includes a merged MediaWiki core pull request (Wikimedia Road to Wiki Cohort 1) and shipped open-source projects at https://shivammahajan.com/projects/.', intent, 0.90);
+    case 'conditional_please_specify':
+      return pick('N/A', intent, 0.90);
+    case 'ai_tools_experience': {
+      if (field.options?.length) {
+        const aiPick = ['Production', 'Built', 'Intermediate', 'Hands-on', 'Regular', 'Daily', 'Yes'].find((c) => matchOption(c, field.options, field));
+        if (aiPick) return pick(aiPick, intent, 0.90);
+      }
+      return pick('Hands-on Python/AI experience building RAG/LLM evaluation workflows and agent pipelines.', intent, 0.90);
+    }
+    case 'observability_experience': {
+      if (field.options?.length) {
+        const obsPick = ['Hands-on', 'Production', 'Grafana', 'Splunk', 'Intermediate', 'Yes'].find((c) => matchOption(c, field.options, field));
+        if (obsPick) return pick(obsPick, intent, 0.90);
+      }
+      return pick('Hands-on production observability, monitoring, and log analysis with Grafana and Splunk from my Morgan Stanley apprenticeship.', intent, 0.90);
+    }
+    case 'disciplinary_resignation_no':
+      return pick(false, intent, 0.93);
+    case 'prior_job_responsibilities':
+      return pick(candidate.experience?.[0]?.description || 'Built Big Data CIAM workflows using Spark, Kafka, PySpark, Azure Snowflake and Jenkins CI/CD. Developed Python ETL pipelines and maintained Java REST APIs.', intent, 0.91);
+    case 'reason_leaving_role':
+      return pick('Completed fixed-term 1-year Technology Apprenticeship at Morgan Stanley (2025-08 to 2026-08) and graduated B.E. CSE (2026); seeking full-time engineering roles.', intent, 0.91);
+    case 'recent_job_title':
+      return pick(candidate.experience?.[0]?.title || 'Technology Apprentice', intent, 0.92);
+    case 'nda_confidentiality_agree':
+      if (field.options?.length) {
+        const ack = ['I Acknowledge and Agree', 'Confirmed', 'I agree', 'Yes', 'Agree'].find((c) => matchOption(c, field.options, field));
+        if (ack) return pick(ack, intent, 0.92);
+      }
+      return pick(true, intent, 0.92);
+    case 'itar_export_control_no':
+    case 'government_clearance_none':
+      if (field.options?.length) {
+        const noOpt = ['None', 'No', 'Not a US Citizen', 'N/A'].find((c) => matchOption(c, field.options, field));
+        if (noOpt) return pick(noOpt, intent, 0.92);
+      }
+      return pick(false, intent, 0.92);
+    case 'other_language_none':
+      if (field.options?.length) {
+        const z = ['None', 'Zero', 'Cero', 'No'].find((c) => matchOption(c, field.options, field));
+        if (z) return pick(z, intent, 0.91);
+      }
+      return pick(false, intent, 0.91);
+    case 'english_hindi_proficient':
+      if (field.options?.length) {
+        const fl = ['Fluent', 'Advanced', 'C1', 'Full professional proficiency', 'Proficient'].find((c) => matchOption(c, field.options, field));
+        if (fl) return pick(fl, intent, 0.91);
+      }
+      return pick('Fluent (English, Hindi)', intent, 0.91);
+    case 'prior_org_industry':
+      if (field.options?.length) {
+        const ind = ['Financial Services', 'FinTech', 'Information Technology', 'Technology'].find((c) => matchOption(c, field.options, field));
+        if (ind) return pick(ind, intent, 0.90);
+      }
+      return pick('Financial Services / Information Technology', intent, 0.90);
+    case 'prior_org_size':
+      if (field.options?.length) {
+        const sz = ['10,000+', '5,000+', '1,000+'].find((c) => matchOption(c, field.options, field));
+        if (sz) return pick(sz, intent, 0.90);
+      }
+      return pick('10,000+', intent, 0.90);
+    case 'individual_contributor_capacity':
+      if (field.options?.length) {
+        const ic = ['Individual contributor', 'Individual Contributor'].find((c) => matchOption(c, field.options, field));
+        if (ic) return pick(ic, intent, 0.91);
+      }
+      return pick('Individual contributor', intent, 0.91);
+    case 'salary_period_annual':
+      return pick('Annual', intent, 0.91);
+    case 'communication_preference_email':
+      return pick('Email', intent, 0.91);
+    case 'team_area_engineering':
+      if (field.options?.length) {
+        const tm = ['Software Engineering', 'Engineering', 'Backend', 'Data Engineering', 'Data Science / Analytics'].find((c) => matchOption(c, field.options, field));
+        if (tm) return pick(tm, intent, 0.90);
+      }
+      return pick('Software Engineering', intent, 0.90);
+    case 'available_start_date_immediate':
+      if (fType === 'date') return pick(new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10), intent, 0.92);
+      return pick('Immediate', intent, 0.92);
+    case 'non_us_state_not_in_us':
+      if (field.options?.length) {
+        const ns = ['Not in the US', 'Outside US/Canada', 'Not Applicable', 'Karnataka'].find((c) => matchOption(c, field.options, field));
+        if (ns) return pick(ns, intent, 0.92);
+      }
+      return pick('Karnataka', intent, 0.91);
+    default:
+      return null;
+  }
+}
+
+/**
+ * Optional SQLite-cached 256-dim embedding fallback over qaBank (reusing vec_cache so no repeated API churn).
+ */
+export async function resolveWithEmbeddings(unresolvedFields, context = {}, candidate = loadCandidate(), opts = {}) {
+  if (!unresolvedFields?.length) return [];
   const { docs } = ensureRetrievalIndex(candidate);
-  const topDocs = docs.filter((d) => d.source === 'qaBank' && String(d.value).length < 220).slice(0, 80);
+  const topDocs = docs.filter((d) => d.source === 'qaBank' && String(d.value).length < 220 && !isVagueGenericLabel(d.question)).slice(0, 80);
   if (!topDocs.length) return [];
 
-  const inputs = [...unresolvedFields.map((f) => f.label || f.ariaLabel || f.placeholder), ...topDocs.map((d) => d.question)];
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 10000);
-  try {
-    const res = await fetch('https://freeinference.org/v1/embeddings', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model: 'bge-m3', input: inputs }),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const vecs = (data?.data || []).map((x) => x.embedding);
-    if (vecs.length !== inputs.length) return [];
+  const qLabels = unresolvedFields.map((f) => f.label || f.ariaLabel || f.placeholder || '');
+  const dLabels = topDocs.map((d) => d.question);
+  const allVecs = await embedTextsCached([...qLabels, ...dLabels], { dbPath: opts.cacheDbPath, offlineOnly: Boolean(opts.offlineOnly) }).catch(() => []);
+  if (!allVecs.length || allVecs.some((v, idx) => idx >= qLabels.length && !v)) return [];
 
-    const dotCos = (a, b) => {
-      let s = 0, na = 0, nb = 0;
-      for (let i = 0; i < a.length; i++) { s += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
-      return s / (Math.sqrt(na) * Math.sqrt(nb) || 1);
-    };
-
-    const qCount = unresolvedFields.length;
-    return unresolvedFields.map((f, qi) => {
-      const qv = vecs[qi];
-      let bestDoc = null;
-      let bestSim = -1;
-      for (let di = 0; di < topDocs.length; di++) {
-        const sim = dotCos(qv, vecs[qCount + di]);
-        if (sim > bestSim) { bestSim = sim; bestDoc = topDocs[di]; }
-      }
-      if (bestDoc && bestSim >= 0.72 && passesHybridSafety(f.label || f.ariaLabel || f.placeholder || '', bestDoc.value, (f.type || f.tag || '').toLowerCase())) {
-        return coerceResult(bestDoc.value, f, `bge-m3(${bestDoc.question.slice(0, 35)})`, 'bge-m3', Number(bestSim.toFixed(3)), candidate);
-      }
-      return { value: null, confidence: Number((bestSim || 0).toFixed(3)), source: 'bge-m3', abstained: true };
-    });
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
+  const qCount = unresolvedFields.length;
+  return unresolvedFields.map((f, qi) => {
+    const qLabel = qLabels[qi];
+    const qv = allVecs[qi];
+    if (!qv || isVagueGenericLabel(qLabel)) {
+      return { value: null, confidence: 0, source: 'vec256_qa', abstained: true };
+    }
+    let bestDoc = null;
+    let bestSim = -1;
+    for (let di = 0; di < topDocs.length; di++) {
+      const sim = dotCosine(qv, allVecs[qCount + di]);
+      if (sim > bestSim) { bestSim = sim; bestDoc = topDocs[di]; }
+    }
+    if (bestDoc && bestSim >= 0.84 && passesHybridSafety(qLabel, bestDoc.value, (f.type || f.tag || '').toLowerCase())) {
+      return coerceResult(bestDoc.value, f, `vec256(${bestDoc.question.slice(0, 35)})`, 'vec256_qa', Number(bestSim.toFixed(3)), candidate);
+    }
+    return { value: null, confidence: Number((bestSim || 0).toFixed(3)), source: 'vec256_qa', abstained: true };
+  });
 }
 
 export async function resolveBatch(fields, context = {}, { semantic = false, cacheDbPath, providersOverride, dryCacheOnly = false } = {}) {
   const candidate = loadCandidate();
+  if (semantic && !dryCacheOnly && !providersOverride && context?.title) {
+    await classifyRoleArchetypesBatch([{ title: context.title, description: context.description || '' }], { dbPath: cacheDbPath }).catch(() => []);
+  }
   const batchCtx = { ...context, usedParaRules: new Set(), usedQaAnswers: new Set() };
   const results = fields.map((f) => resolveField(f, batchCtx, candidate));
   if (semantic) {
-    const unresolvedIdx = [];
-    const unresolvedFields = [];
+    let unresolvedIdx = [];
+    let unresolvedFields = [];
     results.forEach((r, i) => {
       if (r.abstained && (fields[i].type || '').toLowerCase() !== 'file' && (fields[i].label || fields[i].placeholder)) {
         unresolvedIdx.push(i);
         unresolvedFields.push(fields[i]);
       }
     });
+
+    // Fast SQLite-cached 256-dim semantic intent router BEFORE calling expensive LLM!
+    if (unresolvedFields.length && !dryCacheOnly && !providersOverride) {
+      const qTexts = unresolvedFields.map((f) => f.label || f.ariaLabel || f.placeholder || '');
+      const intents = await classifyQuestionIntentsBatch(qTexts, { dbPath: cacheDbPath }).catch(() => []);
+      const afterIntentIdx = [];
+      const afterIntentFields = [];
+      unresolvedIdx.forEach((origIdx, j) => {
+        const cls = intents[j];
+        if (cls?.intent) {
+          const det = resolveIntentDeterministically(cls.intent, fields[origIdx], context, candidate);
+          if (det && !det.abstained && passesHybridSafety(fields[origIdx].label || '', det.value, (fields[origIdx].type || '').toLowerCase())) {
+            results[origIdx] = det;
+            return;
+          }
+        }
+        afterIntentIdx.push(origIdx);
+        afterIntentFields.push(fields[origIdx]);
+      });
+      unresolvedIdx = afterIntentIdx;
+      unresolvedFields = afterIntentFields;
+    }
+
     if (unresolvedFields.length) {
       const llmRes = await resolveWithLlmAndCache(unresolvedFields, context, candidate, { cacheDbPath, providersOverride, dryCacheOnly }).catch(() => []);
       const stillIdx = [];
@@ -1831,7 +2123,7 @@ export async function resolveBatch(fields, context = {}, { semantic = false, cac
         }
       });
       if (stillFields.length && !dryCacheOnly && !providersOverride) {
-        const semRes = await resolveWithEmbeddings(stillFields, context, candidate);
+        const semRes = await resolveWithEmbeddings(stillFields, context, candidate, { cacheDbPath });
         semRes.forEach((sr, j) => {
           if (sr && !sr.abstained) results[stillIdx[j]] = sr;
         });
@@ -1839,6 +2131,85 @@ export async function resolveBatch(fields, context = {}, { semantic = false, cac
     }
   }
   return results;
+}
+
+/**
+ * Hard pre-submit quality gate preventing low-quality/corrupt resumes or wrong/slop answers
+ * from ever being submitted. Returns { ok, issues }.
+ */
+export function validatePreSubmitQuality({ filled = [], resumePath = '', requireResume = false, todayIso = new Date().toISOString().slice(0, 10) } = {}) {
+  const issues = [];
+  if (requireResume || resumePath) {
+    if (!resumePath || !fs.existsSync(resumePath)) {
+      issues.push('RESUME_MISSING');
+    } else {
+      try {
+        const st = fs.statSync(resumePath);
+        if (st.size < 15_000) issues.push(`RESUME_TOO_SMALL:${st.size}`);
+        const fd = fs.openSync(resumePath, 'r');
+        const head = Buffer.alloc(5);
+        fs.readSync(fd, head, 0, 5, 0);
+        fs.closeSync(fd);
+        if (head.toString('ascii') !== '%PDF-') issues.push('RESUME_NOT_PDF');
+      } catch {
+        issues.push('RESUME_UNREADABLE');
+      }
+    }
+  }
+  const slopRe = /\b(?:as an ai|i don'?t have access|lorem ipsum|\[insert\b|\[your name\]|\[company\s*name\]|todo:)\b|```/i;
+  let addrLine1Val = '';
+  let addrLine2Val = '';
+  for (const it of filled || []) {
+    const lbl = String(it?.label || '').replace(/\s+/g, ' ').trim();
+    const val = String(it?.actual ?? it?.value ?? '').trim();
+    const valLow = val.toLowerCase();
+    if (!lbl || !val) continue;
+    if (/\baddress\s*line\s*1\b/i.test(lbl)) addrLine1Val = valLow;
+    if (/\baddress\s*line\s*2\b/i.test(lbl)) addrLine2Val = valLow;
+    if (/^(?:if\s+(?:you\s+)?(?:answered|selected|checked)\s+['"]?yes['"]?|if\s+yes\b)/i.test(lbl) && /^(?:text|textarea)$/i.test(String(it?.type || 'text')) && /^(?:yes|no|true|false)$/i.test(valLow)) {
+      issues.push(`BOOL_IN_CONDITIONAL_TEXT:${lbl.slice(0, 35)}`);
+    }
+    if (/^(?:select\.{0,3}|choose\.{0,3}|please\s+select\b.*|--+|none\s+selected)$/i.test(val)) {
+      issues.push(`PLACEHOLDER:${lbl.slice(0, 35)}`);
+    }
+    if (/\b(?:privacy\s*(?:policy|notice)|background\s*(?:check|screening)|data\s*(?:processing|protection))\b/i.test(lbl) && !/\bsms\b|\bmarketing\b|\bnewsletter\b/i.test(lbl) && /^(?:no|false|i do not(?: agree| consent)?)$/i.test(valLow)) {
+      issues.push(`NEG_CONSENT:${lbl.slice(0, 35)}`);
+    }
+    if (/\b(?:target|desired|preferred|expected|anticipated)\s+(?:start|joining)\s+date\b/i.test(lbl) && /^\d{4}-\d{2}-\d{2}$/.test(val) && val < todayIso) {
+      issues.push(`PAST_DATE:${val}`);
+    }
+    if (/\blegally\s+(?:eligible|authorized)\b.*\b(?:us|u\.s\.|united\s+states|uk|united\s+kingdom|canada|germany|eu|europe|singapore)\b/i.test(lbl) && !/\bindia\b/i.test(lbl) && /^(?:yes|true)$/i.test(valLow)) {
+      issues.push(`FALSE_FOREIGN_AUTH:${lbl.slice(0, 35)}`);
+    }
+    if (/\b(?:require|need)\b.*\bsponsorship\b.*\b(?:us|u\.s\.|united\s+states|uk|united\s+kingdom|canada|germany|eu|europe|singapore)\b/i.test(lbl) && !/\bindia\b/i.test(lbl) && /^(?:no|false)$/i.test(valLow)) {
+      issues.push(`FALSE_NO_SPONSORSHIP:${lbl.slice(0, 35)}`);
+    }
+    if (/\b(?:prefix|salutation)\b/i.test(lbl) && /\bshivam\s+mahajan\b/i.test(val)) {
+      issues.push(`NAME_IN_PREFIX:${val.slice(0, 20)}`);
+    }
+    if (/\b(?:phone|mobile|telephone)\b/i.test(lbl) && /^[A-Z]{5}\d{4}[A-Z]$/i.test(val)) {
+      issues.push('PAN_IN_PHONE');
+    }
+    if (/\blinkedin\b/i.test(lbl) && /^https?:\/\//i.test(val) && !/linkedin\.com/i.test(val)) {
+      issues.push('BAD_LINKEDIN_URL');
+    }
+    if (/\bgithub\b/i.test(lbl) && /^https?:\/\//i.test(val) && !/github\.com/i.test(val)) {
+      issues.push('BAD_GITHUB_URL');
+    }
+    if (/\bbrowser\s+console\b|\bapplication\s+code\s+found\b|\bsecret\s+code\b.*\bfilter\s+out\s+(?:bots|robots)\b/i.test(lbl) && val.length > 40) {
+      issues.push(`BOT_TRAP_BIO:${lbl.slice(0, 35)}`);
+    }
+    if (/\b(?:anything\s+(?:else|more)|additional\s+info(?:rmation)?|tell\s+us\s+about\s+you)\b/i.test(lbl) && /^(?:yes|no|true|false)$/i.test(valLow)) {
+      issues.push(`YESNO_IN_ESSAY:${val}`);
+    }
+    if (val.length > 15 && slopRe.test(val)) {
+      issues.push(`LLM_SLOP:${lbl.slice(0, 35)}`);
+    }
+  }
+  if (addrLine1Val && addrLine2Val && addrLine1Val.length >= 12 && addrLine1Val === addrLine2Val) {
+    issues.push('ADDR2_DUP_ADDR1');
+  }
+  return { ok: issues.length === 0, issues };
 }
 
 if (process.argv[1] === __filename) {

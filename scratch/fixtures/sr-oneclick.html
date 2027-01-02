@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SRE - SmartRecruiters OneClick Fixture</title>
+  <style>
+    body { font-family: sans-serif; padding: 16px; }
+    .box { margin: 12px 0; padding: 8px; border: 1px solid #ccc; }
+  </style>
+</head>
+<body>
+  <form>
+    <div class="box avatar-upload">
+      <label for="sr-avatar">Profile Photo</label>
+      <input id="sr-avatar" name="avatar" type="file" accept="image/*">
+    </div>
+
+    <div class="box" data-test="apply-with-resume-container">
+      <span>Easy Apply - autofill from resume</span>
+      <input id="sr-autofill" name="autofillFile" type="file" accept=".pdf,.doc,.docx">
+    </div>
+
+    <div class="box" data-test="resume-upload">
+      <label for="sr-resume">Resume*</label>
+      <input id="sr-resume" name="resume" type="file" data-test="resume-upload-input" accept=".pdf,.doc,.docx">
+    </div>
+
+    <div class="box">
+      <label for="sr-email">Email*</label>
+      <input id="sr-email" name="email" type="email" required>
+    </div>
+
+    <button type="submit">Submit</button>
+  </form>
+</body>
+</html>

@@ -11,6 +11,7 @@ import { buildQaDocumentation } from '../scripts/document-qa.mjs';
 import { getImapConfig } from './lib/gh-otp.mjs';
 import { captureAndRecordConfirmation, canonicalJobIdentity } from './record-manual-confirm.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
+import { classifyJobTitlesBatch, classifyRoleArchetypesBatch } from './lib/semantic-router.mjs';
 import { fetchAtsPostingMetadata, loadCandidate, parseAtsUrl, REPO_ROOT } from './lib/value-finder.mjs';
 import { preflightJobApi } from './api-preflight.mjs';
 import {
@@ -33,17 +34,8 @@ const ATTEMPTS_PATH = path.join(__dirname, 'cu-batch-attempts.json');
 const ATS_PRIORITY = { greenhouse: 0, lever: 1, ashby: 2, breezy: 3, smartrecruiters: 4, teamtailor: 5, recruitee: 5, workable: 5, icims: 6, workday: 4, amazon: 6 };
 const TIER1_QUANT_MAANG_RE = /\b(?:point72|squarepoint|imc(?:\s+trading)?|aqr|qube(?:\s+research)?|worldquant|jump\s+trading|jumptrading|hudson\s+river\s+trading|wehrtyou|hrttalentcommunity|akuna(?:\s+capital)?|tower\s+research|jane\s+street|janestreet|drw|five\s+rings|fiverings|xtx\s+markets|citadel|two\s+sigma|twosigma|d\.?\s*e\.?\s*shaw|millennium|balyasny|optiver|radix|susquehanna|sig\.com|openai|anthropic|perplexity|databricks|snowflake|confluent|cloudflare|clickhouse|modal|baseten|together\s*ai|elevenlabs|sarvam|linear|vercel|posthog|supabase|neon|turso|google|meta|microsoft|amazon|nvidia|apple|netflix|figma|scale\s*ai|ramp|notion|adobe|salesforce|cisco|rubrik|harness|browserstack|razorpay|postman|zscaler)\b/i;
 
-function loadParkedIds() {
-  if (!fs.existsSync(PARKED_PATH)) return new Set();
-  const ids = new Set();
-  for (const line of fs.readFileSync(PARKED_PATH, 'utf8').split(/\r?\n/)) {
-if (/\|\s*RECOVERED_AT=/.test(line)) continue; // recovery lane re-opened this row
-    const m = line.match(/^(?:autoaply_|harvest_|hunt_|best_)[a-z0-9_]+/i);
-    if (m) ids.add(m[0]);
-  }
-  return ids;
-}
-
+// SQLite applications.status ('paused_for_review') is the single source of truth.
+// PARKED_PATH is retained solely as an append-only audit log written by parkRow().
 export function parkRow(rowId, reason, { dbPath = DB_PATH, fileOnly = false } = {}) {
   fs.appendFileSync(PARKED_PATH, `${rowId} | ${new Date().toISOString()} | ${reason}\n`, 'utf8');
   if (!fileOnly && fs.existsSync(dbPath)) {
@@ -230,7 +222,6 @@ export function selectNextCandidates(limit = 20, opts = {}) {
   const includeAmazon = Boolean(opts.includeAmazon || opts.ats === 'amazon');
   const includeWorkday = Boolean(opts.includeWorkday || opts.ats === 'workday');
   const wdHosts = includeWorkday ? loadWorkdayAccountHosts() : new Set();
-  const parked = loadParkedIds();
   const attemptMap = opts.ignoreCooldown ? {} : loadAttemptMap();
   const db = new DatabaseSync(opts.dbPath || DB_PATH, { readOnly: true });
   db.exec('PRAGMA busy_timeout = 10000;');
@@ -273,7 +264,6 @@ export function selectNextCandidates(limit = 20, opts = {}) {
     diag.totalQueued = rows.length + wdCount;
     const scored = [];
     for (const r of rows) {
-      if (parked.has(r.id)) { diag.parked++; continue; }
       const lastErr = String(r.last_error || '');
       if (/\b(?:login needs browser review|404\/expired|no longer available|captcha|sr_intake_blocked|security_code_gate|no_submit_button_found|llm_ungrounded)\b/i.test(lastErr)) {
         diag.erroredSkipped++;
@@ -305,10 +295,27 @@ export function selectNextCandidates(limit = 20, opts = {}) {
       // outrank real candidates every wave and can never be converted honestly.
       const polluterHaystack = `${String(p.company || '')} ${r.normalized_url}`;
       const rawTitle = String(p.title || '');
-      if (/aisles?\s*(&|and)?\s*abroad|aisle_and_abroad|careers\s*in\s*travel|destination\s*knot|assist\s*world|knightdivisiontactical|knight\s*division|ao\s*garcia|go\s*rh|cclfg|connor,? clark|vetto|capco|partner\s*sandbox|rsc\s*testing|bug\s*bash/i.test(polluterHaystack) ||
+      if (/aisles?\s*(&|and)?\s*abroad|aisle_and_abroad|careers\s*in\s*travel|destination\s*knot|assist\s*world|knightdivisiontactical|knight\s*division|ao\s*garcia|go\s*rh|cclfg|connor,? clark|vetto|capco|partner\s*sandbox|integrationsandbox|api\s*sandbox|rsc\s*testing|bug\s*bash/i.test(polluterHaystack) ||
           (/\b(?:alpaca health|allara)\b/i.test(polluterHaystack) && !TECH_ROLE_SIGNAL_REGEX.test(rawTitle)) ||
           /dev\s*talent\s*network|devfuturetalent|invisible\s+agency|greenhouse\.io\/agency\b|prolific\s+academic|prolificacademicltd/i.test(polluterHaystack) ||
           /\b(?:talent\s+network|always\s+recruiting|freelance\s+ai\s+trainer|ai\s+trainers?\s+(?:network|project)|ai\s+training|language\s+specialist|voice\s+act(?:or|ing))\b/i.test(`${rawTitle} ${polluterHaystack}`)) {
+        diag.polluter++;
+        continue;
+      }
+      // Metyisag recruitee duplicate-requisition junk (x1081): 4 identical
+      // titles posted as separate reqs, all previously skipped
+      // requisition_identity_mismatch / QUEUE_HYGIENE_NON_FIT. Every insert
+      // from this board was duplicate junk; never auto-submit again.
+      if (/metyisag/i.test(polluterHaystack)) {
+        diag.polluter++;
+        continue;
+      }
+      // Avathon greenhouse rows: boards.greenhouse.io/avathon 302s to the
+      // avathon.com careers landing page (no form); target roles are absent
+      // from the openings list (closed/filled). Verified live via cu-open +
+      // cu-inspect x4 rows (x828-x831, all SUBMIT_UNCONFIRMED phantom fills).
+      // Never auto-submit avathon GH (docs/NO-LLM-LEARNINGS.md 2027-01-01).
+      if (/greenhouse\.io/i.test(r.normalized_url || '') && /greenhouse\.io\/avathon\b/i.test(r.normalized_url || '')) {
         diag.polluter++;
         continue;
       }
@@ -340,7 +347,8 @@ export function selectNextCandidates(limit = 20, opts = {}) {
       const boostedMs = Date.parse(String(p.boostedAt || '')) || 0;
       const ageDays = postedMs ? Math.max(0, (Date.now() - postedMs) / 86400_000) : 180;
       const recentlyVerifiedLive = boostedMs && (Date.now() - boostedMs) < 30 * 86400_000;
-      if (ageDays > 540 && !recentlyVerifiedLive) { diag.stale++; continue; }
+      // Never let boostedAt rescue zombie postings older than 540 days (e.g. 2017 SmartRecruiters API listings).
+      if (ageDays > 540) { diag.stale++; continue; }
 
       let score = 0;
       score += (5 - (ATS_PRIORITY[parsed.ats] ?? 5)) * 100;
@@ -415,6 +423,41 @@ export function selectNextCandidates(limit = 20, opts = {}) {
   }
 }
 
+export async function filterCandidatesSemantically(candidates, { offlineOnly = false, dbPath } = {}) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return candidates;
+  const diag = candidates.diag || null;
+  try {
+    const off = offlineOnly || process.env.AUTOAPPLY_SEMANTIC_OFFLINE === '1';
+    const [verdicts, roleFits] = await Promise.all([
+      classifyJobTitlesBatch(candidates.map((c) => c.title || ''), { offlineOnly: off, ...(dbPath ? { dbPath } : {}) }),
+      classifyRoleArchetypesBatch(candidates.map((c) => ({ title: c.title || '', description: c.description || '' })), { offlineOnly: off, ...(dbPath ? { dbPath } : {}) }),
+    ]);
+    const kept = [];
+    let dropped = 0;
+    for (let i = 0; i < candidates.length; i++) {
+      const rf = roleFits[i];
+      if ((verdicts[i] && verdicts[i].allowed === false) || rf?.outOfStack) {
+        dropped++;
+        continue;
+      }
+      const baseScore = Number(candidates[i].score || 0);
+      const bonus = Number(rf?.profileFitBonus || 0);
+      kept.push({
+        ...candidates[i],
+        roleArchetype: rf?.bestArchetype || 'GENERAL_SWE',
+        semanticFitBonus: bonus,
+        score: baseScore + bonus,
+      });
+    }
+    kept.sort((a, b) => (b.score || 0) - (a.score || 0));
+    if (diag) diag.semanticTitleDropped = (diag.semanticTitleDropped || 0) + dropped;
+    kept.diag = diag;
+    return kept;
+  } catch {
+    return candidates;
+  }
+}
+
 export function replenishSupply() {
   console.log('Running local fast-ATS supply replenishment...');
   const res = spawnSync(process.execPath, [
@@ -422,7 +465,7 @@ export function replenishSupply() {
     path.join(REPO_ROOT, 'scripts/harvest-100-hourly-jobs.ts'),
   ], {
     cwd: REPO_ROOT,
-    env: { ...process.env, HARVEST_MAX_BOARDS: '800', HARVEST_MIN_NEW: '20', HARVEST_MAX_WAVES: '3', HARVEST_SKIP_WORKDAY: '1' },
+    env: { ...process.env, HARVEST_MAX_BOARDS: '1000', HARVEST_MIN_NEW: '45', HARVEST_MAX_WAVES: '4', HARVEST_SKIP_WORKDAY: '1' },
     encoding: 'utf8',
     timeout: 240_000,
   });
@@ -548,6 +591,10 @@ export async function runBatch(opts = {}) {
     if (wdFallback.length > candidates.length) {
       candidates = wdFallback;
     }
+  }
+
+  if (!opts.noSemanticTitles) {
+    candidates = await filterCandidatesSemantically(candidates, { offlineOnly: Boolean(opts.listOnly) });
   }
 
   if (opts.listOnly) {

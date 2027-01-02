@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { activateTab, connectCdp, DEFAULT_CDP_PORT, listTargets, pickTarget } from './lib/cdp.mjs';
+import { sanitizeUntrustedWebText } from './lib/llm-cache-bridge.mjs';
 
 const __filename = new URL(import.meta.url).pathname.replace(/^\/(\w):/, '$1:');
 const __dirname = path.dirname(__filename);
 
 const L = (...lines) => lines.join('\n');
-const PAGE_EXTRACT_EXPR = L(
+export const PAGE_EXTRACT_EXPR = L(
   '(() => {',
   "  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();",
   "  const vis = (el) => { if (!el || el.nodeType !== 1) return false; if (/requiredInput/i.test(String(el.className || ''))) return false; if (el.getAttribute('aria-hidden') === 'true' && !el.closest('.select__control')) return false; const s = el.ownerDocument.defaultView.getComputedStyle(el); if (!s || s.display === 'none' || s.visibility === 'hidden') return false; if (parseFloat(s.opacity) === 0 && !el.classList.contains('select__input')) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };",
@@ -24,14 +25,15 @@ const PAGE_EXTRACT_EXPR = L(
   "  const closestShadow = (el, sel) => { let cur = el; while (cur) { const h = cur.closest?.(sel); if (h) return h; cur = cur.getRootNode?.()?.host || null; } return null; };",
   "  const hasNamedFile = all.some((f) => f.type === 'file' && (f.id || f.name || f.getAttribute('aria-label') || f.getAttribute('data-test')));",
   "  const labelFor = (el) => {",
+  "    const labelTextOnly = (node) => { if (!node) return ''; if (!node.querySelector || !node.querySelector('select')) return node.innerText || ''; const cl = node.cloneNode(true); cl.querySelectorAll('select, option').forEach((n) => n.remove()); return cl.innerText || cl.textContent || ''; };",
   "    const p = [el.getAttribute('aria-label')];",
   "    const root = el.getRootNode();",
   "    const lby = el.getAttribute('aria-labelledby');",
   "    if (lby) for (const id of lby.split(/\\s+/)) { const ref = (root.getElementById ? root.getElementById(id) : null) || document.getElementById(id); if (ref) p.push(ref.innerText); }",
   "    if (el.id) { const lb = (root.querySelector ? root.querySelector('label[for=\\\"' + CSS.escape(el.id) + '\\\"]') : null) || document.querySelector('label[for=\\\"' + CSS.escape(el.id) + '\\\"]'); if (lb) p.push(lb.innerText); }",
-  "    const cl = el.closest('label'); if (cl) p.push(cl.innerText);",
+  "    const cl = el.closest('label'); if (cl) p.push(labelTextOnly(cl));",
   "    const prevSib = el.previousElementSibling || el.parentElement?.previousElementSibling || el.parentElement?.parentElement?.previousElementSibling;",
-  "    if (prevSib && /^(label|span|p|div|strong|h3|h4)$/i.test(prevSib.tagName)) p.push(prevSib.innerText);",
+  "    if (prevSib && /^(label|span|p|div|strong|h3|h4)$/i.test(prevSib.tagName) && !/select__placeholder|placeholder/i.test(String(prevSib.className || ''))) p.push(prevSib.innerText);",
   "    const subWrap = el.closest('.sub-field, .column, .input-wrap, .field-row, li > div');",
   "    if (subWrap) { const sl = subWrap.querySelector('label, .label, span'); if (sl && !sl.querySelector('input, select, textarea')) p.push(sl.innerText); }",
   "    const fw = el.closest('[data-automation-id^=\"formField-\"], .field, .application-field, [class*=\"field\"], [class*=\"Field\"], fieldset, [class*=\"Question\"], [class*=\"question\"], [class*=\"ashby-application-form-field\"], .c-field, li.question, .question, spl-form-element, oc-form-element');",
@@ -41,7 +43,7 @@ const PAGE_EXTRACT_EXPR = L(
   "    const ph = el.getAttribute('placeholder');",
   "    if ((fwMulti || fwHasGroupChoices) && ph && ph.trim().length >= 2) p.push(ph);",
   "    if (fw && fwHasGroupChoices && !ph && !p.some(Boolean)) p.push('Other specify');",
-  "    if (fw && !fwHasGroupChoices && (!fwMulti || !ph)) { const hd = fw.querySelector('.ashby-application-form-question-title, label:not([for*=\"dropzone\"]), legend, .question-text, [class*=\"label\"], [class*=\"Label\"], [class*=\"question\"], [class*=\"Question\"], spl-label, p, h3, h4'); if (hd && !hd.querySelector('input[type=\"radio\"], input[type=\"checkbox\"]')) p.push(hd.innerText); }",
+  "    if (fw && !fwHasGroupChoices && (!fwMulti || !ph)) { const hd = fw.querySelector('.ashby-application-form-question-title, label:not([for*=\"dropzone\"]), legend, .question-text, [class*=\"label\"], [class*=\"Label\"], [class*=\"question\"], [class*=\"Question\"], spl-label, p, h3, h4'); if (hd && !hd.querySelector('input[type=\"radio\"], input[type=\"checkbox\"]')) p.push(labelTextOnly(hd)); }",
   "    if (root && root.host) {",
   "      let host = root.host;",
   "      for (let hop = 0; hop < 4 && host; hop++) {",
@@ -50,7 +52,7 @@ const PAGE_EXTRACT_EXPR = L(
   "        host = host.getRootNode()?.host || null;",
   "      }",
   "    }",
-  "    const u = []; for (const t of p) { const n = norm(t); if (n && !u.some((x) => x.toLowerCase() === n.toLowerCase())) u.push(n); }",
+  "    const u = []; for (const t of p) { const n = norm(t); if (!n) continue; if (/^(?:select(?:\\s+(?:one|option|an?\\s+option|value))?|choose(?:\\s+(?:one|option))?|please\\s+select|start\\s+typing|type\\s+to\\s+search|type\\s+here|--+)[.\\s*…]*$/i.test(n)) continue; if (n.length > 300 || /(?:US Dollar|Canadian Dollar|Euro \\(€\\)|Indian Rupee)/i.test(n) && n.length > 100) continue; if (!u.some((x) => x.toLowerCase() === n.toLowerCase())) u.push(n); }",
   "    return u[0] || '';",
   "  };",
   "  const radioGroupLabelFor = (el) => {",
@@ -157,21 +159,36 @@ const PAGE_EXTRACT_EXPR = L(
   "    const automationId = el.getAttribute('data-automation-id') || el.closest('[data-automation-id^=\"formField-\"]')?.getAttribute('data-automation-id') || '';",
   "    fields.push({ index: fields.length, widget: isAriaListboxBtn ? 'aria_listbox' : role === 'spinbutton' ? 'spinbutton' : isRS ? 'combobox' : tag === 'select' ? 'select' : type, tag, type, name: el.name || '', id: el.id || '', automationId, label: lbl, choiceLabel: choiceLbl, isMultiCheckbox, groupKey, ariaLabel: norm(el.getAttribute('aria-label') || ''), placeholder: norm(el.getAttribute('placeholder') || ''), required: req, value: cur, checked: (type === 'checkbox' || type === 'radio') ? Boolean(el.checked) : undefined, empty: (type === 'checkbox' || type === 'radio') ? !el.checked : !cur, invalid: el.getAttribute('aria-invalid') === 'true', options: opts, rect: rect(el) });",
   '  }',
-  '  const buttons = roots.flatMap((r) => [...r.querySelectorAll(\'button, [role="button"], input[type="submit"], a#st-apply, a.js-oneclick, a[href*="/apply"], spl-button, oc-button, [data-automation-id="adventureButton"], [data-automation-id="applyManually"], [data-automation-id="bottom-navigation-next-button"]\')]).filter(vis).map((b) => { const inPhonePicker = Boolean(closestShadow(b, \'spl-phone-field, [class*="phone"], [class*="iti"]\')); const rawTxt = b.innerText || b.shadowRoot?.textContent || b.textContent || b.value || b.getAttribute(\'aria-label\') || \'\'; return { text: norm(rawTxt), type: (b.type || \'\').toLowerCase(), automationId: b.getAttribute(\'data-automation-id\') || \'\', disabled: Boolean(b.disabled || b.getAttribute(\'aria-disabled\') === \'true\'), inPhonePicker, rect: rect(b) }; }).filter((b) => b.text.length > 0 && b.text.length < 80 && !b.inPhonePicker).slice(0, 45);',
+  '  const rawButtons = roots.flatMap((r) => [...r.querySelectorAll(\'button, [role="button"], input[type="submit"], a#st-apply, a.js-oneclick, a.button.submit, button.submit, a[href*="/apply"], spl-button, oc-button, [data-ui*="submit" i], [data-ui*="apply" i], [data-qa*="submit" i], [data-automation-id="adventureButton"], [data-automation-id="applyManually"], [data-automation-id="bottom-navigation-next-button"]\')]).filter(vis).map((b) => { const inPhonePicker = Boolean(closestShadow(b, \'spl-phone-field, [class*="phone"], [class*="iti"]\')); const rawTxt = b.innerText || b.shadowRoot?.textContent || b.textContent || b.value || b.getAttribute(\'aria-label\') || \'\'; return { text: norm(rawTxt), type: (b.type || \'\').toLowerCase(), automationId: b.getAttribute(\'data-automation-id\') || \'\', dataUi: b.getAttribute(\'data-ui\') || \'\', disabled: Boolean(b.disabled || b.getAttribute(\'aria-disabled\') === \'true\'), inPhonePicker, rect: rect(b) }; }).filter((b) => b.text.length > 0 && b.text.length < 80 && !b.inPhonePicker);',
+  '  const isSubLike = (b) => b.type === \'submit\' || /submit|apply|send|continue|save/i.test(b.text) || /submit|apply/i.test(b.dataUi || \'\');',
+  '  const buttons = [...rawButtons.filter(isSubLike), ...rawButtons.filter((b) => !isSubLike(b))].slice(0, 60);',
   '  const hiddenSubmit = roots.some((r) => [...r.querySelectorAll(\'button[type="submit"], input[type="submit"], button.submit\')].some((b) => /submit|apply|\\bsend\\b/i.test(norm(b.innerText || b.value || \'\'))));',
-  '  const errors = roots.flatMap((r) => [...r.querySelectorAll(\'[role="alert"], .field-error, .error-message, .helper-text--error, .label--error, .validation-error, .select__control--error, [class*="validationError"], [aria-invalid="true"]\')]).filter(vis).map((e) => norm(e.innerText)).filter((t) => t.length > 1 && t.length < 300).slice(0, 20);',
+  '  const errContainers = roots.flatMap((r) => [...r.querySelectorAll(\'[role="alert"], .field-error, .error-message, .helper-text--error, .label--error, .validation-error, [class*="validationError"]\')]).filter(vis).map((e) => norm(e.innerText)).filter((t) => t.length > 1 && t.length < 300);',
+  '  const errInvalid = roots.flatMap((r) => [...r.querySelectorAll(\'[aria-invalid="true"], .select__control--error\')]).filter((e) => vis(e) && !/^(INPUT|SELECT|TEXTAREA)$/i.test(e.tagName) && (e.classList?.contains(\'select__control--error\') || !e.closest?.(\'.select__control\'))).map((e) => norm(e.innerText)).filter((t) => t.length > 1 && t.length < 300 && /required|invalid|please\\s+(?:enter|select|provide|complete|fix|fill)|error|must\\s+be|exceeds|cannot|can\'t|too\\s+(?:short|long)|missing|recaptcha|captcha|not\\s+valid/i.test(t));',
+  '  const errors = [...new Set([...errContainers, ...errInvalid])].slice(0, 20);',
   "  const bodyText = norm(document.body?.innerText || '').slice(0, 6000);",
   "  const shadowText = norm(roots.slice(1).map((r) => r.textContent || '').filter(Boolean).join(' ')).slice(0, 6000);",
   "  const fullText = norm(document.title + ' ' + bodyText + ' ' + shadowText);",
   "  const closedDetected = /job posting you are looking for is no longer open|sorry,?\\s*this job has expired|this job has expired|this job is no longer available|no longer accepting applications|position has been filled|form has been expired|session has expired|due to inactivity/i.test(fullText);",
-  "  const iframes = [...document.querySelectorAll('iframe')].map((f) => { const r = f.getBoundingClientRect(); return { src: f.src || '', title: f.title || '', w: r.width, h: r.height }; });",
+  "  const iframes = [...document.querySelectorAll('iframe')].map((f) => { const r = f.getBoundingClientRect(); const cs = getComputedStyle(f); const fVis = r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity || 1) > 0; return { src: f.src || '', title: f.title || '', w: r.width, h: r.height, vis: fVis }; });",
   "  const ghScriptSrc = [...document.querySelectorAll('script[src*=\"greenhouse.io\"]')].map((s) => s.src || '').find((s) => /[?&]for=/.test(s)) || '';",
-  '  const captchaDetected = iframes.some((f) => { const t = f.src + \' \' + f.title; if (/hcaptcha|turnstile|arkoselabs/i.test(t) && (f.w > 20 || f.h > 20)) return true; if (/recaptcha/i.test(t) && /bframe/i.test(t) && f.w > 120 && f.h > 120) return true; if (/recaptcha\\/api2?\\/anchor/i.test(t) && !/size=invisible/i.test(t) && f.w > 180 && f.h > 50) return true; return false; }) || [...document.querySelectorAll(\'[class*="h-captcha"], [class*="cf-turnstile"], [class*="g-recaptcha"]\')].some((el) => el.getAttribute(\'data-size\') !== \'invisible\' && vis(el));',
+  '  const captchaDetected = iframes.some((f) => { if (!f.vis) return false; const t = f.src + \' \' + f.title; if (/hcaptcha|turnstile|arkoselabs/i.test(t) && (f.w > 20 || f.h > 20)) return true; if (/recaptcha/i.test(t) && /bframe/i.test(t) && f.w > 180 && f.h > 180) return true; if (/recaptcha\\/(?:api2?|enterprise)\\/anchor/i.test(t) && !/size=invisible/i.test(t) && f.w > 180 && f.h > 50) return true; return false; }) || [...document.querySelectorAll(\'[class*="h-captcha"], [class*="cf-turnstile"], [class*="g-recaptcha"]\')].some((el) => el.getAttribute(\'data-size\') !== \'invisible\' && !/grecaptcha-badge|g-recaptcha-response/i.test(String(el.className || \'\')) && vis(el));',
   '  const securityCodePrompt = /security code|verification code|enter the code|emailed you a code/i.test(bodyText);',
   "  return { url: location.href, title: document.title, fields, buttons, hiddenSubmit, errors, iframes, ghScriptSrc, captchaDetected, securityCodePrompt, closedDetected, bodySnippet: (bodyText || shadowText).slice(0, 1200) };",
   '})()'
 );
 // __PART2__
+
+export function detectVisibleCaptchaInIframes(iframes = []) {
+  return iframes.some((f) => {
+    if (!f || !f.vis) return false;
+    const t = `${f.src || ''} ${f.title || ''}`;
+    if (/hcaptcha|turnstile|arkoselabs/i.test(t) && (f.w > 20 || f.h > 20)) return true;
+    if (/recaptcha/i.test(t) && /bframe/i.test(t) && f.w > 180 && f.h > 180) return true;
+    if (/recaptcha\/(?:api2?|enterprise)\/anchor/i.test(t) && !/size=invisible/i.test(t) && f.w > 180 && f.h > 50) return true;
+    return false;
+  });
+}
 
 export function classifyPageState(snap) {
   const url = String(snap.url || '').toLowerCase();
@@ -183,8 +200,10 @@ export function classifyPageState(snap) {
   );
   if (isGhErrorOrBoardRoot) return 'CLOSED_OR_EXPIRED';
   const hasActionBtn = (snap.buttons || []).some((b) => /submit|apply|next|continue|\bsend\b|save and continue/i.test(b.text)) || Boolean(snap.hiddenSubmit);
+  const hasResumeInput = (snap.fields || []).some((f) => f.type === 'file' && !/cover/i.test(`${f.name || ''} ${f.id || ''} ${f.label || ''}`));
+  const hasSubmitAppBtn = (snap.buttons || []).some((b) => !b.disabled && /submit\s+application|send\s+application|apply\s+now/i.test(b.text));
   const hasForm = ((snap.fields || []).length >= 2 && hasActionBtn) || (snap.fields || []).length >= 4;
-  if (/thank you for applying|application submitted|application has been received|we have received your application|you have already applied|already applied/i.test(txt) && !hasForm) return 'APPLIED_CONFIRMATION';
+  if (/thank you for applying|application submitted|application has been (?:submitted|received)|your application was (?:submitted|received)|we(?:'ve| have) received your application|you have already applied|already applied/i.test(txt) && (!hasForm || (!hasResumeInput && !hasSubmitAppBtn))) return 'APPLIED_CONFIRMATION';
   if ((snap.closedDetected && !hasForm) || /oneclick-ui\/session\/expired/i.test(url) || (/^https?:\/\/[^/]+\.breezy\.hr\/?(?:\?.*)?$/i.test(url) && !hasForm) || (/job posting you are looking for is no longer open|sorry,?\s*this job has expired|this job is no longer available|no longer accepting applications|no longer available|position has been filled|job not found|page not found|\b404\b|form has been expired|session has expired|due to inactivity|this job has expired/i.test(txt) && !hasForm)) return 'CLOSED_OR_EXPIRED';
   const isWorkdayAuth = /myworkday(?:jobs|site)\.com/i.test(url) && /\bcreate account\b/i.test(txt) && /\bsign in\b/i.test(txt) && ((snap.fields || []).length <= 5 || /\bverify new password\b/i.test(txt));
   // Workday apply URLs that render only the careers chrome (Sign In / Search, no form fields) are sign-in-gated, not form failures.
@@ -274,6 +293,43 @@ async function inspectOopifEmbedTarget(port, embedUrl, pageUrl) {
   }
 }
 
+const INTERACTIVE_AX_ROLES = /^(?:textbox|combobox|listbox|option|checkbox|radio|spinbutton|switch|button)$/i;
+
+/**
+ * Extract compact interactive role+name references from CDP Accessibility.getFullAXTree nodes
+ * for zero-vision targeting of custom ARIA comboboxes/listboxes (Greenhouse React-Select / Workday).
+ */
+export function extractCompactAxControls(axNodes, { limit = 60, includeOptions = true } = {}) {
+  const out = [];
+  for (const n of axNodes || []) {
+    if (n?.ignored) continue;
+    const role = String(n?.role?.value || '').trim();
+    if (!INTERACTIVE_AX_ROLES.test(role)) continue;
+    if (!includeOptions && /^option$/i.test(role)) continue;
+    const name = sanitizeUntrustedWebText(n?.name?.value || '', 120);
+    const val = sanitizeUntrustedWebText(n?.value?.value || '', 120);
+    if (!name && !val) continue;
+    const props = {};
+    if (Array.isArray(n?.properties)) {
+      for (const p of n.properties) {
+        if (p?.name === 'expanded' || p?.name === 'checked' || p?.name === 'selected' || p?.name === 'required' || p?.name === 'disabled') {
+          if (p.value?.value !== undefined) props[p.name] = p.value.value;
+        }
+      }
+    }
+    out.push({
+      ref: `ax${out.length}`,
+      role: role.toLowerCase(),
+      name: name.slice(0, 120),
+      ...(val ? { value: val.slice(0, 120) } : {}),
+      ...(Object.keys(props).length ? props : {}),
+      backendDOMNodeId: n.backendDOMNodeId || null,
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 export async function inspectTab(opts = {}) {
   const port = Number(opts.port || DEFAULT_CDP_PORT);
   const targets = await listTargets(port);
@@ -282,20 +338,17 @@ export async function inspectTab(opts = {}) {
   const cdp = await connectCdp(target.webSocketDebuggerUrl);
   try {
     let snap = await cdp.evalJs(PAGE_EXTRACT_EXPR, { timeout: 12000 });
-    // AXTree fallback enrichment when DOM field extraction finds 0 interactive controls or opts.axTree is requested
-    if (opts.axTree || ((snap.fields || []).length === 0 && !snap.closedDetected)) {
+    // AXTree lightweight role+name enrichment when requested, DOM finds 0 fields, or custom ARIA widgets lack labels.
+    const hasUnlabeledAria = (snap.fields || []).some((f) => (f.widget === 'combobox' || f.widget === 'aria_listbox') && !f.label);
+    if (opts.axTree || hasUnlabeledAria || ((snap.fields || []).length === 0 && !snap.closedDetected)) {
       try {
-        const ax = await cdp.send('Accessibility.getFullAXTree', { depth: 8 }, 5000);
-        const interactiveAx = [];
-        for (const n of ax?.nodes || []) {
-          const role = n?.role?.value || '';
-          if (!/^(textbox|combobox|listbox|checkbox|radio|spinbutton|switch)$/i.test(role)) continue;
-          const name = String(n?.name?.value || '').trim();
-          const val = String(n?.value?.value || '').trim();
-          if (n.ignored || (!name && !val)) continue;
-          interactiveAx.push({ role, name: name.slice(0, 120), value: val.slice(0, 120), backendDOMNodeId: n.backendDOMNodeId || null });
+        const axStart = Date.now();
+        const ax = await cdp.send('Accessibility.getFullAXTree', { depth: 10 }, 5000);
+        const interactiveAx = extractCompactAxControls(ax?.nodes || [], { limit: 60, includeOptions: Boolean(opts.axTree) });
+        if (interactiveAx.length) {
+          snap.axControls = interactiveAx;
+          snap.axMeta = { totalNodes: (ax?.nodes || []).length, emitted: interactiveAx.length, ms: Date.now() - axStart };
         }
-        if (interactiveAx.length) snap.axControls = interactiveAx.slice(0, 40);
       } catch {}
     }
     let embedUrl = deriveCustomEmbedUrl(snap);
@@ -384,13 +437,19 @@ export function formatBlindReport(report) {
   lines.push('FIELDS: total=' + fields.length + ' unresolved=' + fields.filter((f) => f.empty && f.required).length);
   lines.push(...shown.slice(0, 60));
   if ((report.buttons || []).length) lines.push('BUTTONS: ' + report.buttons.slice(0, 8).map((b) => '"' + b.text + '"@' + (b.rect ? b.rect.cx + ',' + b.rect.cy : '')).join(', '));
+  if ((report.axControls || []).length) {
+    lines.push('AX_REFS: ' + report.axControls.length + (report.axMeta ? ' (' + report.axMeta.ms + 'ms/' + report.axMeta.totalNodes + 'nodes)' : ''));
+    for (const ax of report.axControls.slice(0, 12)) {
+      lines.push('  ' + ax.ref + ' ' + ax.role + (ax.required ? '*' : '') + ' "' + ax.name + '"' + (ax.value ? ' = ' + JSON.stringify(ax.value) : ''));
+    }
+  }
   return lines.join('\n');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
   const args = process.argv.slice(2);
   const argVal = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : ''; };
-  inspectTab({ port: Number(argVal('--port') || DEFAULT_CDP_PORT), targetId: argVal('--target'), match: argVal('--match'), url: argVal('--url'), noMeta: args.includes('--no-meta'), shot: args.includes('--shot') })
+  inspectTab({ port: Number(argVal('--port') || DEFAULT_CDP_PORT), targetId: argVal('--target'), match: argVal('--match'), url: argVal('--url'), noMeta: args.includes('--no-meta'), shot: args.includes('--shot'), axTree: args.includes('--ax') })
     .then((r) => {
       if (args.includes('--json')) console.log(JSON.stringify(r, null, 2));
       else console.log(formatBlindReport(r));

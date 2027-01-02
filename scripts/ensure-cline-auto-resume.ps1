@@ -1,4 +1,5 @@
 # Ensures up to 2 concurrent Cline Auto-Resume watchers (bound to Jobscraper-next) run when Cline/VS Code hosts are open.
+if ((Test-Path -LiteralPath 'D:\Jobscraper-next\PAUSE_CLINE_AUTORESUME.flag') -or (Test-Path -LiteralPath 'D:\cline-auto-resume\PAUSE_CLINE_AUTORESUME.flag')) { exit 0 }
 $clineDir = 'D:\cline-auto-resume'
 $scriptPath = Join-Path $clineDir 'cline_auto_continue.py'
 if (-not (Test-Path -LiteralPath $scriptPath)) { exit 0 }

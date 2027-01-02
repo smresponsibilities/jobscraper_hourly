@@ -93,7 +93,7 @@ export function composeTailored4SentenceColdEmail(
   const cleanRole = (roleTitle || '').trim() || 'Software Engineer';
   const { project, proofLine } = getArchetypeProject(archetype);
 
-  const subject = `Applied: ${cleanRole} at ${cleanCompany} — Shivam Mahajan (Morgan Stanley / 9.35 CGPA)`;
+  const subject = `${cleanRole} at ${cleanCompany} — Shivam Mahajan`.slice(0, 62);
 
   const hasHook = Boolean(contact && (contact.discoveryStep || contact.personRole));
   const hookOpener = hasHook
@@ -106,10 +106,10 @@ export function composeTailored4SentenceColdEmail(
       })
     : undefined;
 
-  const sentence1 = `I recently submitted my application for the ${cleanRole} role at ${cleanCompany} and wanted to reach out directly to express my strong enthusiasm for what your engineering team is building.`;
-  const sentence2 = `Currently a Technology Apprentice at Morgan Stanley (graduating B.E. CSE from Chitkara University with a 9.35/10.0 CGPA), I engineer customer-facing data pipelines and microservices processing 5,000,000+ daily events.`;
-  const sentence3 = `Relevant to ${cleanCompany}'s focus, I built the ${project} (${proofLine}, portfolio at https://shivammahajan.com/projects/).`;
-  const sentence4 = `Based in Bengaluru with immediate availability and 1,255+ consecutive days of coding commitment, I would welcome the opportunity to discuss how my hands-on background can add immediate value to ${cleanCompany}.`;
+  const sentence1 = `I applied for the ${cleanRole} role at ${cleanCompany} and wanted to reach out directly.`;
+  const sentence2 = `I completed a 1-year Technology Apprenticeship at Morgan Stanley (Aug 2025 to Aug 2026; B.E. CSE, Chitkara University, 9.35/10.0 CGPA), building Kafka, PySpark, and Azure Snowflake pipelines handling 5M+ events with zero row loss.`;
+  const sentence3 = `For ${cleanCompany}, the closest match is ${project} (${proofLine}; https://shivammahajan.com/projects/).`;
+  const sentence4 = `Based in Bengaluru with immediate availability — open to a quick look at my resume?`;
 
   const body = hasHook && hookOpener
     ? [
@@ -171,7 +171,8 @@ export async function resolveEmployerDomain(company: string, jobUrl?: string): P
 
 export async function backfillAppliedOutreachLeads(
   dbPath = 'state/autoapply/portal-review/queue.sqlite',
-  leadsPath = 'state/autoapply/portal-review/outreach-leads.json'
+  leadsPath = 'state/autoapply/portal-review/outreach-leads.json',
+  maxNew = 50
 ): Promise<{ totalApplied: number; existingLeads: number; newlyAdded: number }> {
   if (!fs.existsSync(dbPath)) {
     console.warn(`[OUTREACH_BACKFILL] Database not found at ${dbPath}`);
@@ -209,6 +210,7 @@ export async function backfillAppliedOutreachLeads(
   let newlyAdded = 0;
 
   for (const row of rows) {
+    if (newlyAdded >= maxNew) break;
     let payloadObj: any = {};
     try {
       payloadObj = JSON.parse(row.payload || '{}');
@@ -326,6 +328,10 @@ export async function backfillAppliedOutreachLeads(
     leads.push(lead);
     existingMap.add(key);
     newlyAdded++;
+    if (newlyAdded % 10 === 0) {
+      fs.mkdirSync(path.dirname(leadsPath), { recursive: true });
+      fs.writeFileSync(leadsPath, JSON.stringify(leads, null, 2), 'utf8');
+    }
   }
 
   fs.mkdirSync(path.dirname(leadsPath), { recursive: true });
@@ -336,5 +342,7 @@ export async function backfillAppliedOutreachLeads(
 }
 
 if (process.argv[1] && (process.argv[1].endsWith('backfill-applied-outreach.ts') || process.argv[1].endsWith('backfill-applied-outreach.js'))) {
-  backfillAppliedOutreachLeads().catch(console.error);
+  const limIdx = process.argv.indexOf('--limit');
+  const maxNew = limIdx >= 0 && process.argv[limIdx + 1] ? Number(process.argv[limIdx + 1]) : 40;
+  backfillAppliedOutreachLeads('state/autoapply/portal-review/queue.sqlite', 'state/autoapply/portal-review/outreach-leads.json', Number.isFinite(maxNew) && maxNew > 0 ? maxNew : 40).catch(console.error);
 }

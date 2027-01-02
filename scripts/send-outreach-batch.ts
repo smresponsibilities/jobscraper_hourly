@@ -24,6 +24,7 @@ import {
 import {
   isDay5FollowUpEligible,
   buildDay5FollowUpDraft,
+  buildMultiTouchFollowUpDraft,
 } from '../src/outreach/follow-up-sequencer.js';
 import {
   verifyMailboxExistsBeforeSend,
@@ -299,37 +300,46 @@ export async function runOutreachBatch(options: {
   let sentCount = 0;
   let skippedCount = 0;
 
-  // GEN-464: Day-5 Follow-up branch
+  // GEN-464 / 2026 4-touch cadence (Day 3 Touch 2, Day 8 Touch 3, Day 14 Touch 4)
   if (options.followUps) {
     const now = Date.now();
-    const fiveDaysMs = 5 * 86_400_000;
 
     for (const entry of ledger.records) {
       if (resultItems.filter((i) => i.status !== 'skipped').length >= limit) {
         break;
       }
 
-      const eligibility = isDay5FollowUpEligible(entry, lifecycleEvents, now);
-      if (!eligibility.eligible) {
-        if (eligibility.reason?.startsWith('suppressed_by_inbox_lifecycle')) {
+      const company = (entry.company || '').trim();
+      const domain = (entry.domain || '').trim().toLowerCase();
+      const email = (entry.targetEmail || '').trim().toLowerCase();
+      const roleTitle = (entry.roleTitle || '').trim();
+
+      const draftResult = buildMultiTouchFollowUpDraft(
+        {
+          company,
+          roleTitle,
+          domain,
+          followUpCount: entry.followUpCount,
+        },
+        entry.sentAt,
+        lifecycleEvents,
+        now
+      );
+      if (!draftResult.eligible) {
+        if (draftResult.reason?.startsWith('suppressed_by_inbox_lifecycle')) {
           resultItems.push({
-            company: entry.company,
-            targetEmail: entry.targetEmail,
-            roleTitle: entry.roleTitle,
+            company,
+            targetEmail: email,
+            roleTitle,
             archetype: entry.archetype,
             resumePdf: entry.resumePdf || '',
             status: 'skipped',
-            reason: eligibility.reason,
+            reason: draftResult.reason,
           });
           skippedCount++;
         }
         continue;
       }
-
-      const company = (entry.company || '').trim();
-      const domain = (entry.domain || '').trim().toLowerCase();
-      const email = (entry.targetEmail || '').trim().toLowerCase();
-      const roleTitle = (entry.roleTitle || '').trim();
 
       const domainKey = domain.toLowerCase();
       const companyKey = company.toLowerCase();
@@ -343,28 +353,20 @@ export async function runOutreachBatch(options: {
           ? entry.resumePdf
           : resolveResumeAttachmentForArchetype(entry.archetype);
 
-      const draftResult = buildDay5FollowUpDraft(
-        {
-          company,
-          roleTitle,
-          domain,
-          followUpCount: entry.followUpCount,
-        },
-        entry.sentAt,
-        lifecycleEvents,
-        now
-      );
       const followUpDraft = {
-        subject: draftResult.subject || `Re: Applied for ${roleTitle} — Shivam Mahajan (Morgan Stanley / CSE '26)`,
+        touchNumber: draftResult.touchNumber || 2,
+        subject: draftResult.subject || `Re: ${roleTitle} at ${company}`,
         body: draftResult.body || composeDay5FollowUpWithNewProof({ company, roleTitle }).body,
       };
+      const subjLen = followUpDraft.subject.length;
+      const bodyWords = followUpDraft.body.split(/\s+/).filter(Boolean).length;
 
       seenDomainsInBatch.add(domainKey);
       seenCompaniesInBatch.add(companyKey);
 
       if (dryRun) {
         console.log(
-          `[OUTREACH_FOLLOWUP_DRY_RUN] Day-5 Follow-up verified: ${company} | ${roleTitle} -> ${email} | Resume: ${path.basename(resumePdf)}`
+          `[OUTREACH_FOLLOWUP_DRY_RUN] Touch ${followUpDraft.touchNumber} verified: ${company} | ${roleTitle} -> ${email} | subjLen=${subjLen} bodyWords=${bodyWords} | Resume: ${path.basename(resumePdf)}`
         );
         resultItems.push({
           company,
@@ -484,7 +486,7 @@ export async function runOutreachBatch(options: {
   const rawLeads: OutreachLeadItem[] = JSON.parse(fs.readFileSync(leadsPath, 'utf8'));
   const quantTier1LeadRe = /\b(?:point72|squarepoint|imc|aqr|qube|worldquant|jump\s*trading|hudson\s+river|akuna|tower\s+research|jane\s+street|drw|five\s+rings|xtx|citadel|two\s+sigma|openai|anthropic|databricks|snowflake|confluent|cloudflare|google|meta|microsoft|amazon|nvidia)\b/i;
   const nonFitLeadRe = /\b(?:audio\s+transcription|voice\s+act|appointment\s+setter|freelance\s+ai\s+trainer|data\s+annotat|nurse|therapist|accountant|legal\s+counsel|endeavor\s+it|welo\s+global)\b/i;
-  const freemailDomainRe = /^(?:gmail\.com|yahoo\.com|outlook\.com|hotmail\.com|icloud\.com|proton\.me|protonmail\.com)$/i;
+  const freemailDomainRe = /^(?:gmail\.com|googlemail\.com|yahoo\.com|yahoo\.co\.in|rediffmail\.com|outlook\.com|hotmail\.com|live\.com|msn\.com|icloud\.com|me\.com|aol\.com|proton\.me|protonmail\.com|1point3acres\.com|gutenberg\.org)$/i;
   const leads = [...rawLeads].sort((a, b) => {
     const qa = quantTier1LeadRe.test(String(a.company || '')) ? 1 : 0;
     const qb = quantTier1LeadRe.test(String(b.company || '')) ? 1 : 0;

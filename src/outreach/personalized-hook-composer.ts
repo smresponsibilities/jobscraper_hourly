@@ -45,13 +45,46 @@ export function composeTechnicalOpenerHook(input: HookInput): string {
   return `${greeting}\n\nI recently submitted my application for the ${input.roleTitle} role at ${input.company} and wanted to share a quick overview of my production engineering work.`;
 }
 
+function clampSubject(raw: string, maxLen = 62): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  const cut = clean.slice(0, maxLen - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  return (lastSpace > 24 ? cut.slice(0, lastSpace) : cut).replace(/[\s—,-]+$/, '') + '…';
+}
+
 export function composeDay5FollowUpWithNewProof(input: HookInput): { subject: string; body: string } {
+  const firstName = input.personName?.trim() ? input.personName.trim().split(/\s+/)[0] : '';
+  const hi = firstName && !/^(unknown|team|hiring|talent|there)$/i.test(firstName) ? `Hi ${firstName},` : `Hi ${input.company} team,`;
   return {
-    subject: `Re: Applied for ${input.roleTitle} — Shivam Mahajan (Morgan Stanley / CSE '26)`,
+    subject: clampSubject(`Re: ${input.roleTitle} at ${input.company}`),
     body:
-      `Following up briefly on my application for the ${input.roleTitle} role at ${input.company}.\n\n` +
-      `In addition to my work at Morgan Stanley (engineering Apache Kafka, PySpark, and Azure Snowflake CIAM pipelines processing 5,000,000+ events with zero row-count tolerance), ` +
-      `I also recently open-sourced a high-concurrency WebSocket engine (QuizDeck, benchmarked for 500 concurrent users at 31 ms latency) and a bidirectional ClickHouse OLAP ingestion tool (shivammahajan.com/projects/).\n\n` +
-      `I am based in Bengaluru with immediate (0-day) availability and would welcome a brief conversation if my background aligns with your team's roadmap.\n\nBest regards,\nShivam Mahajan`,
+      `${hi}\n\n` +
+      `Quick follow-up on my ${input.roleTitle} application. Beyond my 1-year Morgan Stanley apprenticeship (Kafka, PySpark, Azure Snowflake, 5M+ events reconciled with zero row loss), ` +
+      `I shipped QuizDeck (WebSocket engine, 500 concurrent users at 31 ms latency) and Chaincode (15+ REST APIs, 3rd/200+ HackIndia) at https://shivammahajan.com/projects/.\n\n` +
+      `Based in Bengaluru, available immediately. Open to a brief look at my resume?\n\n` +
+      `Best,\nShivam Mahajan`,
+  };
+}
+
+export function composeTouch2ThreadNudge(input: HookInput): { subject: string; body: string } {
+  const firstName = input.personName?.trim() ? input.personName.trim().split(/\s+/)[0] : '';
+  const hi = firstName && !/^(unknown|team|hiring|talent|there)$/i.test(firstName) ? `Hi ${firstName},` : `Hi ${input.company} team,`;
+  return {
+    subject: clampSubject(`Re: ${input.roleTitle} at ${input.company}`),
+    body:
+      `${hi} bumping this briefly in case it got buried. Are you still hiring for the ${input.roleTitle} role this month? Happy to share a 1-page summary or code sample.\n\n` +
+      `Best,\nShivam Mahajan`,
+  };
+}
+
+export function composeTouch4Breakup(input: HookInput): { subject: string; body: string } {
+  const firstName = input.personName?.trim() ? input.personName.trim().split(/\s+/)[0] : '';
+  const hi = firstName && !/^(unknown|team|hiring|talent|there)$/i.test(firstName) ? `Hi ${firstName},` : `Hi ${input.company} team,`;
+  return {
+    subject: clampSubject(`Closing the loop — ${input.roleTitle}`),
+    body:
+      `${hi} I will assume timing is not right for the ${input.roleTitle} role and close the loop here. If a backend, data, or AI systems opening comes up in Bengaluru, feel free to reply anytime.\n\n` +
+      `Best,\nShivam Mahajan`,
   };
 }

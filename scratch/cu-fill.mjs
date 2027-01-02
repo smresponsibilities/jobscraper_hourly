@@ -5,10 +5,45 @@ import { fileURLToPath } from 'node:url';
 import { activateTab, connectCdp, DEFAULT_CDP_PORT, ensureAnchorAndCloseTab, listTargets, navigateTab, pickTarget } from './lib/cdp.mjs';
 import { formatBlindReport, inspectTab } from './cu-inspect.mjs';
 import { buildQaDocumentation } from '../scripts/document-qa.mjs';
-import { matchConsentOption, matchOption, matchUnlistedSchoolOption, loadCandidate, resolveBatch } from './lib/value-finder.mjs';
-import { getImapConfig, injectGreenhouseSecurityOtp, pollGreenhouseOtp, pollWorkdayVerificationEmail } from './lib/gh-otp.mjs';
+import { isAffirmativeConsentChoice, matchConsentOption, matchOption, matchUnlistedSchoolOption, loadCandidate, resolveBatch, validatePreSubmitQuality } from './lib/value-finder.mjs';
+import { getImapConfig, injectGreenhouseSecurityOtp, pollGreenhouseOtp, pollWorkdayVerificationEmail, recordConsumedOtpCode } from './lib/gh-otp.mjs';
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { captureAndRecordConfirmation } from './record-manual-confirm.mjs';
+
+/**
+ * Pick the highest-precedence submit button so top-of-page jump links like
+ * `<button type="button">Apply</button>` never outrank `<button type="submit">Submit application</button>`.
+ */
+export function pickBestSubmitButton(buttons = []) {
+  const btns = (Array.isArray(buttons) ? buttons : []).filter((b) => b && !b.disabled && !b.inPhonePicker);
+  const txtOf = (b) => String(b.text || b.value || '').trim();
+  const typeOf = (b) => String(b.type || '').toLowerCase();
+  const uiOf = (b) => String(b.dataUi || '').toLowerCase();
+  return (
+    btns.find((b) => /^(?:submit application|submit my application|submit|send application|send)$/i.test(txtOf(b))) ||
+    btns.find((b) => typeOf(b) === 'submit' && /submit|apply|send|continue|save/i.test(txtOf(b)) && !/search|filter|cancel|clear|reset/i.test(txtOf(b))) ||
+    btns.find((b) => /submit application|\bsubmit\b|send application/i.test(txtOf(b)) || /submit|apply-button/i.test(uiOf(b))) ||
+    btns.find((b) => /^(?:complete application|finish application|save and continue|continue|verify)$/i.test(txtOf(b))) ||
+    btns.find((b) => /^(?:apply now|apply)$/i.test(txtOf(b))) ||
+    null
+  );
+}
+
+export const FIND_SUBMIT_BTN_EXPR = `((doc, hint) => {
+  const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"], a.button.submit, button.submit, [data-ui*="submit" i], [data-ui*="apply" i], [data-qa*="submit" i]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
+  const t = (x) => String(x.innerText || x.value || '').trim();
+  const ty = (x) => String(x.type || '').toLowerCase();
+  const ui = (x) => String(x.getAttribute?.('data-ui') || '').toLowerCase();
+  return (
+    btns.find((x) => hint && t(x) === hint && !/^apply$/i.test(hint)) ||
+    btns.find((x) => /^(?:submit application|submit my application|submit|send application|send)$/i.test(t(x))) ||
+    btns.find((x) => ty(x) === 'submit' && /submit|apply|send|continue|save/i.test(t(x)) && !/search|filter|cancel|clear|reset/i.test(t(x))) ||
+    btns.find((x) => /submit application|\\bsubmit\\b|send application/i.test(t(x)) || /submit|apply-button/i.test(ui(x))) ||
+    btns.find((x) => /^(?:complete application|finish application|save and continue|continue|verify)$/i.test(t(x))) ||
+    btns.find((x) => /^(?:apply now|apply)$/i.test(t(x))) ||
+    null
+  );
+})`;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,6 +63,8 @@ export function isOtpSecurityField(field) {
 /** Append one bounded fill-audit JSONL entry recording per-question values, rules, and outcomes. */
 export function appendFillAuditRecord(record, auditPath = DEFAULT_FILLS_AUDIT_PATH) {
   if (!auditPath || auditPath === false) return false;
+  const u = String(record?.url || '').trim();
+  if (!record?.rowId && (!u || /^about:blank|^chrome:|^edge:/i.test(u))) return false;
   try {
     fs.mkdirSync(path.dirname(auditPath), { recursive: true });
     fs.appendFileSync(auditPath, JSON.stringify(record) + '\n', 'utf8');
@@ -185,7 +222,10 @@ async function setFileInput(cdp, field, absFilePath) {
           const acc = (el.accept || '').toLowerCase();
           const wrapTxt = (el.closest?.('.file-upload, .field, fieldset, .application-field, [data-field], [class*="field" i], li, section')?.querySelector?.('label, legend, .label, h3, h4')?.innerText || '').toLowerCase();
           const meta = [el.id, el.name, el.getAttribute('aria-label') || '', el.className || '', wrapTxt].join(' ').toLowerCase();
-          const inResumeDrop = Boolean(el.closest('spl-dropzone, [data-test*="resume" i], [class*="resume" i], [id*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
+          const isExplicitResumeSlot = /^_?systemfield_resume$|^resume$/i.test((el.id || '').trim()) || /^_?systemfield_resume$|^resume$/i.test((el.name || '').trim());
+          const inResumeDrop = isExplicitResumeSlot || Boolean(el.closest('spl-dropzone, [data-test*="resume" i], [class*="resume" i], [id*="resume" i]') || el.getRootNode()?.host?.tagName === 'SPL-DROPZONE');
+          const inAutofill = !isExplicitResumeSlot && (/\\bautofill\\b|\\bapplication\\s+limits\\b/i.test(meta) || Boolean(el.closest('[class*="autofill" i], [data-field*="autofill" i]')));
+          if (inAutofill) return false;
           const isImg = acc.includes('image/') && !acc.includes('pdf') && !acc.includes('.doc');
           const isAvatar = /\\b(avatar|photo|headshot|profile[-_ ]?(?:pic|picture|image))\\b/i.test(meta);
           const inCover = /\\bcover[-_ ]?letter\\b/i.test(meta) || Boolean(el.closest('[data-field*="cover" i], [class*="cover" i], [id*="cover" i]'));
@@ -216,6 +256,16 @@ async function setFileInput(cdp, field, absFilePath) {
     if (!objectId) continue;
     try {
       await cdp.send('DOM.setFileInputFiles', { files: [absFilePath], objectId }, 6000);
+      // Fire React synthetic input/change directly on the exact RemoteObjectId before reconciliation swaps nodes.
+      await cdp.send('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: `function() {
+          try {
+            this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            this.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          } catch {}
+        }`,
+      }, 3000).catch(() => {});
       const isCoverTarget = /cover/i.test([field.label, field.id, field.name].join(' '));
       const wantBase = path.basename(absFilePath).toLowerCase();
       const checkAttached = async (dispatchEvents = false) => cdp.evalJs(`(() => {
@@ -239,7 +289,16 @@ async function setFileInput(cdp, field, absFilePath) {
           el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
           el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
         }
-        const hasPill = roots.some((r) => [...r.querySelectorAll('.file-preview, [data-testid*="file" i], [class*="uploaded" i], [class*="filename" i], .file-upload__filename, [class*="file-upload"] button, [class*="file-upload"] a, button[aria-label*="remove" i], button[aria-label*="delete" i], button[aria-label*="replace" i]')].some((n) => {
+        const hasAshbyPill = !isCover && Boolean(wantBaseLower) && roots.some((r) => [...r.querySelectorAll('[class*="ashby-application-form-field"] span, [class*="ashby-application-form-field"] p, [class*="ashby-application-form-field"] button, [class*="ashby-application-form-field"] div')].some((n) => {
+          if (n.children && n.children.length > 2) return false;
+          if (n.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]')) return false;
+          const wrapLbl = (n.closest?.('[class*="ashby-application-form-field"]')?.querySelector?.('.ashby-application-form-question-title, label')?.textContent || '').toLowerCase();
+          if (/cover\\s*letter/.test(wrapLbl)) return false;
+          const tl = (n.innerText || n.textContent || '').trim().toLowerCase();
+          if (tl.includes(wantBaseLower)) return true;
+          return /^(?:BUTTON|A)$/.test(n.tagName) && /^(?:replace|replace\\s+file|upload\\s+another(?:\\s+file)?)$/.test(tl);
+        }));
+        const hasPill = hasAshbyPill || roots.some((r) => [...r.querySelectorAll('.file-preview, [data-testid*="file" i], [class*="uploaded" i], [class*="filename" i], .file-upload__filename, [class*="file-upload"] button, [class*="file-upload"] a, button[aria-label*="remove" i], button[aria-label*="delete" i], button[aria-label*="replace" i]')].some((n) => {
           if (!isCover && (n.closest?.('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]') || /cover[-_ ]?letter/i.test(n.closest?.('.file-upload, .field, fieldset, section')?.querySelector?.('label, legend, .label')?.innerText || ''))) return false;
           const t = (n.innerText || n.textContent || n.getAttribute?.('aria-label') || '').trim();
           const tl = t.toLowerCase();
@@ -283,7 +342,8 @@ async function setFileInput(cdp, field, absFilePath) {
       setTimeout(() => resolve(null), 5000);
     });
     onChooser = (ev) => resolver && resolver(ev);
-    cdp.on('Page.fileChooser', onChooser);
+    // Chromium's CDP event name is Page.fileChooserOpened (Page.fileChooser never fires).
+    cdp.on('Page.fileChooserOpened', onChooser);
     await cdp.send('Page.setInterceptFileChooserDialog', { enabled: true }, 4000);
     chooserEnabled = true;
     const btnTarget = await cdp.evalJs(`(() => {
@@ -305,7 +365,9 @@ async function setFileInput(cdp, field, absFilePath) {
         const ctx = (e.closest('[data-field], [id], [class]')?.outerHTML?.slice(0, 240) || '') + ' ' + txt + ' ' + forAttr + ' ' + fieldWrapTxt;
         const nearCover = /\\bcover[-_ ]?letter\\b/i.test(ctx) || Boolean(e.closest('[data-field*="cover" i], [id*="cover" i], [class*="cover" i]'));
         const nearAvatar = /\\b(?:avatar|headshot|profile[-_ ]?photo)\\b/i.test(ctx);
-        const nearResume = /\\b(?:resume|cv)\\b/i.test(ctx) || Boolean(e.closest('[data-field*="resume" i], [id*="resume" i], [class*="resume" i], spl-dropzone'));
+        const nearAutofill = /\\bautofill\\b|\\bapplication\\s+limits\\b/i.test(ctx) || Boolean(e.closest('[class*="autofill" i], [data-field*="autofill" i]'));
+        const nearResume = !nearAutofill && (/\\b(?:resume|cv)\\b/i.test(ctx) || Boolean(e.closest('[data-field*="resume" i], [id*="resume" i], [class*="resume" i], spl-dropzone')));
+        if (nearAutofill) continue;
         if (!isCoverTarget && ((nearCover && !nearResume) || nearAvatar)) continue;
         if (isCoverTarget && !nearCover) continue;
         scored.push({ el: e, score: (nearResume ? 10 : 0) + (e.tagName === 'BUTTON' ? 2 : 0) });
@@ -337,7 +399,7 @@ async function setFileInput(cdp, field, absFilePath) {
       }
     }
   } catch {} finally {
-    if (onChooser) cdp.off('Page.fileChooser', onChooser);
+    if (onChooser) cdp.off('Page.fileChooserOpened', onChooser);
     if (chooserEnabled) await cdp.send('Page.setInterceptFileChooserDialog', { enabled: false }, 3000).catch(() => {});
   }
 
@@ -447,8 +509,14 @@ async function setStandardControl(cdp, field, val) {
     const isNumericOrCurrency = inputType === 'number' || /\\b(salary|ctc|compensation|pay|remuneration|notice|days|years?|cgpa|gpa|zip|postal|code)\\b/i.test(telMeta);
     const dWant = strVal.replace(/\\D/g, '');
     const dGot = String(el.value || '').replace(/\\D/g, '');
-    const okNumeric = isNumericOrCurrency && /^[\\d,.\\s]+$/.test(strVal) && /^[\\d,.\\s]+$/.test(String(el.value || ''))
-      && strVal.replace(/[,\\s]/g, '') === String(el.value || '').replace(/[,\\s]/g, '');
+    const curOf = (s) => (String(s || '').match(/\\b(USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF)\\b/i)?.[1] || '').toUpperCase();
+    const stripCur = (s) => String(s || '').replace(/\\b(?:USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF)\\b/gi, '').replace(/[$₹€£¥,\\s]/g, '');
+    const curWant = curOf(strVal);
+    const curGot = curOf(el.value);
+    const sWantNum = stripCur(strVal);
+    const sGotNum = stripCur(el.value);
+    const curOk = !curWant || !curGot || curWant === curGot;
+    const okNumeric = Boolean(curOk && sWantNum && sGotNum && /^-?\\d+(?:\\.\\d+)?$/.test(sWantNum) && /^-?\\d+(?:\\.\\d+)?$/.test(sGotNum) && Number(sWantNum) === Number(sGotNum) && (isNumericOrCurrency || /^[$₹€£¥\\d,.\\s-]+(?:\\s*(?:USD|INR|EUR|GBP|CAD|AUD|SGD|AED|JPY|CNY|CHF))?$/i.test(strVal.trim())));
     const okVal = isTelField
       ? Boolean(dGot && dWant && (dGot === dWant || dGot.endsWith(dWant)))
       : (el.value === strVal || norm(el.value) === norm(strVal) || okNumeric);
@@ -520,6 +588,18 @@ async function setLeverLocation(cdp, field, val) {
       if (hidVal.trim().startsWith('{') || query === 'Bangalore') {
         return { ok: true, actual: picked.text, leverLocation: { ...picked, selectedLocationJson: hidVal.trim().startsWith('{') } };
       }
+    } else {
+      // Keyboard fallback when Lever's autocomplete container uses custom class names.
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
+      await new Promise((r) => setTimeout(r, 150));
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+      await new Promise((r) => setTimeout(r, 450));
+      const hidVal = await cdp.evalJs(`(() => String(document.querySelector('input[name="selectedLocation"]')?.value || ''))()`, { timeout: 2500 }).catch(() => '');
+      if (hidVal.trim().startsWith('{')) {
+        return { ok: true, actual: query, leverLocation: { method: 'arrow_enter', selectedLocationJson: true } };
+      }
     }
   }
 
@@ -588,7 +668,15 @@ async function setRadioOrToggle(cdp, field, desiredValue) {
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const target = await locateTargets();
-    if (!target?.length) return { ok: false, reason: 'No radio/toggle candidates found' };
+    if (!target?.length) {
+      const axRadio = field.label ? await tryAccessibilityTreeRect(cdp, `${field.label} ${desiredValue}`).catch(() => null) : null;
+      if (axRadio) {
+        await dispatchMouseClick(cdp, axRadio.cx, axRadio.cy);
+        await new Promise((r) => setTimeout(r, 320));
+        return { ok: true, actual: String(desiredValue), method: 'ax_radio_fallback' };
+      }
+      return { ok: false, reason: 'No radio/toggle candidates found' };
+    }
     const m = matchOption(desiredValue, target.map((c) => c.label), field);
     if (!m) return { ok: false, reason: `No radio option match for "${desiredValue}"` };
     const chosen = target[m.option.index];
@@ -615,6 +703,13 @@ async function setRadioOrToggle(cdp, field, desiredValue) {
         clickEl.scrollIntoView({ behavior: 'instant', block: 'center' });
         clickEl.click();
         if (hit !== clickEl && !hit.checked) hit.click();
+        if (hit.tagName === 'INPUT' && hit.type === 'radio' && !hit.checked) {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
+          if (setter) setter.call(hit, true);
+          else hit.checked = true;
+          hit.dispatchEvent(new Event('input', { bubbles: true }));
+          hit.dispatchEvent(new Event('change', { bubbles: true }));
+        }
         return true;
       })()`, { timeout: 3500 }).catch(() => false);
     }
@@ -773,9 +868,9 @@ async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
       if (nextBtn) nextBtn.click();
     })()`, { timeout: 3000 }).catch(() => {});
     await new Promise((r) => setTimeout(r, 2000));
-    const otpMail = await pollWorkdayVerificationEmail({ hostHint: host, sinceMs: authStartedAt, maxWaitMs: 28_000 }).catch(() => ({ found: false }));
+    const otpMail = await pollWorkdayVerificationEmail({ hostHint: host, sinceMs: authStartedAt, maxWaitMs: 28_000, markConsumed: false }).catch(() => ({ found: false }));
     if (otpMail?.found && otpMail.otpCode) {
-      await cdp.evalJs(`(() => {
+      const injected = await cdp.evalJs(`(() => {
         const inp = document.querySelector('input[autocomplete="one-time-code"]:not([data-automation-id="beecatcher"]), input[data-automation-id*="verificationCode" i], input[name*="otp" i], input[id*="otp" i]');
         if (!inp) return false;
         const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -787,8 +882,9 @@ async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
         if (btn) btn.click();
         return true;
       })()`, { timeout: 3000 }).catch(() => false);
+      if (injected) recordConsumedOtpCode(otpMail.otpCode);
       await new Promise((r) => setTimeout(r, 3200));
-      return { ok: true, mode: 'candidate_profile_otp' };
+      return { ok: Boolean(injected), mode: injected ? 'candidate_profile_otp' : 'candidate_profile_otp_input_missing' };
     }
   }
 
@@ -845,9 +941,10 @@ async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
 
   const bodyNeedsVerify = await cdp.evalJs(`(() => /check (?:your )?email|verify (?:your )?account|activation link|verification code/i.test(document.body?.innerText || ''))()`, { timeout: 2500 }).catch(() => false);
   if (bodyNeedsVerify && getImapConfig().configured) {
-    const mail = await pollWorkdayVerificationEmail({ hostHint: host, sinceMs: authStartedAt, maxWaitMs: 28_000 }).catch(() => ({ found: false }));
+    const mail = await pollWorkdayVerificationEmail({ hostHint: host, sinceMs: authStartedAt, maxWaitMs: 28_000, markConsumed: false }).catch(() => ({ found: false }));
     if (mail?.found && mail.activationUrl) {
       await cdp.evalJs(`(() => { location.href = ${JSON.stringify(mail.activationUrl)}; })()`, { timeout: 3000 }).catch(() => {});
+      recordConsumedOtpCode(mail.activationUrl);
       await new Promise((r) => setTimeout(r, 4000));
       if (jobUrl) {
         await cdp.evalJs(`(() => { location.href = ${JSON.stringify(jobUrl)}; })()`, { timeout: 3000 }).catch(() => {});
@@ -856,9 +953,9 @@ async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
       return { ok: true, mode: 'signup_imap_activated' };
     }
     if (mail?.found && mail.otpCode) {
-      await cdp.evalJs(`(() => {
+      const injected = await cdp.evalJs(`(() => {
         const inp = document.querySelector('input[autocomplete="one-time-code"]:not([data-automation-id="beecatcher"]), input[data-automation-id*="verificationCode" i]');
-        if (!inp) return;
+        if (!inp) return false;
         const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
         inp.focus();
         if (s) s.call(inp, ${JSON.stringify(mail.otpCode)}); else inp.value = ${JSON.stringify(mail.otpCode)};
@@ -866,9 +963,11 @@ async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
         inp.dispatchEvent(new Event('change', { bubbles: true }));
         const btn = [...document.querySelectorAll('button, input[type="submit"]')].find((b) => /verify|submit|continue|next/i.test((b.innerText || b.value || '').trim()));
         if (btn) btn.click();
-      })()`, { timeout: 3000 }).catch(() => {});
+        return true;
+      })()`, { timeout: 3000 }).catch(() => false);
+      if (injected) recordConsumedOtpCode(mail.otpCode);
       await new Promise((r) => setTimeout(r, 3200));
-      return { ok: true, mode: 'signup_imap_otp' };
+      return { ok: Boolean(injected), mode: injected ? 'signup_imap_otp' : 'signup_imap_otp_input_missing' };
     }
   }
   return { ok: true, mode: 'signup_submitted' };
@@ -906,7 +1005,7 @@ async function readMenuOpts(cdp, fieldId = '') {
       if (wrap) opts = cleanVis([...wrap.querySelectorAll('.select__menu-list [role="option"], .select__option, [role="listbox"] [role="option"], [id^="react-select-"][id*="-option-"]')]);
     }
     if (!opts.length) {
-      opts = cleanVis([...document.querySelectorAll('.select__menu-list [role="option"], .select__option, [class*="select__menu" i] [role="option"], [class*="-menu"] [class*="-option"], [role="listbox"]:not(.iti__country-list) [role="option"], [data-radix-popper-content-wrapper] [role="option"], [id^="downshift-"][role="option"], [id^="react-select-"][id*="-option-"], [id$="-listbox"] li, [id$="-listbox"] [role="option"]')]);
+      opts = cleanVis([...document.querySelectorAll('.select__menu-list [role="option"], .select__option, [class*="select__menu" i] [role="option"], [class*="-menu"] [class*="-option"], [role="listbox"]:not(.iti__country-list) [role="option"], [role="listbox"]:not(.iti__country-list) li, [role="listbox"]:not(.iti__country-list) button, [data-radix-popper-content-wrapper] [role="option"], [id^="downshift-"][role="option"], [id^="react-select-"][id*="-option-"], [id$="-listbox"] li, [id$="-listbox"] [role="option"], [class*="autocomplete" i] [role="option"], [class*="autocomplete" i] li, [class*="suggestion" i] li, [class*="ashby-application-form" i] [role="option"], [class*="ashby-application-form" i] ul li, [class*="ashby" i] [role="option"], [class*="_results_"] button, [class*="_dropdown_"] li, button[class*="_option_"], div[class*="_option_"]')]);
     }
     return opts.map((o, idx) => {
       const r = o.getBoundingClientRect();
@@ -1018,7 +1117,8 @@ async function tryReactFiberCombobox(cdp, field, desiredValue) {
     for (let hop = 0; hop < 22 && f; hop++) {
       const mp = f.memoizedProps;
       if (mp && Array.isArray(mp.options) && mp.options.length > ${m.option.index} && typeof mp.onChange === 'function') {
-        mp.onChange(mp.options[${m.option.index}], { action: 'select-option' });
+        const pickedOpt = mp.options[${m.option.index}];
+        mp.onChange(pickedOpt, { action: 'select-option', option: pickedOpt });
         return { ok: true };
       }
       f = f.return;
@@ -1046,15 +1146,56 @@ async function tryReactFiberCombobox(cdp, field, desiredValue) {
   return { ok: true, actual: verifiedText, method: 'fiber_match' };
 }
 
+const AX_HINTS_PATH = path.join(__dirname, '..', 'state', 'autoapply', 'ax-selector-hints.json');
+const AX_HINTS_TTL_MS = 14 * 86400_000;
+
+/** Read a bounded, TTL-checked self-healed AX selector hint (Agentic Plan Caching / Stagehand pattern). */
+export function readAxSelectorHint(labelText, hintsPath = AX_HINTS_PATH) {
+  const key = String(labelText || '').replace(/\*+$/, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 80);
+  if (key.length < 3 || !hintsPath || !fs.existsSync(hintsPath)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(hintsPath, 'utf8'));
+    const hit = data?.[key];
+    if (!hit || (Date.now() - Number(hit.ts || 0)) > AX_HINTS_TTL_MS) return null;
+    return hit;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist a self-healed AX selector hint (bounded to 300 newest entries). */
+export function writeAxSelectorHint(labelText, role, name, hintsPath = AX_HINTS_PATH) {
+  const key = String(labelText || '').replace(/\*+$/, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 80);
+  if (key.length < 3 || !hintsPath || !name) return false;
+  try {
+    let data = {};
+    if (fs.existsSync(hintsPath)) {
+      try { data = JSON.parse(fs.readFileSync(hintsPath, 'utf8')) || {}; } catch { data = {}; }
+    }
+    data[key] = { role: String(role || ''), name: String(name || '').slice(0, 120), ts: Date.now() };
+    const entries = Object.entries(data).sort((a, b) => Number(b[1]?.ts || 0) - Number(a[1]?.ts || 0)).slice(0, 300);
+    fs.mkdirSync(path.dirname(hintsPath), { recursive: true });
+    fs.writeFileSync(hintsPath, JSON.stringify(Object.fromEntries(entries), null, 2), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function tryAccessibilityTreeRect(cdp, labelText) {
   const targetLbl = String(labelText || '').replace(/\*+$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
   if (targetLbl.length < 3) return null;
+  const cachedHint = readAxSelectorHint(targetLbl);
   try {
     await cdp.send('DOM.enable', {}, 3000);
     await cdp.send('Accessibility.enable', {}, 3000);
     const tree = await cdp.send('Accessibility.getFullAXTree', { max_depth: 12 }, 5000);
     const nodes = tree?.result?.nodes || tree?.nodes || [];
-    const match = nodes.find((n) => {
+    const match = (cachedHint && nodes.find((n) => {
+      const role = String(n?.role?.value || '').toLowerCase();
+      const name = String(n?.name?.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      return role === cachedHint.role && name === cachedHint.name.toLowerCase();
+    })) || nodes.find((n) => {
       const role = String(n?.role?.value || '').toLowerCase();
       if (!/textbox|combobox|listbox|checkbox|radio/.test(role)) return false;
       const name = String(n?.name?.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -1064,15 +1205,18 @@ async function tryAccessibilityTreeRect(cdp, labelText) {
     const box = await cdp.send('DOM.getBoxModel', { backendNodeId: match.backendDOMNodeId }, 3000);
     const q = box?.result?.model?.border || box?.model?.border;
     if (!Array.isArray(q) || q.length < 8) return null;
-    return { cx: Math.round((q[0] + q[2]) / 2), cy: Math.round((q[1] + q[5]) / 2) };
+    writeAxSelectorHint(targetLbl, String(match?.role?.value || '').toLowerCase(), String(match?.name?.value || '').replace(/\s+/g, ' ').trim());
+    return { x: Math.round(q[0]), y: Math.round(q[1]), cx: Math.round((q[0] + q[2]) / 2), cy: Math.round((q[1] + q[5]) / 2) };
   } catch {
     return null;
   }
 }
 
-async function setCombobox(cdp, field, desiredValue) {
-  const fiberRes = await tryReactFiberCombobox(cdp, field, desiredValue).catch(() => null);
-  if (fiberRes?.ok) return fiberRes;
+async function setCombobox(cdp, field, desiredValue, opts = {}) {
+  if (!opts.skipFiber) {
+    const fiberRes = await tryReactFiberCombobox(cdp, field, desiredValue).catch(() => null);
+    if (fiberRes?.ok) return fiberRes;
+  }
 
   await cdp.send('Page.bringToFront', {}, 3000).catch(() => {});
   await closeOpenMenus(cdp);
@@ -1083,11 +1227,23 @@ async function setCombobox(cdp, field, desiredValue) {
     const walk = (r) => { for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) { roots.push(el.shadowRoot); walk(el.shadowRoot); } } };
     walk(document);
     const all = roots.flatMap((r) => [...r.querySelectorAll('input, [role="combobox"], .select__control')]);
+    const normLbl = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const wantLbl = normLbl(${JSON.stringify(String(field.label || '').replace(/\*+$/, '').slice(0, 60))});
+    const wantName = ${JSON.stringify(field.name || '')};
+    const wrapLabelMatch = (c) => {
+      if (!wantLbl || wantLbl.length < 3) return false;
+      const w = c.closest('[class*="ashby-application-form-field"], .field, fieldset, [class*="Field"], [data-automation-id^="formField-"]');
+      if (!w) return false;
+      const hd = w.querySelector('.ashby-application-form-question-title, label, legend, [class*="label" i], [class*="question" i]');
+      const t = normLbl(hd?.innerText || hd?.textContent || '');
+      return Boolean(t && (t === wantLbl || t.startsWith(wantLbl) || wantLbl.startsWith(t)));
+    };
     const el = all.find((c) => {
       if (${JSON.stringify(field.id || '')} && c.id === ${JSON.stringify(field.id || '')}) return true;
+      if (wantName && c.getAttribute?.('name') === wantName) return true;
       const b = c.getBoundingClientRect();
       return Math.abs(Math.round(b.left) - ${field.rect?.x ?? -9999}) <= 16 && Math.abs(Math.round(b.top) - ${field.rect?.y ?? -9999}) <= 16;
-    });
+    }) || (wantLbl.length >= 3 ? all.find((c) => c.type !== 'hidden' && c.type !== 'file' && wrapLabelMatch(c)) : null);
     if (!el) return null;
     const clickBox = el.closest('.select__control') || el;
     clickBox.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
@@ -1268,7 +1424,7 @@ async function setCombobox(cdp, field, desiredValue) {
       await cdp.send('Input.insertText', { text: needle }, 4000);
       let curOpts = [];
       for (let waitTry = 0; waitTry < 6; waitTry++) {
-        await new Promise((r) => setTimeout(r, isSchool ? 520 : 400));
+        await new Promise((r) => setTimeout(r, isSchool || /location|city|where are you|based/i.test(field.label || '') ? 600 : 400));
         curOpts = await readMenuOpts(cdp, field.id);
         if (curOpts?.length && !/loading|searching/i.test(curOpts[0].label)) break;
         if (waitTry === 0 && !curOpts?.length) {
@@ -1294,40 +1450,105 @@ async function setCombobox(cdp, field, desiredValue) {
     }
     if (!menuOpts?.length && bestRenderedOpts?.length) menuOpts = bestRenderedOpts;
     if (!menuOpts?.length && needles[0]) {
-      // Fallback absorbed from rs-select.mjs: real per-char keyDown/keyUp on focused react-select input
-      await cdp.evalJs(`(() => {
-        const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : document.activeElement;
-        const c = el?.closest('.select__control') || el?.parentElement;
-        if (c) c.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-        if (el) {
-          el.focus({ preventScroll: true });
-          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-          if (setter) setter.call(el, ''); else el.value = '';
-          el.dispatchEvent(new Event('input', { bubbles: true }));
+      // Locate target input by id, name, or rect (never fall back blindly to document.activeElement/body when Ashby omits id).
+      const targetFocused = await cdp.evalJs(`(() => {
+        const id = ${JSON.stringify(field.id || '')};
+        const name = ${JSON.stringify(field.name || '')};
+        let el = id ? document.getElementById(id) : null;
+        if (!el && name) el = document.querySelector('input[name="' + name.replace(/"/g, '\\"') + '"]');
+        if (!el && ${field.rect ? 'true' : 'false'}) {
+          el = [...document.querySelectorAll('input, [role="combobox"]')].find((cand) => {
+            const b = cand.getBoundingClientRect();
+            return Math.abs(Math.round(b.left) - ${field.rect?.x ?? -9999}) <= 18 && Math.abs(Math.round(b.top) - ${field.rect?.y ?? -9999}) <= 18;
+          });
         }
-      })()`, { timeout: 2500 }).catch(() => {});
-      await new Promise((r) => setTimeout(r, 350));
-      for (const ch of needles[0].slice(0, 18)) {
-        const vk = ch.toUpperCase().charCodeAt(0);
-        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: ch, unmodifiedText: ch, key: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, 2000).catch(() => {});
-        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, 2000).catch(() => {});
-        await new Promise((r) => setTimeout(r, 45));
-      }
-      await new Promise((r) => setTimeout(r, 850));
-      menuOpts = await readMenuOpts(cdp, field.id);
-      if (menuOpts?.length && pickComboMatch(menuOpts) && /location|city/i.test(field.label || '')) {
-        // EnCharge-class GH location comboboxes commit cleanly on Enter once filtered options appear.
-        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
-        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
-        await new Promise((r) => setTimeout(r, 350));
-        const enterCommitted = await cdp.evalJs(`(() => {
-          const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : null;
-          const ctrl = el ? (el.closest('.select__control') || el.parentElement) : null;
-          const sv = ctrl ? String(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '').trim() : '';
-          return sv || (el && el.value && /bengaluru|bangalore|india/i.test(el.value) ? el.value : '');
-        })()`, { timeout: 2000 }).catch(() => '');
-        if (enterCommitted && /bengaluru|bangalore|india/i.test(enterCommitted)) {
-          return { ok: true, actual: enterCommitted, method: 'typeahead_enter' };
+        if (!el) {
+          const wantLbl = String(${JSON.stringify(String(field.label || '').replace(/\*+$/, '').slice(0, 60))}).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          if (wantLbl.length >= 3) {
+            el = [...document.querySelectorAll('input:not([type="hidden"]):not([type="file"]), [role="combobox"]')].find((cand) => {
+              const w = cand.closest('[class*="ashby-application-form-field"], .field, fieldset, [class*="Field"], [data-automation-id^="formField-"]');
+              const hd = w?.querySelector('.ashby-application-form-question-title, label, legend, [class*="label" i], [class*="question" i]');
+              const t = String(hd?.innerText || hd?.textContent || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+              return Boolean(t && (t === wantLbl || t.startsWith(wantLbl) || wantLbl.startsWith(t)));
+            }) || null;
+          }
+        }
+        if (!el) return false;
+        el.scrollIntoView({ behavior: 'instant', block: 'center' });
+        const c = el.closest('.select__control') || el.parentElement;
+        if (c) c.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        el.focus({ preventScroll: true });
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        if (setter && el.tagName === 'INPUT') setter.call(el, '');
+        else if (el.tagName === 'INPUT') el.value = '';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`, { timeout: 2500 }).catch(() => false);
+      if (targetFocused) {
+        const probeWord = /location|city|where are you|based/i.test(field.label || '') ? needles[0].split(',')[0].trim() : needles[0];
+        await new Promise((r) => setTimeout(r, 320));
+        for (const ch of probeWord.slice(0, 18)) {
+          const vk = ch.toUpperCase().charCodeAt(0);
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: ch, unmodifiedText: ch, key: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, 2000).catch(() => {});
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, 2000).catch(() => {});
+          await new Promise((r) => setTimeout(r, 45));
+        }
+        for (let wp = 0; wp < 3; wp++) {
+          await new Promise((r) => setTimeout(r, wp === 0 ? 700 : 500));
+          menuOpts = await readMenuOpts(cdp, field.id);
+          if (menuOpts?.length) break;
+        }
+        if (!menuOpts?.length && /location|city|where are you|based/i.test(field.label || '')) {
+          // Keyboard ArrowDown+Enter fallback for Ashby/custom geo popups lacking standard ARIA listbox markup.
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
+          await new Promise((r) => setTimeout(r, 240));
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+          await new Promise((r) => setTimeout(r, 380));
+          const kbCommitted = await cdp.evalJs(`(() => {
+            const id = ${JSON.stringify(field.id || '')};
+            const name = ${JSON.stringify(field.name || '')};
+            let el = id ? document.getElementById(id) : null;
+            if (!el && name) el = document.querySelector('input[name="' + name.replace(/"/g, '\\"') + '"]');
+            if (!el && ${field.rect ? 'true' : 'false'}) {
+              el = [...document.querySelectorAll('input, [role="combobox"]')].find((cand) => {
+                const b = cand.getBoundingClientRect();
+                return Math.abs(Math.round(b.left) - ${field.rect?.x ?? -9999}) <= 18 && Math.abs(Math.round(b.top) - ${field.rect?.y ?? -9999}) <= 18;
+              });
+            }
+            if (!el) {
+              const wantLbl = String(${JSON.stringify(String(field.label || '').replace(/\*+$/, '').slice(0, 60))}).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+              if (wantLbl.length >= 3) {
+                el = [...document.querySelectorAll('input:not([type="hidden"]):not([type="file"]), [role="combobox"]')].find((cand) => {
+                  const w = cand.closest('[class*="ashby-application-form-field"], .field, fieldset, [class*="Field"], [data-automation-id^="formField-"]');
+                  const hd = w?.querySelector('.ashby-application-form-question-title, label, legend, [class*="label" i], [class*="question" i]');
+                  const t = String(hd?.innerText || hd?.textContent || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                  return Boolean(t && (t === wantLbl || t.startsWith(wantLbl) || wantLbl.startsWith(t)));
+                }) || null;
+              }
+            }
+            const ctrl = el ? (el.closest('.select__control, [class*="ashby-application-form-field"]') || el.parentElement) : null;
+            const sv = ctrl ? String(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '').trim() : '';
+            return sv || String(el?.value || '').trim();
+          })()`, { timeout: 2000 }).catch(() => '');
+          if (kbCommitted && /bengaluru|bangalore|karnataka|india/i.test(kbCommitted)) {
+            return { ok: true, actual: kbCommitted, method: 'typeahead_arrow_enter' };
+          }
+        }
+        if (menuOpts?.length && pickComboMatch(menuOpts) && /location|city/i.test(field.label || '')) {
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
+          await new Promise((r) => setTimeout(r, 350));
+          const enterCommitted = await cdp.evalJs(`(() => {
+            const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : null;
+            const ctrl = el ? (el.closest('.select__control') || el.parentElement) : null;
+            const sv = ctrl ? String(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '').trim() : '';
+            return sv || (el && el.value && /bengaluru|bangalore|india/i.test(el.value) ? el.value : '');
+          })()`, { timeout: 2000 }).catch(() => '');
+          if (enterCommitted && /bengaluru|bangalore|india/i.test(enterCommitted)) {
+            return { ok: true, actual: enterCommitted, method: 'typeahead_enter' };
+          }
         }
       }
     }
@@ -1364,16 +1585,35 @@ async function setCombobox(cdp, field, desiredValue) {
 
   const chosen = menuOpts[m.option.index];
   await dispatchMouseClick(cdp, chosen.cx, chosen.cy);
-  await new Promise((r) => setTimeout(r, 220));
-  // Verify React-Select committed the chip; retry keyboard ArrowDown+Enter if click left value blank (Echodyne location #117).
-  const committed = await cdp.evalJs(`(() => {
+  await new Promise((r) => setTimeout(r, 240));
+  // Verify React-Select committed the chip; retry direct DOM option click + keyboard Enter if click left value blank.
+  let committed = await cdp.evalJs(`(() => {
     const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
     const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : null;
     const ctrl = el ? (el.closest('.select__control') || el) : null;
     const sv = ctrl ? norm(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '') : '';
     return { hasCtrl: Boolean(ctrl && ctrl.classList?.contains('select__control')), sv };
   })()`, { timeout: 2500 }).catch(() => null);
-  if (committed?.hasCtrl && !committed.sv && targetFocused && (menuOpts.length === 1 || /location/i.test(field.label || ''))) {
+  if (committed?.hasCtrl && !committed.sv) {
+    await cdp.evalJs(`(() => {
+      const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      const want = ${JSON.stringify(chosen.label.toLowerCase())};
+      const opt = [...document.querySelectorAll('.select__option, [role="option"]')].find((o) => norm(o.innerText).toLowerCase() === want);
+      if (opt) {
+        opt.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+        for (const t of ['mousedown', 'mouseup', 'click']) opt.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, button: 0 }));
+      }
+    })()`, { timeout: 2500 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 180));
+    committed = await cdp.evalJs(`(() => {
+      const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : null;
+      const ctrl = el ? (el.closest('.select__control') || el) : null;
+      const sv = ctrl ? norm(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '') : '';
+      return { hasCtrl: Boolean(ctrl && ctrl.classList?.contains('select__control')), sv };
+    })()`, { timeout: 2500 }).catch(() => null);
+  }
+  if (committed?.hasCtrl && !committed.sv && targetFocused) {
     await dispatchMouseClick(cdp, coords.cx, coords.cy);
     await new Promise((r) => setTimeout(r, 150));
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, 2000).catch(() => {});
@@ -1382,8 +1622,18 @@ async function setCombobox(cdp, field, desiredValue) {
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, 2000).catch(() => {});
     await new Promise((r) => setTimeout(r, 180));
+    committed = await cdp.evalJs(`(() => {
+      const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      const el = ${JSON.stringify(field.id || '')} ? document.getElementById(${JSON.stringify(field.id || '')}) : null;
+      const ctrl = el ? (el.closest('.select__control') || el) : null;
+      const sv = ctrl ? norm(ctrl.querySelector('.select__single-value, [class*="singleValue"]')?.innerText || '') : '';
+      return { hasCtrl: Boolean(ctrl && ctrl.classList?.contains('select__control')), sv };
+    })()`, { timeout: 2500 }).catch(() => null);
   }
-  return { ok: true, actual: chosen.label };
+  if (committed?.hasCtrl && !committed.sv) {
+    return { ok: false, reason: `react_select_not_committed: ${chosen.label}` };
+  }
+  return { ok: true, actual: committed?.sv || chosen.label };
 }
 
 /**
@@ -1595,6 +1845,8 @@ export async function fillTab(opts = {}) {
   }, { semantic: Boolean(opts.semantic) });
 
   const plan = [];
+  const abstainByKey = new Map();
+  const fieldAuditKey = (fld) => `${fld?.name || fld?.id || ''}|${String(fld?.label || '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
   for (let i = 0; i < batchFields.length; i++) {
     const f = batchFields[i];
     if (f.type === 'file') {
@@ -1625,16 +1877,27 @@ export async function fillTab(opts = {}) {
     }
 
     if (!f.empty && override === undefined) continue;
-    if (!pred || pred.abstained || pred.value === null || pred.value === undefined) continue;
-    if (f.type === 'checkbox' && f.empty && pred.value === false && override === undefined) continue;
+    if (!pred || pred.abstained || pred.value === null || pred.value === undefined) {
+      if (f.required) abstainByKey.set(fieldAuditKey(f), { rule: pred?.rule || 'abstained', reason: String(pred?.reason || 'no_prediction').slice(0, 120) });
+      continue;
+    }
+    if (f.type === 'checkbox' && f.empty && pred.value === false && override === undefined) {
+      if (f.required) abstainByKey.set(fieldAuditKey(f), { rule: pred?.rule || 'checkbox_false', reason: 'required_checkbox_resolved_false' });
+      continue;
+    }
     if (f.type === 'radio') {
       const choiceText = String(f.choiceLabel || '').trim();
       if (!choiceText || !matchOption(pred.value, [choiceText], f)) continue;
     } else if (f.type === 'checkbox' && (f.isMultiCheckbox || (f.name && f.name.endsWith('[]')))) {
       const choiceText = String(f.choiceLabel || '').trim();
       if (typeof pred.value === 'boolean') {
-        if (pred.rule !== 'operator_answer' && (!pred.value || !choiceText || !/^(?:yes|true|i agree|agree|consent|acknowledge|i understand)\b/i.test(choiceText))) continue;
+        const trustedMultiRule = pred.rule === 'operator_answer' || /^(?:semantic\.multiCheckbox|skills\.|location\.|declarations\.consent)/.test(pred.rule || '');
+        if (!pred.value || (!trustedMultiRule && !isAffirmativeConsentChoice(choiceText, pred.rule || '')) || (pred.rule === 'declarations.consent' && !isAffirmativeConsentChoice(choiceText, pred.rule))) {
+          if (f.required) abstainByKey.set(fieldAuditKey(f), { rule: pred.rule || 'multi_checkbox_guard', reason: `multi_checkbox_skipped:${choiceText.slice(0, 60)}` });
+          continue;
+        }
       } else if (!choiceText || !matchOption(pred.value, [choiceText], f)) {
+        if (f.required) abstainByKey.set(fieldAuditKey(f), { rule: pred.rule || 'multi_checkbox_mismatch', reason: `choice_mismatch:${choiceText.slice(0, 60)}` });
         continue;
       }
     }
@@ -1722,6 +1985,12 @@ export async function fillTab(opts = {}) {
           }
           res = await setStandardControl(cdp, f, item.value);
           if (!res) res = { ok: false, reason: 'setStandardControl_null' };
+          if (!res.ok && /Element not found/i.test(String(res.reason || '')) && f.label) {
+            const axRect = await tryAccessibilityTreeRect(cdp, f.label).catch(() => null);
+            if (axRect) {
+              res = await setStandardControl(cdp, { ...f, rect: { ...(f.rect || {}), x: axRect.x, y: axRect.y } }, item.value).catch(() => res);
+            }
+          }
           if (!res.ok && (f.type === 'tel' || /phone/i.test(f.label || ''))) {
             const focusedTel = await cdp.evalJs(`(() => {
               const id = ${JSON.stringify(f.id || '')};
@@ -1773,8 +2042,8 @@ export async function fillTab(opts = {}) {
         res = { ok: false, reason: 'field_err: ' + (err?.message || String(err)).slice(0, 80) };
       }
       const optsSnap = Array.isArray(f.options) ? f.options.slice(0, 12) : [];
-      if (res?.ok) filled.push({ index: f.index, label: f.label || f.name, type: f.widget || f.type, options: optsSnap, value: item.value, actual: res.actual || item.value, rule: item.rule, source: item.source || 'rule' });
-      else failed.push({ index: f.index, label: f.label || f.name, type: f.widget || f.type, options: optsSnap, value: item.value, rule: item.rule, source: item.source || 'rule', reason: res?.reason || 'unknown' });
+      if (res?.ok) filled.push({ index: f.index, fieldKey: fieldAuditKey(f), label: f.label || f.name, type: f.widget || f.type, options: optsSnap, value: item.value, actual: res.actual || item.value, rule: item.rule, source: item.source || 'rule' });
+      else failed.push({ index: f.index, fieldKey: fieldAuditKey(f), label: f.label || f.name, type: f.widget || f.type, options: optsSnap, value: item.value, rule: item.rule, source: item.source || 'rule', reason: res?.reason || 'unknown' });
     }
 
     // Fiber-walk rescue for react-select Country/Phone-country comboboxes that
@@ -1920,7 +2189,14 @@ export async function fillTab(opts = {}) {
       for (let i = 0; i < reqUnresolved.length; i++) {
         const cf = reqUnresolved[i];
         const cp = followPreds[i];
-        if (!cp || cp.abstained || cp.value === null || cp.value === undefined) continue;
+        if (!cp || cp.abstained || cp.value === null || cp.value === undefined) {
+          abstainByKey.set(fieldAuditKey(cf), { rule: cp?.rule || 'cond_abstained', reason: String(cp?.reason || 'no_prediction').slice(0, 120) });
+          continue;
+        }
+        if (cf.type === 'checkbox' && cf.empty && cp.value === false) {
+          abstainByKey.set(fieldAuditKey(cf), { rule: cp?.rule || 'cond_checkbox_false', reason: 'required_checkbox_resolved_false' });
+          continue;
+        }
         let cres;
         try {
           if (cf.widget === 'combobox') {
@@ -1939,9 +2215,9 @@ export async function fillTab(opts = {}) {
         }
         if (cres?.ok) {
           filledConditional++;
-          filled.push({ index: cf.index, label: cf.label || cf.name, type: cf.widget || cf.type, options: (cf.options || []).slice(0, 12), value: cp.value, actual: cres.actual || cp.value, rule: cp.rule, source: cp.source || 'conditional' });
+          filled.push({ index: cf.index, fieldKey: fieldAuditKey(cf), label: cf.label || cf.name, type: cf.widget || cf.type, options: (cf.options || []).slice(0, 12), value: cp.value, actual: cres.actual || cp.value, rule: cp.rule, source: cp.source || 'conditional' });
         } else {
-          failed.push({ index: cf.index, label: cf.label || cf.name, type: cf.widget || cf.type, options: (cf.options || []).slice(0, 12), value: cp.value, rule: cp.rule, source: cp.source || 'conditional', reason: cres?.reason || 'conditional_fill_failed' });
+          failed.push({ index: cf.index, fieldKey: fieldAuditKey(cf), label: cf.label || cf.name, type: cf.widget || cf.type, options: (cf.options || []).slice(0, 12), value: cp.value, rule: cp.rule, source: cp.source || 'conditional', reason: cres?.reason || 'conditional_fill_failed' });
         }
       }
       if (filledConditional > 0) {
@@ -2013,20 +2289,35 @@ export async function fillTab(opts = {}) {
 
       const measureSubmitButtonPoint = async (btnTextHint, scrollBottomFirst = false) => {
         if (scrollBottomFirst) {
-          await cdp.evalJs(`(() => { window.scrollTo({ top: document.body.scrollHeight, behavior: 'auto' }); true; })()`, { timeout: 2500 }).catch(() => {});
+          await cdp.evalJs(`(() => { document.documentElement.style.scrollBehavior = 'auto'; if (document.body) document.body.style.scrollBehavior = 'auto'; window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }); true; })()`, { timeout: 2500 }).catch(() => {});
           await new Promise((r) => setTimeout(r, 250));
         }
-        const rawPt = await cdp.evalJs(`(() => {
+        // First scroll the button into view instantly, then settle 140ms before reading getBoundingClientRect() so smooth-scroll/layout never leaves coords over the Job Alert card.
+        await cdp.evalJs(`(() => {
+          document.documentElement.style.scrollBehavior = 'auto';
+          if (document.body) document.body.style.scrollBehavior = 'auto';
+          const pick = ${FIND_SUBMIT_BTN_EXPR};
           const find = (doc) => {
-            const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
-            const b = btns.find((x) => ${JSON.stringify(btnTextHint || '')} && String(x.innerText || x.value || '').trim() === ${JSON.stringify(btnTextHint || '')})
-              || btns.find((x) => /^(submit application|submit|apply now|send application|send|verify|continue)$/i.test(String(x.innerText || x.value || '').trim()))
-              || btns.find((x) => /submit application|submit|send application/i.test(String(x.innerText || x.value || '')))
-              || btns.find((x) => String(x.type || '').toLowerCase() === 'submit' && /apply|submit|send|continue|save/i.test(String(x.innerText || x.value || '')) && !/search|filter|cancel|clear|reset/i.test(String(x.innerText || x.value || '')));
+            const b = pick(doc, ${JSON.stringify(btnTextHint || '')});
+            if (b) { b.scrollIntoView({ behavior: 'instant', block: 'center' }); return true; }
+            for (const el of doc.querySelectorAll('*')) if (el.shadowRoot && find(el.shadowRoot)) return true;
+            for (const fr of doc.querySelectorAll('iframe')) { try { if (fr.contentDocument && find(fr.contentDocument)) return true; } catch {} }
+            return false;
+          };
+          return find(document);
+        })()`, { timeout: 3000 }).catch(() => false);
+        await new Promise((r) => setTimeout(r, 140));
+        const rawPt = await cdp.evalJs(`(() => {
+          const pick = ${FIND_SUBMIT_BTN_EXPR};
+          const find = (doc) => {
+            const b = pick(doc, ${JSON.stringify(btnTextHint || '')});
             if (b) {
-              b.scrollIntoView({ behavior: 'auto', block: 'center' });
               const r = b.getBoundingClientRect();
-              return { cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) };
+              const cx = Math.round(r.left + r.width / 2);
+              const cy = Math.round(r.top + r.height / 2);
+              const hit = doc.elementFromPoint ? doc.elementFromPoint(cx, cy) : null;
+              const hitOk = !hit || hit === b || b.contains(hit) || hit.contains(b);
+              return { cx, cy, hitOk };
             }
             for (const el of doc.querySelectorAll('*')) {
               if (el.shadowRoot) {
@@ -2082,7 +2373,7 @@ export async function fillTab(opts = {}) {
       const trySolveSecurityCodeGate = async (sinceMs) => {
         if (!getImapConfig().configured) return null;
         const companyHint = deriveCompanyHint(afterReport.url || target.url, afterReport.title);
-        const otpRes = await pollGreenhouseOtp({ companyHint, sinceMs, maxWaitMs: 28000 }).catch(() => null);
+        const otpRes = await pollGreenhouseOtp({ companyHint, sinceMs, maxWaitMs: 28000, markConsumed: false }).catch(() => null);
         if (!otpRes?.found || !otpRes.otpCode) return null;
         const inj = await injectGreenhouseSecurityOtp(cdp, otpRes.otpCode);
         if (!inj?.ok) return null;
@@ -2111,20 +2402,36 @@ export async function fillTab(opts = {}) {
         if (snap?.pageState !== 'APPLIED_CONFIRMATION') {
           const freshPt = await measureSubmitButtonPoint('', true) || inj.submitPt;
           if (freshPt && Number.isFinite(freshPt.cx) && Number.isFinite(freshPt.cy)) {
-            await dispatchMouseClick(cdp, freshPt.cx, freshPt.cy);
+            if (freshPt.hitOk === false) {
+              await cdp.evalJs(`(() => { const b = ${FIND_SUBMIT_BTN_EXPR}(document, ''); if (b && typeof b.click === 'function') { b.click(); return true; } return false; })()`, { timeout: 3000 }).catch(() => false);
+            } else {
+              await dispatchMouseClick(cdp, freshPt.cx, freshPt.cy);
+            }
             snap = await waitSubmitOutcome();
           }
+        }
+        // Only mark OTP consumed once the gate actually cleared (prevents burning a valid code on transient submit miss).
+        if (snap?.pageState === 'APPLIED_CONFIRMATION' || (snap && !snap.securityCodePrompt)) {
+          recordConsumedOtpCode(otpRes.otpCode);
         }
         return snap;
       };
 
+      const plannedResumePath = plan.find((item) => item.field.type === 'file' && !/cover/i.test(String(item.field.label || item.field.name || '')))?.value || '';
+      const qualityCheck = validatePreSubmitQuality({ filled, resumePath: plannedResumePath, requireResume: false });
       const nonOtpReqUnresolved = reqUnresolved.filter((f) => !isOtpSecurityField(f));
       const brokenLocCombo = nonOtpReqUnresolved.some((f) =>
         /location|city|country/i.test(`${f.label || ''} ${f.name || ''}`) &&
         failed.some((x) => x.index === f.index && /No dropdown options rendered/i.test(String(x.reason || '')))
       );
       const canSolvePreGate = Boolean(afterReport.securityCodePrompt && nonOtpReqUnresolved.length === 0 && !(afterReport.captchaDetected && !isLever) && getImapConfig().configured);
-      if (nonOtpReqUnresolved.length > 0 || (afterReport.securityCodePrompt && !canSolvePreGate) || (afterReport.captchaDetected && !isLever)) {
+      if (!qualityCheck.ok) {
+        submitResult = {
+          attempted: false,
+          reason: `PRE_SUBMIT_QUALITY_BLOCK:${qualityCheck.issues.slice(0, 3).join(',')}`,
+          qualityIssues: qualityCheck.issues,
+        };
+      } else if (nonOtpReqUnresolved.length > 0 || (afterReport.securityCodePrompt && !canSolvePreGate) || (afterReport.captchaDetected && !isLever)) {
         submitResult = {
           attempted: false,
           reason: afterReport.securityCodePrompt
@@ -2138,6 +2445,8 @@ export async function fillTab(opts = {}) {
       } else {
         await cdp.send('Network.enable', {}, 4000);
         const networkPosts = [];
+        const submitRespHints = [];
+        const bodyReads = [];
         const reqUrls = new Map();
         const onReq = (ev) => {
           if (ev.request?.method === 'POST' || ev.request?.method === 'PUT') {
@@ -2151,6 +2460,39 @@ export async function fillTab(opts = {}) {
             networkPosts.push({ ...info, status });
             if (status >= 200 && status < 400 && isNonTelemetryPostUrl(info.url)) {
               realPostSettledAt = Date.now();
+            }
+            if (/api\/non-user-graphql|\/applications(?:\/|$)|\/submit\b|job_app/i.test(info.url) && bodyReads.length < 6) {
+              const reqId = ev.requestId;
+              const shortUrl = String(info.url || '').split('?')[0].slice(0, 72);
+              bodyReads.push(
+                cdp.send('Network.getResponseBody', { requestId: reqId }, 2500)
+                  .then((rb) => {
+                    if (!rb || typeof rb.body !== 'string' || !rb.body || rb.body.length > 65536) return;
+                    const raw = rb.base64Encoded ? Buffer.from(rb.body, 'base64').toString('utf8') : rb.body;
+                    try {
+                      const j = JSON.parse(raw);
+                      if (Array.isArray(j?.errors) && j.errors.length) {
+                        submitRespHints.push(`${shortUrl} err=${String(j.errors[0]?.message || j.errors[0]).slice(0, 100)}`);
+                      } else if (j?.data && typeof j.data === 'object') {
+                        const firstKey = Object.keys(j.data)[0] || '';
+                        const val = j.data[firstKey];
+                        if (val && typeof val === 'object') {
+                          const flat = JSON.stringify(val);
+                          if (/blocked|recaptcha|captcha|spam|error|invalid|denied|fail|rejected/i.test(flat)) {
+                            submitRespHints.push(`${shortUrl} ${firstKey}=${flat.slice(0, 140)}`);
+                          } else if (submitRespHints.length < 4 && /submit|apply|create/i.test(firstKey)) {
+                            submitRespHints.push(`${shortUrl} ${firstKey}=ok`);
+                          }
+                        }
+                      }
+                    } catch {
+                      if (/captcha|recaptcha|spam|blocked|error|invalid/i.test(raw)) {
+                        submitRespHints.push(`${shortUrl} raw=${raw.replace(/\s+/g, ' ').slice(0, 100)}`);
+                      }
+                    }
+                  })
+                  .catch(() => {})
+              );
             }
           }
         };
@@ -2168,16 +2510,27 @@ export async function fillTab(opts = {}) {
             postConfirm = await inspectTab({ port, targetId: target.id, noMeta: true }).catch(() => null);
           }
         } else {
-          const subBtn = afterReport.buttons.find((b) => !b.disabled && /^(submit|submit application|apply now|send application|send|save and continue|continue)$/i.test(b.text.trim())) ||
-            afterReport.buttons.find((b) => !b.disabled && /submit application|submit|send application/i.test(b.text)) ||
-            afterReport.buttons.find((b) => !b.disabled && !b.inPhonePicker && b.type === 'submit' && /apply|submit|send|continue|save/i.test(b.text) && !/search|filter|cancel|clear|reset/i.test(b.text));
+          let subBtn = pickBestSubmitButton(afterReport.buttons);
+          if (!subBtn) {
+            const scrolledPt = await measureSubmitButtonPoint('', true);
+            if (scrolledPt && Number.isFinite(scrolledPt.cx) && Number.isFinite(scrolledPt.cy)) {
+              subBtn = { text: 'submit', rect: scrolledPt, fallback: true };
+            }
+          }
           if (!subBtn) {
             cdp.off('Network.requestWillBeSent', onReq);
             cdp.off('Network.responseReceived', onResp);
             submitResult = { attempted: false, reason: 'NO_SUBMIT_BUTTON_FOUND' };
           } else {
-            await cdp.evalJs(`(() => { window.scrollTo({ top: ${Math.max(0, subBtn.rect.cy - 220)}, behavior: 'auto' }); })()`, { timeout: 3000 }).catch(() => {});
-            const parsedFreshBtn = await measureSubmitButtonPoint(subBtn.text, subBtn.rect.cy > 600);
+            const clickSubmitPoint = async (pt, hint = '') => {
+              if (!pt || !Number.isFinite(pt.cx) || !Number.isFinite(pt.cy)) return false;
+              if (pt.hitOk === false) {
+                return Boolean(await cdp.evalJs(`(() => { const b = ${FIND_SUBMIT_BTN_EXPR}(document, ${JSON.stringify(hint)}); if (b && typeof b.click === 'function') { b.click(); return true; } return false; })()`, { timeout: 3000 }).catch(() => false));
+              }
+              await dispatchMouseClick(cdp, pt.cx, pt.cy);
+              return true;
+            };
+            const parsedFreshBtn = subBtn.fallback ? subBtn.rect : await measureSubmitButtonPoint(subBtn.text, subBtn.rect.cy > 600);
             clickPt = parsedFreshBtn || subBtn.rect;
             if (!clickPt || !Number.isFinite(clickPt.cx) || !Number.isFinite(clickPt.cy)) {
               cdp.off('Network.requestWillBeSent', onReq);
@@ -2186,7 +2539,7 @@ export async function fillTab(opts = {}) {
             } else {
               attemptedSubmit = true;
               const submitStartedAt = Date.now();
-              await dispatchMouseClick(cdp, clickPt.cx, clickPt.cy);
+              await clickSubmitPoint(clickPt, subBtn.text || '');
               postConfirm = await waitSubmitOutcome();
 
               // Stale Resume/CV HTML5 validation or silent zero-POST after resume attach failure (NO-LLM-LEARNINGS #98/#104, CodeBlack/Glean ML)
@@ -2255,6 +2608,34 @@ export async function fillTab(opts = {}) {
                 }
               }
 
+              // Real-DOM retry for GH Remix react-select fields that rendered via fiber onChange without committing form state (e.g. Zinier "Degree is required.")
+              if (postConfirm && postConfirm.pageState !== 'APPLIED_CONFIRMATION' && (postConfirm.errors || []).length) {
+                const reqComboErrLabels = (postConfirm.errors || [])
+                  .map((e) => String(e || '').trim().match(/^([A-Za-z0-9 ()/_'-]{2,45}?)\s+is\s+required\.?$/i)?.[1] || '')
+                  .filter((lbl) => lbl && !/^(?:resume|cv|cover[\s_-]*letter)$/i.test(lbl));
+                let retriedDomCombo = 0;
+                for (const errLbl of reqComboErrLabels.slice(0, 3)) {
+                  const errNorm = errLbl.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                  const hitPlan = plan.find((pItem) => {
+                    if (pItem.field?.widget !== 'combobox') return false;
+                    const pNorm = String(pItem.field?.label || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                    return pNorm && (pNorm === errNorm || pNorm.startsWith(errNorm) || errNorm.startsWith(pNorm));
+                  });
+                  if (!hitPlan) continue;
+                  const domRetry = await setCombobox(cdp, hitPlan.field, hitPlan.value, { skipFiber: true }).catch(() => null);
+                  if (domRetry?.ok) retriedDomCombo++;
+                }
+                if (retriedDomCombo > 0) {
+                  await new Promise((r) => setTimeout(r, 400));
+                  const retryPt = await measureSubmitButtonPoint(subBtn.text, true) || clickPt;
+                  if (retryPt && Number.isFinite(retryPt.cx)) {
+                    realPostSettledAt = 0;
+                    await clickSubmitPoint(retryPt, subBtn.text || '');
+                    postConfirm = await waitSubmitOutcome();
+                  }
+                }
+              }
+
               // Attach grounded cover-letter PDF if ATS rejects submit for an unflagged cover letter (e.g. Newsweek GH)
               if (postConfirm && postConfirm.pageState !== 'APPLIED_CONFIRMATION' && (postConfirm.errors || []).some((e) => /cover[\s_-]*letter\s+is\s+required/i.test(e))) {
                 const vf = await import('./lib/value-finder.mjs');
@@ -2269,7 +2650,7 @@ export async function fillTab(opts = {}) {
                     const retryPt = await measureSubmitButtonPoint(subBtn.text, true) || clickPt;
                     if (retryPt && Number.isFinite(retryPt.cx)) {
                       realPostSettledAt = 0;
-                      await dispatchMouseClick(cdp, retryPt.cx, retryPt.cy);
+                      await clickSubmitPoint(retryPt, subBtn.text || '');
                       postConfirm = await waitSubmitOutcome();
                     }
                   }
@@ -2314,6 +2695,16 @@ export async function fillTab(opts = {}) {
                 }
               }
 
+              // Greenhouse signals emailed OTP requirement with HTTP 428 before the code inputs always finish painting.
+              if (!postConfirm?.securityCodePrompt && postConfirm?.pageState !== 'APPLIED_CONFIRMATION' && networkPosts.some((p) => p.status === 428 && /greenhouse\.io/i.test(p.url))) {
+                for (let wp = 0; wp < 4; wp++) {
+                  await new Promise((r) => setTimeout(r, 1000));
+                  const refreshed = await inspectTab({ port, targetId: target.id, noMeta: true }).catch(() => null);
+                  if (refreshed) postConfirm = refreshed;
+                  if (postConfirm?.securityCodePrompt || postConfirm?.pageState === 'APPLIED_CONFIRMATION') break;
+                }
+              }
+
               // Auto-solve Greenhouse post-submit Email Verification Code via IMAP OTP
               if (postConfirm?.securityCodePrompt) {
                 const otpSnap = await trySolveSecurityCodeGate(submitStartedAt);
@@ -2326,21 +2717,97 @@ export async function fillTab(opts = {}) {
         if (attemptedSubmit) {
           cdp.off('Network.requestWillBeSent', onReq);
           cdp.off('Network.responseReceived', onResp);
+          if (bodyReads.length) {
+            await Promise.race([
+              Promise.allSettled(bodyReads),
+              new Promise((r) => setTimeout(r, 1500)),
+            ]);
+          }
+
+          let submitInvalid = [];
+          let submitClickHit = '';
+          const isZeroPostActive =
+            networkPosts.length === 0 &&
+            postConfirm?.pageState === 'ACTIVE_FORM' &&
+            !(postConfirm?.errors?.length) &&
+            !postConfirm?.securityCodePrompt &&
+            !postConfirm?.captchaDetected;
+          if (isZeroPostActive && clickPt && Number.isFinite(clickPt.cx) && Number.isFinite(clickPt.cy)) {
+            const diagRaw = await cdp.evalJs(`(() => {
+              const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+              const inv = [];
+              for (const el of document.querySelectorAll('input, select, textarea')) {
+                if (el.type === 'hidden' || el.disabled) continue;
+                if (typeof el.checkValidity === 'function' && !el.checkValidity()) {
+                  const lbl = el.getAttribute('aria-label') || el.id || el.name || el.type;
+                  inv.push({ field: norm(lbl).slice(0, 40), msg: norm(el.validationMessage || 'invalid').slice(0, 80) });
+                }
+                if (inv.length >= 4) break;
+              }
+              const hit = document.elementFromPoint(${Math.round(clickPt.cx)}, ${Math.round(clickPt.cy)});
+              const hitDesc = hit ? norm(hit.tagName + (hit.id ? '#' + hit.id : '') + ':' + (hit.innerText || hit.value || hit.getAttribute?.('aria-label') || '')).slice(0, 60) : 'none';
+              return JSON.stringify({ inv, hitDesc });
+            })()`, { timeout: 3000 }).catch(() => '{}');
+            try {
+              const diag = JSON.parse(diagRaw || '{}');
+              submitInvalid = Array.isArray(diag.inv) ? diag.inv : [];
+              submitClickHit = String(diag.hitDesc || '');
+            } catch {}
+
+            // Only retry with direct JS button click when literally ZERO POSTs left the browser and HTML5 validity passes (no double-send risk).
+            if (submitInvalid.length === 0) {
+              const jsClicked = await cdp.evalJs(`(() => {
+                const b = ${FIND_SUBMIT_BTN_EXPR}(document, '');
+                if (!b) return false;
+                b.scrollIntoView({ behavior: 'instant', block: 'center' });
+                if (typeof b.click === 'function') b.click();
+                else if (typeof b.closest?.('form')?.requestSubmit === 'function') {
+                  try { b.closest('form').requestSubmit(b); } catch {}
+                }
+                return true;
+              })()`, { timeout: 3000 }).catch(() => false);
+              if (jsClicked) {
+                cdp.on('Network.requestWillBeSent', onReq);
+                cdp.on('Network.responseReceived', onResp);
+                realPostSettledAt = 0;
+                postConfirm = await waitSubmitOutcome();
+                cdp.off('Network.requestWillBeSent', onReq);
+                cdp.off('Network.responseReceived', onResp);
+                if (bodyReads.length) {
+                  await Promise.race([
+                    Promise.allSettled(bodyReads),
+                    new Promise((r) => setTimeout(r, 1500)),
+                  ]);
+                }
+              }
+            }
+          }
 
           const okPost = networkPosts.find((p) => p.status >= 200 && p.status < 400 && !/sentry|analytics|datadog|segment|hcaptcha|recaptcha|SetFormValueToFile|Upload|assets?\.|static\.|fonts?|\.png|\.svg|\.css|\.js/i.test(p.url));
           const hasExplicitEndpointPost = Boolean(okPost && okPost.status < 400 && /(?:job_app|applications(?:\/|$)|\bapply\b|candidates\/|submit)/i.test(okPost.url));
           const bodyConfirmText = String((postConfirm?.url || '') + ' ' + (postConfirm?.bodySnippet || '')).toLowerCase();
-          const hasConfirmSignal = /thank\s+you|application\s+submitted|application\s+(?:has\s+been\s+)?received|we\s+have\s+received|already\s+applied|\/thanks\b|\/confirmation\b/i.test(bodyConfirmText);
+          const hasConfirmSignal = /thank\s+you|application\s+(?:has\s+been\s+|was\s+|is\s+)?(?:submitted|received|sent)|we(?:'ve|\s+have)\s+received|successfully\s+(?:submitted|applied)|already\s+applied|\/thanks\b|\/confirmation\b/i.test(bodyConfirmText);
           const confirmed = postConfirm?.pageState === 'APPLIED_CONFIRMATION' || (hasExplicitEndpointPost && hasConfirmSignal && !(postConfirm?.errors?.length) && postConfirm?.pageState !== 'ACTIVE_FORM' && postConfirm?.pageState !== 'CAPTCHA_PRESENT' && postConfirm?.pageState !== 'SECURITY_CODE_GATE');
+          const spamOrCaptchaHint = submitRespHints.find((h) => /recaptcha|captcha|spam|blocked/i.test(h));
+          const ghPosts = networkPosts.filter((p) => /greenhouse\.io/i.test(p.url));
+          const hadGh428 = ghPosts[ghPosts.length - 1]?.status === 428;
           const submitReason = confirmed
             ? 'CONFIRMED'
             : (postConfirm?.securityCodePrompt
               ? 'SECURITY_CODE_GATE'
-              : (postConfirm?.captchaDetected
+              : (hadGh428 && postConfirm?.pageState !== 'APPLIED_CONFIRMATION'
+                ? 'SECURITY_CODE_GATE_428'
+                : (postConfirm?.captchaDetected
                 ? 'CAPTCHA_PRESENT'
                 : (postConfirm?.errors?.[0]
                   ? 'SUBMIT_ERROR:' + String(postConfirm.errors[0]).replace(/\s+/g, ' ').slice(0, 80)
-                  : 'SUBMIT_UNCONFIRMED')));
+                  : (submitInvalid.length
+                    ? 'SUBMIT_HTML5_INVALID:' + `${submitInvalid[0].field}:${submitInvalid[0].msg}`.slice(0, 72)
+                    : (spamOrCaptchaHint
+                      ? 'SUBMIT_BLOCKED:' + spamOrCaptchaHint.slice(0, 80)
+                      : (networkPosts.length === 0 && submitClickHit
+                        ? 'SUBMIT_ZERO_POST:' + submitClickHit.slice(0, 64)
+                        : 'SUBMIT_UNCONFIRMED')))))));
           submitResult = {
             attempted: true,
             confirmed,
@@ -2348,6 +2815,9 @@ export async function fillTab(opts = {}) {
             pageState: postConfirm?.pageState || 'UNKNOWN',
             errors: postConfirm?.errors || [],
             networkPosts,
+            submitRespHints: submitRespHints.slice(0, 4),
+            submitInvalid,
+            submitClickHit,
           };
 
           if (confirmed && opts.rowId) {
@@ -2387,6 +2857,7 @@ export async function fillTab(opts = {}) {
     const auditResumePdf = auditResumeItem?.value ? path.basename(String(auditResumeItem.value)) : '';
 
     appendFillAuditRecord({
+      auditVersion: 2,
       at: new Date().toISOString(),
       rowId: opts.rowId || '',
       company: beforeReport.employerKey || '',
@@ -2398,11 +2869,32 @@ export async function fillTab(opts = {}) {
       failedCount: failed.length,
       submitted: Boolean(submitResult?.confirmed),
       submitReason: submitResult?.reason || '',
+      postPageState: submitResult?.pageState || '',
+      submitErrors: (submitResult?.errors || []).slice(0, 3).map((e) => String(e).replace(/\s+/g, ' ').slice(0, 140)),
+      submitPosts: (submitResult?.networkPosts || []).slice(0, 8).map((p) => ({ m: p.method, s: p.status, u: String(p.url || '').split('?')[0].slice(0, 100) })),
+      submitRespHints: (submitResult?.submitRespHints || []).slice(0, 4),
+      submitInvalid: (submitResult?.submitInvalid || []).slice(0, 4),
+      submitClickHit: submitResult?.submitClickHit || '',
       items: [
-        ...filled.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], value: x.actual ?? x.value, planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: true })),
-        ...failed.map((x) => ({ index: x.index, label: x.label, type: x.type || '', options: x.options || [], planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: false, reason: x.reason || '' })),
+        ...filled.map((x) => ({ index: x.index, fieldKey: x.fieldKey || '', label: x.label, type: x.type || '', options: x.options || [], value: x.actual ?? x.value, planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: true })),
+        ...failed.map((x) => ({ index: x.index, fieldKey: x.fieldKey || '', label: x.label, type: x.type || '', options: x.options || [], planned: x.value, rule: x.rule || '', source: x.source || 'rule', ok: false, reason: x.reason || '' })),
       ],
-      reqUnresolved: reqUnresolved.filter((f) => !isOtpSecurityField(f)).map((f) => ({ index: f.index, label: f.label || f.name, type: f.widget || f.type, options: Array.isArray(f.options) ? f.options.slice(0, 12) : [] })),
+      reqUnresolved: reqUnresolved.filter((f) => !isOtpSecurityField(f)).map((f) => {
+        const ab = abstainByKey.get(fieldAuditKey(f));
+        return {
+          index: f.index,
+          fieldKey: fieldAuditKey(f),
+          id: f.id || '',
+          name: f.name || '',
+          label: f.label || f.name,
+          choiceLabel: f.choiceLabel || '',
+          isMultiCheckbox: Boolean(f.isMultiCheckbox),
+          type: f.widget || f.type,
+          options: Array.isArray(f.options) ? f.options.slice(0, 12) : [],
+          abstainRule: ab?.rule || '',
+          abstainReason: ab?.reason || '',
+        };
+      }),
     }, opts.auditPath);
     if (!opts.auditPath && opts.documentQa === true) {
       try { buildQaDocumentation(); } catch {}

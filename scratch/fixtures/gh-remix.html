@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Software Engineer - Acme (Greenhouse Remix Fixture)</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; padding: 16px; }
+    .field { margin-bottom: 16px; }
+    .select__control { border: 1px solid #ccc; padding: 6px; min-height: 32px; display: flex; align-items: center; }
+    .select__control--error { border-color: #d00; }
+    .alert-banner { position: fixed; bottom: 0; left: 0; right: 0; height: 48px; background: #111; color: #fff; z-index: 10; }
+    .submit-btn { margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Software Engineer</h1>
+    <button type="button" id="top-jump-apply">Apply</button>
+  </header>
+
+  <form id="application-form" action="/apply" method="post">
+    <input type="text" name="hp_website" id="hp_website" value="" style="display:block;width:100px;height:20px;">
+
+    <div class="field">
+      <label for="first_name">First Name*</label>
+      <input id="first_name" name="first_name" type="text" required>
+    </div>
+
+    <div class="field">
+      <label for="email">Email*</label>
+      <input id="email" name="email" type="email" required>
+    </div>
+
+    <div class="field">
+      <label for="resume">Resume/CV*</label>
+      <input id="resume" name="resume" type="file" accept=".pdf,.doc,.docx">
+    </div>
+
+    <div class="field">
+      <label for="degree_cb">Degree*</label>
+      <div class="select__control select__control--error" aria-invalid="true">
+        <div class="select__single-value">Bachelor's Degree</div>
+        <input id="degree_cb" role="combobox" aria-required="true" type="text">
+      </div>
+      <div role="alert" class="field-error">Degree is required.</div>
+    </div>
+
+    <div class="field">
+      <label for="school_cb">School*</label>
+      <div class="select__control">
+        <div class="select__placeholder">Select...</div>
+        <input id="school_cb" role="combobox" aria-required="true" type="text">
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Work Country*</label>
+      <div class="select__control">
+        <div class="select__placeholder">Select...</div>
+        <input role="combobox" aria-required="true" type="text">
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="data_protection">Data Protection Confirmation*</label>
+      <select id="data_protection" name="data_protection" required>
+        <option value="">Select...</option>
+        <option value="Confirmed">Confirmed</option>
+        <option value="Not confirmed">Not confirmed</option>
+      </select>
+    </div>
+
+    <fieldset class="field">
+      <legend>Job Applicant Data Protection Notice *</legend>
+      <label for="q123_ack">
+        <input id="q123_ack" name="question_123[]" type="checkbox" value="1">
+        I have read and acknowledge the Job Applicant Data Protection Notice
+      </label>
+    </fieldset>
+
+    <div style="height: 900px;"></div>
+    <button type="submit" id="bottom-submit-btn" class="submit-btn">Submit application</button>
+  </form>
+
+  <div class="alert-banner" id="job-alert-banner">Create a Job Alert</div>
+</body>
+</html>

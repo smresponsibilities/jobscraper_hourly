@@ -149,6 +149,16 @@ test('GEN-431: evaluateCandidateJobFit enforces zero-leak gating with whitelist 
   assert.equal(evaluateCandidateJobFit({ title: 'Engineer - Product Definition', company: 'Wabtec', location: 'Bengaluru, India' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'Salesforce Developer', company: 'GeneDx', location: 'Remote' }).allowed, false);
   assert.equal(evaluateCandidateJobFit({ title: 'AI Tutor, Medicine - Toxicology', company: 'xAI', location: 'Bengaluru, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Applied AI Co-Founder / CMO (100 % remote)', company: 'EWOR GmbH', location: 'Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Agentic AI Co-Founder / CPTO (100 % remote)', company: 'EWOR GmbH', location: 'Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Cybersecurity Co-Founder / CFO (100 % remote)', company: 'EWOR GmbH', location: 'Remote' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Music Programmer', company: 'Soho House & Co.', location: 'Mumbai, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Client Assurance Analyst (Security Questionnaires)', company: 'AlphaSense', location: 'Bengaluru, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Engineer,NOC', company: 'Consilio', location: 'Bangalore, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Senior Associate - Credit Analytics - CRE', company: 'OakNorth', location: 'Gurugram, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'AVP - Credit Analytics', company: 'OakNorth', location: 'Gurugram, India' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Associate Sr. SDET', company: 'Netspend', location: 'India (Noida)' }).allowed, false);
+  assert.equal(evaluateCandidateJobFit({ title: 'Associate Software Engineer', company: 'TechCorp', location: 'Bengaluru, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'Data Engineer - Bridges Analytics', company: 'Acme', location: 'Bengaluru, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'Junior Quant Researcher - ML Alpha Research', company: 'Squarepoint Capital', location: 'Bangalore, India' }).allowed, true);
   assert.equal(evaluateCandidateJobFit({ title: 'C++ Software Engineer', company: 'IMC', location: 'Mumbai, India' }).allowed, true);
@@ -247,4 +257,95 @@ test('HiringCafe hit converter uses real hit.id IDs and never constructs fake-ha
     canonicalAtsDedupKey('https://job-boards.greenhouse.io/saigroup/jobs/5460894008?gh_jid=5460894008'),
     canonicalAtsDedupKey('https://boards.greenhouse.io/saigroup/jobs/5460894008')
   );
+});
+
+test('Wikipedia occupation leaks & German/EU geo locks rejected cleanly', async () => {
+  const { evaluateCandidateJobFit } = await import('./fit-rules.mjs');
+  const blocked = [
+    { company: 'Zeely Inc.', title: 'System Administrator (IT & Security Operations)', location: 'Remote' },
+    { company: 'Kalshi', title: 'GTM - AI', location: 'Remote' },
+    { company: 'National Technologies', title: 'Field Engineering Supervisor', location: 'Remote' },
+    { company: 'Sicame Group', title: 'Associate Engineer - R&D', location: 'Chennai, Tamil Nadu, India' },
+    { company: 'Powerprozesse', title: 'Fullstack-Developer (100% Remote) – Deutsch fließend', location: 'Homeoffice, Bukarest, Rumänien, Remote' },
+    { company: 'StudioX', title: 'Gameplay Programmer', location: 'Bengaluru, India' },
+    { company: 'Network Connex', title: 'Field Engineer II', location: 'Remote' },
+    { company: 'Hudson Manpower', title: 'Transmission Line Design Engineer', location: 'Bengaluru, India' },
+  ];
+  for (const job of blocked) {
+    assert.equal(evaluateCandidateJobFit(job).allowed, false, `Expected rejected: ${job.title}`);
+  }
+  assert.equal(evaluateCandidateJobFit({ company: 'CLO Virtual Fashion', title: 'Back-end Developer', location: 'Bengaluru' }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ company: 'NielsenIQ', title: 'Data Scientist', location: 'Vadodara, GJ, in' }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ company: 'Wabtec', title: 'Software Engineer', location: 'Mysore, KA, in' }).allowed, true);
+  assert.equal(evaluateCandidateJobFit({ company: 'Acme', title: 'Software Engineer', location: 'Indianapolis, IN' }).allowed, false);
+});
+
+test('P2 discovery helpers: HiringCafe worldwide remote, Workable URL support, and 3-digit Getro collectionIds', async () => {
+  const { formatHiringCafeLocation } = await import('../../scripts/harvest-best-jobs.js');
+  const { extractGetroCollectionId } = await import('../../scripts/harvest-vc-portfolios.js');
+  const { isSupportedDirectAtsJobUrl } = await import('./preflight.js');
+  const { evaluateCandidateJobFit } = await import('./fit-rules.mjs');
+
+  const wwLoc = formatHiringCafeLocation({ formatted_workplace_location: 'Remote', is_workplace_worldwide_ok: true });
+  assert.equal(wwLoc, 'Remote; Global Remote');
+  const wwFit = evaluateCandidateJobFit({ company: 'Acme AI', title: 'Software Engineer', location: wwLoc });
+  assert.equal(wwFit.allowed, true);
+  assert.equal(wwFit.isIndia, false);
+
+  const plainRemote = formatHiringCafeLocation({ formatted_workplace_location: 'Remote', is_workplace_worldwide_ok: false });
+  assert.equal(plainRemote, 'Remote');
+  const plainFit = evaluateCandidateJobFit({ company: 'Acme AI', title: 'Software Engineer', location: plainRemote });
+  assert.ok(wwFit.priorityBonus > plainFit.priorityBonus, 'Global Remote must outrank plain Remote');
+
+  const usLoc = formatHiringCafeLocation({ formatted_workplace_location: 'San Francisco, CA', is_workplace_worldwide_ok: true });
+  assert.equal(usLoc, 'San Francisco, CA');
+  assert.equal(evaluateCandidateJobFit({ company: 'Acme AI', title: 'Software Engineer', location: usLoc }).allowed, false);
+
+  assert.equal(isSupportedDirectAtsJobUrl('https://apply.workable.com/rokt/j/AB12CD34/apply'), true);
+  assert.equal(extractGetroCollectionId('{"networkId":246,"loaded":true}'), '246');
+  assert.equal(extractGetroCollectionId('https://cdn.getro.com/collections/858/logo.png'), '858');
+
+  // Deep audit fit leaks + Cyrillic guard
+  for (const leak of [
+    { company: 'RosaicLabs', title: 'CPU Design Verification Engineer - Full Time', location: 'Bengaluru' },
+    { company: 'Acron Aviation', title: 'Engineering Tools & Licensing Administrator', location: 'Bengaluru' },
+    { company: 'Hudson Manpower', title: 'Transmission Line Design Engineer | Mumbai', location: 'Mumbai' },
+    { company: 'Network Connex', title: 'Field Engineer II', location: 'Bengaluru' },
+    { company: 'LinuxBean Solution Pvt Ltd', title: 'CMS- Wordpress Developer', location: 'India' },
+    { company: 'PHONEPE LIMITED', title: 'Software Engineer, Backend (5-7 years)', location: 'Bengaluru' },
+    { company: 'Olsson', title: 'Fire Protection Engineer - Data Centers', location: 'Bengaluru' },
+    { company: 'Olsson', title: 'Power Systems Engineer - PSCAD - Data Centers', location: 'Bengaluru' },
+    { company: 'Fluidstack', title: 'Cx, QA, & Field, Controls Superintendent', location: 'Remote' },
+    { company: 'Pavago', title: 'AI Developer', location: 'South Africa, South Africa, Remote' },
+    { company: 'Pavago', title: 'DevOps Engineer', location: 'Honduras, Honduras, Remote' },
+    { company: 'Mindera', title: 'Mobile Developer (Android)', location: 'Morocco, Morocco, Remote' },
+    { company: 'Mindera', title: 'Junior Shopify Engineer ( 1 - 4 Years )', location: 'Bengaluru, Karnataka, India' },
+    { company: 'Mindera', title: 'Microsoft Viva Amplify & Communication Engineer', location: 'Bengaluru, Karnataka, India' },
+    { company: 'Infotel Uk', title: 'Adabas DBA', location: 'Bengaluru, Karnataka, India' },
+    { company: 'Moxie Labs', title: 'Test - sgupta Software eng', location: 'Bengaluru, Karnataka, India' },
+    { company: 'Acme', title: 'Software Engineer', location: 'Salem, Oregon, United States, Remote' },
+    { company: 'Acme', title: 'Software Engineer', location: 'Winston-Salem, North Carolina, United States, Remote' },
+    { company: 'Acme UA', title: 'Інженер програмного забезпечення', location: 'Remote' },
+  ]) {
+    assert.equal(evaluateCandidateJobFit(leak).allowed, false, `Expected reject for ${leak.title}`);
+  }
+
+  // Outreach consumer-webmail & poison-prefix guards
+  const { isSafeOutreachEmailSyntax } = await import('../../scripts/sync-applied-to-outreach.js');
+  assert.equal(isSafeOutreachEmailSyntax('talent@msn.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('news@truveta.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('exemptions@ownwell.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('myturn@newsweek.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('life@newsweek.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('personalfinance@newsweek.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('biopharmabd@genedx.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('international@genedx.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('info@vailexa.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('osa-3p@amazon.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('marketplace@gohighlevel.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('getintouch@trackmind.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('inquiries@uvation.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('mail@buspatrol.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('globaltraining@sophos.com'), false);
+  assert.equal(isSafeOutreachEmailSyntax('careers@supabase.com'), true);
 });

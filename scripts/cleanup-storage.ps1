@@ -140,6 +140,8 @@ function Clear-BrowserCacheSubdirs([string]$Label, [string]$ProfileDir) {
         'Default\DawnWebGPUCache',
         'Default\Service Worker\CacheStorage',
         'Default\Service Worker\ScriptCache',
+        'GPUPersistentCache\DawnGraphiteCache',
+        'GPUPersistentCache\DawnWebGPUCache',
         'GrShaderCache',
         'ShaderCache',
         'Crashpad\reports'
@@ -259,6 +261,10 @@ if (Test-Path -LiteralPath $RepoRoot) {
             }
         }
         $portalDir = Join-Path $autoapplyDir 'portal-review'
+        $runtimeResumesDir = Join-Path $autoapplyDir 'resumes\runtime'
+        if (Test-Path -LiteralPath $runtimeResumesDir) {
+            Clear-SafeChildren -Label 'resumes\runtime (>3d)' -DirPath $runtimeResumesDir -OlderThanHours 72
+        }
         if (Test-Path -LiteralPath $portalDir) {
             foreach ($sub in @('applications', 'browsers', 'gen-dryrun', 'browser')) {
                 $sp = Join-Path $portalDir $sub

@@ -11,7 +11,7 @@ import { CONCURRENCY } from './config.js';
 /** Safety cap on rows parsed from one block, to bound memory. */
 const MAX_ROWS_PER_BLOCK = 250_000;
 /** Ceiling on boards added per weekly run, so the corpus grows steadily. */
-const MAX_NEW_PER_RUN = 120;
+const MAX_NEW_PER_RUN = 250;
 /** Where the CDX page cursor lives, so successive runs scan new ground. */
 const CURSOR_PATH = 'state/discover-cursor.json';
 
@@ -133,6 +133,10 @@ async function main(): Promise<void> {
   const existing = await loadCompanies();
   const known = new Set(existing.map(boardKey));
 
+  const deadRaw = await readJson<Record<string, number>>('state/dead-board-slugs.json', {});
+  const deadNow = Date.now();
+  const deadTtlMs = 14 * 24 * 3600_000;
+
   const indexUrl = await latestIndex();
   console.log(`harvesting from ${indexUrl}`);
 
@@ -150,6 +154,9 @@ async function main(): Promise<void> {
       if (!candidate) continue;
       if (isServiceCompany(candidate.name)) continue;
       const key = boardKey(candidate);
+      const deadKey = `${candidate.ats}:${candidate.token.toLowerCase()}`;
+      const deadTs = deadRaw[deadKey] || 0;
+      if (deadTs && deadNow - deadTs < deadTtlMs) continue;
       if (known.has(key) || candidates.has(key)) continue;
       candidates.set(key, candidate);
     }

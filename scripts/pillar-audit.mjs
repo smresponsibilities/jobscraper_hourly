@@ -17,6 +17,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const DB_PATH = path.join(REPO_ROOT, 'state/autoapply/portal-review/queue.sqlite');
 const QA_DB_PATH = path.join(REPO_ROOT, 'state/autoapply/qa-cache.sqlite');
 const LEDGER_PATH = path.join(REPO_ROOT, 'out/manual-cu/ledger.jsonl');
+const FILLS_PATH = path.join(REPO_ROOT, 'out/manual-cu/fills.jsonl');
 const LEARNINGS_PATH = path.join(REPO_ROOT, 'out/manual-cu/no-llm-learnings.jsonl');
 const PARKED_PATH = path.join(REPO_ROOT, 'scratch/parked-manual-rows.txt');
 const COMPANIES_PATH = path.join(REPO_ROOT, 'companies.json');
@@ -102,14 +103,28 @@ for (const r of db.prepare('SELECT id, normalized_url, status, payload, owner, e
 }
 db.close();
 
-// P5 QA Cache + Learnings
+// P5 QA Cache + Learnings (+ poisoned-cache audit)
 let qaRows = 0;
 let qaHits = 0;
+let qaPoisonRows = 0;
 if (fs.existsSync(QA_DB_PATH)) {
   const qdb = new DatabaseSync(QA_DB_PATH, { readOnly: true });
+  qdb.exec('PRAGMA busy_timeout = 5000;');
   const row = qdb.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(hits), 0) AS h FROM qa_cache').get();
   qaRows = Number(row?.n || 0);
   qaHits = Number(row?.h || 0);
+  const pRow = qdb.prepare(`
+    SELECT COUNT(*) AS n FROM qa_cache
+    WHERE lower(decision_json) LIKE '%do not have a linkedin%'
+       OR lower(decision_json) LIKE '%do not have a github%'
+       OR lower(decision_json) LIKE '%do not have a portfolio%'
+       OR lower(decision_json) LIKE '%do not have a resume%'
+       OR lower(decision_json) LIKE '%as an ai%'
+       OR lower(decision_json) LIKE '%lorem ipsum%'
+       OR lower(decision_json) LIKE '%[insert%'
+       OR lower(decision_json) LIKE '%[your name]%'
+  `).get();
+  qaPoisonRows = Number(pRow?.n || 0);
   qdb.close();
 }
 let learningsTotal = 0;
@@ -145,16 +160,97 @@ if (fs.existsSync(LEDGER_PATH)) {
   }
 }
 
-// P7 Parked breakdown
-let parkedActive = 0;
+// P6b ATS conversion monitor + P6c fill-quality defect monitor from fills.jsonl
+const scoreFillQuality = (subset) => {
+  const q = { window: subset.length, addrLine2Dup: 0, ifYesTextFilledBool: 0, selectLabelReq: 0, reqUnresolvedNotAttempted: 0, reqUnresolvedIndexCollision: 0, missingAbstainDiag: 0, failedItems: 0, topFailReasons: [] };
+  const failReasons = {};
+  for (const r of subset) {
+    const items = Array.isArray(r.items) ? r.items : [];
+    const itemByKey = new Map();
+    const itemByIdx = new Map();
+    const itemLabels = new Set();
+    let addr1 = '';
+    let addr2 = '';
+    for (const it of items) {
+      if (it.ok === false) {
+        q.failedItems++;
+        const fk = `${r.ats || 'unknown'}:${it.type || '?'}:${String(it.reason || 'none').slice(0, 45)}`;
+        failReasons[fk] = (failReasons[fk] || 0) + 1;
+      }
+      if (it.fieldKey) itemByKey.set(String(it.fieldKey), it);
+      itemByIdx.set(it.index, it);
+      const lbl = String(it.label || '').trim();
+      const val = String(it.value ?? '').trim();
+      itemLabels.add(lbl.toLowerCase());
+      if (/\baddress\s*line\s*1\b/i.test(lbl)) addr1 = val.toLowerCase();
+      if (/\baddress\s*line\s*2\b/i.test(lbl)) addr2 = val.toLowerCase();
+      if (/^(?:if\s+(?:you\s+)?(?:answered|selected|checked)\s+['"]?yes['"]?|if\s+yes\b)/i.test(lbl) && /^(?:text|textarea)$/i.test(String(it.type || '')) && /^(?:yes|no|true|false)$/i.test(val)) {
+        q.ifYesTextFilledBool++;
+      }
+    }
+    if (addr1 && addr2 && addr1.length >= 12 && addr1 === addr2) q.addrLine2Dup++;
+    for (const u of (r.reqUnresolved || [])) {
+      const ulbl = String(u.label || '').trim();
+      if (/^select\.{0,3}$/i.test(ulbl)) q.selectLabelReq++;
+      const matched = (u.fieldKey && itemByKey.has(String(u.fieldKey))) || itemLabels.has(ulbl.toLowerCase());
+      if (!matched) {
+        q.reqUnresolvedNotAttempted++;
+        if (!u.abstainReason) q.missingAbstainDiag++;
+      }
+      // Index collisions only apply to rows lacking stable fieldKey correlation.
+      if (!u.fieldKey) {
+        const byIdx = itemByIdx.get(u.index);
+        if (byIdx && String(byIdx.label || '').trim().toLowerCase() !== ulbl.toLowerCase()) {
+          q.reqUnresolvedIndexCollision++;
+        }
+      }
+    }
+  }
+  q.topFailReasons = Object.entries(failReasons).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return q;
+};
+
+const atsConversion = {};
+let fillQuality = { window: 0, addrLine2Dup: 0, ifYesTextFilledBool: 0, selectLabelReq: 0, reqUnresolvedNotAttempted: 0, reqUnresolvedIndexCollision: 0, missingAbstainDiag: 0, failedItems: 0, topFailReasons: [] };
+let fillQualityLegacy100 = { ...fillQuality };
+if (fs.existsSync(FILLS_PATH)) {
+  const fillRows = [];
+  for (const l of fs.readFileSync(FILLS_PATH, 'utf8').split(/\r?\n/)) {
+    if (!l.trim()) continue;
+    try {
+      const r = JSON.parse(l);
+      if (!r.rowId && (!r.url || /^about:blank|^chrome:|^edge:/i.test(String(r.url)))) continue;
+      const a = r.ats || 'unknown';
+      atsConversion[a] ||= { ok: 0, n: 0 };
+      atsConversion[a].n++;
+      if (r.submitted) atsConversion[a].ok++;
+      fillRows.push(r);
+    } catch {}
+  }
+  fillQualityLegacy100 = scoreFillQuality(fillRows.slice(-100));
+  fillQuality = scoreFillQuality(fillRows.filter((r) => Number(r.auditVersion || 0) >= 2).slice(-100));
+}
+const zeroConversionAlerts = Object.entries(atsConversion)
+  .filter(([a, v]) => a !== 'other' && a !== 'unknown' && v.n >= 10 && v.ok === 0)
+  .map(([a, v]) => `${a}:0/${v.n}`);
+const fillQualityAlerts = [];
+if (fillQuality.addrLine2Dup > 0) fillQualityAlerts.push(`addrLine2Dup:${fillQuality.addrLine2Dup}`);
+if (fillQuality.ifYesTextFilledBool > 0) fillQualityAlerts.push(`ifYesTextFilledBool:${fillQuality.ifYesTextFilledBool}`);
+if (fillQuality.selectLabelReq > 0) fillQualityAlerts.push(`selectLabelReq:${fillQuality.selectLabelReq}`);
+if (fillQuality.reqUnresolvedNotAttempted > 0) fillQualityAlerts.push(`reqUnresolvedNotAttempted:${fillQuality.reqUnresolvedNotAttempted}`);
+if (fillQuality.reqUnresolvedIndexCollision > 0) fillQualityAlerts.push(`reqUnresolvedIndexCollision:${fillQuality.reqUnresolvedIndexCollision}`);
+if (fillQuality.missingAbstainDiag > 0) fillQualityAlerts.push(`missingAbstainDiag:${fillQuality.missingAbstainDiag}`);
+
+// P7 Parked breakdown (DB paused_for_review is source of truth; file rows tracked separately)
+let parkedFileRows = 0;
 let parkedReady = 0;
-let parkedOtp = 0;
+let parkedFileOtp = 0;
 if (fs.existsSync(PARKED_PATH)) {
   for (const l of fs.readFileSync(PARKED_PATH, 'utf8').split(/\r?\n/)) {
     if (!l.trim() || /RECOVERED_AT=/.test(l)) continue;
-    parkedActive++;
+    parkedFileRows++;
     if (/FILLED_READY_FOR_SUBMIT/.test(l)) parkedReady++;
-    if (/SECURITY_CODE|EMAIL_CODE|EMAIL_OTP|OTP_OR_IMAP|OTP_GATE_NO_IMAP/i.test(l)) parkedOtp++;
+    if (/SECURITY_CODE|EMAIL_CODE|EMAIL_OTP|OTP_OR_IMAP|OTP_GATE_NO_IMAP/i.test(l)) parkedFileOtp++;
   }
 }
 
@@ -199,6 +295,7 @@ const totalQueued = Object.values(byAts).reduce((s, a) => s + a.queued, 0);
 const workdayQueued = byAts.workday?.queued || 0;
 const fastQueued = totalQueued - workdayQueued - (byAts.other?.queued || 0);
 const appliedTotal = Object.values(byAts).reduce((s, a) => s + a.applied, 0);
+const pausedDbTotal = Object.values(byAts).reduce((s, a) => s + a.paused, 0);
 const freeRamMiB = Math.round(os.freemem() / 1048576);
 const stopFlag = fs.existsSync(path.join(REPO_ROOT, 'STOP_AUTOAPPLY.flag'));
 
@@ -232,9 +329,10 @@ const report = {
       unprobedOtherQueued,
     },
     P5_fill_grounding: {
-      status: qaRows > 0 ? 'OPTIMIZED_WITH_LEARNINGS' : 'PARTIAL',
+      status: qaRows > 0 && qaPoisonRows === 0 ? 'OPTIMIZED_WITH_LEARNINGS' : 'POISONED_QA_CACHE',
       qaCacheRows: qaRows,
       qaCacheHits: qaHits,
+      qaPoisonRows,
       learningsTotal,
       learnings24h,
     },
@@ -247,12 +345,18 @@ const report = {
       appliedNoReceipt,
       nonAppliedWithReceipt,
       q02Limbo,
+      atsConversion,
+      zeroConversionAlerts,
+      fillQuality,
+      fillQualityAlerts,
+      fillQualityLegacy100,
     },
     P7_strike_recovery: {
       status: parkedReady === 0 && pausedOtp < 200 ? 'PARTIAL' : 'RECOVERABLE_BACKLOG',
-      parkedActive,
+      parkedActive: pausedDbTotal,
+      parkedFileRows,
       parkedReadyStalled: parkedReady,
-      parkedOtp,
+      parkedOtp: parkedFileOtp,
       pausedGhSecurityCodeGate: pausedOtp,
     },
     P8_supervision: {

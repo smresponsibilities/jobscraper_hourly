@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fullstack Engineer - Ashby Fixture</title>
+  <style>
+    body { font-family: sans-serif; padding: 16px; }
+    .ashby-application-form-field-entry { margin-bottom: 16px; }
+    .ashby-application-form-question-title { display: block; font-weight: bold; }
+    #bframe-wrap { display: none; }
+  </style>
+</head>
+<body>
+  <form>
+    <div class="ashby-application-form-field-entry">
+      <span class="ashby-application-form-question-title">Name*</span>
+      <input name="_systemfield_name" type="text" required placeholder="Type here...">
+    </div>
+
+    <div class="ashby-application-form-field-entry">
+      <span class="ashby-application-form-question-title">Location*</span>
+      <input role="combobox" type="text" aria-required="true" placeholder="Start typing...">
+    </div>
+
+    <div class="ashby-application-form-field-entry">
+      <label>
+        Expected Salary Currency*
+        <select name="currency">
+          <option value="USD">US Dollar (USD) - United States of America Currency Option</option>
+          <option value="CAD">Canadian Dollar (CAD) - Canada Currency Option</option>
+          <option value="EUR">Euro (€) - European Union Currency Option</option>
+          <option value="INR">Indian Rupee (₹) - India Currency Option</option>
+          <option value="GBP">British Pound (£) - United Kingdom Currency Option</option>
+          <option value="AUD">Australian Dollar (AUD) - Australia Currency Option</option>
+          <option value="SGD">Singapore Dollar (SGD) - Singapore Currency Option</option>
+        </select>
+      </label>
+    </div>
+
+    <button type="submit">Submit Application</button>
+  </form>
+
+  <!-- Invisible reCAPTCHA badge (must NOT trigger captchaDetected) -->
+  <iframe id="inv-anchor" src="https://www.google.com/recaptcha/enterprise/anchor?size=invisible" width="256" height="60" title="reCAPTCHA"></iframe>
+
+  <!-- Hidden pre-mounted bframe (must NOT trigger captchaDetected until visible) -->
+  <div id="bframe-wrap">
+    <iframe id="rc-bframe" src="https://www.google.com/recaptcha/enterprise/bframe?hl=en" width="400" height="580" title="recaptcha challenge expires in two minutes"></iframe>
+  </div>
+</body>
+</html>

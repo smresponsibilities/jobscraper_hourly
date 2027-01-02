@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { classifyPageState } from './cu-inspect.mjs';
 import { closeTab, connectCdp, DEFAULT_CDP_PORT, listTargets, openTab } from './lib/cdp.mjs';
 import { fetchAtsPostingMetadata, REPO_ROOT } from './lib/value-finder.mjs';
+import { classifyJobTitlesBatch } from './lib/semantic-router.mjs';
 import { evaluateCandidateJobFit } from '../src/autoapply/fit-rules.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -54,9 +55,10 @@ export function isAtsTabUrl(rawUrl) {
 const PARKED_PATH = path.join(REPO_ROOT, 'scratch/parked-manual-rows.txt');
 
 /**
- * Load normalized URLs of jobs already applied/confirmed, paused, parked, or retired in SQLite + manual ledger.
+ * Load normalized URLs of jobs already applied/confirmed, paused, or retired in SQLite + manual ledger.
+ * SQLite status is the single source of truth; parkedPath is retained only for signature compatibility.
  */
-export function loadFinishedJobUrls({ dbPath = DB_PATH, ledgerPath = LEDGER_PATH, parkedPath = PARKED_PATH } = {}) {
+export function loadFinishedJobUrls({ dbPath = DB_PATH, ledgerPath = LEDGER_PATH, parkedPath: _parkedPath = null } = {}) {
   const urls = new Set();
   const add = (raw) => {
     const n = normalizeJobTabUrl(raw);
@@ -66,15 +68,6 @@ export function loadFinishedJobUrls({ dbPath = DB_PATH, ledgerPath = LEDGER_PATH
     if (n.ghKey) urls.add(n.ghKey);
     if (n.ghIdKey) urls.add(n.ghIdKey);
   };
-  let parkedIds = [];
-  if (parkedPath && fs.existsSync(parkedPath)) {
-    try {
-      parkedIds = fs.readFileSync(parkedPath, 'utf8')
-        .split(/\r?\n/)
-        .map((l) => l.match(/^(?:autoaply_|harvest_|hunt_)[a-z0-9_]+/i)?.[0])
-        .filter(Boolean);
-    } catch {}
-  }
   if (fs.existsSync(dbPath)) {
     let db;
     try {
@@ -85,13 +78,6 @@ export function loadFinishedJobUrls({ dbPath = DB_PATH, ledgerPath = LEDGER_PATH
         add(r.normalized_url);
         if (r.jobUrl) add(r.jobUrl);
         if (r.confirmationUrl) add(r.confirmationUrl);
-      }
-      if (parkedIds.length) {
-        const stmt = db.prepare(`SELECT normalized_url FROM applications WHERE id = ?`);
-        for (const pid of parkedIds) {
-          const r = stmt.get(pid);
-          if (r?.normalized_url) add(r.normalized_url);
-        }
       }
     } catch {} finally {
       try { db?.close(); } catch {}
@@ -296,7 +282,11 @@ const CACHE_SUBDIRS = [
   'Default/Cache',
   'Default/Code Cache',
   'Default/GPUCache',
+  'Default/DawnCache',
+  'Default/DawnWebGPUCache',
   'Default/Service Worker/CacheStorage',
+  'Default/Service Worker/ScriptCache',
+  'GPUPersistentCache/DawnGraphiteCache',
   'GrShaderCache',
   'ShaderCache',
   'DawnCache',
@@ -337,7 +327,7 @@ export function cleanupBrowserCaches({ maxAgeDays = 7, force = false } = {}) {
   const maxLegacyMs = maxAgeDays * 86400_000;
   if (fs.existsSync(stateDir)) {
     for (const entry of fs.readdirSync(stateDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !entry.name.startsWith('browser-profile')) continue;
+      if (!entry.isDirectory() || !/^(?:browser-profile|manual-cu-profile|sr-profile)/i.test(entry.name)) continue;
       const profDir = path.join(stateDir, entry.name);
       const isLegacy = /^browser-profile-(?:lane-|test$)/i.test(entry.name);
       const inUse = liveCmds.includes(entry.name.toLowerCase());
@@ -351,8 +341,10 @@ export function cleanupBrowserCaches({ maxAgeDays = 7, force = false } = {}) {
           }
         } catch {}
       }
-      for (const sub of CACHE_SUBDIRS) {
-        cleaned += rmContentsBestEffort(path.join(profDir, sub), { maxAgeMs: force ? 0 : 12 * 3600_000, force });
+      if (!inUse || force) {
+        for (const sub of CACHE_SUBDIRS) {
+          cleaned += rmContentsBestEffort(path.join(profDir, sub), { maxAgeMs: force ? 0 : 12 * 3600_000, force });
+        }
       }
     }
   }
@@ -598,7 +590,7 @@ export function compactHandoff({ handoffPath = path.join(REPO_ROOT, 'HANDOFF.md'
 /**
  * Clean stale locks/closed rows in queue.sqlite and optionally live-probe fast ATS URLs via public APIs.
  */
-export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parkedPath = (dbPath === DB_PATH ? PARKED_PATH : null) } = {}) {
+export async function cleanupQueue({ probeLiveCount = 0, semanticTitles = false, semanticOffline = true, dbPath = DB_PATH, parkedPath = (dbPath === DB_PATH ? PARKED_PATH : null) } = {}) {
   if (!fs.existsSync(dbPath)) return { skipped: true, reason: 'queue.sqlite missing' };
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA busy_timeout = 15000;');
@@ -606,6 +598,8 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
   let fixedOwners = 0;
   let movedClosed = 0;
   let movedPolluters = 0;
+  let movedDuplicates = 0;
+  let movedSemanticNonTech = 0;
   let syncedParked = 0;
   let movedPausedNonFit = 0;
   let movedPausedClosed = 0;
@@ -616,6 +610,19 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
     db.exec('CREATE INDEX IF NOT EXISTS idx_apps_normalized_url ON applications(normalized_url)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_apps_status_url ON applications(status, normalized_url, id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_apps_owner_active ON applications(owner, status, id, expires) WHERE owner IS NOT NULL');
+
+    // Build fast dedup lookup of already-applied jobs so duplicate queued rows stop churning turns.
+    const appliedGhIds = new Set();
+    const appliedCoTitles = new Set();
+    const appliedRows = db.prepare(`SELECT normalized_url, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.company') ELSE '' END AS company, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.title') ELSE '' END AS title FROM applications WHERE status IN ('applied', 'submitted')`).all();
+    for (const a of appliedRows) {
+      const u = String(a.normalized_url || '');
+      const ghM = u.match(/(?:[?&](?:token|gh_jid)=|\/jobs\/)(\d{5,})/i);
+      if (ghM && /greenhouse\.io/i.test(u)) appliedGhIds.add(ghM[1]);
+      const co = String(a.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+      const ti = String(a.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+      if (co && ti) appliedCoTitles.add(`${co}|${ti}`);
+    }
 
     db.exec('BEGIN IMMEDIATE');
     const badLeases = db.prepare(`UPDATE applications SET owner = NULL, expires = NULL WHERE status IN ('queued', 'paused_for_review') AND owner IS NOT NULL AND (owner = 'hourly_harvester' OR typeof(expires) = 'text' OR expires IS NULL OR CAST(expires AS INTEGER) < ?)`).run(Date.now());
@@ -641,19 +648,12 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
     const queuedRows = db.prepare(`SELECT id, normalized_url, payload FROM applications WHERE status = 'queued'`).all();
     const markClosedStmt = db.prepare(`UPDATE applications SET status = 'skipped_closed', owner = NULL, expires = NULL, last_error = ? WHERE id = ? AND status = 'queued' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
     const markNonFitStmt = db.prepare(`UPDATE applications SET status = 'skipped', owner = NULL, expires = NULL, last_error = ? WHERE id = ? AND status = 'queued' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
+    const markDupStmt = db.prepare(`UPDATE applications SET status = 'skipped_duplicate', owner = NULL, expires = NULL, last_error = ? WHERE id = ? AND status = 'queued' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
 
-    const parkedReasonMap = new Map();
-    if (parkedPath && fs.existsSync(parkedPath)) {
-      for (const line of fs.readFileSync(parkedPath, 'utf8').split(/\r?\n/)) {
-        if (!line.trim() || /\|\s*RECOVERED_AT=/.test(line)) continue;
-        const m = line.match(/^([a-z0-9][a-z0-9_-]*)\s*\|[^|]*\|(.*)$/i);
-        if (m) parkedReasonMap.set(m[1], m[2].trim().slice(0, 180) || 'MANUAL_PARKED');
-      }
-    }
-    const syncParkedStmt = db.prepare(`UPDATE applications SET status = 'paused_for_review', owner = NULL, expires = NULL, last_error = COALESCE(NULLIF(last_error, ''), ?) WHERE id = ? AND status = 'queued' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
-
+    // SQLite status ('paused_for_review') is the single source of truth; parked-manual-rows.txt is append-only audit log.
     let movedNonFit = 0;
     const probeCandidates = [];
+    const semanticCheckQueue = [];
     for (const r of queuedRows) {
       let p = {};
       try { p = JSON.parse(r.payload || '{}'); } catch {}
@@ -665,6 +665,12 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
       }
       const sa = p.submissionAttempted === true && !String(p.submissionPhase || '').startsWith('q02_pre_submit');
       if (!sa && !p.receipt) {
+        const ghM = String(r.normalized_url || '').match(/(?:[?&](?:token|gh_jid)=|\/jobs\/)(\d{5,})/i);
+        const coTitle = `${String(p.company || '').toLowerCase().replace(/[^a-z0-9]+/g, '')}|${String(p.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '')}`;
+        if ((ghM && /greenhouse\.io/i.test(r.normalized_url || '') && appliedGhIds.has(ghM[1])) || (coTitle.length > 3 && appliedCoTitles.has(coTitle))) {
+          movedDuplicates += Number(markDupStmt.run('ALREADY_APPLIED_DEDUP', r.id).changes || 0);
+          continue;
+        }
         const isWd = /myworkdayjobs\.com/i.test(r.normalized_url || '');
         const fit = evaluateCandidateJobFit({ company: p.company, title: String(p.title || ''), location: String(p.location || ''), url: r.normalized_url, description: isWd ? '' : (p.description || ''), allowPlainRemote: true });
         if (!fit.allowed) {
@@ -677,18 +683,16 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
           }
           continue;
         }
-        if (parkedReasonMap.has(r.id)) {
-          syncedParked += Number(syncParkedStmt.run(parkedReasonMap.get(r.id), r.id).changes || 0);
-          continue;
-        }
         const postedMs = Date.parse(String(p.postedAt || p.publishedAt || p.discoveredAt || '')) || 0;
-        const boostedMs = Date.parse(String(p.boostedAt || '')) || 0;
         const staleDays = postedMs ? (Date.now() - postedMs) / 86400_000 : 0;
-        const freshBoost = boostedMs && (Date.now() - boostedMs) < 30 * 86400_000;
-        if (staleDays > 540 && !freshBoost) {
+        // Never allow boostedAt to rescue zombie postings older than 540 days.
+        if (staleDays > 540) {
           markNonFitStmt.run('STALE_POSTING_OVER_540D', r.id);
           movedNonFit++;
           continue;
+        }
+        if (semanticTitles && p.title) {
+          semanticCheckQueue.push({ id: r.id, title: String(p.title || '') });
         }
       }
       if (probeLiveCount > 0 && (/greenhouse\.io|lever\.co|ashbyhq\.com|smartrecruiters\.com|breezy\.hr|teamtailor\.com|recruitee\.com|workable\.com|amazon\.jobs/i.test(r.normalized_url || '') || /^https?:\/\/[^/]+\/o\/[^/?#]+/i.test(r.normalized_url || ''))) {
@@ -697,20 +701,54 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
     }
 
     // Retire permanent non-fit/geo/closed rejects out of paused_for_review into skipped/skipped_closed (preserves Q02)
-    const pausedRows = db.prepare(`SELECT id, last_error, json_extract(payload, '$.submissionAttempted') AS sa, json_extract(payload, '$.submissionPhase') AS sp, COALESCE(NULLIF(last_error,''), json_extract(payload, '$.reasonCode'), json_extract(payload, '$.reason'), '') AS eff_reason FROM applications WHERE status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '') AND json_extract(payload, '$.submittedAt') IS NULL`).all();
+    const pausedRows = db.prepare(`SELECT id, normalized_url, last_error, json_extract(payload, '$.title') AS title, json_extract(payload, '$.company') AS company, json_extract(payload, '$.location') AS location, json_extract(payload, '$.submissionAttempted') AS sa, json_extract(payload, '$.submissionPhase') AS sp, (payload LIKE '%q02_dispatch_sent%') AS q02_sent, COALESCE(NULLIF(last_error,''), json_extract(payload, '$.reasonCode'), json_extract(payload, '$.reason'), '') AS eff_reason FROM applications WHERE status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '') AND json_extract(payload, '$.submittedAt') IS NULL`).all();
     const retirePausedSkipStmt = db.prepare(`UPDATE applications SET status = 'skipped', owner = NULL, expires = NULL WHERE id = ? AND status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
+    const retirePausedSkipReasonStmt = db.prepare(`UPDATE applications SET status = 'skipped', owner = NULL, expires = NULL, last_error = ? WHERE id = ? AND status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
     const retirePausedClosedStmt = db.prepare(`UPDATE applications SET status = 'skipped_closed', owner = NULL, expires = NULL WHERE id = ? AND status = 'paused_for_review' AND (json_extract(payload, '$.receipt') IS NULL OR json_extract(payload, '$.receipt') = '')`);
     for (const pr of pausedRows) {
       const sa = (pr.sa === 1 || pr.sa === 'true' || pr.sa === true) && !String(pr.sp || '').startsWith('q02_pre_submit');
-      if (sa) continue;
+      if (sa || pr.q02_sent) continue;
       const err = String(pr.eff_reason || '').trim();
       if (/^SR_FORM_UNAVAILABLE$/i.test(err)) {
         movedPausedClosed += Number(retirePausedClosedStmt.run(pr.id).changes || 0);
-      } else if (/^(?:GEO_KNOCKOUT|geo_outside_workcountries|ineligible_jd_location|ROLE_MISMATCH|NON_TECH\b|ineligible_role|NO_TRUTHFUL_OPTION(?:\/GEO)?|GEO\/ROLE|GEO\/LANGUAGE|Ineligible role title\/level:|NON_TECH \+ GEO)/i.test(err)) {
+      } else if (/^(?:CAPTCHA_PRESENT_NON_TECH|GEO_KNOCKOUT|geo_outside_workcountries|ineligible_jd_location|ROLE_MISMATCH|NON_TECH\b|ineligible_role|NO_TRUTHFUL_OPTION(?:\/GEO)?|GEO\/ROLE|GEO\/LANGUAGE|Ineligible role title\/level:|NON_TECH \+ GEO)/i.test(err)) {
         movedPausedNonFit += Number(retirePausedSkipStmt.run(pr.id).changes || 0);
+      } else if (!/q02_dispatch/i.test(err) && (pr.title || pr.location)) {
+        const fit = evaluateCandidateJobFit({
+          title: pr.title || '',
+          company: pr.company || '',
+          location: pr.location || '',
+          url: pr.normalized_url || '',
+        });
+        if (!fit.allowed) {
+          const tag = `PAUSED_NON_FIT:${String(fit.reason || 'non_fit').replace(/\s+/g, ' ').slice(0, 64)}`;
+          movedPausedNonFit += Number(retirePausedSkipReasonStmt.run(tag, pr.id).changes || 0);
+        }
       }
     }
     db.exec('COMMIT');
+
+    if (semanticTitles && semanticCheckQueue.length > 0) {
+      try {
+        const verdicts = await classifyJobTitlesBatch(
+          semanticCheckQueue.map((x) => x.title),
+          { offlineOnly: semanticOffline }
+        );
+        const dropIds = [];
+        for (let i = 0; i < semanticCheckQueue.length; i++) {
+          if (verdicts[i] && verdicts[i].allowed === false) dropIds.push(semanticCheckQueue[i].id);
+        }
+        if (dropIds.length) {
+          db.exec('BEGIN IMMEDIATE');
+          for (const id of dropIds) {
+            movedSemanticNonTech += Number(markNonFitStmt.run('SEMANTIC_NON_TECH_TITLE', id).changes || 0);
+          }
+          db.exec('COMMIT');
+        }
+      } catch {
+        try { db.exec('ROLLBACK'); } catch {}
+      }
+    }
 
     if (probeCandidates.length > 0 && probeLiveCount > 0) {
       const rankUrl = (u) => /breezy\.hr|recruitee\.com|teamtailor\.com|workable\.com|greenhouse\.io/i.test(u) ? 0 : /lever\.co|smartrecruiters\.com/i.test(u) ? 1 : 2;
@@ -735,7 +773,7 @@ export async function cleanupQueue({ probeLiveCount = 0, dbPath = DB_PATH, parke
     }
 
     const counts = db.prepare(`SELECT status, COUNT(*) c FROM applications GROUP BY status`).all();
-    return { fixedOwners, movedClosed, movedPolluters, movedNonFit, syncedParked, movedPausedNonFit, movedPausedClosed, probed: Math.min(probeCandidates.length, probeLiveCount), probedDead, statusCounts: counts };
+    return { fixedOwners, movedClosed, movedPolluters, movedNonFit, movedDuplicates, movedSemanticNonTech, syncedParked, movedPausedNonFit, movedPausedClosed, probed: Math.min(probeCandidates.length, probeLiveCount), probedDead, statusCounts: counts };
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch {}
     throw err;
@@ -949,6 +987,174 @@ export function reconcileSafeQ02PreSubmitLimbo({ dryRun = false, dbPath = DB_PAT
   }
 }
 
+const DEFAULT_QA_DB = path.join(REPO_ROOT, 'state/autoapply/qa-cache.sqlite');
+
+/**
+ * Strip heavy job description HTML/text and redundant duplicated keys from terminal skipped /
+ * skipped_closed rows while preserving id, canonical_key, normalized_url, status, and minimal
+ * metadata so dedup and audits stay intact. Never touches applied/submitted/queued/paused rows.
+ */
+export function pruneTerminalPayloads({ dbPath = DB_PATH, dryRun = false } = {}) {
+  if (!fs.existsSync(dbPath)) return { skipped: true, reason: 'queue.sqlite missing' };
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA busy_timeout = 15000;');
+  let scanned = 0;
+  let pruned = 0;
+  let bytesSaved = 0;
+  try {
+    const rows = db.prepare(`SELECT candidate_id, id, status, payload FROM applications WHERE status IN ('skipped', 'skipped_closed') AND json_valid(payload)`).all();
+    const updStmt = db.prepare(`UPDATE applications SET payload = ? WHERE candidate_id = ? AND id = ? AND status IN ('skipped', 'skipped_closed')`);
+    const updates = [];
+    const nowIso = new Date().toISOString();
+    for (const r of rows) {
+      scanned++;
+      const raw = String(r.payload || '');
+      let p;
+      try { p = JSON.parse(raw); } catch { continue; }
+      if (p.receipt || p.submittedAt || p.appliedAt) continue;
+      if (p.prunedAt && !p.description && !p.descriptionHtml && !p.jd && raw.length <= 280) continue;
+      const minimal = {
+        ...(p.company ? { company: String(p.company).slice(0, 80) } : {}),
+        ...(p.title ? { title: String(p.title).slice(0, 120) } : {}),
+        ...(p.reasonCode || p.reason ? { reasonCode: String(p.reasonCode || p.reason).slice(0, 60) } : {}),
+        prunedAt: p.prunedAt || nowIso,
+      };
+      const next = JSON.stringify(minimal);
+      if (next.length + 16 < raw.length) {
+        bytesSaved += (raw.length - next.length);
+        updates.push([next, r.candidate_id, r.id]);
+      }
+    }
+    if (!dryRun && updates.length > 0) {
+      for (let i = 0; i < updates.length; i += 2000) {
+        const chunk = updates.slice(i, i + 2000);
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const [next, cid, id] of chunk) {
+            pruned += Number(updStmt.run(next, cid, id).changes || 0);
+          }
+          db.exec('COMMIT');
+        } catch (err) {
+          try { db.exec('ROLLBACK'); } catch {}
+          throw err;
+        }
+      }
+    } else {
+      pruned = updates.length;
+    }
+    return { dryRun, scanned, pruned, mibSaved: Number((bytesSaved / 1048576).toFixed(2)) };
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Periodic safe SQLite maintenance: checkpoint WAL, optionally prune terminal payloads,
+ * LRU-bound qa-cache.sqlite (< maxQaDbMiB), and VACUUM only when idle and bloat threshold met.
+ */
+export function maintainSqlite({
+  dbPath = DB_PATH,
+  qaDbPath = DEFAULT_QA_DB,
+  pruneTerminal = false,
+  vacuum = false,
+  forceVacuum = false,
+  maxQaDbMiB = 15,
+  maxQaRows = 5000,
+  maxVecRows = 8000,
+} = {}) {
+  const result = { queue: null, qaCache: null };
+
+  if (fs.existsSync(dbPath)) {
+    const beforeBytes = fs.statSync(dbPath).size;
+    let pruneInfo = null;
+    if (pruneTerminal) pruneInfo = pruneTerminalPayloads({ dbPath });
+    const db = new DatabaseSync(dbPath);
+    db.exec('PRAGMA busy_timeout = 15000;');
+    try {
+      const ckpt = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      const pageCount = Number(db.prepare('PRAGMA page_count').get()?.page_count || 0);
+      const freelistCount = Number(db.prepare('PRAGMA freelist_count').get()?.freelist_count || 0);
+      const freelistRatio = pageCount > 0 ? freelistCount / pageCount : 0;
+      const nowMs = Date.now();
+      const activeLeases = Number(db.prepare(`SELECT COUNT(*) AS n FROM applications WHERE owner IS NOT NULL AND expires IS NOT NULL AND CAST(expires AS INTEGER) > ?`).get(nowMs)?.n || 0);
+      const applyingCount = Number(db.prepare(`SELECT COUNT(*) AS n FROM applications WHERE status = 'applying'`).get()?.n || 0);
+      const idle = activeLeases === 0 && applyingCount === 0;
+      const shouldVac = idle && (forceVacuum || (vacuum && freelistRatio >= 0.05) || freelistRatio >= 0.25);
+      let vacuumed = false;
+      if (shouldVac) {
+        db.exec('VACUUM');
+        db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+        vacuumed = true;
+      }
+      const integrity = String(db.prepare('PRAGMA quick_check').get()?.quick_check || 'unknown');
+      const afterBytes = fs.statSync(dbPath).size;
+      result.queue = {
+        beforeMiB: Number((beforeBytes / 1048576).toFixed(2)),
+        afterMiB: Number((afterBytes / 1048576).toFixed(2)),
+        reclaimedMiB: Number(((beforeBytes - afterBytes) / 1048576).toFixed(2)),
+        pageCount,
+        freelistCount,
+        freelistRatio: Number(freelistRatio.toFixed(3)),
+        activeLeases,
+        applyingCount,
+        vacuumed,
+        ckpt,
+        integrity,
+        pruneInfo,
+      };
+    } finally {
+      db.close();
+    }
+  }
+
+  if (fs.existsSync(qaDbPath)) {
+    const beforeBytes = fs.statSync(qaDbPath).size;
+    const qdb = new DatabaseSync(qaDbPath);
+    qdb.exec('PRAGMA busy_timeout = 10000;');
+    try {
+      let qaDeleted = 0;
+      let vecDeleted = 0;
+      const tables = new Set(qdb.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all().map((r) => r.name));
+      const overCapBytes = beforeBytes > maxQaDbMiB * 1048576;
+      if (tables.has('qa_cache')) {
+        const qaCount = Number(qdb.prepare('SELECT COUNT(*) AS n FROM qa_cache').get()?.n || 0);
+        const target = overCapBytes ? Math.min(maxQaRows, Math.floor(qaCount * 0.75)) : maxQaRows;
+        if (qaCount > target) {
+          const drop = qaCount - target;
+          qaDeleted = Number(qdb.prepare(`DELETE FROM qa_cache WHERE cache_key IN (SELECT cache_key FROM qa_cache ORDER BY hits ASC, last_hit_at ASC LIMIT ?)`).run(drop).changes || 0);
+        }
+      }
+      if (tables.has('vec_cache')) {
+        const vecCount = Number(qdb.prepare('SELECT COUNT(*) AS n FROM vec_cache').get()?.n || 0);
+        const target = overCapBytes ? Math.min(maxVecRows, Math.floor(vecCount * 0.75)) : maxVecRows;
+        if (vecCount > target) {
+          const drop = vecCount - target;
+          vecDeleted = Number(qdb.prepare(`DELETE FROM vec_cache WHERE rowid IN (SELECT rowid FROM vec_cache ORDER BY created_at ASC LIMIT ?)`).run(drop).changes || 0);
+        }
+      }
+      qdb.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      let vacuumed = false;
+      if (qaDeleted > 0 || vecDeleted > 0 || forceVacuum) {
+        qdb.exec('VACUUM');
+        qdb.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+        vacuumed = true;
+      }
+      const afterBytes = fs.statSync(qaDbPath).size;
+      result.qaCache = {
+        beforeMiB: Number((beforeBytes / 1048576).toFixed(2)),
+        afterMiB: Number((afterBytes / 1048576).toFixed(2)),
+        qaDeleted,
+        vecDeleted,
+        vacuumed,
+      };
+    } finally {
+      qdb.close();
+    }
+  }
+
+  return result;
+}
+
 if (process.argv[1] === __filename) {
   const args = process.argv.slice(2);
   const all = args.includes('--all');
@@ -973,9 +1179,20 @@ if (process.argv[1] === __filename) {
       try { out.q02Reconciled = reconcileSafeQ02PreSubmitLimbo({ dryRun: args.includes('--dry-run') }); }
       catch (err) { out.q02Reconciled = { error: err?.message || String(err) }; }
     }
-    if (all || args.includes('--queue') || probeIdx >= 0) {
-      try { out.queue = await cleanupQueue({ probeLiveCount }); }
+    if (all || args.includes('--queue') || probeIdx >= 0 || args.includes('--semantic-titles')) {
+      try { out.queue = await cleanupQueue({ probeLiveCount, semanticTitles: args.includes('--semantic-titles'), semanticOffline: !args.includes('--semantic-live') }); }
       catch (err) { out.queue = { error: err?.message || String(err) }; }
+    }
+    if (args.includes('--db-maint') || args.includes('--prune-terminal') || args.includes('--vacuum')) {
+      try {
+        out.dbMaint = maintainSqlite({
+          pruneTerminal: args.includes('--prune-terminal'),
+          vacuum: args.includes('--vacuum') || args.includes('--db-maint'),
+          forceVacuum: args.includes('--vacuum'),
+        });
+      } catch (err) {
+        out.dbMaint = { error: err?.message || String(err) };
+      }
     }
     if (all || args.includes('--ram')) {
       try { out.ram = await cleanupRam(); }
@@ -988,7 +1205,7 @@ if (process.argv[1] === __filename) {
       catch (err) { out.ghOtpRecovered = { error: err?.message || String(err) }; }
     }
     if (!Object.keys(out).length) {
-      console.log('Usage: node scratch/cu-cleanup.mjs [--all] [--tabs [--all-jobs] [--port N]] [--scratch [--force]] [--queue [--probe-live N]] [--reconcile-q02] [--recover-gh-otp [N]] [--retire-nonfit-gh-otp] [--ram]');
+      console.log('Usage: node scratch/cu-cleanup.mjs [--all] [--tabs [--all-jobs] [--port N]] [--scratch [--force]] [--queue [--probe-live N] [--semantic-titles]] [--db-maint] [--prune-terminal] [--vacuum] [--reconcile-q02] [--recover-gh-otp [N]] [--retire-nonfit-gh-otp] [--ram]');
       process.exit(0);
     }
     console.log(JSON.stringify(out, null, 2));
