@@ -10,6 +10,41 @@ import { getImapConfig, injectGreenhouseSecurityOtp, pollGreenhouseOtp, pollWork
 import { runSmartRecruitersOneClick } from './lib/sr-oneclick.mjs';
 import { captureAndRecordConfirmation } from './record-manual-confirm.mjs';
 
+/**
+ * Pick the highest-precedence submit button so top-of-page jump links like
+ * `<button type="button">Apply</button>` never outrank `<button type="submit">Submit application</button>`.
+ */
+export function pickBestSubmitButton(buttons = []) {
+  const btns = (Array.isArray(buttons) ? buttons : []).filter((b) => b && !b.disabled && !b.inPhonePicker);
+  const txtOf = (b) => String(b.text || b.value || '').trim();
+  const typeOf = (b) => String(b.type || '').toLowerCase();
+  const uiOf = (b) => String(b.dataUi || '').toLowerCase();
+  return (
+    btns.find((b) => /^(?:submit application|submit my application|submit|send application|send)$/i.test(txtOf(b))) ||
+    btns.find((b) => typeOf(b) === 'submit' && /submit|apply|send|continue|save/i.test(txtOf(b)) && !/search|filter|cancel|clear|reset/i.test(txtOf(b))) ||
+    btns.find((b) => /submit application|\bsubmit\b|send application/i.test(txtOf(b)) || /submit|apply-button/i.test(uiOf(b))) ||
+    btns.find((b) => /^(?:complete application|finish application|save and continue|continue|verify)$/i.test(txtOf(b))) ||
+    btns.find((b) => /^(?:apply now|apply)$/i.test(txtOf(b))) ||
+    null
+  );
+}
+
+const FIND_SUBMIT_BTN_EXPR = `((doc, hint) => {
+  const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
+  const t = (x) => String(x.innerText || x.value || '').trim();
+  const ty = (x) => String(x.type || '').toLowerCase();
+  const ui = (x) => String(x.getAttribute?.('data-ui') || '').toLowerCase();
+  return (
+    btns.find((x) => hint && t(x) === hint && !/^apply$/i.test(hint)) ||
+    btns.find((x) => /^(?:submit application|submit my application|submit|send application|send)$/i.test(t(x))) ||
+    btns.find((x) => ty(x) === 'submit' && /submit|apply|send|continue|save/i.test(t(x)) && !/search|filter|cancel|clear|reset/i.test(t(x))) ||
+    btns.find((x) => /submit application|\\bsubmit\\b|send application/i.test(t(x)) || /submit|apply-button/i.test(ui(x))) ||
+    btns.find((x) => /^(?:complete application|finish application|save and continue|continue|verify)$/i.test(t(x))) ||
+    btns.find((x) => /^(?:apply now|apply)$/i.test(t(x))) ||
+    null
+  );
+})`;
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -2144,12 +2179,9 @@ export async function fillTab(opts = {}) {
         await cdp.evalJs(`(() => {
           document.documentElement.style.scrollBehavior = 'auto';
           if (document.body) document.body.style.scrollBehavior = 'auto';
+          const pick = ${FIND_SUBMIT_BTN_EXPR};
           const find = (doc) => {
-            const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
-            const b = btns.find((x) => ${JSON.stringify(btnTextHint || '')} && String(x.innerText || x.value || '').trim() === ${JSON.stringify(btnTextHint || '')})
-              || btns.find((x) => /^(submit application|submit my application|complete application|finish application|submit|apply now|apply|send application|send|verify|continue)$/i.test(String(x.innerText || x.value || '').trim()))
-              || btns.find((x) => /submit application|submit|send application/i.test(String(x.innerText || x.value || '')) || /submit|apply-button/i.test(x.getAttribute?.('data-ui') || ''))
-              || btns.find((x) => String(x.type || '').toLowerCase() === 'submit' && /apply|submit|send|continue|save/i.test(String(x.innerText || x.value || '')) && !/search|filter|cancel|clear|reset/i.test(String(x.innerText || x.value || '')));
+            const b = pick(doc, ${JSON.stringify(btnTextHint || '')});
             if (b) { b.scrollIntoView({ behavior: 'instant', block: 'center' }); return true; }
             for (const el of doc.querySelectorAll('*')) if (el.shadowRoot && find(el.shadowRoot)) return true;
             for (const fr of doc.querySelectorAll('iframe')) { try { if (fr.contentDocument && find(fr.contentDocument)) return true; } catch {} }
@@ -2159,12 +2191,9 @@ export async function fillTab(opts = {}) {
         })()`, { timeout: 3000 }).catch(() => false);
         await new Promise((r) => setTimeout(r, 140));
         const rawPt = await cdp.evalJs(`(() => {
+          const pick = ${FIND_SUBMIT_BTN_EXPR};
           const find = (doc) => {
-            const btns = [...doc.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled && !x.closest('spl-phone-field, [class*="phone"]'));
-            const b = btns.find((x) => ${JSON.stringify(btnTextHint || '')} && String(x.innerText || x.value || '').trim() === ${JSON.stringify(btnTextHint || '')})
-              || btns.find((x) => /^(submit application|submit my application|complete application|finish application|submit|apply now|apply|send application|send|verify|continue)$/i.test(String(x.innerText || x.value || '').trim()))
-              || btns.find((x) => /submit application|submit|send application/i.test(String(x.innerText || x.value || '')) || /submit|apply-button/i.test(x.getAttribute?.('data-ui') || ''))
-              || btns.find((x) => String(x.type || '').toLowerCase() === 'submit' && /apply|submit|send|continue|save/i.test(String(x.innerText || x.value || '')) && !/search|filter|cancel|clear|reset/i.test(String(x.innerText || x.value || '')));
+            const b = pick(doc, ${JSON.stringify(btnTextHint || '')});
             if (b) {
               const r = b.getBoundingClientRect();
               const cx = Math.round(r.left + r.width / 2);
@@ -2257,12 +2286,7 @@ export async function fillTab(opts = {}) {
           const freshPt = await measureSubmitButtonPoint('', true) || inj.submitPt;
           if (freshPt && Number.isFinite(freshPt.cx) && Number.isFinite(freshPt.cy)) {
             if (freshPt.hitOk === false) {
-              await cdp.evalJs(`(() => {
-                const btns = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')].filter((x) => !x.disabled);
-                const b = btns.find((x) => /^(submit application|submit|verify|continue|apply now|send)$/i.test(String(x.innerText || x.value || '').trim()));
-                if (b && typeof b.click === 'function') { b.click(); return true; }
-                return false;
-              })()`, { timeout: 3000 }).catch(() => false);
+              await cdp.evalJs(`(() => { const b = ${FIND_SUBMIT_BTN_EXPR}(document, ''); if (b && typeof b.click === 'function') { b.click(); return true; } return false; })()`, { timeout: 3000 }).catch(() => false);
             } else {
               await dispatchMouseClick(cdp, freshPt.cx, freshPt.cy);
             }
@@ -2369,9 +2393,7 @@ export async function fillTab(opts = {}) {
             postConfirm = await inspectTab({ port, targetId: target.id, noMeta: true }).catch(() => null);
           }
         } else {
-          let subBtn = afterReport.buttons.find((b) => !b.disabled && /^(submit|submit application|submit my application|complete application|finish application|apply now|apply|send application|send|save and continue|continue)$/i.test(b.text.trim())) ||
-            afterReport.buttons.find((b) => !b.disabled && (/submit application|submit|send application/i.test(b.text) || /submit|apply-button/i.test(b.dataUi || ''))) ||
-            afterReport.buttons.find((b) => !b.disabled && !b.inPhonePicker && b.type === 'submit' && /apply|submit|send|continue|save/i.test(b.text) && !/search|filter|cancel|clear|reset/i.test(b.text));
+          let subBtn = pickBestSubmitButton(afterReport.buttons);
           if (!subBtn) {
             const scrolledPt = await measureSubmitButtonPoint('', true);
             if (scrolledPt && Number.isFinite(scrolledPt.cx) && Number.isFinite(scrolledPt.cy)) {
@@ -2393,13 +2415,7 @@ export async function fillTab(opts = {}) {
               attemptedSubmit = true;
               const submitStartedAt = Date.now();
               if (clickPt.hitOk === false) {
-                await cdp.evalJs(`(() => {
-                  const btns = [...document.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled);
-                  const b = btns.find((x) => ${JSON.stringify(subBtn.text || '')} && String(x.innerText || x.value || '').trim() === ${JSON.stringify(subBtn.text || '')})
-                    || btns.find((x) => /^(submit application|submit my application|complete application|finish application|submit|apply now|apply|send application|send)$/i.test(String(x.innerText || x.value || '').trim()));
-                  if (b && typeof b.click === 'function') { b.click(); return true; }
-                  return false;
-                })()`, { timeout: 3000 }).catch(() => false);
+                await cdp.evalJs(`(() => { const b = ${FIND_SUBMIT_BTN_EXPR}(document, ${JSON.stringify(subBtn.text || '')}); if (b && typeof b.click === 'function') { b.click(); return true; } return false; })()`, { timeout: 3000 }).catch(() => false);
               } else {
                 await dispatchMouseClick(cdp, clickPt.cx, clickPt.cy);
               }
@@ -2610,11 +2626,9 @@ export async function fillTab(opts = {}) {
             // Only retry with direct JS button click when literally ZERO POSTs left the browser and HTML5 validity passes (no double-send risk).
             if (submitInvalid.length === 0) {
               const jsClicked = await cdp.evalJs(`(() => {
-                const btns = [...document.querySelectorAll('button, input[type="submit"], [role="button"], [data-ui*="submit" i], [data-ui*="apply" i]')].filter((x) => !x.disabled);
-                const b = btns.find((x) => /^(submit application|submit my application|complete application|finish application|submit|apply now|apply|send application|send)$/i.test(String(x.innerText || x.value || '').trim()))
-                  || btns.find((x) => String(x.type || '').toLowerCase() === 'submit' && /apply|submit|send/i.test(String(x.innerText || x.value || '')));
+                const b = ${FIND_SUBMIT_BTN_EXPR}(document, '');
                 if (!b) return false;
-                b.scrollIntoView({ behavior: 'auto', block: 'center' });
+                b.scrollIntoView({ behavior: 'instant', block: 'center' });
                 if (typeof b.click === 'function') b.click();
                 else if (typeof b.closest?.('form')?.requestSubmit === 'function') {
                   try { b.closest('form').requestSubmit(b); } catch {}

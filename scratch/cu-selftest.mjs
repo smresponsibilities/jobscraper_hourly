@@ -7,7 +7,7 @@ import { classifyCleanupTabReason, cleanupQueue, loadReferencedScreenshots, main
 import { classifyPageState, deriveCustomEmbedUrl, detectVisibleCaptchaInIframes, extractCompactAxControls } from './cu-inspect.mjs';
 import { pickTarget } from './lib/cdp.mjs';
 import { filterCandidatesSemantically, resolveGreenhouseEmbedUrl, selectNextCandidates, unparkFixableRows, parkAndCloseRows, loadAttemptMap, bumpAttemptCount, clearAttemptCount } from './cu-run-batch.mjs';
-import { ITI_CONTAINER_SELECTOR, appendFillAuditRecord, buildPlainResumeText, isOtpSecurityField, isUploadTriggerLabel } from './cu-fill.mjs';
+import { ITI_CONTAINER_SELECTOR, appendFillAuditRecord, buildPlainResumeText, isOtpSecurityField, isUploadTriggerLabel, pickBestSubmitButton } from './cu-fill.mjs';
 import { ensureEnvLoaded, isQaCacheEntrySafe, purgePoisonedQaCache, resolveWithLlmAndCache } from './lib/llm-cache-bridge.mjs';
 import { classifyJobTitlesBatch, classifyQuestionIntentsBatch, classifyRoleArchetypesBatch, isVagueGenericLabel, pickBestRoleArchetypeSync, resolveGroundedMultiCheckbox } from './lib/semantic-router.mjs';
 import { runRetrospectiveQaAudit } from '../scripts/audit-qa-retrospective.mjs';
@@ -1487,6 +1487,18 @@ await checkAsync('structural regression suite: allowlist geo, 0-Other/Confirmed,
   assert.ok(fillSrc.includes('hitOk') && !fillSrc.includes('window.scrollTo({ top: ${Math.max(0, subBtn.rect.cy - 220)}'), 'cu-fill must verify submit hitOk after instant scrollIntoView settle');
   const otpSrc = fs.readFileSync(path.join(process.cwd(), 'scratch/lib/gh-otp.mjs'), 'utf8');
   assert.ok(otpSrc.includes('markConsumed = true') && fillSrc.includes('markConsumed: false') && fillSrc.includes('recordConsumedOtpCode(otpRes.otpCode)'), 'OTP must not be burned before security gate clears');
+  // 7. Submit button precedence: bottom Submit application must beat top Apply jump button
+  assert.equal(pickBestSubmitButton([
+    { text: 'Apply', type: 'button', disabled: false },
+    { text: 'Submit application', type: 'submit', disabled: false },
+  ])?.text, 'Submit application');
+  assert.equal(pickBestSubmitButton([
+    { text: 'Apply', type: 'button', disabled: false },
+    { text: 'Send application', type: 'button', disabled: false },
+  ])?.text, 'Send application');
+  assert.equal(pickBestSubmitButton([
+    { text: 'Apply now', type: 'button', disabled: false },
+  ])?.text, 'Apply now');
   // 6. Sandbox/test/trainer/pharma SR leaks rejected & outside business activities -> N/A
   for (const leak of [
     { company: 'Joveo Sandbox', title: 'Test MQ', location: 'Bengaluru, India' },
