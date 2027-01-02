@@ -1099,9 +1099,11 @@ async function tryAccessibilityTreeRect(cdp, labelText) {
   }
 }
 
-async function setCombobox(cdp, field, desiredValue) {
-  const fiberRes = await tryReactFiberCombobox(cdp, field, desiredValue).catch(() => null);
-  if (fiberRes?.ok) return fiberRes;
+async function setCombobox(cdp, field, desiredValue, opts = {}) {
+  if (!opts.skipFiber) {
+    const fiberRes = await tryReactFiberCombobox(cdp, field, desiredValue).catch(() => null);
+    if (fiberRes?.ok) return fiberRes;
+  }
 
   await cdp.send('Page.bringToFront', {}, 3000).catch(() => {});
   await closeOpenMenus(cdp);
@@ -2423,6 +2425,34 @@ export async function fillTab(opts = {}) {
                   realPostSettledAt = 0;
                   await dispatchMouseClick(cdp, retryPt.cx, retryPt.cy);
                   postConfirm = await waitSubmitOutcome();
+                }
+              }
+
+              // Real-DOM retry for GH Remix react-select fields that rendered via fiber onChange without committing form state (e.g. Zinier "Degree is required.")
+              if (postConfirm && postConfirm.pageState !== 'APPLIED_CONFIRMATION' && (postConfirm.errors || []).length) {
+                const reqComboErrLabels = (postConfirm.errors || [])
+                  .map((e) => String(e || '').trim().match(/^([A-Za-z0-9 ()/_'-]{2,45}?)\s+is\s+required\.?$/i)?.[1] || '')
+                  .filter((lbl) => lbl && !/^(?:resume|cv|cover[\s_-]*letter)$/i.test(lbl));
+                let retriedDomCombo = 0;
+                for (const errLbl of reqComboErrLabels.slice(0, 3)) {
+                  const errNorm = errLbl.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                  const hitPlan = plan.find((pItem) => {
+                    if (pItem.field?.widget !== 'combobox') return false;
+                    const pNorm = String(pItem.field?.label || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                    return pNorm && (pNorm === errNorm || pNorm.startsWith(errNorm) || errNorm.startsWith(pNorm));
+                  });
+                  if (!hitPlan) continue;
+                  const domRetry = await setCombobox(cdp, hitPlan.field, hitPlan.value, { skipFiber: true }).catch(() => null);
+                  if (domRetry?.ok) retriedDomCombo++;
+                }
+                if (retriedDomCombo > 0) {
+                  await new Promise((r) => setTimeout(r, 400));
+                  const retryPt = await measureSubmitButtonPoint(subBtn.text, true) || clickPt;
+                  if (retryPt && Number.isFinite(retryPt.cx)) {
+                    realPostSettledAt = 0;
+                    await dispatchMouseClick(cdp, retryPt.cx, retryPt.cy);
+                    postConfirm = await waitSubmitOutcome();
+                  }
                 }
               }
 
