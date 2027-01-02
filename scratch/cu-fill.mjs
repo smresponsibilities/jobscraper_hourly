@@ -836,9 +836,9 @@ async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
       if (nextBtn) nextBtn.click();
     })()`, { timeout: 3000 }).catch(() => {});
     await new Promise((r) => setTimeout(r, 2000));
-    const otpMail = await pollWorkdayVerificationEmail({ hostHint: host, sinceMs: authStartedAt, maxWaitMs: 28_000 }).catch(() => ({ found: false }));
+    const otpMail = await pollWorkdayVerificationEmail({ hostHint: host, sinceMs: authStartedAt, maxWaitMs: 28_000, markConsumed: false }).catch(() => ({ found: false }));
     if (otpMail?.found && otpMail.otpCode) {
-      await cdp.evalJs(`(() => {
+      const injected = await cdp.evalJs(`(() => {
         const inp = document.querySelector('input[autocomplete="one-time-code"]:not([data-automation-id="beecatcher"]), input[data-automation-id*="verificationCode" i], input[name*="otp" i], input[id*="otp" i]');
         if (!inp) return false;
         const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -850,8 +850,9 @@ async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
         if (btn) btn.click();
         return true;
       })()`, { timeout: 3000 }).catch(() => false);
+      if (injected) recordConsumedOtpCode(otpMail.otpCode);
       await new Promise((r) => setTimeout(r, 3200));
-      return { ok: true, mode: 'candidate_profile_otp' };
+      return { ok: Boolean(injected), mode: injected ? 'candidate_profile_otp' : 'candidate_profile_otp_input_missing' };
     }
   }
 
@@ -908,9 +909,10 @@ async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
 
   const bodyNeedsVerify = await cdp.evalJs(`(() => /check (?:your )?email|verify (?:your )?account|activation link|verification code/i.test(document.body?.innerText || ''))()`, { timeout: 2500 }).catch(() => false);
   if (bodyNeedsVerify && getImapConfig().configured) {
-    const mail = await pollWorkdayVerificationEmail({ hostHint: host, sinceMs: authStartedAt, maxWaitMs: 28_000 }).catch(() => ({ found: false }));
+    const mail = await pollWorkdayVerificationEmail({ hostHint: host, sinceMs: authStartedAt, maxWaitMs: 28_000, markConsumed: false }).catch(() => ({ found: false }));
     if (mail?.found && mail.activationUrl) {
       await cdp.evalJs(`(() => { location.href = ${JSON.stringify(mail.activationUrl)}; })()`, { timeout: 3000 }).catch(() => {});
+      recordConsumedOtpCode(mail.activationUrl);
       await new Promise((r) => setTimeout(r, 4000));
       if (jobUrl) {
         await cdp.evalJs(`(() => { location.href = ${JSON.stringify(jobUrl)}; })()`, { timeout: 3000 }).catch(() => {});
@@ -919,9 +921,9 @@ async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
       return { ok: true, mode: 'signup_imap_activated' };
     }
     if (mail?.found && mail.otpCode) {
-      await cdp.evalJs(`(() => {
+      const injected = await cdp.evalJs(`(() => {
         const inp = document.querySelector('input[autocomplete="one-time-code"]:not([data-automation-id="beecatcher"]), input[data-automation-id*="verificationCode" i]');
-        if (!inp) return;
+        if (!inp) return false;
         const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
         inp.focus();
         if (s) s.call(inp, ${JSON.stringify(mail.otpCode)}); else inp.value = ${JSON.stringify(mail.otpCode)};
@@ -929,9 +931,11 @@ async function tryWorkdayAuthSignIn(cdp, jobUrl, port = DEFAULT_CDP_PORT) {
         inp.dispatchEvent(new Event('change', { bubbles: true }));
         const btn = [...document.querySelectorAll('button, input[type="submit"]')].find((b) => /verify|submit|continue|next/i.test((b.innerText || b.value || '').trim()));
         if (btn) btn.click();
-      })()`, { timeout: 3000 }).catch(() => {});
+        return true;
+      })()`, { timeout: 3000 }).catch(() => false);
+      if (injected) recordConsumedOtpCode(mail.otpCode);
       await new Promise((r) => setTimeout(r, 3200));
-      return { ok: true, mode: 'signup_imap_otp' };
+      return { ok: Boolean(injected), mode: injected ? 'signup_imap_otp' : 'signup_imap_otp_input_missing' };
     }
   }
   return { ok: true, mode: 'signup_submitted' };

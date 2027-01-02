@@ -301,7 +301,7 @@ export function extractWorkdayVerificationFromMime(decoded) {
 /**
  * Poll IMAP INBOX for a fresh unconsumed Workday verification link or OTP code.
  */
-export async function pollWorkdayVerificationEmail({ hostHint = '', sinceMs = Date.now() - 180_000, maxWaitMs = 28_000 } = {}) {
+export async function pollWorkdayVerificationEmail({ hostHint = '', sinceMs = Date.now() - 180_000, maxWaitMs = 28_000, markConsumed = true } = {}) {
   const cfg = getImapConfig();
   if (!cfg.configured) {
     return { found: false, reason: 'IMAP_NOT_CONFIGURED' };
@@ -355,7 +355,7 @@ export async function pollWorkdayVerificationEmail({ hostHint = '', sinceMs = Da
             const { activationUrl, otpCode } = extractWorkdayVerificationFromMime(decoded);
             const key = activationUrl || otpCode;
             if (!key || consumed.has(key)) continue;
-            recordConsumedOtpCode(key);
+            if (markConsumed) recordConsumedOtpCode(key);
             return { found: true, activationUrl, otpCode, subject: m.subject };
           }
         } finally {
